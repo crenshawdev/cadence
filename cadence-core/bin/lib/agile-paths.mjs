@@ -146,9 +146,14 @@ export function storyRecordsDirs(agile) {
     }
     for (const ent of ents) {
       const path = join(at, ent.name);
-      if (ent.name.endsWith(STORY_RECORDS)) {
-        if (ent.isDirectory() || ent.isSymbolicLink()) dirs.push(path);
-      } else if (ent.isDirectory()) walk(path);
+      // the writer builds the lowercase name and accepts any story file, so a case-folding volume or a story inside a
+      // records folder must still be found, and anything else at a records name is a fault for the reader to refuse
+      if (ent.name.toLowerCase().endsWith(STORY_RECORDS) && !ent.isDirectory() && !ent.isSymbolicLink()) {
+        failed.push({ path, error: 'a file where a story records folder should be - not read' });
+        continue;
+      }
+      if (ent.name.toLowerCase().endsWith(STORY_RECORDS)) dirs.push(path);
+      if (ent.isDirectory()) walk(path);
     }
   };
   let root = null;

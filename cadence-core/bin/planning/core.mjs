@@ -846,7 +846,7 @@ function readQueue(dir, wantPhase) {
 
   // one folder's members. `check` answers whether to keep one: true, false to leave it out, or the detail that lists it unreadable
   const readMembers = (/** @type {string} */ pdir, /** @type {string} */ where, /** @type {boolean} */ absentOk,
-    /** @type {(id: {phase: string}) => boolean|string} */ check) => {
+    /** @type {(id: {phase: string}) => boolean|string} */ check, /** @type {boolean} */ storyHome = false) => {
     /** @type {string[]} */
     let names;
     try { names = readdirSync(pdir); } catch (e) {
@@ -879,19 +879,26 @@ function readQueue(dir, wantPhase) {
         unreadable.push({ path, detail: id.detail });
         continue;
       }
+      // supersession is one filename comparison, regular files only, or a link to anything could clear a queue
+      const record = recordName(id.trigger, id.discriminator, id.round);
+      const superseded = () => {
+        if (!present.has(record)) return false;
+        let rstat = null;
+        try { rstat = lstatSync(join(pdir, record)); } catch { return false; /* unreadable is not superseded */ }
+        if (!rstat.isFile()) return false;
+        if (!storyHome) return true;
+        // a story's folder is shared by every sprint it passes through, so only its own sprint's ruling clears it
+        try { return JSON.parse(readFileSync(join(pdir, record), 'utf8'))?.phase === id.phase; } catch { return false; }
+      };
+      // a story's ruling clears its member before the sprint is judged, so a sprint file moved away unblocks no land
+      if (storyHome && superseded()) continue;
       const kept = check(id);
       if (typeof kept === 'string') {
         unreadable.push({ path, detail: kept });
         continue;
       }
       if (!kept) continue;
-      // supersession is one filename comparison, regular files only, or a link to anything could clear a queue
-      const record = recordName(id.trigger, id.discriminator, id.round);
-      if (present.has(record)) {
-        let rstat = null;
-        try { rstat = lstatSync(join(pdir, record)); } catch { /* unreadable is not superseded */ }
-        if (rstat && rstat.isFile()) continue;
-      }
+      if (!storyHome && superseded()) continue;
       members.push({
         phase: id.phase,
         trigger: id.trigger,
@@ -927,7 +934,7 @@ function readQueue(dir, wantPhase) {
           return `queue member says phase ${id.phase} but that is not a sprint file the agile folder holds`;
         }
         return wantPhase === null || id.phase === wantPhase;
-      });
+      }, true);
       continue;
     }
     let entries;
