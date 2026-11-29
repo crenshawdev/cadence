@@ -60,6 +60,8 @@ The notice cuts a long result short, so the seam reads the run file whole: `work
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" workflow-run --phase <N> --run-file <the run file> --out-dir <the scratch directory> --payload-ref <the scratch directory> --plans <the wave's plan numbers, comma-separated, as 1,2,3> [--notice-tokens <n> --notice-turns <n> --notice-duration-ms <n>]
 ```
 
+A story's wave passes `--sprint <sprint>` in place of `--phase`, and `--plans` names each story by its file's path relative to the planning root, the key its dispatch was recorded under (not a panel token).
+
 The call bills each executor of the wave as `cad-executor`, under its plan number with its own figures, and no `trace close` is written for any plan. `--plans` is how it knows the wave when the run file cannot say: a plan with no row, a file with no rows, an unreadable file or one holding the script's message still close every listed plan, as a `checkpoint` under its own plan number that says why, with the notice's totals on the first of them. It writes no `<run id>-notice` bracket for a wave, and a repeat, of the call or of the rows and the notice's totals in either order, bills the wave once.
 
 Its answer holds each plan's outcome in `plans`, a `digest` or null, and `restarted`. Relay each plan's outcome with its position line. For each entry of `restarted`, name that plan's agent as restarted by the host. A refusal has billed what it could: treat every plan of the wave as a dead slot (section 3) and read each from its report.

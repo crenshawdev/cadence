@@ -16,18 +16,25 @@ Every reviewer returns the same shape:
 ## fire(trigger)
 
 **On an agile project** (`.planning/agile/` exists and `.planning/PROJECT.md`
-doesn't) there are no phases and `<N>` is 0. The fire's files go in
-`.planning/agile/tasks/<slug>/`, made for them, wherever a step says
-`.planning/phases/<N>/records/`; `review-file` and `adjudication` pass
-`--task <slug>`, and `records-dir` isn't run. A `plan` fire's re-arm is counted
-and recorded with `<slug>` as its `<k>`, and its other receipts pass no `--plan`.
+doesn't) there are no phases. A story's fire home is the story's records folder
+and a task's is `.planning/agile/tasks/<slug>/`, made for them, wherever a step
+says `.planning/phases/<N>/records/`. A story's fire passes its sprint and story
+to `adjudication`, `deferred record` and `review-file`, a task's passes
+`--task <slug>` to `review-file` and `adjudication`, and `records-dir` isn't
+run. `--phase 0` with `--task` is `/cad-task`'s alone. A story's `plan` fire's
+re-arm is counted and recorded under its sprint and story, and its other
+receipts pass the same two flags. A task's `plan` fire's re-arm is counted and
+recorded with `<slug>` as its `<k>`, and its other receipts pass no `--plan`.
 
 ### 1. Gate
 Resolve the bundle ONCE through the routing seam:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-reviewer
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-reviewer [--sprint <sprint> --story <story>]
 ```
+
+A story's fire passes its sprint and story: a resolve given neither records
+nothing on an agile project.
 
 **ONE resolve per FIRE, owed before any backend is chosen.** This call appends
 the `routing/resolve` for the reviewer role, so a fire that skips it leaves no

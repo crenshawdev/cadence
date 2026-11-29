@@ -21,7 +21,8 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase 
 joins a receipt to a record on the run AND the plan, so a receipt without it
 joins nothing and leaves a fired, adjudicated range reading as never fired. Omit
 it only for a fire that is not per-plan (`/cad-debug`, `/cad-task`,
-`/cad-verify`).
+`/cad-verify`). A story's fire passes `--sprint <sprint> --story <story>` in
+place of `--phase` and `--plan`.
 
 `--base <base> --sha <head>` name the RANGE this adjudication settled, by the
 range rule in `references/triage-gate.md`.
@@ -52,7 +53,7 @@ At gate `adjudicated`, at `/cad-verify`'s fire and on a `blocking`
 before triage. Compose its payload as a file in this run's scratch directory:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" review-file --phase <N> --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--round <round>] [--task <slug>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" review-file (--phase <N> | --sprint <sprint> --story <story>) --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--round <round>] [--task <slug>]
 ```
 
 The payload is `{raised, survivors: [...]}`, with `raised` the count of
@@ -114,16 +115,20 @@ None of these is a fourth `ruling` value: what varies is what a `survived`
 entry carries beside the ruling.
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" adjudication --phase <N> --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--task <slug>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" adjudication (--phase <N> | --sprint <sprint> --story <story>) --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--task <slug>]
 ```
 
-`--task <slug>` on a `/cad-task` fire ONLY, and required there: that workflow
-fires with `--phase 0` and keeps its artifacts under `.planning/tasks/<slug>/`,
-so the record goes beside the sibling REVIEW file there. On an agile project
-every fire passes it, and the folder is `.planning/agile/tasks/<slug>/`.
-Without it `--phase 0` is refused. A phase fire passes nothing. `deferred record` does NOT take it:
-the queue enumeration reads the two phase homes only, so a member under a slug
-would never be found.
+`--task <slug>` is a `/cad-task` fire's on both paths, and required there: that
+workflow fires with `--phase 0` and keeps its artifacts under
+`.planning/tasks/<slug>/`, or `.planning/agile/tasks/<slug>/` on the agile path,
+so the record goes beside the sibling REVIEW file there. Without it `--phase 0`
+is refused, and `--phase 0` with `--task` is `/cad-task`'s alone. A phase fire
+passes nothing. A story's fire passes its sprint and story in place of `--phase`
+and keeps its records in the story's records folder, and the REVIEW file of
+that fire lands in the same folder as its adjudication record. `deferred record`
+takes both forms: `--task` on the agile path, and a story's sprint and story.
+The old path's land reads the two phase homes only, so the seam refuses `--task`
+there.
 
 It lands at `.planning/phases/<N>/records/ADJUDICATION-<trigger>-<discriminator>.json`,
 beside the sibling `REVIEW-<trigger>-<discriminator>.md`, on the discriminator

@@ -65,6 +65,8 @@ Zero -> record the round as you fire it:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase <N> --family outcome --event rearm --trigger <trigger> --plan <k> --base <base> --sha <head> --detail "<trigger>"
 ```
 
+A story's fire passes `--sprint <sprint> --story <story>` in place of `--phase <N>` and `--plan`.
+
 The `--sha` makes this round a receipt for the range it re-armed on as well as
 the marker that spends the round; without it that range reads as unfired.
 

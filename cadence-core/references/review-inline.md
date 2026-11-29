@@ -20,6 +20,8 @@ dispatch). Per backend:
   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase <N> --family lifecycle --event dispatch --plan cad-reviewer --role cad-reviewer --reviewer claude-subagent --read "<the payload reference>"
   ```
 
+  A story's fire passes `--sprint <sprint> --story <story>` in place of `--phase <N>` and `--plan`.
+
   `--reviewer` names the backend that ACTUALLY ran, never the one the trigger
   asked for: with `review.reviewers` set to a provider and this arm dispatched
   anyway, the record must show that substitution (step 3). Pass it on the close
@@ -36,6 +38,8 @@ dispatch). Per backend:
   ```
   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --phase <N> --plan cad-reviewer --role cad-reviewer --agent-id <the id on the subagent return> --reviewer claude-subagent --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
   ```
+
+  A story's fire passes the same two flags here.
 
   A dispatch that failed, returned nothing, or returned an unparseable object
   writes what failed to a scratch file and adds `--detail-file <path>` to that
