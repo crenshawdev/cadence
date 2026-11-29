@@ -72,7 +72,7 @@ function alive(pid) {
 /** @param {string} dir @returns {Refusal} */
 function releaseOpen(dir) {
   return { reason: 'release-open', detail: `${agileDir(dir)} already holds a release`,
-    hint: 'run /cad-agile, which names that release\'s next step; nothing was written' };
+    hint: 'if its start was cut short before the commit, run /cad-agile with no --brief to commit it; nothing was written' };
 }
 
 /** @param {string} dir @returns {Refusal} */
@@ -702,7 +702,7 @@ function empty(path) {
 function otherStart(dir) {
   const pid = readdirSync(dir).map(buildPid).find((p) => p !== null && p !== process.pid && alive(p) && !empty(buildDir(dir, p)));
   return pid === undefined ? null : { reason: 'start-running', detail: `another start (pid ${pid}) is writing ${buildDir(dir, pid)}`,
-    hint: `let it finish and run /cad-agile; if no start is running here, remove ${buildDir(dir, pid)} and re-run; nothing was written` };
+    hint: `let it finish, then run /cad-agile with no --brief if its commit didn't land; if no start is running here, remove ${buildDir(dir, pid)} and re-run; nothing was written` };
 }
 
 /** Can git say who it would commit as? `git var` judges that the way a commit does. @param {string} root */

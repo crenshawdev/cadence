@@ -13,13 +13,16 @@ Seldon design.
 - With `--brief` -> Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/agile-start.md` and follow it,
   then go to `commit`.
-- Without it -> print one line, "A start takes a Seldon design folder: run
-  /cad-agile --brief <design folder>.", and stop.
+- Without it, and `.planning/agile/release.md` there -> a start was cut short
+  before its commit: go to `commit`, which finds what is still uncommitted.
+- Without it, and no release -> print one line, "A start takes a Seldon design
+  folder: run /cad-agile --brief <design folder>.", and stop.
 </step>
 
 <step name="commit">
-One Bash step, after a start, so a start cut short before its commit is
-finished by the next run:
+One Bash step, after a start or on a run without `--brief` that found a release,
+so a start cut short before its commit is finished by the next run, which
+answers `Commit: none - nothing to commit` when nothing is left:
 
 ```
 git rev-parse --git-dir >/dev/null 2>&1 || git init
@@ -59,7 +62,7 @@ go on to `report` with the reason.
 </step>
 
 <step name="report">
-After a start:
+After a start, or on a run that only committed, the `Commit` line alone:
 
 ```
 Release: {release}, {N} epics in .planning/agile/

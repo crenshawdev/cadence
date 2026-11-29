@@ -99,7 +99,7 @@ export function invalidReason(why) {
 
 /** A refusal's hint for a state file that is there but not valid, by why it is not. @param {string} why */
 export function invalidHint(why) {
-  if (why === 'agile-path') return 'this command belongs to the old path - run /cad-agile here instead; nothing was changed';
+  if (why === 'agile-path') return 'this project is on the agile path, which this command does not run; nothing was changed';
   if (why === 'agile-needs-converting') return "Cadence 4.5.1's agile path made this project, so it needs converting before this Cadence can run it; nothing was changed";
   if (why === 'newer-layout') return 'this project was written by a newer Cadence - update the plugin; the file was not touched';
   if (why === 'unreadable') return 'make the state file readable and re-run - it was not touched, since a file that could not be read may still be valid';
