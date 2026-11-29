@@ -13,6 +13,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { dirFlag, fail, noticeTotals, ok, readCapped, writeBrackets } from './core.mjs';
 import { atomicWrite } from '../lib/planning-store.mjs';
+import { judgeSprintStory } from '../lib/project-homes.mjs';
 import { requireInt, requirePhaseArg } from '../lib/require-int.mjs';
 import { emit } from '../lib/seam-io.mjs';
 import { appendEvent, renderTrace, TERMINAL } from '../lib/trace.mjs';
@@ -100,9 +101,24 @@ function readEnvelopes(run) {
 }
 
 function cmdWorkflowRun(dir, opts) {
-  const phase = requirePhaseArg(opts.phase);
-  if (!phase.ok) {
-    return fail('bad-args', 'workflow-run needs --phase <N>', 'pass --phase <N> for the phase this fire belongs to, then re-run');
+  // an agile run names its sprint by file where an old-path one names --phase; the file judge answers for it, as at every seam
+  let phase;
+  if (opts.sprint !== undefined) {
+    if (opts.phase !== undefined) {
+      return fail('bad-args', 'workflow-run --sprint takes the place of --phase, so --phase can\'t be given with it',
+        'name the run by its sprint file or by --phase, never both - nothing was billed');
+    }
+    const judged = judgeSprintStory(dir, opts.sprint, undefined);
+    if (judged.ok === false) {
+      return fail('bad-args', `workflow-run ${judged.reason}`,
+        'name a plain file inside the agile folder, with no space or comma in its path - nothing was billed');
+    }
+    phase = { ok: true, raw: judged.sprint };
+  } else {
+    phase = requirePhaseArg(opts.phase);
+    if (!phase.ok) {
+      return fail('bad-args', 'workflow-run needs --phase <N>', 'pass --phase <N> for the phase this fire belongs to, then re-run');
+    }
   }
   for (const flag of ['run-file', 'out-dir', 'payload-ref']) {
     if (typeof opts[flag] !== 'string' || !opts[flag].trim()) {

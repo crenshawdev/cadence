@@ -473,7 +473,10 @@ export const CONTRACTS = {
     // --answers-file is the main session's answers (voice, index, then a ruling and/or fix_commit, fix_file or overridden); each
     // call keeps what earlier ones were given in the out-dir, so a later answer replaces only its own finding's.
     'workflow-run': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` because exactly one of --phase <N> and --sprint <file> names the run; the seam refuses neither
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint, a file in the agile folder standing where --phase does; --plans and --plan-reads then take story keys
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--run-file': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--out-dir': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--answers-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
