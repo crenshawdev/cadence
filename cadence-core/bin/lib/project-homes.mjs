@@ -12,10 +12,21 @@ import { readState } from './project-state.mjs';
 /** The old path's tasks folder: beside `phases/`, not in it, or the next milestone close archives it as a phase. */
 export const TASKS_DIR = 'tasks';
 
+/**
+ * Which path a project's marker puts it on: 'agile' is the new path (layout 3), 'needs-converting' is a project Cadence 4.5.1's
+ * agile path made (layout 2), and 'old' is every other state, a damaged one included.
+ * @param {string} planningRoot @returns {'agile' | 'needs-converting' | 'old'}
+ */
+export function projectPath(planningRoot) {
+  const state = readState(planningRoot);
+  if (state.kind !== 'invalid') return 'old';
+  if (state.reason === 'agile-path') return 'agile';
+  return state.reason === 'agile-needs-converting' ? 'needs-converting' : 'old';
+}
+
 /** @param {string} planningRoot */
 export function onAgilePath(planningRoot) {
-  const state = readState(planningRoot);
-  return state.kind === 'invalid' && state.reason === 'agile-path';
+  return projectPath(planningRoot) === 'agile';
 }
 
 /**
