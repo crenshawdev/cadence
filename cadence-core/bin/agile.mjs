@@ -105,8 +105,9 @@ const FIRE_FILES = ['REVIEW-', 'ADJUDICATION-', 'DEFERRED-'];
 /** What a switch leaves in records/: the code map both paths share. Its ignore file goes with the logs it ignores, and the start writes a new one. */
 const KEPT_RECORDS = ['codemap'];
 
-/** Is that name at the top of the planning folder the old path's own? A lock goes with the file it locks. @param {string} name */
+/** Is that name at the top of the planning folder the old path's own? A lock goes with the file it locks. A backslash is never in one, and win32's join reads it as a separator. @param {string} name */
 function oldPathName(name) {
+  if (name.includes('\\')) return false;
   const base = name.endsWith('.lock') ? name.slice(0, -'.lock'.length) : name;
   return OLD_PATH_ARCHIVED.includes(base) || base.startsWith('_archive-') || FIRE_FILES.some((p) => base.startsWith(p)) || logName(base);
 }
@@ -129,7 +130,7 @@ function heldList(dir) {
     const parts = rel.split('/');
     if (parts.length === 1) return oldPathName(rel) && !own.includes(rel);
     const [home, name] = parts;
-    if (parts.length !== 2 || name === '' || name === '.' || name === '..') return false;
+    if (parts.length !== 2 || name === '' || name === '.' || name === '..' || name.includes('\\')) return false;
     return home === 'records' && !KEPT_RECORDS.includes(name);
   };
   const wrong = lines.filter((l) => !named(l));
@@ -154,7 +155,7 @@ function switchPlan(dir) {
   const own = [basename(oldPathArchive(dir)), basename(switchListFile(dir))];
   for (const name of readdirSync(dir).sort()) {
     if (name === 'records' && lstatOf(join(dir, name))?.isDirectory()) {
-      for (const inner of readdirSync(join(dir, name)).sort()) (KEPT_RECORDS.includes(inner) ? leave : archive).push(`records/${inner}`);
+      for (const inner of readdirSync(join(dir, name)).sort()) (KEPT_RECORDS.includes(inner) || inner.includes('\\') ? leave : archive).push(`records/${inner}`);
     } else if (!own.includes(name)) {
       (oldPathName(name) ? archive : leave).push(name);
     }
