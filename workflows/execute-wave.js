@@ -1,10 +1,10 @@
 export const meta = {
   name: 'execute-wave',
-  description: 'Run one wave of a phase: one executor agent per plan, each in its own worktree when the wave holds more than one plan, and return each executor\'s digest. Started by /cad-execute with args, never by hand.',
+  description: 'Run one wave of a phase\'s plans or a sprint\'s stories: one executor agent per plan or story, each in its own worktree when the wave holds more than one plan, and return each executor\'s digest. Started by /cad-execute with args, never by hand.',
 };
 
 // args: { plans: [{ plan, prompt, agent_type, model: string|null }], batch_size }
-//   plan is the plan number, unique in the wave. prompt is the whole dispatch the main session composed for that plan. agent_type and model are
+//   plan is the plan number or the story's key, unique in the wave. prompt is the whole dispatch the main session composed for that plan. agent_type and model are
 //   that plan's own rung, since each plan resolves its route under its own risk floor. batch_size is how many may run at once, from
 //   parallelization.max_concurrent_agents.
 // Returns { plans: [{ plan, digest: <schema object>|null }] } in the order given, plan copied from args. An executor that died has digest null, and
