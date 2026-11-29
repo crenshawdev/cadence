@@ -29,45 +29,25 @@ Then, in a new or existing repository:
 /cadence:cad-agile
 ```
 
-That one command runs the whole release. Each time you run it, it reads `.planning/agile/` and does the next step: start a release, refine an epic, build a story, accept an epic or close the release. Each step's record is on disk, so you can clear the session between any two runs.
+That starts the agile path. In a folder with no `.planning/`, or one that holds none of the old path's files, it marks the project as on the agile path. In a project the old path started, it lists what it will move, asks, and moves those files into `.planning/_archive-old-path/`. Adding an epic isn't built yet, and the command says so when it's done.
 
-A project on the old path, started with `/cadence:cad-new-project` or `/cadence:cad-adopt` and worked a phase at a time, keeps working as it did, and the [guide](https://crenshawdev.github.io/cadence/) covers it. Once its release has landed, `/cadence:cad-agile --brief <design folder>` moves it to the new path: the old files go to `.planning/_archive-old-path/`, and the old commands stop working there.
+A project on the old path, started with `/cadence:cad-new-project` or `/cadence:cad-adopt` and worked a phase at a time, keeps working as it did until you run `/cadence:cad-agile` on it, and the [guide](https://crenshawdev.github.io/cadence/) covers it.
 
 Update with `/plugin update cadence@foundation`.
 
-## How a release runs
+## The agile path
 
-A release is a set of epics, built in order, and each epic is a set of stories.
+`/cadence:cad-agile` starts it. On a project the old path started, it moves the old path's files into `.planning/_archive-old-path/` with their names and layout unchanged: `PROJECT.md`, `REQUIREMENTS.md`, `ROADMAP.md`, `STATE.md`, `phases/`, `CAPTURE.md`, `ARCHIVE.md`, `tasks/`, `spikes/`, `debug/`, `research/`, the old path's review files, logs and archives, and what it keeps in `records/`. It leaves `config.json`, `records/codemap`, `seldon/` and any file Cadence didn't write where they are. It lists both, asks before it moves anything, and commits the move.
 
-### Design the release
+It refuses while the old path has a cycle open: close it with `/cadence:cad-milestone`, then run it again. A run cut short partway is finished by the next one.
 
-A release starts from a design: the problem, the requirements, the architecture decisions and the epics in build order. [Seldon](https://github.com/crenshawdev/seldon) writes one with you and hands you the command that starts it. Without a design, `/cadence:cad-agile` asks six questions and writes a short one in the same format. Nothing is written until you say yes to the draft.
+Once a project is on the agile path, the old path's commands refuse it, and only `/cadence:cad-why` reads the archive. A project that Cadence 4.5.1's agile path made is refused too, until it's converted, and conversion isn't built yet.
 
-### Start it
+Adding epics comes in a later release.
 
-`/cadence:cad-agile --brief <design folder>` turns the design into `.planning/agile/`: the project, its requirements, the release and one file per epic. Everything that could stop the release later is settled first, before anything is written. You're asked about the forge, the testing policy, the parts of the code risky enough for a blocking review, any outside reviewer that can't run, and a branch if you're on a protected one, and the start stops if git has no name and email to commit with. The release is committed unless `planning.commit_docs` is off.
-
-### Refine an epic
-
-Before an epic is built, Cadence reads it and the code it changes, then cuts it into stories. A story is one change or a short plan of two or three tasks, and anything bigger is split. Each says what it delivers and how it's accepted, and every acceptance line is a check Cadence can run, never one left for you. You're asked only about choices that would be costly to undo. The rest are picked and shown with the list, and the stories are saved when you say to build them.
-
-### Build a story
-
-Each run builds the next story: its short plan when it has one, the change, and a commit per task. Then every reviewer `review.reviewers` names reviews the story's diff, and a diff that touches one of your risk surfaces goes to the risk-surface review instead, which blocks by default (`review.triggers.risk_surface.gate`). Reviewers are Claude agents with a fresh context, plus any outside model you've set up with `/cadence:cad-config`. An outside reviewer isn't required. How findings are handled is asked once per epic: fix everything at medium and up and bring you the lows, or bring you each one. Then the story's checks run, and it's done when they pass. A failing check gets one fix round.
+### Testing policy
 
 An agent can find a reason to write another test almost indefinitely. Cadence's testing policy, opt-in per repository, sets the scope before implementation: reuse existing tests that cover the behavior, add the fewest checks that prove the rest, and stop when the agreed behavior is covered and the required checks pass in GitHub Actions. Going past that needs a demonstrated defect, an uncovered acceptance requirement or a measured coverage shortfall. The [testing chapter](https://crenshawdev.github.io/cadence/testing/policy.html) has the rules, thresholds and supported tools.
-
-### Accept the epic
-
-When an epic's last story is done, Cadence shows what it took, from the stories, commits and review findings to the recorded agent tokens, with a drafted retrospective: what went well, what could be better, and what to change next. Accept it, change the retrospective, or say what's missing and the epic is cut again for it. Each thing to change next is applied, made a standing rule or dropped when the next epic is refined.
-
-### Close the release
-
-When every epic is done, you pick the version, and a requirement still open is either deferred or the close stops. Cadence moves the release into `.planning/agile/releases/<version>/` and commits it. On a Claude Code plugin it also sets the version in `.claude-plugin/plugin.json` and turns the CHANGELOG's Unreleased section into the release's entry. With `git.auto_close` set in both config layers, the close then lands the release as below; otherwise it pushes nothing.
-
-### Land it
-
-`/cadence:cad-land` reports the git state and asks how to publish: push, open a pull or merge request, tag, or leave it local. With `git.auto_close` set in both config layers, it opens the request, merges it and tags without stopping, and asks once, before the tag push.
 
 The record stays with the project, so you can end a session without making the next one reconstruct your decisions from chat.
 

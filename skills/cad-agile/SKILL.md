@@ -1,7 +1,7 @@
 ---
 name: cad-agile
-description: "The agile path's one command - starts the agile path from a Seldon design with --brief"
-argument-hint: "[--brief <design folder>]"
+description: "Starts the agile path - archives an old-path project's files or marks a new project"
+argument-hint: ""
 allowed-tools:
   - Read
   - Write
@@ -10,15 +10,13 @@ allowed-tools:
   - Glob
   - AskUserQuestion
   - PushNotification
-  - Task
-  - Workflow
-  - Workflow(cadence:review-panel)
   - SlashCommand
 ---
 
 <objective>
-Ask what the project's setup leaves open, then turn the Seldon design `--brief`
-names into `.planning/agile/` and commit it.
+Start the agile path: an old-path project's files move into
+`.planning/_archive-old-path/` once you say yes, and any other project is
+marked. Adding an epic isn't built yet.
 </objective>
 
 <execution_context>
