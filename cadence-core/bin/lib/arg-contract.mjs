@@ -423,7 +423,12 @@ export const CONTRACTS = {
     },
     // The adjudication record a blocking or adjudicated fire leaves beside its REVIEW-<trigger>-<discriminator>.md.
     adjudication: {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` because exactly one of --phase <N> and --sprint <file> names the fire; the seam refuses neither
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint and story, a file each, standing where --phase and --task do: the record lands in the
+      // story's own records folder. The seam refuses either with --phase or --task, a sprint with no story, and a file the judge turns away
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--discriminator': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       // --base and --head are both required, as on risk-check run; the seam stores full ids, not the caller's spelling
@@ -508,14 +513,17 @@ export const CONTRACTS = {
     },
     // the queue member a deferred gate leaves beside its REVIEW file: findings on disk, nothing ruled yet
     'deferred record': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` for the reason it is on `adjudication`: a sprint and a story stand in its place
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--discriminator': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--head': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--round': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // --task is an agile story's, whose member sits beside its REVIEW file for the land there to read; the old path's
+      // --task is 4.5.1's story form, whose member sits beside its REVIEW file for the land there to read; the old path's
       // land walks the two phase homes only, so the handler refuses it on an old-path project
       '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },

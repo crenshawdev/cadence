@@ -12,7 +12,7 @@ import { atomicWrite, makeDir } from '../lib/planning-store.mjs';
 function cmdDeferredRecord(dir, opts) {
   const id = fireIdentity('deferred record', dir, opts);
   if (!id) return;
-  const { n, trigger, discriminator, round, base, head, task } = id;
+  const { n, trigger, discriminator, round, base, head, task, story } = id;
   // the old path's land reads the phase homes alone, so a member under a task slug there would never be answered
   if (task !== undefined && !onAgilePath(dir)) {
     return fail('task-not-agile', `deferred record --task ${task}: a task's queue member is read on the agile path only, and this project is on the old one`,
@@ -38,7 +38,7 @@ function cmdDeferredRecord(dir, opts) {
   const range = fireRange(n, base, head);
   if (!range) return;
 
-  const pdir = fireHome(dir, n, 'queue member', task);
+  const pdir = fireHome(dir, n, 'queue member', task, story);
   if (!pdir) return;
 
   const name = queueName(trigger, discriminator, round);

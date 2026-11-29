@@ -71,7 +71,7 @@ function trackedFixFile(top, entries) {
 function cmdAdjudication(dir, opts) {
   const id = fireIdentity('adjudication', dir, opts);
   if (!id) return;
-  const { n, trigger, discriminator, round, base, head, task } = id;
+  const { n, trigger, discriminator, round, base, head, task, story } = id;
 
   const payload = firePayload(opts,
     'adjudication needs --payload <file> - the composed payload is a FILE, never '
@@ -96,7 +96,7 @@ function cmdAdjudication(dir, opts) {
       'name that commit in fix_commit instead - fix_file is only for a fix to a file git does not track');
   }
 
-  const pdir = fireHome(dir, n, 'record', task);
+  const pdir = fireHome(dir, n, 'record', task, story);
   if (!pdir) return;
 
   // one filename rule, shared with the receipt recount in cmdTrace: two spellings would make it read the wrong fire
@@ -116,6 +116,8 @@ function cmdAdjudication(dir, opts) {
     // the slug rides the record only on a task's fire: without it the directory path is all that says what was settled
     // absent, not empty, on a phase fire, so a phase record keeps the key set it always had
     ...(task === undefined ? {} : { task }),
+    // a story's fire: `phase` is its sprint's file, and the record names the story's own
+    ...(story === undefined ? {} : { story }),
     trigger,
     discriminator,
     round,
