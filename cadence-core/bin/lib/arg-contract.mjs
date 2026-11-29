@@ -394,7 +394,12 @@ export const CONTRACTS = {
     // either-or the four fields can't state. risk-check run refuses both-or-neither. --staged is boolean, so both
     // axes are fallback.
     'risk-check run': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` because exactly one of --phase <N> and --sprint <file> names the work; the seam refuses neither
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint and story, a file in the agile folder each, standing where --phase and --plan do. The seam
+      // refuses either with --phase or --plan, a story without its sprint, and a file the agile judge turns away
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--plan': { required: false, type: 'plan-key', value: 'refuse', bare: 'refuse' },
       '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--head': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -405,7 +410,11 @@ export const CONTRACTS = {
     // exactly one of --head and --staged) needs a record for that scope, so an earlier narrower range can't satisfy a
     // later one. --staged mirrors the run row; exactly-one is the seam's check.
     'risk-check status': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` for the reason it is on `risk-check run`: a sprint stands in its place
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the sprint and story, as on `risk-check run`; the story takes --plan's place in the named range
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--plan': { required: false, type: 'plan-key', value: 'refuse', bare: 'refuse' },
       // optional here, required on run: the named range is all-or-none and the seam owns that rule
       '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
