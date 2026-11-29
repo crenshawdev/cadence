@@ -14,6 +14,7 @@
 // a switch is judged, moved and marked under its own lock, so a second start waits its turn
 'use strict';
 
+import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
@@ -152,7 +153,7 @@ function logName(name) {
 function switchPlan(dir) {
   const archive = [];
   const leave = [];
-  const own = [basename(oldPathArchive(dir)), basename(switchListFile(dir))];
+  const own = [basename(oldPathArchive(dir)), basename(switchListFile(dir)), `${basename(switchListFile(dir))}.lock`];
   for (const name of readdirSync(dir).sort()) {
     if (name === 'records' && lstatOf(join(dir, name))?.isDirectory()) {
       for (const inner of readdirSync(join(dir, name)).sort()) (KEPT_RECORDS.includes(inner) || inner.includes('\\') ? leave : archive).push(`records/${inner}`);
@@ -297,7 +298,7 @@ function stageSwitch(dir) {
   const committed = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', archive]).stdout.split('\0'));
   const moved = listed.stdout.split('\0').filter((p) => p && !p.startsWith(`${archive}/`))
     .map((old) => ({ old, copy: `${archive}/${old.slice(planning.length + 1)}` }))
-    .filter(({ old, copy }) => lstatOf(join(root, copy))?.isFile()
+    .filter(({ old, copy }) => (lstatOf(join(root, copy))?.isFile() || lstatOf(join(root, copy))?.isSymbolicLink())
       && (rewritten.includes(old) ? !committed.has(copy) : lstatOf(join(root, old)) === null));
   if (!moved.length) return emit({ ok: true, staged: 0, paths: [] });
   const wanted = moved.map((m) => m.copy);
@@ -328,6 +329,12 @@ function hasIdentity(root) {
     boundedRun('git', ['var', name], { cwd: root, timeout: CHILD_TIMEOUT_MS }).ok);
 }
 
+/** A short hash of what a start would do and the lists check showed, so a start can tell the project moved on since. @param {{action: string, archive?: string[], leave?: string[]}} got */
+function digestOf(got) {
+  return createHash('sha256').update(JSON.stringify([got.action, got.archive ?? [], got.leave ?? []])).digest('hex').slice(0, 16);
+}
+
+
 /** Which of the four a start would do, and nothing written. @param {string} dir */
 function check(dir) {
   const got = judge(dir);
@@ -342,20 +349,21 @@ function check(dir) {
     return refuse({ reason: 'signing-failed', detail: `git can't make a signed commit here: ${unsigned}`,
       hint: 'fix the key, or the commit.gpgsign, user.signingkey and gpg.format settings behind it, then re-run; in a folder git doesn\'t know yet, making it a repository first lets its own settings apply; the check wrote nothing' });
   }
-  emit({ ok: true, action: got.action, ...(got.action === 'switch' ? { switch: { archive: got.archive, leave: got.leave } } : {}) });
+  emit({ ok: true, action: got.action, digest: digestOf(got), ...(got.action === 'switch' ? { switch: { archive: got.archive, leave: got.leave } } : {}) });
 }
 
 /**
  * Start the agile path here. A switch or a finish is judged again and moved under its own lock, so a second start never
  * judges a project the first is moving, and is told to wait instead.
- * @param {string} dir @param {boolean} [locked] holding the switch's lock
+ * With `expect`, the digest check answered, it refuses a project that has changed since, so a move is never wider than what was shown.
+ * @param {string} dir @param {string} [expect] @param {boolean} [locked] holding the switch's lock
  */
-function start(dir, locked = false) {
+function start(dir, expect, locked = false) {
   const got = judge(dir);
   // an old-path refusal may be a look that a switch under way has already outdated, so it is judged again under the lock
   const moving = 'refusal' in got ? got.refusal.reason === 'old-path' : got.action === 'switch' || got.action === 'finish';
   if (moving && !locked) {
-    const run = withPlanningFileLock(switchListFile(dir), () => start(dir, true), 'switch-locked');
+    const run = withPlanningFileLock(switchListFile(dir), () => start(dir, expect, true), 'switch-locked');
     if (run.ok === false) {
       refuse({ reason: 'switch-locked', detail: run.detail,
         hint: 'another start is moving this project to the agile path - let it finish, or if none is running re-run in two minutes; nothing was written by this run' });
@@ -363,6 +371,11 @@ function start(dir, locked = false) {
     return;
   }
   if ('refusal' in got) return refuse(got.refusal);
+  // judged under the lock for a move, so what the user approved is the whole of what moves
+  if (expect !== undefined && digestOf(got) !== expect) {
+    return refuse({ reason: 'changed', detail: `${dir} is not as the check showed it: a start would now ${got.action}`,
+      hint: 're-run /cad-agile so the list is shown again; nothing was written' });
+  }
   /** @type {string[] | null} */
   let switched = null;
   if (got.action === 'switch' || got.action === 'finish') {
@@ -393,7 +406,7 @@ const arg = rowReader(argv, CONTRACTS['agile.mjs']);
 
 try {
   if (argv[0] === 'check') check(planningDir(arg('check', '--dir')));
-  else if (argv[0] === 'start') start(planningDir(arg('start', '--dir')));
+  else if (argv[0] === 'start') start(planningDir(arg('start', '--dir')), arg('start', '--expect'));
   else if (argv[0] === 'stage-switch') stageSwitch(planningDir(arg('stage-switch', '--dir')));
   else emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start [--dir <.planning>] | stage-switch [--dir <.planning>]' });
 } catch (e) {

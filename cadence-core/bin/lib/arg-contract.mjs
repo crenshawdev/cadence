@@ -907,13 +907,16 @@ export const CONTRACTS = {
       '--no-numbers': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
   },
-  // check and start take only --dir: a start needs no design, and it writes no release
+  // check takes only --dir, and start adds --expect: a start needs no design, and it writes no release
   'agile.mjs': {
     '*': {
       '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     check: {},
-    start: {},
+    // --expect is the digest check answered: a start refuses a project that has changed since
+    start: {
+      '--expect': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     'stage-switch': {},
   },
   // why.mjs takes a query (<path>[:<line>]) as its positional argument, never a subcommand, so the bare row carries

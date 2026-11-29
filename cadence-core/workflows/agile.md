@@ -16,7 +16,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_doc
 ```
 
 On `ok:false` from `agile.mjs`, print `detail` and `hint`, one line each, and
-stop.
+stop. Keep the check's `digest`.
 </step>
 
 <step name="ask">
@@ -41,7 +41,7 @@ On Stop, end the run.
 
 <step name="start">
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" start
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" start --expect <the check's digest>
 ```
 
 On `ok:false`, print `detail` and `hint`, one line each, and end the run.
