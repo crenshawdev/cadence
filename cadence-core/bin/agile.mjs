@@ -1,48 +1,36 @@
 #!/usr/bin/env node
 // @ts-check
-// agile.mjs - the agile path's own script: it says what a start still has to ask, starts a release from a Seldon design,
-// and stages the old path's files a switch moved
+// agile.mjs - the agile path's own script: it says what a start would do, starts the path on a project (archiving an
+// old-path project's files, or marking a new one), and stages the old path's files a switch moved
 // not a planning.mjs subcommand: those belong to the old path, and all but a few refuse a project this path owns
 //
-// Usage: agile.mjs check --design <folder> [--dir <.planning>]
-//        agile.mjs start --design <folder> [--commit-here <branch>] [--dir <.planning>]
+// Usage: agile.mjs check [--dir <.planning>]
+//        agile.mjs start [--dir <.planning>]
 //        agile.mjs stage-switch [--dir <.planning>]
 //
 // one JSON object on stdout; a refusal names the next step
-// no lock: each start builds in its own folder and one rename decides (after a close, its epics' rename), so a killed run
-// never makes the next one wait
+// a start does one of four things (action): `switch` an old-path project, `finish` a switch stopped partway, `mark` a
+// project that has nothing of the old path's, or `already` when the project is on this path and nothing is left to do
+// a switch is judged, moved and marked under its own lock, so a second start waits its turn
 'use strict';
 
-import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { holdsToken, readDesignFolder } from './planning/design-read.mjs';
-import { scanSurfaces } from './planning/detect-surfaces.mjs';
 import { invalidHint } from './planning/state-import.mjs';
-import { writePolicy } from './planning/testing-policy.mjs';
-import { OLD_PATH, OLD_PATH_ARCHIVED, oldPathArchive, switchListFile, agileBacklogFile, agileDeclinedFile, agileFiledFile, agileDir, buildDir, buildPid, closingVersion, epicFile, projectFile, releaseFile, releasesDir, requirementsFile } from './lib/agile-paths.mjs';
-import { limits, renderEpicFile, renderProjectFile, renderReleaseFile, renderRequirementsFile, withKept } from './lib/agile-render.mjs';
-import { judgeDesign } from './lib/agile-judge.mjs';
-import { highestIds, requirementKey, readRequirementsFile } from './lib/agile-read.mjs';
-import { newerRelease } from './lib/release-decision.mjs';
-import { namedReviewers, unanswered } from './lib/agile-setup.mjs';
+import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile } from './lib/agile-paths.mjs';
 import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
-import { adviseBranch } from './lib/branch-advice.mjs';
-import { mergeLayers } from './lib/config-merge.mjs';
-import { readCurrentBranch } from './lib/git-head.mjs';
 import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
 import { ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
 import { signingProblem } from './lib/git-signing.mjs';
-import { atomicWrite, ensureRecordsIgnore, makeDir, movePath, recordsPath, removeTree, unlinkFile, withPlanningFileLock, writeFileNew } from './lib/planning-store.mjs';
-import { fromRoot, onAgilePath } from './lib/project-homes.mjs';
+import { atomicWrite, ensureRecordsIgnore, makeDir, movePath, recordsPath, unlinkFile, withPlanningFileLock } from './lib/planning-store.mjs';
+import { convertingRefusal, fromRoot } from './lib/project-homes.mjs';
 import { REBUILDABLE, emptyState, markAgile, readState, recordsReady, statePath } from './lib/project-state.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
-import { interviewOptions } from './lib/surface-scan.mjs';
 
 /** @typedef {{reason: string, detail: string, hint: string, issues?: unknown[]}} Refusal */
 
-/** The identity and reviewer calls are local reads, so this only guards a wedged filesystem. */
+/** The identity and signing calls are local reads, so this only guards a wedged filesystem. */
 const CHILD_TIMEOUT_MS = 10000;
 
 /** @param {string} path @returns {import('node:fs').Stats | null} */
@@ -50,90 +38,15 @@ function lstatOf(path) {
   try { return lstatSync(path); } catch { return null; }
 }
 
-/** Remove a folder another start may be removing too. @param {string} path */
-function clear(path) {
-  try { removeTree(path); } catch (e) { if (/** @type {any} */ (e).code !== 'ENOENT') throw e; }
-}
-
 /** @param {Refusal} r */
 function refuse(r) {
   emit({ ok: false, reason: r.reason, detail: r.detail, ...(r.issues ? { issues: r.issues } : {}), hint: r.hint });
-}
-
-/** Is that process still running? EPERM means it is, and someone else's. @param {number} pid */
-function alive(pid) {
-  try { process.kill(pid, 0); return true; } catch (e) { return /** @type {any} */ (e).code === 'EPERM'; }
-}
-
-/** @param {string} dir @returns {Refusal} */
-function releaseOpen(dir) {
-  return { reason: 'release-open', detail: `${agileDir(dir)} already holds a release`,
-    hint: 'if its start was cut short before the commit, run /cad-agile with no --brief to commit it; nothing was written' };
 }
 
 /** @param {string} dir @returns {Refusal} */
 function unmarked(dir) {
   return { reason: 'unmarked', detail: `${agileDir(dir)} is there but ${statePath(dir)} does not say the project is on the agile path`,
     hint: 'put the state file back from git or your backup, or move that folder aside, then re-run; nothing was written' };
-}
-
-/** The release folder's closes: one under way, and the versions already closed. @param {string} agile */
-function closes(agile) {
-  let names = [];
-  try { names = readdirSync(releasesDir(agile)); } catch (e) { if (/** @type {any} */ (e).code !== 'ENOENT') throw e; }
-  const closing = names.map(closingVersion).filter((v) => v !== null).sort()[0] ?? null;
-  return { closing, closed: names.filter((n) => !n.startsWith('.')).sort() };
-}
-
-/** @param {string} dir @param {string[]} closed @returns {Refusal} */
-function releaseClosed(dir, closed) {
-  return { reason: 'release-closed', detail: `${agileDir(dir)} holds the release closed as ${closed.at(-1)}, and a start makes that folder new`,
-    hint: `move ${agileDir(dir)} aside to start the next release here; nothing was written` };
-}
-
-/**
- * Why a release can't start in this planning folder, or null.
- * @param {string} dir @returns {Refusal | null}
- */
-function refusal(dir) {
-  const st = lstatOf(dir);
-  if (st === null) return null;
-  if (!st.isDirectory()) {
-    return { reason: 'planning-dir', detail: `${dir} is not a real folder`,
-      hint: 'move it aside, or point --dir at the real planning folder, then re-run; nothing was written' };
-  }
-  const state = readState(dir);
-  const marked = state.kind === 'invalid' && state.reason === 'agile-path';
-  const release = lstatOf(agileDir(dir)) !== null;
-  if (marked && release) {
-    // closed: its files went to releases/, and only a close under way still counts as open
-    const { closing, closed } = closes(agileDir(dir));
-    return closing === null && closed.length && lstatOf(releaseFile(agileDir(dir))) === null ? releaseClosed(dir, closed) : releaseOpen(dir);
-  }
-  // the marker goes down before the old files move, so a marked project still holding the list is a move stopped partway
-  if (marked && lstatOf(switchListFile(dir)) !== null) {
-    return { reason: 'switch', detail: `${dir} was being moved to the new path, and the move stopped partway`,
-      hint: 'run /cad-agile --brief <folder> with the same design to finish it; nothing was written' };
-  }
-  // a marker too damaged to read is still this path's, and the old path's hint for one rebuilds it as an old-path state
-  if (release && state.kind === 'invalid' && REBUILDABLE.includes(state.reason)) return unmarked(dir);
-  // a marked project keeps its own archives there, so only an unmarked one's archives are the old path's
-  const old = readdirSync(dir).filter((name) => OLD_PATH.includes(name) || (!marked && name.startsWith('_archive-'))).sort();
-  if (!marked && state.kind === 'invalid') {
-    return { reason: 'old-path', detail: `${statePath(dir)}: ${state.reason} - ${state.detail}`, hint: invalidHint(state.reason) };
-  }
-  if (state.kind === 'valid' && !emptyState(state.state)) old.push(statePath(dir));
-  if (old.length) {
-    // no state file means no cycle open, so the switch judges only whether the move is safe
-    return !marked && (state.kind === 'valid' || state.kind === 'absent') ? landed(dir, old, state.kind === 'valid' ? state.state : null) : openOldRelease(dir, old);
-  }
-  return release && !marked ? unmarked(dir) : null;
-}
-
-/** @param {string} dir @param {string[]} old @returns {Refusal} */
-function openOldRelease(dir, old) {
-  return { reason: 'old-path', detail: `${dir} belongs to an old-path project: ${old.join(', ')}`,
-    hint: 'close that project\'s release with /cad-milestone and land it with /cad-land before it can leave the old path; nothing was written' };
 }
 
 /** @param {string} dir @returns {Refusal} */
@@ -154,29 +67,33 @@ function onlyStateCopy(archive) {
 const STATE_COPY_TEMP = /^state\.json\.\d+\.\d+\.tmp$/;
 
 /**
- * Whether an old-path project may be moved to this path: no cycle open, and nothing in the way of the move. A project with
- * no state file has no cycle open.
- * @param {string} dir @param {string[]} old @param {import('./lib/project-state.mjs').ProjectState | null} s @returns {Refusal}
+ * Why the records folder can't be used, or null. The state was read through it, and a folder that is a link or a file
+ * would carry what the old path keeps there out of the planning folder.
+ * @param {string} dir @returns {{detail: string, hint: string} | null}
  */
-function landed(dir, old, s) {
+function recordsProblem(dir) {
+  const records = recordsReady(dir);
+  if (records.ok === false && (records.reason === 'symlinked-records' || records.reason === 'ENOTDIR')) {
+    return { detail: `${join(dir, 'records')} is not a real folder (${records.reason}), so what the old path keeps there can't be moved`,
+      hint: 'put the records folder back as a real folder, then re-run' };
+  }
+  return null;
+}
+
+/**
+ * Whether an old-path project may be moved to this path: no cycle open, and nothing in the way of the move. A project with
+ * no state file has no cycle open. It refuses only an unsafe move, and null means the move is safe.
+ * @param {string} dir @param {import('./lib/project-state.mjs').ProjectState | null} s @returns {Refusal | null}
+ */
+function movable(dir, s) {
   const blocked = (/** @type {string} */ detail, /** @type {string} */ hint) => ({ reason: 'old-path', detail, hint: `${hint}; nothing was written` });
   if (s?.cycleOpen) return cycleOpen(dir);
   // before the marker a switch writes only its list and the old state's copy, so an archive holding anything else isn't one of ours
   if (lstatOf(oldPathArchive(dir)) !== null && !(lstatOf(switchListFile(dir)) !== null && onlyStateCopy(oldPathArchive(dir)))) {
     return blocked(`${oldPathArchive(dir)} is already there, and the switch puts the old path's files in that folder`, 'move that folder aside, then re-run');
   }
-  // the state was read through it, and the old path itself refuses a records folder that is a link or a file
-  const records = recordsReady(dir);
-  if (records.ok === false && (records.reason === 'symlinked-records' || records.reason === 'ENOTDIR')) {
-    return blocked(`${join(dir, 'records')} is not a real folder (${records.reason}), so what the old path keeps there can't be moved`,
-      'put the records folder back as a real folder, then re-run');
-  }
-  // the old path may keep a folder of its own by that name, and the switch's release goes there
-  if (lstatOf(agileDir(dir)) !== null) {
-    return blocked(`${agileDir(dir)} is there, and moving this old-path project puts the new path's release in that folder`, 'move that folder aside, then re-run');
-  }
-  return { reason: 'switch', detail: `${dir} belongs to an old-path project whose release has landed: ${old.join(', ')}`,
-    hint: 'run /cad-agile --brief <folder> with a finished Seldon design, which shows what moves to the new path and asks first; nothing was written' };
+  const bad = recordsProblem(dir);
+  return bad === null ? null : blocked(bad.detail, bad.hint);
 }
 
 /** The run and read records' names; a rotation's claim and temps start with them. */
@@ -195,26 +112,6 @@ function oldPathName(name) {
 }
 
 /**
- * The old REQUIREMENTS.md's text, '' when there's none. A hand edit or another run may have made it anything, and the
- * IDs it holds can't be judged from a link.
- * @param {string} dir @returns {{text: string, file: string} | {refusal: Refusal}}
- */
-function oldRequirements(dir) {
-  // a switch stopped after its moves has it in the archive
-  const file = [join(dir, 'REQUIREMENTS.md'), join(oldPathArchive(dir), 'REQUIREMENTS.md')].find((f) => lstatOf(f) !== null) ?? join(dir, 'REQUIREMENTS.md');
-  const st = lstatOf(file);
-  if (st === null) return { text: '', file };
-  if (!st.isFile()) {
-    return { refusal: { reason: 'old-requirements', detail: `${file} is not a plain file, so the IDs the old path used can't be read`,
-      hint: 'put it back as a plain file from git or your backup, then re-run; nothing was written' } };
-  }
-  try { return { text: readFileSync(file, 'utf8'), file }; } catch (e) {
-    return { refusal: { reason: 'old-requirements', detail: `${file} can't be read (${/** @type {any} */ (e).code ?? e}), so the IDs the old path used aren't known`,
-      hint: 'make it readable, then re-run; nothing was written' } };
-  }
-}
-
-/**
  * The list a stopped switch left, read as a record another run wrote: each line has to be a top-level name of the old
  * path's or one entry under records/. `missing` when it's gone, which another start finishing the move does.
  * @param {string} dir @returns {{value: string[]} | {missing: true} | {refusal: Refusal}}
@@ -222,7 +119,7 @@ function oldRequirements(dir) {
 function heldList(dir) {
   const file = switchListFile(dir);
   const bad = (/** @type {string} */ why) => ({ refusal: { reason: 'switch-list', detail: `${file} ${why}, so what the stopped move still has to move isn't known`,
-    hint: 'put it back from your backup, or finish the move by hand into _archive-old-path/ and remove it, then re-run; nothing was moved' } });
+    hint: `put it back from your backup, or finish the move by hand into ${oldPathArchive(dir)} and remove it, then re-run; nothing was moved` } });
   const st = lstatOf(file);
   if (st === null) return { missing: true };
   if (!st.isFile()) return bad('is not a plain file');
@@ -247,40 +144,97 @@ function logName(name) {
 }
 
 /**
- * Move the old path's files into the archive, holding the switch's own lock so a second start waits its turn. It judges
- * the project again from disk first, since the start's look may be minutes old: an unmarked one must still be movable and
- * gets a list written fresh, a marked one finishes the list on disk. Then the marker takes the old state's place, with
- * its copy in the archive, and each listed path goes in. The list or a refusal comes back.
- * @param {string} dir @returns {Moved | {refusal: Refusal}}
+ * What moving this old-path project to the agile path does, by path under the planning folder: what it archives into
+ * the old path's archive and what it leaves. A name the old path doesn't write stays, so the user's own files are never swept up.
+ * @param {string} dir @returns {{archive: string[], leave: string[]}}
  */
-function moveOldPath(dir) {
-  const run = withPlanningFileLock(switchListFile(dir), () => moveLocked(dir), 'switch-locked');
-  if (run.ok === false) {
-    return { refusal: { reason: 'switch-locked', detail: run.detail,
-      hint: 'another start is moving this project to the new path - let it finish, or if none is running re-run in two minutes; nothing was moved by this run' } };
+function switchPlan(dir) {
+  const archive = [];
+  const leave = [];
+  const own = [basename(oldPathArchive(dir)), basename(switchListFile(dir))];
+  for (const name of readdirSync(dir).sort()) {
+    if (name === 'records' && lstatOf(join(dir, name))?.isDirectory()) {
+      for (const inner of readdirSync(join(dir, name)).sort()) (KEPT_RECORDS.includes(inner) ? leave : archive).push(`records/${inner}`);
+    } else if (!own.includes(name)) {
+      (oldPathName(name) ? archive : leave).push(name);
+    }
   }
-  return run.value;
+  return { archive, leave };
 }
 
-/** @typedef {{archive: string[]}} Moved */
+/** @typedef {{action: 'mark' | 'already'} | {action: 'switch', archive: string[], leave: string[]} | {action: 'finish', archive: string[]}} Plan */
 
-/** @param {string} dir @returns {Moved | {refusal: Refusal}} */
-function moveLocked(dir) {
-  const archive = oldPathArchive(dir);
-  const marked = onAgilePath(dir);
-  /** @type {string[]} */
-  let paths;
-  if (!marked) {
-    const why = refusal(dir);
-    if (why === null || why.reason !== 'switch') return { refusal: why ?? releaseOpen(dir) };
-    paths = switchPlan(dir).archive;
-  } else {
-    const held = heldList(dir);
-    // gone under a marker: another start finished the move while this one waited
-    if ('missing' in held) return { refusal: refusal(dir) ?? releaseOpen(dir) };
-    if ('refusal' in held) return held;
-    paths = held.value;
+/**
+ * What a start would do here, judged from disk, or why it can't. Nothing is written.
+ * @param {string} dir @returns {Plan | {refusal: Refusal}}
+ */
+function judge(dir) {
+  const no = (/** @type {Refusal} */ refusal) => ({ refusal });
+  const st = lstatOf(dir);
+  if (st === null) return { action: 'mark' };
+  if (!st.isDirectory()) {
+    return no({ reason: 'planning-dir', detail: `${dir} is not a real folder`,
+      hint: 'move it aside, or point --dir at the real planning folder, then re-run; nothing was written' });
   }
+  // a project 4.5.1's agile path made is converted, never marked or moved
+  const converting = convertingRefusal(dir);
+  if (converting !== null) return no({ reason: 'agile-needs-converting', ...converting });
+  const state = readState(dir);
+  const marked = state.kind === 'invalid' && state.reason === 'agile-path';
+  const agile = lstatOf(agileDir(dir));
+  // the agile folder is written into, so a link or a file there would carry those writes elsewhere
+  if (agile !== null && (agile.isSymbolicLink() || !agile.isDirectory())) {
+    return no({ reason: 'agile-dir', detail: `${agileDir(dir)} is not a real folder`,
+      hint: 'move it aside, then re-run; nothing was written' });
+  }
+  if (marked) {
+    const bad = recordsProblem(dir);
+    if (bad !== null) return no({ reason: 'records-dir', detail: bad.detail, hint: `${bad.hint}; nothing was written` });
+    // the marker goes down before the old files move, so a marked project still holding the list is a move stopped partway
+    const held = heldList(dir);
+    if ('refusal' in held) return held;
+    return 'missing' in held ? { action: 'already' } : { action: 'finish', archive: held.value };
+  }
+  if (state.kind === 'invalid') {
+    // a marker too damaged to read is still this path's, and the old path's hint for one rebuilds it as an old-path state
+    if (agile !== null && REBUILDABLE.includes(state.reason)) return no(unmarked(dir));
+    return no({ reason: 'old-path', detail: `${statePath(dir)}: ${state.reason} - ${state.detail}`, hint: invalidHint(state.reason) });
+  }
+  /** @type {string[]} */
+  let old;
+  try { old = readdirSync(dir).filter(oldPathName).sort(); } catch (e) {
+    return no({ reason: 'old-path', detail: `${dir} can't be read: ${/** @type {any} */ (e).message ?? e}`,
+      hint: 'make it readable, then re-run; nothing was written' });
+  }
+  if (state.kind === 'valid' && !emptyState(state.state)) old.push(statePath(dir));
+  if (!old.length) return agile === null ? { action: 'mark' } : no(unmarked(dir));
+  const why = movable(dir, state.kind === 'valid' ? state.state : null);
+  if (why !== null) return no(why);
+  try { return { action: 'switch', ...switchPlan(dir) }; } catch (e) {
+    return no({ reason: 'old-path', detail: `a folder moving this project has to list can't be read: ${/** @type {any} */ (e).message ?? e}`,
+      hint: 'make it readable, then re-run; nothing was written' });
+  }
+}
+
+/** What a refused marker write says. @param {{reason: string, detail: string}} mark @param {string} dir @returns {Refusal} */
+function markRefusal(mark, dir) {
+  if (mark.reason === 'cycle-open') return cycleOpen(dir);
+  return { reason: mark.reason, detail: `${statePath(dir)}: ${mark.detail}`,
+    hint: mark.reason === 'state-locked'
+      ? 'another command is writing the state file, or one was killed doing it - re-run in two minutes; nothing was moved'
+      : 'fix the cause the detail names, then re-run; nothing was moved' };
+}
+
+/**
+ * Move the old path's files into the archive, with the switch's lock held: the list first, then the marker takes the old
+ * state's place with its copy in the archive, then each listed path goes in. A stopped switch (`finish`) already has its
+ * marker and list, so it moves what is left. The listed paths or a refusal come back.
+ * @param {string} dir @param {{action: 'switch' | 'finish', archive: string[]}} plan @returns {{archive: string[]} | {refusal: Refusal}}
+ */
+function moveLocked(dir, plan) {
+  const archive = oldPathArchive(dir);
+  const marked = plan.action === 'finish';
+  const paths = plan.archive;
   // a link or a file where the archive's folders go would carry the old files out of .planning
   for (const f of [archive, join(archive, 'records')]) {
     const st = lstatOf(f);
@@ -302,14 +256,8 @@ function moveLocked(dir) {
   // a dead start's half-written copy: under this lock no other start is writing one, and old-path writers never write here
   if (!marked) for (const n of readdirSync(join(archive, 'records'))) if (STATE_COPY_TEMP.test(n)) unlinkFile(join(archive, 'records', n));
   const mark = markAgile(dir, join(archive, 'records', 'state.json'));
-  // an old-path command opened a cycle after this start judged the project landed: judged again, it's an open release
-  if (mark.ok === false && mark.reason === 'cycle-open') return { refusal: cycleOpen(dir) };
-  if (mark.ok === false) {
-    return { refusal: { reason: mark.reason, detail: `${statePath(dir)}: ${mark.detail}`,
-      hint: mark.reason === 'state-locked'
-        ? 'another command is writing the state file, or one was killed doing it - re-run in two minutes; nothing was moved'
-        : 'fix the cause the detail names, then re-run; nothing was moved' } };
-  }
+  // an old-path command opened a cycle after this start judged the project movable
+  if (mark.ok === false) return { refusal: markRefusal(mark, dir) };
   for (const rel of paths) {
     const from = join(dir, rel);
     const to = join(archive, rel);
@@ -317,8 +265,6 @@ function moveLocked(dir) {
     makeDir(dirname(to));
     movePath(from, to);
   }
-  // its ignore file moved with the logs, and the new path's records need their own
-  ensureRecordsIgnore(dir);
   return { archive: paths };
 }
 
@@ -328,29 +274,10 @@ function dropList(dir) {
 }
 
 /**
- * What moving this old-path project to the agile path does, by path under the planning folder: what it archives into
- * _archive-old-path/ and what it leaves. A name the old path doesn't write stays, so the user's own files are never swept up.
- * @param {string} dir @returns {{archive: string[], leave: string[]}}
- */
-function switchPlan(dir) {
-  const archive = [];
-  const leave = [];
-  const own = [basename(oldPathArchive(dir)), basename(switchListFile(dir))];
-  for (const name of readdirSync(dir).sort()) {
-    if (name === 'records' && lstatOf(join(dir, name))?.isDirectory()) {
-      for (const inner of readdirSync(join(dir, name)).sort()) (KEPT_RECORDS.includes(inner) ? leave : archive).push(`records/${inner}`);
-    } else if (!own.includes(name)) {
-      (oldPathName(name) ? archive : leave).push(name);
-    }
-  }
-  return { archive, leave };
-}
-
-/**
  * Stage a switch for its commit: the archive's copy of every file git tracks under the planning folder, unless git
- * ignores it there, and the ledgers the switch wrote. What git didn't track stays untracked, a log ignored only by an
- * anchored line included. Only git's index is written, so a run stopped before the commit stages the same again, and
- * once it's committed git tracks nothing at the old places and this stages nothing.
+ * ignores it there. What git didn't track stays untracked, a log ignored only by an anchored line included. Only git's
+ * index is written, so a run stopped before the commit stages the same again, and once it's committed git tracks nothing
+ * at the old places and this stages nothing.
  * @param {string} dir
  */
 function stageSwitch(dir) {
@@ -372,9 +299,7 @@ function stageSwitch(dir) {
     .filter(({ old, copy }) => lstatOf(join(root, copy))?.isFile()
       && (rewritten.includes(old) ? !committed.has(copy) : lstatOf(join(root, old)) === null));
   if (!moved.length) return emit({ ok: true, staged: 0, paths: [] });
-  const ledgers = [agileBacklogFile, agileDeclinedFile, agileFiledFile].map((f) => fromRoot(root, f(agileDir(resolve(dir)))))
-    .filter((p) => lstatOf(join(root, p))?.isFile());
-  const wanted = [...moved.map((m) => m.copy), ...ledgers];
+  const wanted = moved.map((m) => m.copy);
   /** @type {Set<string>} */
   const ignored = new Set();
   // git answers each ignored one, and exits 1 with none
@@ -385,174 +310,15 @@ function stageSwitch(dir) {
   for (let i = 0; i < add.length; i += 200) {
     if (!git(['add', '--', ...add.slice(i, i + 200)]).ok) return failed(`stage the archive's copies under ${archive}`);
   }
-  // records/ and seldon/ keep what a switch leaves, so they're named by the entry that moved
+  // records/ keeps what a switch leaves, so it's named by the entry that moved
   const top = (/** @type {string} */ old) => {
     const parts = old.slice(planning.length + 1).split('/');
-    return `${planning}/${parts.slice(0, (parts[0] === 'records' || parts[0] === 'seldon') && parts.length > 1 ? 2 : 1).join('/')}`;
+    return `${planning}/${parts.slice(0, parts[0] === 'records' && parts.length > 1 ? 2 : 1).join('/')}`;
   };
   // code-unit order, so the list doesn't shift with the machine's locale
   const paths = [...new Set(moved.map((m) => top(m.old)))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (moved.some((m) => add.includes(m.copy))) paths.push(archive);
-  emit({ ok: true, staged: add.length, paths: [...paths, ...ledgers.filter((p) => add.includes(p))] });
-}
-
-/**
- * The design and the project's settings, or why no start can go ahead here. It writes nothing.
- * @param {string} dir @param {string} design
- */
-function ready(dir, design) {
-  const no = (/** @type {Refusal} */ refusal) => ({ refusal });
-  const folder = resolve(design);
-  if (!statIsDir(folder)) {
-    return no({ reason: 'no-design-dir', detail: `${folder} is not a folder`,
-      hint: 'point --design at the folder Seldon wrote the design into, then re-run; nothing was written' });
-  }
-  const early = refusal(dir);
-  // a closed release is where the next one starts, and a landed old-path release is where a switch does
-  if (early && early.reason !== 'release-closed' && early.reason !== 'switch') return no(early);
-  const { read, issues, texts } = readDesignFolder(folder);
-  const decisions = [...read.decisions.values()];
-  // a design with a document missing has no text to judge, and its own issue says so
-  if (!issues.length) issues.push(...judgeDesign(read.design.phases, read.lost, read.design.title, read.design.brief, decisions, texts));
-  if (issues.length) {
-    return no({ reason: 'design-refused',
-      detail: `the design in ${folder} has ${issues.length} problem${issues.length === 1 ? '' : 's'} - the issues list names each`,
-      issues,
-      hint: 'fix each issue in the design folder, by a Seldon rerun of that document or by hand, then re-run; nothing was written' });
-  }
-  const { config, warnings, tornLayers } = mergeLayers(join(dir, 'config.json'));
-  // a layer that can't be read would ask again for what it already answers
-  if (tornLayers.length) {
-    return no({ reason: 'config-unreadable', detail: warnings.join('; '),
-      hint: 'repair the config file the detail names, then re-run; nothing was written' });
-  }
-  const closed = early?.reason === 'release-closed' ? closedRelease(dir) : null;
-  const oldRead = early?.reason === 'switch' ? oldRequirements(dir) : null;
-  if (oldRead !== null && 'refusal' in oldRead) return no(oldRead.refusal);
-  const old = oldRead === null ? null : /** @type {{text: string, file: string}} */ (oldRead).text;
-  // the old path's own rule: an ID anywhere in its REQUIREMENTS.md is taken, whatever section or fence it's in
-  const reused = old === null ? [] : read.design.requirements.map((q) => q.id).filter((id) => holdsToken(old, id));
-  if (reused.length) {
-    return no({ reason: 'requirement-ids-used', detail: `${reused.join(', ')} ${reused.length === 1 ? 'is' : 'are'} already in ${/** @type {{file: string}} */ (oldRead).file}, and an ID names one requirement for good`,
-      hint: 'rename each in the design\'s prd.md and in every epics.md Requirements line that names it, by a Seldon rerun or by hand, then re-run; nothing was written' });
-  }
-  if (closed !== null && 'refusal' in closed) return no(closed.refusal);
-  const carried = closed !== null && 'value' in closed ? closed.value : null;
-  const named = new Set(read.design.requirements.map((q) => requirementKey(q.id)));
-  const used = carried === null ? [] : read.design.requirements.map((q) => q.id).filter((id) => carried.done.has(requirementKey(id)));
-  if (used.length) {
-    return no({ reason: 'requirement-ids-used', detail: `${used.join(', ')} ${used.length === 1 ? 'is' : 'are'} done in a closed release, and an ID names one requirement for good`,
-      hint: `number the design's new requirements past the highest each prefix used (${carried?.earlier.join(', ')}), by a Seldon rerun or by hand, then re-run; nothing was written` });
-  }
-  const epics = carried === null ? { epics: read.design.phases } : renumbered(read.design.phases, carried.top);
-  if ('refusal' in epics) return no(epics.refusal);
-  // one the design names again is taken up, with the design's words
-  let switching = null;
-  // the folders it lists were written by the old path or by hand, and one that can't be listed can't be moved
-  try { switching = old === null ? null : switchPlan(dir); } catch (e) {
-    return no({ reason: 'old-path', detail: `a folder moving this project has to list can't be read: ${/** @type {any} */ (e).message ?? e}`,
-      hint: 'make it readable, then re-run; nothing was written' });
-  }
-  // once the marker is down some paths may have moved, so the list the first run wrote is the one to finish
-  if (switching !== null && onAgilePath(dir)) {
-    const held = heldList(dir);
-    // another start finished the move since this one looked
-    if ('missing' in held) return no(refusal(dir) ?? releaseOpen(dir));
-    if ('refusal' in held) return no(held.refusal);
-    switching = { ...switching, archive: held.value };
-  }
-  return { design: { ...read.design, phases: epics.epics }, decisions, config, switching,
-    closed: carried === null ? null : { ...carried, deferred: carried.deferred.filter((q) => !named.has(requirementKey(q.id))) } };
-}
-
-/**
- * What a start after a close carries from the closed releases: the highest epic number they used, the requirements they
- * finished, the deferred ones still open, the highest ID of each prefix, and project.md. All of it was written by an
- * earlier run or by hand, so a name that isn't an epic's is passed over, and a release folder, a requirements file or a
- * project.md that isn't what a close leaves is refused.
- * @param {string} dir
- * @returns {{value: {top: number, project: string | null, done: Set<string>, deferred: {id: string, text: string}[], earlier: string[]}} | {refusal: Refusal}}
- */
-function closedRelease(dir) {
-  const agile = agileDir(dir);
-  let top = 0;
-  const done = new Set();
-  /** @type {Map<string, {id: string, text: string}>} */
-  const deferred = new Map();
-  /** @type {string[]} */
-  const ids = [];
-  /** @type {{version: string, at: number}[]} */
-  const homes = [];
-  for (const v of closes(agile).closed) {
-    const st = lstatOf(join(releasesDir(agile), v));
-    if (!st?.isDirectory()) {
-      return { refusal: { reason: 'closed-release', detail: `${join(releasesDir(agile), v)} is not a folder, and releases/ holds only closed releases`,
-        hint: 'move it out of releases/, then re-run; nothing was written' } };
-    }
-    homes.push({ version: v, at: st.mtimeMs });
-  }
-  // oldest first, so a later release's words for a requirement it deferred again are the ones carried
-  for (const { version: v } of homes.sort((a, b) => newerRelease(b, a))) {
-    const home = join(releasesDir(agile), v);
-    const file = requirementsFile(home);
-    const read = lstatOf(file)?.isFile() ? readRequirementsFile(readFileSync(file, 'utf8')) : null;
-    if (read === null || read.title === null || !read.whole) {
-      return { refusal: { reason: 'closed-requirements', detail: `${file} is not a requirements file the close wrote whole, so the IDs that release used aren't known`,
-        hint: 'put it back from git, then re-run; nothing was written' } };
-    }
-    for (const q of read.requirements) done.add(requirementKey(q.id));
-    for (const q of read.deferred) { deferred.delete(requirementKey(q.id)); deferred.set(requirementKey(q.id), q); }
-    ids.push(...read.requirements.map((q) => q.id), ...read.deferred.map((q) => q.id), ...read.earlier);
-    const epics = join(home, 'epics');
-    if (!lstatOf(epics)?.isDirectory()) continue;
-    for (const name of readdirSync(epics)) {
-      const n = Number(/^E-(\d{2,})$/.exec(name)?.[1]);
-      if (Number.isSafeInteger(n)) top = Math.max(top, n);
-    }
-  }
-  const project = lstatOf(projectFile(agile));
-  if (project !== null && !project.isFile()) {
-    return { refusal: { reason: 'project-file', detail: `${projectFile(agile)} is not a file`,
-      hint: 'put project.md back as a plain file from git, or remove it, then re-run; nothing was written' } };
-  }
-  for (const key of done) deferred.delete(key);
-  return { value: { top, project: project === null ? null : readFileSync(projectFile(agile), 'utf8'), done,
-    deferred: [...deferred.values()], earlier: highestIds(ids) } };
-}
-
-/**
- * The design's epics numbered after `top`: a story's task folder is named by its ID and outlives its release.
- * @param {import('./lib/seldon-design.mjs').Phase[]} epics @param {number} top
- * @returns {{epics: import('./lib/seldon-design.mjs').Phase[]} | {refusal: Refusal}}
- */
-function renumbered(epics, top) {
-  const at = epics.map((e) => Number(e.epic.slice(2)));
-  const shift = Math.max(0, top + 1 - Math.min(...at));
-  if (shift === 0) return { epics };
-  const moved = at.map((n) => n + shift);
-  // E-01 and E-001 are two IDs and one number, and a number past 2^53 rounds into its neighbour
-  if (new Set(moved).size !== moved.length || !moved.every(Number.isSafeInteger)) {
-    return { refusal: { reason: 'epic-numbers', detail: `numbered after E-${top}, the highest a closed release used, the design's ${epics.map((e) => e.epic).join(', ')} don't each get an ID of their own`,
-      hint: 'give each epic in epics.md its own number, or rename the closed release\'s epic folder the detail names, then re-run; nothing was written' } };
-  }
-  const ids = new Map(epics.map((e, i) => [e.epic, `E-${String(moved[i]).padStart(2, '0')}`]));
-  return { epics: epics.map((e) => ({ ...e, epic: /** @type {string} */ (ids.get(e.epic)), builds_on: e.builds_on.map((b) => ids.get(b) ?? b) })) };
-}
-
-/** Is that folder empty, or gone? @param {string} path */
-function empty(path) {
-  try { return readdirSync(path).length === 0; } catch (e) { if (/** @type {any} */ (e).code === 'ENOENT') return true; throw e; }
-}
-
-/**
- * Another start that is moving files in: a live pid whose build folder still holds some. An empty one has nothing left to
- * move, and its pid may be another process's by now.
- * @param {string} dir @returns {Refusal | null}
- */
-function otherStart(dir) {
-  const pid = readdirSync(dir).map(buildPid).find((p) => p !== null && p !== process.pid && alive(p) && !empty(buildDir(dir, p)));
-  return pid === undefined ? null : { reason: 'start-running', detail: `another start (pid ${pid}) is writing ${buildDir(dir, pid)}`,
-    hint: `let it finish, then run /cad-agile with no --brief if its commit didn't land; if no start is running here, remove ${buildDir(dir, pid)} and re-run; nothing was written` };
+  emit({ ok: true, staged: add.length, paths });
 }
 
 /** Can git say who it would commit as? `git var` judges that the way a commit does. @param {string} root */
@@ -561,19 +327,9 @@ function hasIdentity(root) {
     boundedRun('git', ['var', name], { cwd: root, timeout: CHILD_TIMEOUT_MS }).ok);
 }
 
-/** The project's reviewers, read by the resolve every review makes. @param {string} dir @param {any} config */
-function reviewersOf(dir, config) {
-  // --no-record, or asking would write to the run record before anything is started
-  const r = boundedRun(process.execPath, [fileURLToPath(new URL('route.mjs', import.meta.url)), 'resolve', '--role', 'cad-reviewer',
-    '--no-record', '--file', join(resolve(dir), 'config.json')], { cwd: dirname(resolve(dir)), timeout: CHILD_TIMEOUT_MS });
-  if (!r.ok) throw new Error('route.mjs could not say who reviews this project');
-  const resolved = JSON.parse(r.stdout);
-  return { ...namedReviewers(config, resolved), warnings: resolved.warnings ?? [] };
-}
-
-/** Everything a start needs to ask, and nothing written. @param {string} dir @param {string} design */
-function check(dir, design) {
-  const got = ready(dir, design);
+/** Which of the four a start would do, and nothing written. @param {string} dir */
+function check(dir) {
+  const got = judge(dir);
   if ('refusal' in got) return refuse(got.refusal);
   const root = dirname(resolve(dir));
   if (!hasIdentity(root)) {
@@ -585,125 +341,45 @@ function check(dir, design) {
     return refuse({ reason: 'signing-failed', detail: `git can't make a signed commit here: ${unsigned}`,
       hint: 'fix the key, or the commit.gpgsign, user.signingkey and gpg.format settings behind it, then re-run; in a folder git doesn\'t know yet, making it a repository first lets its own settings apply; the check wrote nothing' });
   }
-  const open = unanswered(got.config);
-  /** @type {Record<string, unknown>} */
-  const ask = {};
-  if (open.includes('surfaces')) {
-    const scanned = scanSurfaces(root);
-    if ('error' in scanned) throw new Error(`${root} cannot be listed (${scanned.error})`);
-    ask.surfaces = interviewOptions(scanned.scan);
-  }
-  if (open.includes('testing')) ask.constraints = limits(got.decisions);
-  emit({ ok: true, release: got.design.title, epics: got.design.phases.length, unanswered: open, ...ask, ...(got.switching ? { switch: got.switching } : {}),
-    decide: adviseBranch(root, got.config.git || {}, { title: got.design.title }),
-    reviewers: reviewersOf(dir, got.config) });
+  emit({ ok: true, action: got.action, ...(got.action === 'switch' ? { switch: { archive: got.archive, leave: got.leave } } : {}) });
 }
 
 /**
- * A switch is judged, moved and built under its own lock, so a second start never judges a project the first is moving,
- * and is told to wait instead. Any other start needs none: its build folder and one rename keep two apart.
- * @param {string} dir @param {string} design @param {string} [commitHere] the user's "Commit here anyway"
+ * Start the agile path here. A switch or a finish is judged again and moved under its own lock, so a second start never
+ * judges a project the first is moving, and is told to wait instead.
+ * @param {string} dir @param {boolean} [locked] holding the switch's lock
  */
-function start(dir, design, commitHere) {
-  if (lstatOf(switchListFile(dir)) === null && refusal(dir)?.reason !== 'switch') return startHere(dir, design, commitHere, false);
-  const run = withPlanningFileLock(switchListFile(dir), () => startHere(dir, design, commitHere, true), 'switch-locked');
-  if (run.ok === false) {
-    refuse({ reason: 'switch-locked', detail: run.detail,
-      hint: 'another start is moving this project to the new path - let it finish, or if none is running re-run in two minutes; nothing was written by this run' });
-  }
-}
-
-/** @param {string} dir @param {string} design @param {string | undefined} commitHere @param {boolean} locked holding the switch's lock */
-function startHere(dir, design, commitHere, locked) {
-  const got = ready(dir, design);
-  if ('refusal' in got) {
-    // a switch whose release was renamed into place and stopped before its list went
-    if (got.refusal.reason === 'release-open' && lstatOf(switchListFile(dir)) !== null) {
-      const held = heldList(dir);
-      if ('refusal' in held) return refuse(held.refusal);
-      dropList(dir);
-      return emit({ ok: true, folder: agileDir(dir), switched: { archive: 'value' in held ? held.value : [] }, finished: true });
+function start(dir, locked = false) {
+  const got = judge(dir);
+  // an old-path refusal may be a look that a switch under way has already outdated, so it is judged again under the lock
+  const moving = 'refusal' in got ? got.refusal.reason === 'old-path' : got.action === 'switch' || got.action === 'finish';
+  if (moving && !locked) {
+    const run = withPlanningFileLock(switchListFile(dir), () => start(dir, true), 'switch-locked');
+    if (run.ok === false) {
+      refuse({ reason: 'switch-locked', detail: run.detail,
+        hint: 'another start is moving this project to the agile path - let it finish, or if none is running re-run in two minutes; nothing was written by this run' });
     }
-    return refuse(got.refusal);
+    return;
   }
-  const open = unanswered(got.config);
-  if (open.length) {
-    return refuse({ reason: 'setup-unanswered', detail: `this project's setup still has ${open.join(', ')} to answer`,
-      hint: 'run /cad-agile --brief with this design, which asks for each; nothing was written' });
-  }
-  // the answer was given about the branch the start is on, and keeping it for any other would be consent nobody gave
-  const on = commitHere === undefined ? '' : readCurrentBranch(dirname(resolve(dir)));
-  if (commitHere !== undefined && commitHere !== on) {
-    return refuse({ reason: 'commit-here-not-current', detail: `--commit-here names ${commitHere}, and the start is on ${on || 'no branch'}`,
-      hint: 'pass the branch the start is on, the one the user said to commit on anyway; nothing was written' });
-  }
-
-  const { decisions, closed, design: { title, brief, requirements, phases: epics, uncovered } } = got;
-  // another start is moving its files in, and the leftover epics/ cleared below may be its
-  const running = closed === null ? null : otherStart(dir);
-  if (running !== null) return refuse(running);
+  if ('refusal' in got) return refuse(got.refusal);
   /** @type {string[] | null} */
   let switched = null;
-  // first, so a move it refuses leaves the project as it was; a project that turned into a switch since the first look takes the lock here
-  if (got.switching) {
-    const moved = locked ? moveLocked(dir) : moveOldPath(dir);
+  if (got.action === 'switch' || got.action === 'finish') {
+    const moved = moveLocked(dir, got);
     if ('refusal' in moved) return refuse(moved.refusal);
     switched = moved.archive;
+  } else if (got.action === 'mark') {
+    makeDir(dir);
+    const mark = markAgile(dir);
+    if (mark.ok === false) return refuse(markRefusal(mark, dir));
   }
-  makeDir(dir);
-  // part of the start, so one that died before it gets it written by the next
-  writePolicy(dirname(resolve(dir)), got.config.testing);
-  // of the release, the marker goes first: a run that dies after it leaves a project the old path refuses, and the next start finishes
-  const marked = markAgile(dir);
-  if (marked.ok === false) {
-    return emit({ ok: false, reason: marked.reason, detail: `${statePath(dir)}: ${marked.detail}`,
-      hint: marked.reason === 'state-locked'
-        ? 'another command is writing here, or one was killed doing it - re-run in two minutes, or remove the lock the detail names now if nothing else is running; no release file was written'
-        : 'fix the cause the detail names, then re-run; no release file was written' });
-  }
-  // a start killed as it made the records folder never got to its ignore file
+  // its ignore file moved with the logs, and a project killed as it made the records folder never got to its own
   ensureRecordsIgnore(dir);
-  for (const name of readdirSync(dir)) {
-    const pid = buildPid(name);
-    // a dead run's half-built folder, this pid's own from before a reboot, or one with nothing left to move
-    if (pid !== null && (pid === process.pid || !alive(pid) || empty(join(dir, name)))) clear(join(dir, name));
-  }
-  if (closed !== null) {
-    // asked again just before the clear: a start that finished since the first ask opened its release, and one still moving holds its folder
-    if (lstatOf(releaseFile(agileDir(dir))) !== null) return refuse(releaseOpen(dir));
-    const late = otherStart(dir);
-    if (late !== null) return refuse(late);
-    // no release.md, no close under way and no start moving, so only a start that died moving its files in left epics/ there
-    clear(join(agileDir(dir), 'epics'));
-  }
-  const building = buildDir(dir);
-  for (const e of epics) {
-    makeDir(dirname(epicFile(building, e.epic)));
-    writeFileNew(epicFile(building, e.epic), renderEpicFile(e));
-  }
-  writeFileNew(projectFile(building), withKept(renderProjectFile(title, brief, epics, decisions), closed?.project ?? null));
-  writeFileNew(requirementsFile(building), renderRequirementsFile(title, requirements, closed?.deferred ?? [], closed?.earlier ?? []));
-  writeFileNew(releaseFile(building), renderReleaseFile(title, brief, epics, commitHere));
-  // after a close agile/ holds the releases, ledgers and tasks, so the new files go in one by one and release.md opens it last
-  const [from, to] = closed === null ? [building, agileDir(dir)] : [join(building, 'epics'), join(agileDir(dir), 'epics')];
-  try {
-    movePath(from, to);
-  } catch (e) {
-    // two starts at once: the first rename won, and a folder never renames over a full one
-    if (lstatOf(to) === null) throw e;
-    removeTree(building);
-    return refuse(releaseOpen(dir));
-  }
-  if (closed !== null) {
-    for (const file of [requirementsFile, projectFile, releaseFile]) movePath(file(building), file(agileDir(dir)));
-    // emptied, so a start begun meanwhile may have cleared it already
-    clear(building);
-  }
-  // last, so a run stopped before it is told apart from a start that never moved anything
+  // where the agile path's files live; a switch drops its list after it, so a run stopped before it is told apart from a start that never moved anything
+  makeDir(agileDir(dir));
   if (switched !== null) dropList(dir);
-  emit({ ok: true, release: title, folder: agileDir(dir), epics: epics.map((e) => ({ id: e.epic, name: e.name })), uncovered,
-    ...(switched !== null ? { switched: { archive: switched } } : {}),
-    next: { id: epics[0].epic, name: epics[0].name, status: 'backlog', step: 'refine' } });
+  emit({ ok: true, action: got.action, folder: agileDir(dir), ...(switched !== null ? { switched: { archive: switched } } : {}),
+    ...(got.action === 'finish' ? { finished: true } : {}) });
 }
 
 /** A trailing slash makes lstat follow a link, so it comes off before anything is judged. @param {string | undefined} given */
@@ -711,20 +387,14 @@ function planningDir(given) {
   return (given || '.planning').replace(/[/\\]+$/, '') || '/';
 }
 
-/** @param {string} path */
-function statIsDir(path) {
-  try { return statSync(path).isDirectory(); } catch { return false; }
-}
-
 const argv = process.argv.slice(2);
 const arg = rowReader(argv, CONTRACTS['agile.mjs']);
 
 try {
-  if (argv[0] === 'check') check(planningDir(arg('check', '--dir')), arg('check', '--design'));
-  // read first, so its own refusal names it even with --design missing
-  else if (argv[0] === 'start') { const commitHere = arg('start', '--commit-here'); start(planningDir(arg('start', '--dir')), arg('start', '--design'), commitHere); }
+  if (argv[0] === 'check') check(planningDir(arg('check', '--dir')));
+  else if (argv[0] === 'start') start(planningDir(arg('start', '--dir')));
   else if (argv[0] === 'stage-switch') stageSwitch(planningDir(arg('stage-switch', '--dir')));
-  else emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start --design <folder> [--commit-here <branch>, start only] [--dir <.planning>] | stage-switch [--dir <.planning>]' });
+  else emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start [--dir <.planning>] | stage-switch [--dir <.planning>]' });
 } catch (e) {
   emitCaught(e);
 }

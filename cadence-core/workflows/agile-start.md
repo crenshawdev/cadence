@@ -12,7 +12,7 @@ quotes would run a `$(...)` or a backtick in it, and a path holding a single
 quote is refused here, never escaped. One Bash step, which writes nothing:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" check --design '<folder>'
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" check
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/forge.mjs" detect --dir .
 git remote get-url origin >/dev/null 2>&1 || echo NO_ORIGIN
 git rev-parse -q --verify HEAD >/dev/null 2>&1 || echo NO_COMMITS
@@ -124,7 +124,7 @@ In this order, stopping at the first call that fails, with its `detail` and
    so one made here is checked again before anything else is written:
 
    ```
-   git rev-parse --git-dir >/dev/null 2>&1 || { git init && node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" check --design '<folder>'; }
+   git rev-parse --git-dir >/dev/null 2>&1 || { git init && node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" check; }
    ```
 
    Its `ok:false` stops the start, with only an empty `.git` on disk, and
@@ -151,5 +151,5 @@ In this order, stopping at the first call that fails, with its `detail` and
    asks at each commit there unless `git.guard_bypass` is set in both layers:
 
    ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" start --design '<folder>' [--commit-here '<branch>']
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" start
    ```

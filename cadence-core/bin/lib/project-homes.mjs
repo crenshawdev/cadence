@@ -70,8 +70,8 @@ export function fromRoot(planningRoot, path) {
 }
 
 /**
- * Why an agile project has no folder to write into, or null. Nothing but a start may make that folder: one made here
- * would read as a release and the next start would refuse. An old-path project is always null.
+ * Why an agile project has no folder to write into, or null. Nothing but a start may make that folder, so a seam that
+ * finds it missing sends the user to `/cad-agile`. An old-path project is always null.
  * @param {string} planningRoot @returns {string | null}
  */
 export function missingRelease(planningRoot) {
@@ -80,7 +80,7 @@ export function missingRelease(planningRoot) {
   let st = null;
   try { st = lstatSync(agile); } catch { /* a start never got that far */ }
   if (st && st.isDirectory()) return null;
-  return `${agile} is not a real folder, so this project has no release - run /cad-agile, which says how to finish its start`;
+  return `${agile} is not a real folder, so the agile folder isn't there - run /cad-agile, which makes it`;
 }
 
 /**

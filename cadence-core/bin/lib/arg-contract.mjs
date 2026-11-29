@@ -907,18 +907,13 @@ export const CONTRACTS = {
       '--no-numbers': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
   },
-  // --design has no default: a start never picks a design on its own
+  // check and start take only --dir: a start needs no design, and it writes no release
   'agile.mjs': {
     '*': {
       '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    check: {
-      '--design': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    start: {
-      '--design': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--commit-here': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
+    check: {},
+    start: {},
     'stage-switch': {},
   },
   // why.mjs takes a query (<path>[:<line>]) as its positional argument, never a subcommand, so the bare row carries
