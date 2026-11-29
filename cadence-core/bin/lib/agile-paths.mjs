@@ -45,7 +45,7 @@ export function agileTasksDir(agile) {
   return join(agile, 'tasks');
 }
 
-/** The open todos, seeds and notes a refinement reads. @param {string} agile */
+/** The agile path's backlog of open todos, seeds and notes. @param {string} agile */
 export function agileBacklogFile(agile) {
   return join(agile, 'backlog.md');
 }

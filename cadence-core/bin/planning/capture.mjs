@@ -61,7 +61,7 @@ function cmdCapture(dir, opts) {
     // first, or a seed is told to go in as a todo, which this path refuses too
     if (typeof opts.file !== 'string' && onAgilePath(dir)) {
       return fail('bad-args', 'capture --phase is for a project with phases, and this one is on the agile path',
-        'drop --phase and re-run - the next refinement reads the whole backlog; nothing was captured');
+        'drop --phase and re-run - the agile backlog takes no phase; nothing was captured');
     }
     // todo only: a seed or note with --phase would be written untagged and the caller would think it tagged
     if (kind !== 'todo') {
