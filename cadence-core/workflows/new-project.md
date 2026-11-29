@@ -27,9 +27,11 @@ get` chained in a single script that echoes a marker when it wrote the config,
 for item 4's one line):
 
 1. If `.planning/PROJECT.md` exists, stop: "Project already initialized.
-   /cad-progress shows where you are." Then, when `.planning/agile/` exists or
-   the call below, which writes nothing, answers reason `agile-path`, stop: "This
-   project is on the agile path. /cad-agile shows what comes next."
+   /cad-progress shows where you are." Then, when the call below, which writes nothing,
+   answers reason `agile-path`, stop:
+   "This project is on the agile path, where this command doesn't run."
+   On reason `agile-needs-converting`, stop with the answer's `detail` and
+   `hint`, one line each.
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace ignore --check --root .

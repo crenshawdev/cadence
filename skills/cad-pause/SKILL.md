@@ -20,9 +20,17 @@ Commit the in-flight changes as WIP and write the STATE cursor, which
 </execution_context>
 
 <process>
-On an agile project (`.planning/agile/` exists and `.planning/PROJECT.md`
-doesn't), stop before anything else, with this line and nothing after it: "This
-project is on the agile path. /cad-agile shows what comes next."
+Before anything else, run the read-only probe, which asks which path the project
+is on:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace ignore --check --root .
+```
+
+On reason `agile-path`, stop with this line and nothing after it:
+"This project is on the agile path, where this command doesn't run."
+On reason `agile-needs-converting`, stop with the answer's `detail` and `hint`,
+one line each, and nothing after them. Any other answer goes on.
 
 1. **WIP commit.** If the tree has changes, stage exactly what the user was
    working on and commit `wip: <short description>` (protected-branch guard
