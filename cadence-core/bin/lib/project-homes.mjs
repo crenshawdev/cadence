@@ -122,3 +122,22 @@ export function agileFileJudge(planningRoot, file) {
   if (/[\s,]/.test(rel)) return no(`${rel} holds whitespace or a comma, which a --plans list can't carry`);
   return { ok: true, rel };
 }
+
+/**
+ * The sprint and story flags of one call, judged together: a story needs its sprint, and each file passes `agileFileJudge`.
+ * Neither given is fine and carries nothing. The reason names its flag and no command, which the caller puts first.
+ * @param {string} planningRoot @param {string | undefined} sprint @param {string | undefined} story
+ * @returns {{ok: true, sprint?: string, story?: string} | {ok: false, reason: string}}
+ */
+export function judgeSprintStory(planningRoot, sprint, story) {
+  if (story !== undefined && sprint === undefined) return { ok: false, reason: '--story needs --sprint, the sprint the story belongs to' };
+  /** @type {{ok: true, sprint?: string, story?: string}} */
+  const out = { ok: true };
+  for (const [flag, key, file] of /** @type {const} */ ([['--sprint', 'sprint', sprint], ['--story', 'story', story]])) {
+    if (file === undefined) continue;
+    const judged = agileFileJudge(planningRoot, file);
+    if (judged.ok === false) return { ok: false, reason: `${flag} ${judged.reason}` };
+    out[key] = judged.rel;
+  }
+  return out;
+}

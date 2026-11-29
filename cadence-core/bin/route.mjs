@@ -19,7 +19,7 @@ import { isModelId } from './lib/model-id.mjs';
 import { emit as out, DONE } from './lib/seam-io.mjs';
 import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
 import { cursorPhase, declaredPhaseFiles, declaredPlanFiles, declaredStoryFiles } from './lib/phase-plans.mjs';
-import { agileFileJudge } from './lib/project-homes.mjs';
+import { judgeSprintStory } from './lib/project-homes.mjs';
 import { scanDeclared } from './lib/risk-diff.mjs';
 import { appendEvent } from './lib/trace.mjs';
 import { manifestPath, schemaPath } from './lib/test-seam.mjs';
@@ -960,13 +960,10 @@ function sprintStoryUsage(o) {
   if (o.story !== undefined && o.bracketPlan !== undefined) {
     return 'resolve --story is the worker key, so --bracket-plan can\'t be given with it';
   }
-  const planningRoot = o.planningRoot || dirname(o.file);
-  for (const [flag, key] of [['--sprint', 'sprint'], ['--story', 'story']]) {
-    if (o[key] === undefined) continue;
-    const judged = agileFileJudge(planningRoot, o[key]);
-    if (judged.ok === false) return `resolve ${flag} ${judged.reason}`;
-    o[`${key}Rel`] = judged.rel;
-  }
+  const judged = judgeSprintStory(o.planningRoot || dirname(o.file), o.sprint, o.story);
+  if (judged.ok === false) return `resolve ${judged.reason}`;
+  o.sprintRel = judged.sprint;
+  o.storyRel = judged.story;
   return null;
 }
 
