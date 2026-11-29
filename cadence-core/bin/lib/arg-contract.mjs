@@ -923,39 +923,7 @@ export const CONTRACTS = {
       '--design': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--commit-here': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    answer: {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    propose: {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    refine: {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    size: {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'check-commands': {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'run-checks': {},
     'stage-switch': {},
-    move: {
-      '--to': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    note: {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    accept: {
-      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    evidence: {},
-    close: {
-      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'not-yet': {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
   },
   // why.mjs takes a query (<path>[:<line>]) as its positional argument, never a subcommand, so the bare row carries
   // the whole flag set, as skim.mjs does. --dir is the repository root and sits on '*' like every seam's
