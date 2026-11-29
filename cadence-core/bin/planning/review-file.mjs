@@ -11,11 +11,11 @@ import { atomicWrite, makeDir } from '../lib/planning-store.mjs';
 
 // the one change a written file takes: --mark <n> puts a re-ruling ahead of survivor n's headings, from the payload
 function markFile(dir, opts, id, payload) {
-  const { n, trigger, discriminator, round, task } = id;
+  const { n, trigger, discriminator, round, task, story } = id;
   const number = intFlag(opts.mark, 1, 'review-file --mark needs the survivor\'s number after it, a whole number of at least 1',
     'pass --mark <n> with the number the review file gives the survivor');
   if (!number.ok) return;
-  const pdir = fireHome(dir, n, 'review file', task);
+  const pdir = fireHome(dir, n, 'review file', task, story);
   if (!pdir) return;
   const file = join(pdir, reviewFileName(trigger, discriminator, round));
   let st = null;
@@ -36,7 +36,7 @@ function markFile(dir, opts, id, payload) {
 function cmdReviewFile(dir, opts) {
   const id = fireIdentity('review-file', dir, opts);
   if (!id) return;
-  const { n, trigger, discriminator, round, base, head, task } = id;
+  const { n, trigger, discriminator, round, base, head, task, story } = id;
 
   // a file, as for the record: the six bodies carry reviewer quoting that one stray quote in a heredoc would break
   const payload = firePayload(opts,
@@ -51,7 +51,7 @@ function cmdReviewFile(dir, opts) {
       + ' fire still has no review file');
   }
 
-  const pdir = fireHome(dir, n, 'review file', task);
+  const pdir = fireHome(dir, n, 'review file', task, story);
   if (!pdir) return;
   const file = join(pdir, reviewFileName(trigger, discriminator, round));
   const rel = relative(dir, file);

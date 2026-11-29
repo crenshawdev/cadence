@@ -448,7 +448,10 @@ export const CONTRACTS = {
     // The adjudicated gate's REVIEW-<trigger>-<discriminator>.md: Markdown, six headings per survivor. --base and
     // --head ride the file's header; fireIdentity requires both, as it does for the record and the queue member.
     'review-file': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` for the reason it is on `adjudication`: a sprint and a story stand in its place
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--discriminator': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
