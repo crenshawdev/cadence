@@ -30,6 +30,17 @@ export function onAgilePath(planningRoot) {
 }
 
 /**
+ * The refusal a shared seam gives a project Cadence 4.5.1's agile path made, or null for any other. Its ledgers sit under
+ * `agile/`, which this Cadence no longer answers for, so a seam that picked a home anyway would write old-path files into it.
+ * @param {string} planningRoot @returns {{detail: string, hint: string} | null}
+ */
+export function convertingRefusal(planningRoot) {
+  if (projectPath(planningRoot) !== 'needs-converting') return null;
+  return { detail: `${planningRoot} was made by Cadence 4.5.1's agile path`,
+    hint: "Cadence 4.5.1's agile path made this project, so it needs converting before this Cadence can run it; nothing was changed" };
+}
+
+/**
  * The folder that holds each task's own, and how it reads from the planning root.
  * @param {string} planningRoot @returns {{path: string, rel: string}}
  */
@@ -77,6 +88,8 @@ export function missingRelease(planningRoot) {
  * @param {string} planningRoot @returns {{ok: true} | {ok: false, reason: string}}
  */
 export function ensureLedgerDir(planningRoot) {
+  const converting = convertingRefusal(planningRoot);
+  if (converting !== null) return { ok: false, reason: `${converting.detail} - ${converting.hint}` };
   if (onAgilePath(planningRoot)) {
     const missing = missingRelease(planningRoot);
     return missing === null ? { ok: true } : { ok: false, reason: missing };
