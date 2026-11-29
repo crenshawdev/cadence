@@ -527,7 +527,12 @@ export const CONTRACTS = {
       '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
     },
     'trace append': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` because exactly one of --phase <N> and --sprint <file> names the work; the seam refuses neither
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint and story, a file in the agile folder each, standing where --phase and --plan do. The seam
+      // refuses either with --phase or --plan, a story without its sprint, and a file the agile judge turns away
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--family': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--event': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       // --plan, --sha, --base and --detail fall back on both axes, the drop the shared body already performs. --step,
@@ -579,7 +584,12 @@ export const CONTRACTS = {
     // the arm is inferred from --detail (present -> checkpoint, absent -> return). The inference reads the resolved
     // detail, so --detail-file selects checkpoint exactly as the inline form does.
     'trace close': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` for the reason it is on `trace append`: a sprint stands in its place
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint and story, a file in the agile folder each, standing where --phase and --plan do. The seam
+      // refuses either with --phase or --plan, a story without its sprint, and a file the agile judge turns away
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--plan': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
       '--role': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--tokens': { required: false, type: 'int', value: 'fallback', bare: 'refuse' },
