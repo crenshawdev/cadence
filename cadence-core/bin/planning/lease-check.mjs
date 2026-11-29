@@ -14,9 +14,11 @@ import { covers } from '../lib/lease-grammar.mjs';
 import { parsePlanFiles } from '../lib/planning-files.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
 import { phaseReportsDir } from '../lib/planning-store.mjs';
+import { judgeSprintStory, onAgilePath } from '../lib/project-homes.mjs';
 import { isReportName } from '../lib/report-rotation.mjs';
 import { appendEvent } from '../lib/trace.mjs';
 import { emit } from '../lib/seam-io.mjs';
+import { invalidHint } from './state-import.mjs';
 
 // the `files:` list is what the parallel gate proves independence from; an unnamed staged path voids it
 // a seam, not a Write/Edit hook: a hook can't tell which plan is writing, and a misfiring rail gets deleted
@@ -110,13 +112,44 @@ function censusesApply(root) {
   }
 }
 
+/**
+ * The agile path's lease: a sprint and a story, a file each, standing where --phase and --plan do. Null when neither flag came;
+ * a refusal is emitted here and comes back `refused`. The one home of these three sentences.
+ * @param {string} dir @param {any} opts
+ * @returns {{refused: boolean, sprint: string, story: string} | null}
+ */
+function storyScope(dir, opts) {
+  if (opts.sprint === undefined && opts.story === undefined) return null;
+  for (const flag of ['phase', 'plan']) {
+    if (opts[flag] !== undefined) {
+      fail('bad-args', `lease-check --sprint and --story take the place of --phase and --plan, so --${flag} can't be given with them`,
+        'name the lease by its sprint and story files or by --phase and --plan, never both - nothing was read');
+      return { refused: true, sprint: '', story: '' };
+    }
+  }
+  const judged = judgeSprintStory(dir, opts.sprint, opts.story);
+  if (judged.ok === false || judged.story === undefined) {
+    fail('bad-args', `lease-check ${judged.ok === false ? judged.reason : '--sprint needs --story, the story whose lease is checked'}`,
+      'name a plain file inside the agile folder for each, with no space or comma in its path, and give --story with'
+      + ' --sprint - nothing was read');
+    return { refused: true, sprint: '', story: '' };
+  }
+  return { refused: false, sprint: judged.sprint ?? '', story: judged.story };
+}
+
 function cmdLeaseCheck(dir, opts) {
+  const agile = storyScope(dir, opts);
+  if (agile && agile.refused) return;
+  // the dispatch door lets this call through on an agile project for the story form, so the old path's form is refused here
+  if (!agile && onAgilePath(dir)) {
+    return fail('agile-path', 'lease-check --phase is the old path\'s form, and this project is on the agile path', invalidHint('agile-path'));
+  }
   // the tree-aware collision check runs before any phase-directory read; `phases/1.10/` stays addressable
-  const parsedPhase = phaseGuard('lease-check', dir, opts.phase, 'lease-check needs --phase <N>',
+  const parsedPhase = agile ? { raw: agile.sprint, value: agile.sprint } : phaseGuard('lease-check', dir, opts.phase, 'lease-check needs --phase <N>',
     'pass --phase <N> for the phase the plan being committed belongs to, then re-run',
     're-run with one of the two spellings the detail names - nothing was read');
   if (!parsedPhase) return;
-  const parsedPlan = intFlag(opts.plan, null, 'lease-check needs --plan <k>',
+  const parsedPlan = agile ? { ok: true, value: agile.story } : intFlag(opts.plan, null, 'lease-check needs --plan <k>',
     'pass --plan <k>, the number in PLAN-<k>.md - 1 for a bare PLAN.md - then re-run');
   if (!parsedPlan.ok) return;
   const n = parsedPhase.value;
@@ -126,15 +159,18 @@ function cmdLeaseCheck(dir, opts) {
 
   // `k` is the number in PLAN-<k>.md, and 1 for a bare PLAN.md, same as the executor's report path
   // the phase dir is the caller's own spelling: 1.10 once leased against `phases/1.1/PLAN.md`
+  // a story's plan is its own file, so it has no phase directory and no bare-file fallback
   const pdir = join(dir, 'phases', parsedPhase.raw);
-  let planFile = join(pdir, `PLAN-${k}.md`);
+  let planFile = agile ? join(dir, agile.story) : join(pdir, `PLAN-${k}.md`);
   let text = read(planFile);
-  if (text === null && k === 1) {
+  if (text === null && !agile && k === 1) {
     planFile = join(pdir, 'PLAN.md');
     text = read(planFile);
   }
   if (text === null) {
-    return fail('no-plan', `no PLAN-${k}.md or PLAN.md under ${pdir}`, `/cad-plan ${parsedPhase.raw}`);
+    return agile
+      ? fail('no-plan', `the story file ${agile.story} could not be read`, 'make the story file readable, then re-run')
+      : fail('no-plan', `no PLAN-${k}.md or PLAN.md under ${pdir}`, `/cad-plan ${parsedPhase.raw}`);
   }
   const { files: declared, issues } = parsePlanFiles(text);
   const frontmatter = issues.length ? { frontmatter_issues: issues } : {};
@@ -234,9 +270,10 @@ function cmdLeaseCheck(dir, opts) {
   // not a directory lease: the risk diffs sit in the plan dir, and a gate's evidence mustn't ride a task commit
   // two halves: directly in this plan's `records/reports/` (nested ones stay refused), and a name for this `k`
   // rotation keeps `plan-<k>.md` and `plan-<k>.<n>.md` at once, so a byte-equal match refused the rotated sibling
-  const reportsDir = repoRel(top, phaseReportsDir(pdir));
+  // a story has no reports folder to exempt: its plan is a file and the records are set with the story
+  const reportsDir = agile ? '' : repoRel(top, phaseReportsDir(pdir));
   const isOwnReport = (/** @type {string} */ p) => {
-    if (!p.startsWith(`${reportsDir}/`)) return false;
+    if (agile || !p.startsWith(`${reportsDir}/`)) return false;
     const name = p.slice(reportsDir.length + 1);
     return !name.includes('/') && isReportName(k, name);
   };

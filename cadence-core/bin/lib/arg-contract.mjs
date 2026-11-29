@@ -318,11 +318,16 @@ export const CONTRACTS = {
     // no flags of its own: it rebuilds the state file of the planning directory --dir names
     'state-rebuild': {},
     // --plan-time is the same operation asked before an executor runs, against the plan's declared lease and the
-    // census registry, not after the fact against the staged set. A flag, not a second word. --plan stays required on
-    // both arms, since neither can resolve a plan file without it.
+    // census registry, not after the fact against the staged set. A flag, not a second word.
     'lease-check': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
-      '--plan': { required: true, type: 'int', value: 'refuse', bare: 'refuse' },
+      // --phase and --plan are `required: false` because exactly one of them and --sprint <file> with --story <file> names the
+      // lease; the handler refuses neither, as it always has
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      '--plan': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint and story, a file in the agile folder each: the lease is the story file's `files:`. The seam
+      // refuses either with --phase or --plan, a sprint with no story, a story with no sprint, and a file the agile judge turns away
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--plan-time': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
     // --out-dir is an existing directory: with it the brief is written there, without it the brief is composed and checked only;
