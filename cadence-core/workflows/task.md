@@ -41,12 +41,8 @@ Classify $TASK before touching anything:
   nothing else to tell which applies, neither the git root nor a
   `[ -d .planning ]` check: the seam's answer is the gate.
 
-  On `ok:false` with reason `agile-path`, run
-  `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" next`. A `release`
-  name -> "This is bigger than a task. Run /cad-capture $TASK, and the next
-  refinement picks it up." Null -> "No release is open here. Start one from a
-  Seldon design with /cad-agile --brief <design folder>." `ok:false` -> its
-  `detail` and `hint`.
+  On `ok:false` with reason `agile-path`, print "This is bigger than a task.
+  Run /cad-capture $TASK to keep it in the backlog."
 
   On any other `ok:false`, relay the envelope's `reason` and `hint` and stop.
 

@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 // @ts-check
 // agile.mjs - the agile path's own script: it says what a start still has to ask, starts a release from a Seldon design,
-// says what the open release does next, and stages the old path's files a switch moved
+// and stages the old path's files a switch moved
 // not a planning.mjs subcommand: those belong to the old path, and all but a few refuse a project this path owns
 //
-// Usage: agile.mjs next [--dir <.planning>]
-//        agile.mjs design-folder [--title <title>] [--dir <.planning>]
-//        agile.mjs check --design <folder> [--dir <.planning>]
+// Usage: agile.mjs check --design <folder> [--dir <.planning>]
 //        agile.mjs start --design <folder> [--commit-here <branch>] [--dir <.planning>]
 //        agile.mjs stage-switch [--dir <.planning>]
 //
@@ -23,17 +21,15 @@ import { scanSurfaces } from './planning/detect-surfaces.mjs';
 import { invalidHint } from './planning/state-import.mjs';
 import { writePolicy } from './planning/testing-policy.mjs';
 import { readQueue } from './planning/core.mjs';
-import { OLD_PATH, OLD_PATH_ARCHIVED, oldPathArchive, switchListFile, agileBacklogFile, agileDeclinedFile, agileFiledFile, agileDir, buildDir, buildPid, closingDir, closingVersion, epicFile, projectFile, releaseFile, releasesDir, requirementsFile, retroFile, storyFile, storyNumber } from './lib/agile-paths.mjs';
+import { OLD_PATH, OLD_PATH_ARCHIVED, oldPathArchive, switchListFile, agileBacklogFile, agileDeclinedFile, agileFiledFile, agileDir, buildDir, buildPid, closingVersion, epicFile, projectFile, releaseFile, releasesDir, requirementsFile } from './lib/agile-paths.mjs';
 import { limits, renderEpicFile, renderProjectFile, renderReleaseFile, renderRequirementsFile, renderOldPath, withKept } from './lib/agile-render.mjs';
 import { judgeDesign } from './lib/agile-judge.mjs';
-import { STATUSES, highestIds, readChangeNext, requirementKey, readEpicFile, readEpicStatus, readLessonRecords, readNotYet, readReleaseFile, readRequirementsFile, readStoryFile } from './lib/agile-read.mjs';
+import { highestIds, requirementKey, readRequirementsFile } from './lib/agile-read.mjs';
 import { newerRelease } from './lib/release-decision.mjs';
 import { namedReviewers, unanswered } from './lib/agile-setup.mjs';
 import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { adviseBranch } from './lib/branch-advice.mjs';
-import { slugOf } from './lib/branch-decision.mjs';
-import { briefTitle } from './lib/seldon-design.mjs';
 import { CAPTURE_HEADINGS, EMPTY_CAPTURE, replaceSection } from './lib/capture-file.mjs';
 import { ACTIVE_BULLET, idTokensIn, isRequirementId, parseCaptureSnippets, sectionSpan } from './lib/planning-files.mjs';
 import { fenceScanner } from './lib/text-util.mjs';
@@ -196,182 +192,6 @@ function landed(dir, old, s) {
   }
   return { reason: 'switch', detail: `${dir} belongs to an old-path project whose release has landed: ${old.join(', ')}`,
     hint: 'run /cad-agile --brief <folder> with a finished Seldon design, which shows what moves to the new path and asks first; nothing was written' };
-}
-
-/**
- * One of the release's files, read back. A file that isn't there and one that doesn't read are the same refusal, since
- * both mean the release can't say what's next.
- * @template T @param {string} file @param {string} want @param {(text: string) => T | null} read
- * @returns {{value: T} | {refusal: Refusal}}
- */
-function readBack(file, want, read) {
-  /** @type {T | null} */
-  let value = null;
-  let detail = `${file} does not hold ${want}`;
-  try { value = read(readFileSync(file, 'utf8')); } catch (e) { detail = `${file} could not be read: ${/** @type {any} */ (e).code}`; }
-  return value !== null ? { value } : { refusal: { reason: 'release-damaged', detail,
-    hint: 'put that file back from git or your backup, or fix what the detail names, then re-run; nothing was written' } };
-}
-
-/** An epic's stories are the story files in its folder, in number order. @param {string} agile @param {string} epic */
-function storyIds(agile, epic) {
-  return readdirSync(dirname(epicFile(agile, epic))).map((name) => storyNumber(name, epic)).filter((n) => n !== null)
-    .sort((a, b) => a - b).map((n) => `${epic}-${n}`);
-}
-
-/** @param {string} agile @param {string} epic */
-function storiesOf(agile, epic) {
-  /** @type {import('./lib/agile-read.mjs').Story[]} */
-  const value = [];
-  for (const id of storyIds(agile, epic)) {
-    const story = readBack(storyFile(agile, id), `the story ${id}`, (text) => {
-      const read = readStoryFile(text);
-      return read?.id === id ? read : null;
-    });
-    if ('refusal' in story) return story;
-    value.push(story.value);
-  }
-  return { value };
-}
-
-/**
- * The highest story number the epic has used: its story files and the IDs its own file names, so one a refinement
- * replaced and removed is never handed out again.
- * @param {string} agile @param {string} epic
- */
-function usedNumber(agile, epic) {
-  const named = [...readFileSync(epicFile(agile, epic), 'utf8').matchAll(new RegExp(`\\b${epic}-(\\d+)\\b`, 'g'))].map((m) => Number(m[1]));
-  return Math.max(0, ...storyIds(agile, epic).map((id) => Number(id.slice(epic.length + 1))), ...named);
-}
-
-/**
- * What an epic that isn't done does next. An L is never built, so an epic holding one is refined again.
- * @param {string} agile @param {string} epic @param {string} status
- * @returns {{value: {step: string, first?: string, story?: {id: string, title: string, size: string, status: string}}} | {refusal: Refusal}}
- */
-function stepOf(agile, epic, status) {
-  if (status !== 'in-progress') return { value: { step: status === 'backlog' ? 'refine' : 'accept' } };
-  const stories = storiesOf(agile, epic);
-  if ('refusal' in stories) return stories;
-  if (!stories.value.length) {
-    return { refusal: { reason: 'release-damaged', detail: `${dirname(epicFile(agile, epic))} holds no story, and ${epic} is in progress`,
-      hint: 'put its story files back from git or your backup, then re-run; nothing was written' } };
-  }
-  // one already being built is finished before anything is cut again, or its work would be replaced
-  const begun = stories.value.find((s) => s.status === 'in-progress' || s.status === 'review');
-  const open = begun ?? stories.value.find((s) => s.status !== 'done');
-  if (!begun && stories.value.some((s) => s.status !== 'done' && s.size === 'L')) return { value: { step: 'refine', first: `${epic}-${usedNumber(agile, epic) + 1}` } };
-  // the user said what's missing, so it's cut again before the epic is asked about again; until the cut's line closes it,
-  // a story not done is one a cut stopped short left, and the cut replaces it rather than building it
-  if (!begun && readNotYet(readFileSync(epicFile(agile, epic), 'utf8')) !== null) return { value: { step: 'refine', first: `${epic}-${usedNumber(agile, epic) + 1}` } };
-  return { value: open ? { step: 'build', story: { id: open.id, title: open.title, size: open.size, status: open.status } } : { step: 'accept' } };
-}
-
-/**
- * The open release's next step, or why it can't say. It writes nothing.
- * @param {string} dir
- */
-function whatsNext(dir) {
-  const why = refusal(dir);
-  if (why === null || why.reason === 'release-closed') return { release: null, epics: [], next: null };
-  if (why.reason !== 'release-open') return { refusal: why };
-  const agile = agileDir(dir);
-  // a close stopped while its files moved: release.md may be either side, and only finishing the move is left
-  const { closing } = closes(agile);
-  if (closing !== null) {
-    const title = [releaseFile(agile), releaseFile(closingDir(agile, closing))].map((f) => { try { return readReleaseFile(readFileSync(f, 'utf8'))?.title; } catch { return undefined; } }).find(Boolean);
-    return { release: title ?? closing, epics: [], next: { id: closing, name: title ?? closing, status: 'done', step: 'close', story: undefined, closing } };
-  }
-  const release = readBack(releaseFile(agile), 'a "# Release:" title and a "## Epics" list of "- E-01: name" lines', readReleaseFile);
-  if ('refusal' in release) return release;
-  const { title, epics } = release.value;
-  for (const { id, name } of epics) {
-    const status = readBack(epicFile(agile, id), `a status of ${STATUSES.join(', ')}`, readEpicStatus);
-    if ('refusal' in status) return status;
-    if (status.value === 'done') continue;
-    const step = stepOf(agile, id, status.value);
-    if ('refusal' in step) return step;
-    return { release: title, epics, next: { id, name, status: status.value, ...step.value } };
-  }
-  return { release: title, epics, next: null };
-}
-
-/**
- * The Change next lines of each accepted epic's retrospective, up to the one being refined, that no epic's Decisions
- * records yet. An epic accepted with no retrospective has none.
- * @param {string} agile @param {{id: string}[]} epics @param {string} epic
- * @returns {{value: {from: string, line: number, text: string}[]} | {refusal: Refusal}}
- */
-function openLessons(agile, epics, epic) {
-  const recorded = new Set();
-  /** @type {{from: string, line: number, text: string}[]} */
-  const said = [];
-  for (const { id } of epics.slice(0, epics.findIndex((e) => e.id === epic) + 1)) {
-    const text = readFileSync(epicFile(agile, id), 'utf8');
-    for (const key of readLessonRecords(text)) recorded.add(key);
-    if (readEpicStatus(text) !== 'done' || lstatOf(retroFile(agile, id)) === null) continue;
-    const retro = readBack(retroFile(agile, id), 'a "## Change next" section', readChangeNext);
-    if ('refusal' in retro) return retro;
-    said.push(...retro.value.map((l) => ({ from: id, line: l.line, text: l.text })));
-  }
-  return { value: said.filter((l) => !recorded.has(`${l.from} ${l.line}`)) };
-}
-
-/**
- * Each requirement of the release, done, deferred or open: done when a story names it and every story naming it is
- * done in an epic that's done, deferred when it's under Deferred, open otherwise. It writes nothing.
- * @param {string} agile @param {{id: string}[]} epics
- */
-function traced(agile, epics) {
-  // the close is gated on this count, so a line its writer wouldn't write is one it can't count and nothing passes over it
-  const file = readBack(requirementsFile(agile), 'only its writer\'s lines: a "# Requirements:" title, then "## Requirements" with "- **ID**: text" lines under "### " categories, then "## Deferred", then any "## Highest IDs of earlier releases" with one "- ID" line per prefix', (t) => {
-    const read = readRequirementsFile(t);
-    return read.title === null || !read.whole ? null : read;
-  });
-  if ('refusal' in file) return file;
-  const listed = new Set([...file.value.requirements, ...file.value.deferred].map((q) => q.id));
-  /** @type {Map<string, {story: string, done: boolean}[]>} */
-  const on = new Map();
-  for (const { id } of epics) {
-    const epic = readBack(epicFile(agile, id), `a status of ${STATUSES.join(', ')}, a requirements line and a "## Decisions" section`, (t) => {
-      const status = readEpicStatus(t);
-      const read = readEpicFile(t);
-      return status && read ? { status, requirements: read.requirements } : null;
-    });
-    if ('refusal' in epic) return epic;
-    const stories = storiesOf(agile, id);
-    if ('refusal' in stories) return stories;
-    // a requirement dropped from the file would otherwise read as nothing left open
-    for (const [where, ids] of [[epicFile(agile, id), epic.value.requirements], ...stories.value.map((s) => [storyFile(agile, s.id), s.requirements])]) {
-      const lost = /** @type {string[]} */ (ids).filter((q) => !listed.has(q));
-      if (lost.length) {
-        return { refusal: { reason: 'release-damaged', detail: `${where} names ${lost.join(', ')}, which ${requirementsFile(agile)} lists nowhere`,
-          hint: 'put the requirement back in REQUIREMENTS.md from git or your backup, or take it off that file, then re-run; nothing was written' } };
-      }
-    }
-    for (const s of stories.value) {
-      for (const q of s.requirements) on.set(q, [...(on.get(q) ?? []), { story: s.id, done: s.status === 'done' && epic.value.status === 'done' }]);
-    }
-  }
-  const row = (/** @type {{id: string, text: string}} */ q, /** @type {string} */ status) => ({ id: q.id, text: q.text, status, stories: (on.get(q.id) ?? []).map((s) => s.story) });
-  return { value: [...file.value.requirements.map((q) => row(q, (on.get(q.id) ?? []).length && /** @type {{done: boolean}[]} */ (on.get(q.id)).every((s) => s.done) ? 'done' : 'open')),
-    ...file.value.deferred.map((q) => row(q, 'deferred'))] };
-}
-
-/** @param {string} dir */
-function next(dir) {
-  const at = whatsNext(dir);
-  if ('refusal' in at) return refuse(at.refusal);
-  // every epic done: what's left is the close, and it needs each requirement done or deferred
-  if (at.next === null && at.release !== null) {
-    const trace = traced(agileDir(dir), at.epics);
-    if ('refusal' in trace) return refuse(trace.refusal);
-    return emit({ ok: true, release: at.release, next: { step: 'close', requirements: trace.value } });
-  }
-  if (at.next?.step !== 'refine') return emit({ ok: true, release: at.release, next: at.next });
-  const lessons = openLessons(agileDir(dir), at.epics, at.next.id);
-  if ('refusal' in lessons) return refuse(lessons.refusal);
-  emit({ ok: true, release: at.release, next: { ...at.next, ...(lessons.value.length ? { change_next: lessons.value } : {}) } });
 }
 
 /** The run and read records' names; a rotation's claim and temps start with them. */
@@ -1050,76 +870,6 @@ const DESIGN_FILES = ['brief.md', 'prd.md', 'spine.md', 'epics.md'];
 /** Every file Seldon writes in a design's folder (its SKILL.md), the architecture document written only on request among them. */
 const SELDON_FILES = [...DESIGN_FILES, 'architecture.md'];
 
-/** Seldon reads a bare reply of one of these as its step or its architecture document, so no design is named one. */
-const SELDON_WORDS = ['brief', 'prd', 'spine', 'epics', 'architecture'];
-
-/**
- * The designs under .planning/seldon/ no release has started from: a brief.md whose title no release, open or closed,
- * carries. A file another run or a hand edit wrote is only read, and one that isn't a plain file is passed over.
- * @param {string} dir @returns {{folder: string, title: string}[]}
- */
-function waitingDesigns(dir) {
-  const top = join(dir, 'seldon');
-  if (!lstatOf(top)?.isDirectory()) return [];
-  const agile = agileDir(dir);
-  const homes = [agile, ...closes(agile).closed.map((v) => join(releasesDir(agile), v))];
-  const started = new Set(homes.map((h) => (lstatOf(releaseFile(h))?.isFile() ? readReleaseFile(readFileSync(releaseFile(h), 'utf8'))?.title : null)));
-  const folders = [top, ...readdirSync(top).sort().map((name) => join(top, name)).filter((f) => lstatOf(f)?.isDirectory())];
-  return folders.filter((f) => lstatOf(join(f, 'brief.md'))?.isFile())
-    .map((folder) => ({ folder, title: briefTitle(readFileSync(join(folder, 'brief.md'), 'utf8')) }))
-    .filter((d) => d.title !== '' && !started.has(d.title));
-}
-
-/**
- * Where a design written without one goes, as Seldon would put it: the top of .planning/seldon/ until a brief.md is
- * there, then a folder named for the title, which is taken once anything is in it. After a close it also gives the
- * highest ID each prefix used and the deferred requirements, so the draft numbers past them. With no title it lists the
- * designs no release has started from. It writes nothing.
- * @param {string} dir @param {string | undefined} title
- */
-function designFolder(dir, title) {
-  const why = refusal(dir);
-  if (why !== null && why.reason !== 'release-closed') return refuse(why);
-  if (title === undefined) return emit({ ok: true, waiting: waitingDesigns(dir) });
-  const carried = why === null ? null : closedRelease(dir);
-  if (carried !== null && 'refusal' in carried) return refuse(carried.refusal);
-  const ids = carried !== null && 'value' in carried ? { earlier: carried.value.earlier, deferred: carried.value.deferred } : { earlier: [], deferred: [] };
-  const slug = slugOf(title);
-  const unusable = slug === '' ? 'it has no letter or digit' : SELDON_WORDS.includes(slug) ? `"${slug}" is one of Seldon's own words`
-    : slug.length > 64 ? 'its name runs past 64 characters' : null;
-  if (unusable !== null) {
-    return refuse({ reason: 'title-slug', detail: `${JSON.stringify(title)} can't name a design's folder: ${unusable}`,
-      hint: 'give the release another title, then re-run; nothing was written' });
-  }
-  const top = join(dir, 'seldon');
-  // /cad-agile --brief takes the folder in single quotes and refuses one holding a quote
-  if (top.includes("'")) {
-    return refuse({ reason: 'design-path', detail: `${top} holds a single quote, which /cad-agile --brief refuses in a path`,
-      hint: 'run it from a folder whose path has no single quote; nothing was written' });
-  }
-  // a link here could put the design anywhere
-  const notFolder = (/** @type {string} */ folder) => { const st = lstatOf(folder); return st !== null && !st.isDirectory(); };
-  const there = (/** @type {string} */ folder, /** @type {string} */ name) => lstatOf(join(folder, name)) !== null;
-  const notAFolder = (/** @type {string} */ folder) => ({ reason: 'design-folder', detail: `${folder} is not a folder`, hint: 'move it aside, then re-run; nothing was written' });
-  if (notFolder(top)) return refuse(notAFolder(top));
-  if (!there(top, 'brief.md')) {
-    // with no brief.md Seldon holds no design there, but a file it would write over may be someone's start
-    if (DESIGN_FILES.some((name) => there(top, name))) {
-      return refuse({ reason: 'design-started', detail: `${top} holds part of a design and no brief.md`,
-        hint: 'finish it with /seldon, or move those files aside, then re-run; nothing was written' });
-    }
-    return emit({ ok: true, folder: top, slug, ...ids });
-  }
-  const named = join(top, slug);
-  if (notFolder(named)) return refuse(notAFolder(named));
-  if (lstatOf(named) !== null && readdirSync(named).length) {
-    return refuse({ reason: 'design-there', detail: `${named} is already there and not empty, so that name is taken`,
-      hint: there(named, 'brief.md') ? `start from it with /cad-agile --brief '${named}', or finish it with /seldon; nothing was written`
-        : 'give the release another title, or move that folder aside, then re-run; nothing was written' });
-  }
-  emit({ ok: true, folder: named, slug, ...ids });
-}
-
 /** A trailing slash makes lstat follow a link, so it comes off before anything is judged. @param {string | undefined} given */
 function planningDir(given) {
   return (given || '.planning').replace(/[/\\]+$/, '') || '/';
@@ -1134,13 +884,11 @@ const argv = process.argv.slice(2);
 const arg = rowReader(argv, CONTRACTS['agile.mjs']);
 
 try {
-  if (argv[0] === 'next') next(planningDir(arg('next', '--dir')));
-  else if (argv[0] === 'design-folder') designFolder(planningDir(arg('design-folder', '--dir')), arg('design-folder', '--title'));
-  else if (argv[0] === 'check') check(planningDir(arg('check', '--dir')), arg('check', '--design'));
+  if (argv[0] === 'check') check(planningDir(arg('check', '--dir')), arg('check', '--design'));
   // read first, so its own refusal names it even with --design missing
   else if (argv[0] === 'start') { const commitHere = arg('start', '--commit-here'); start(planningDir(arg('start', '--dir')), arg('start', '--design'), commitHere); }
   else if (argv[0] === 'stage-switch') stageSwitch(planningDir(arg('stage-switch', '--dir')));
-  else emit({ ok: false, reason: 'usage', detail: 'subcommand: next [--dir <.planning>] | design-folder [--title <title>] [--dir <.planning>] | check|start --design <folder> [--commit-here <branch>, start only] [--dir <.planning>] | stage-switch [--dir <.planning>]' });
+  else emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start --design <folder> [--commit-here <branch>, start only] [--dir <.planning>] | stage-switch [--dir <.planning>]' });
 } catch (e) {
   emitCaught(e);
 }
