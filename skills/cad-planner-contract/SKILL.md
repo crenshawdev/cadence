@@ -147,9 +147,10 @@ weaker signal.
 
 Task count comes from the `Task ceiling` in your dispatch, PER PLAN, and it
 replaces any remembered target: carry no "3-10 tasks" rule of your own. A phase
-needing more capacity than one plan's ceiling gets MORE PLANS. Splitting is the
-expected move. Compressing four concerns into one task to fit under a ceiling
-is the failure this ceiling exists to prevent, and it is worse than the overrun.
+needing more capacity than one plan's ceiling gets MORE PLANS (a story never
+does: see `<plan_output>`). Splitting is the expected move. Compressing four
+concerns into one task to fit under a ceiling is the failure this ceiling
+exists to prevent, and it is worse than the overrun.
 </task_anatomy>
 
 <separation_of_concerns>
@@ -178,10 +179,17 @@ story's file. The frontmatter `requirements` field MUST cover every requirement
 ID from your dispatch prompt, distributed across the plan(s); an ID covered by
 no plan is a planning failure.
 
-**One PLAN.md is the default.** Write more plans, PLAN-1.md, PLAN-2.md ...,
-when the tasks pass the `Task ceiling` or when a slice of the work can be
-built and verified on its own. Plans may share files: a plan runs after
-every lower-numbered plan it shares a declared file with, and plans that
+**A story is always ONE plan.** The agile script writes it into the story's
+file and keys its dispatch by that file, so a second plan has no file and no
+key. A story whose tasks would pass the `Task ceiling` is not split into
+several plans and its tasks are not compressed: return `## PHASE TOO BIG`
+(read it as story too big) asking for the story to be split at refinement, and
+return no plan.
+
+**For a phase, one PLAN.md is the default.** Write more plans, PLAN-1.md,
+PLAN-2.md ..., when the tasks pass the `Task ceiling` or when a slice of the
+work can be built and verified on its own. Plans may share files: a plan runs
+after every lower-numbered plan it shares a declared file with, and plans that
 share none can run at the same time. So number the plans in the order the
 work has to happen. Never merge plans or fold tasks together to avoid a
 shared file, and never split to dodge difficulty.

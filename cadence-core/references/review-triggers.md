@@ -20,8 +20,8 @@ doesn't) there are no phases. A story's fire home is the story's records folder
 and a task's is `.planning/agile/tasks/<slug>/`, made for them, wherever a step
 says `.planning/phases/<N>/records/`. A story's fire passes its sprint and story
 to `adjudication`, `deferred record` and `review-file`, a task's passes
-`--task <slug>` to `review-file` and `adjudication`, and `records-dir` isn't
-run. `--phase 0` with `--task` is `/cad-task`'s alone. A story's `plan` fire's
+`--task <slug>` to `review-file`, `adjudication` and `deferred record`, and
+`records-dir` isn't run. `--phase 0` with `--task` is `/cad-task`'s alone. A story's `plan` fire's
 re-arm is counted and recorded under its sprint and story, and its other
 receipts pass the same two flags. A task's `plan` fire's re-arm is counted and
 recorded with `<slug>` as its `<k>`, and its other receipts pass no `--plan`.
