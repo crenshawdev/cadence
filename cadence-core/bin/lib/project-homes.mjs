@@ -4,7 +4,8 @@
 'use strict';
 
 import { lstatSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
+import { insideRoot, within } from './contained.mjs';
 import { agileBacklogFile, agileDeclinedFile, agileDir, agileFiledFile, agileTasksDir } from './agile-paths.mjs';
 import { declinedPath, ensureRecordsDir, filedPath, makeDir } from './planning-store.mjs';
 import { readState } from './project-state.mjs';
@@ -97,4 +98,27 @@ export function ensureLedgerDir(planningRoot) {
   makeDir(planningRoot);
   const records = ensureRecordsDir(planningRoot);
   return records.ok ? { ok: true } : { ok: false, reason: `the records folder is not usable (${records.reason})` };
+}
+
+/**
+ * Whether a named file may stand for a sprint or a story: the project is on the agile path, and the file is a plain file,
+ * not a link, inside the agile folder, whose path from the planning root holds no whitespace and no comma. The last is for
+ * `workflow-run`'s `--plans`, which splits on commas and reads one token a row, so a path it can't bill is refused at every
+ * seam. Every refusal names the one thing that failed, and `rel` is the path every record carries.
+ * @param {string} planningRoot @param {string} file @returns {{ok: true, rel: string} | {ok: false, reason: string}}
+ */
+export function agileFileJudge(planningRoot, file) {
+  const no = (/** @type {string} */ reason) => /** @type {{ok: false, reason: string}} */ ({ ok: false, reason });
+  if (!onAgilePath(planningRoot)) return no(`${planningRoot} is not on the agile path, so it has no sprint or story to name`);
+  const agile = resolve(agileDir(planningRoot));
+  const abs = resolve(file);
+  if (abs === agile || !within(abs, agile)) return no(`${file} is not inside ${agile}`);
+  let st;
+  try { st = lstatSync(abs); } catch { return no(`${file} is not a file`); }
+  if (st.isSymbolicLink()) return no(`${file} is a link, not a plain file`);
+  if (!st.isFile()) return no(`${file} is not a plain file`);
+  if (!insideRoot(agile, abs)) return no(`${file} is reached through a link that leaves ${agile}`);
+  const rel = fromRoot(planningRoot, abs);
+  if (/[\s,]/.test(rel)) return no(`${rel} holds whitespace or a comma, which a --plans list can't carry`);
+  return { ok: true, rel };
 }

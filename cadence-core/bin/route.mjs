@@ -18,8 +18,8 @@ import { retiredKeysIn } from './lib/retired-keys.mjs';
 import { isModelId } from './lib/model-id.mjs';
 import { emit as out, DONE } from './lib/seam-io.mjs';
 import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
-import { cursorPhase, declaredPhaseFiles, declaredPlanFiles } from './lib/phase-plans.mjs';
-import { onAgilePath } from './lib/project-homes.mjs';
+import { cursorPhase, declaredPhaseFiles, declaredPlanFiles, declaredStoryFiles } from './lib/phase-plans.mjs';
+import { agileFileJudge } from './lib/project-homes.mjs';
 import { scanDeclared } from './lib/risk-diff.mjs';
 import { appendEvent } from './lib/trace.mjs';
 import { manifestPath, schemaPath } from './lib/test-seam.mjs';
@@ -277,17 +277,18 @@ function waivedSurfaces(cfg, warnings) {
 /**
  * The plan-time risk floor: it makes the plan review blocking and turns deep-verify on, and names no level. It returns
  * whether it raised and why, appending to `reason` and `warnings`, so a gate change can't pass for config.
- * Never `ok:false`, never a model or effort change. No plan or no phase in hand computes nothing and says so.
+ * Never `ok:false`, never a model or effort change. No plan or no phase in hand computes nothing and says so; a sprint
+ * with no story names no plan, so it computes nothing either, and a story's floor is its own file's `files:`.
  * An unread scope raises (fail closed, as lib/phase-plans.mjs states), and `reason` tells it from a surface hit.
  * `planKey` names one plan, so a risky sibling can't raise a clean one; no key means the phase's union, and a key
  * naming no plan file fails closed, not to the union.
- * @param {{role: string, planningRoot: string, phase: any, planKey: any,
+ * @param {{role: string, planningRoot: string, phase: any, planKey: any, sprint?: string, story?: string,
  *   surfaces: string[], waived: string[], reason: string[], warnings: string[]}} ctx
  * @returns {{raised: boolean, surface: string|null, signal: string|null,
  *   file: string|null, bytes: number}}
  */
 function riskFloor(ctx) {
-  const { role, planningRoot, phase, planKey, surfaces, waived, reason, warnings } = ctx;
+  const { role, planningRoot, phase, planKey, sprint, story, surfaces, waived, reason, warnings } = ctx;
   /**
    * Nothing was computed, so no `risk floor: ` prefix: "nothing raised it" and "nothing looked" must not share one
    * spelling.
@@ -301,6 +302,19 @@ function riskFloor(ctx) {
   // No floor is computed for either of these.
   if (PRE_PLAN_ROLES.includes(role)) {
     return notComputed(`${role} is dispatched before a plan exists and reads none`);
+  }
+  if (sprint !== undefined) {
+    if (story === undefined) return notComputed('a sprint with no story names no plan');
+    return floorFor({
+      scope: declaredStoryFiles(planningRoot, story),
+      scoped: true,
+      scopeName: `story ${story}`,
+      repoRoot: dirname(planningRoot),
+      surfaces,
+      waived,
+      reason,
+      warnings,
+    });
   }
   if (phase === null || phase === undefined) {
     return notComputed('no --phase and no readable cursor, so no plan was named');
@@ -445,7 +459,7 @@ function floorFor(ctx) {
 }
 
 // Trace phase is `--phase` when it parses, else the cursor; with neither nothing is recorded, since an event keyed to
-// no phase joins nothing.
+// no phase joins nothing. An agile project has no cursor, so it records only under the sprint it names.
 // No argument diagnostics here: `--phase` once fell silently through to the cursor, so a typo answered ok:true about
 // a phase nobody named.
 // The floor is why `parseArgs` refuses it now: a typo would compute the floor off the cursor's phase.
@@ -458,10 +472,9 @@ function tracePhaseFor(opts, planningRoot) {
   return tracePhase;
 }
 
-// The record's phase alone: an agile project has no cursor and runs on phase 0. The floor keeps `tracePhaseFor`'s.
-function recordPhaseFor(tracePhase, planningRoot) {
-  if (tracePhase !== null) return tracePhase;
-  try { return onAgilePath(planningRoot) ? 0 : null; } catch { return null; }
+// The record's phase slot: a named sprint's file takes the slot the phase has, and the floor keeps `tracePhaseFor`'s.
+function recordPhaseFor(opts, tracePhase) {
+  return opts.sprintRel !== undefined ? opts.sprintRel : tracePhase;
 }
 
 // The dispatch half of the worker's lifecycle bracket, written before any resolution because the caller dispatches on
@@ -478,7 +491,7 @@ function recordDispatchBracket(opts, planningRoot, tracePhase, record) {
         phase: tracePhase,
         family: 'lifecycle',
         event: 'dispatch',
-        plan: opts.bracketPlan || opts.role,
+        plan: opts.storyRel || opts.bracketPlan || opts.role,
         role: opts.role,
         ...(read.length ? { read } : {}),
       });
@@ -811,6 +824,7 @@ function recordResolve(opts, planningRoot, tracePhase, record, p, warnings) {
         phase: tracePhase,
         family: 'routing',
         event: 'resolve',
+        ...(opts.storyRel !== undefined ? { plan: opts.storyRel } : {}),
         role: opts.role,
         agent,
         model,
@@ -844,7 +858,7 @@ function resolve(opts) {
   // still says which config is read. A scratch config copy would otherwise move the floor's tree with it.
   const planningRoot = opts.planningRoot || dirname(opts.file);
   const tracePhase = tracePhaseFor(opts, planningRoot);
-  const recordPhase = recordPhaseFor(tracePhase, planningRoot);
+  const recordPhase = recordPhaseFor(opts, tracePhase);
 
   // `--no-record` skips both appends whatever `--phase` or `--bracket-read` say: a preview resolves twice and writes nothing.
   const record = !opts.noRecord;
@@ -874,7 +888,7 @@ function resolve(opts) {
 
   // The risk floor for this dispatch: it moves no level or rung, only the plan gate and the deep-verify switch below.
   const floor = riskFloor({
-    role: opts.role, planningRoot, phase: tracePhase, planKey: opts.plan,
+    role: opts.role, planningRoot, phase: tracePhase, planKey: opts.plan, sprint: opts.sprintRel, story: opts.storyRel,
     surfaces, waived: waivedSurfaces(cfg, warnings), reason, warnings,
   });
 
@@ -906,7 +920,7 @@ function resolve(opts) {
 // so the refusal is the help.
 // A role with nothing usable after it gets the specific sentence in the table below.
 const SYNOPSIS = 'resolve --role <name> [--attempt N] [--file <config>] [--phase N]'
-  + ' [--plan <key>] [--bracket-read <csv> [--bracket-plan <key>]] [--no-record] [--planning-root <dir>]';
+  + ' [--plan <key>] [--sprint <file> [--story <file>]] [--bracket-read <csv> [--bracket-plan <key>]] [--no-record] [--planning-root <dir>]';
 
 // The rows in lib/arg-contract.mjs own each flag's rule and this table owns only the sentence, since route.mjs mints
 // no reason code of its own: every refusal is `usage`. Order is load-bearing, the first failing flag names the refusal.
@@ -930,7 +944,31 @@ const RESOLVE_FLAGS = {
   // Presence only. A valueless `--planning-root` refuses: it would read plans off the wrong tree unnoticed.
   '--no-record': ['noRecord', 'resolve --no-record takes no value'],
   '--planning-root': ['planningRoot', 'resolve --planning-root needs a directory after it: --planning-root <.planning dir>'],
+  // The agile path's phase and plan: a file in the agile folder each, which the judge below checks once the root is known.
+  '--sprint': ['sprint', 'resolve --sprint needs a sprint file after it: --sprint <file>'],
+  '--story': ['story', 'resolve --story needs a story file after it: --story <file>'],
 };
+
+// What the sprint and story flags may be given with, and whether the files qualify; the first refusal is the answer.
+// The judge needs the planning root, so this runs after the flags parse and before anything is recorded.
+function sprintStoryUsage(o) {
+  if (o.sprint === undefined && o.story === undefined) return null;
+  if (o.story !== undefined && o.sprint === undefined) return 'resolve --story needs --sprint, the sprint the story belongs to';
+  for (const flag of ['phase', 'plan']) {
+    if (o[flag] !== undefined) return `resolve --sprint and --story take the place of --phase and --plan, so --${flag} can't be given with them`;
+  }
+  if (o.story !== undefined && o.bracketPlan !== undefined) {
+    return 'resolve --story is the worker key, so --bracket-plan can\'t be given with it';
+  }
+  const planningRoot = o.planningRoot || dirname(o.file);
+  for (const [flag, key] of [['--sprint', 'sprint'], ['--story', 'story']]) {
+    if (o[key] === undefined) continue;
+    const judged = agileFileJudge(planningRoot, o[key]);
+    if (judged.ok === false) return `resolve ${flag} ${judged.reason}`;
+    o[`${key}Rel`] = judged.rel;
+  }
+  return null;
+}
 
 function parseArgs(a) {
   const rows = CONTRACTS['route.mjs'].resolve;
@@ -946,6 +984,8 @@ function parseArgs(a) {
   }
   // An absent `--phase` still falls to the STATE cursor: the loop above is a value door, and a flag nobody passed
   // reaches no row.
+  const usage = sprintStoryUsage(o);
+  if (usage !== null) o.usage = usage;
   return o;
 }
 

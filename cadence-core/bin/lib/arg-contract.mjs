@@ -829,6 +829,10 @@ export const CONTRACTS = {
       // run record, and --planning-root keeps the phase, plans and floor on the real tree while --file names the copy
       '--no-record': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
       '--planning-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // the agile path's phase and plan: a file in the agile folder each. They refuse on both axes, as --phase and --plan do, and
+      // a story needs its sprint; the bin refuses either with --phase or --plan, and a story with --bracket-plan
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // the prefixed name for the two reviews that resolve no routing: they dispatch the base cad-reviewer
     'agent-type': {

@@ -234,3 +234,17 @@ export function declaredPhaseFiles(planningRoot, phase) {
 export function declaredPlanFiles(planningRoot, phase, planKey) {
   return declaredFilesIn(phaseDir(planningRoot, phase), planKey);
 }
+
+/**
+ * The story-scope face: a story's own file holds its plan (D-17), so its `files:` frontmatter is read through the reader
+ * a plan's lease uses, and an unreadable file fails closed the same way. `story` is the path from the planning root.
+ * @param {string} planningRoot
+ * @param {string} story
+ * @returns {{files: string[], warnings: string[], found: number, clean: number,
+ *   undeclared: string[]}}
+ */
+export function declaredStoryFiles(planningRoot, story) {
+  const acc = { files: [], warnings: [], found: 0, clean: 0, undeclared: [] };
+  readOnePlan(join(planningRoot, story), acc, new Set());
+  return acc;
+}
