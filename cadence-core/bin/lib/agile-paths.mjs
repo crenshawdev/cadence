@@ -171,6 +171,11 @@ export function backlogFile(agile) {
   return join(agile, `backlog${RECORD}`);
 }
 
+/** The capture file Cadence 4.5.0 and 4.5.1 kept on the agile path; the next backlog write moves what's in it and removes it. The only spelling of that name. @param {string} agile */
+export function oldCaptureFile(agile) {
+  return join(agile, 'backlog.md');
+}
+
 /** The redo journal a locked write that spans files leaves while it runs; the next locked call finishes it. @param {string} agile */
 export function pendingFile(agile) {
   return join(agile, `pending${RECORD}`);

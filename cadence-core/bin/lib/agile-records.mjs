@@ -8,9 +8,11 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { addItem, backlogProblem, moveEntry, readBacklog, writeBacklog } from './agile-backlog.mjs';
 import {
-  agileLockFile, backlogFile, epicFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, backlogFile, epicFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
+import { CAPTURE_HEADINGS } from './capture-file.mjs';
+import { normalize, parseCaptureSnippets, sectionSpan } from './planning-files.mjs';
 import { atomicWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
 
 /** @typedef {Record<string, any>} AgileRecord */
@@ -663,6 +665,68 @@ export function closeEpic(agile, id) {
 }
 
 /**
+ * What the old capture file's bullets say, in file order: the walk's three sections read as recall read them (checkbox and phase tag
+ * stripped), a note's date dropped, the `- None.` placeholders skipped. A section's heading may come in any order, so the order is the file's.
+ * @param {string} text @returns {string[]}
+ */
+function oldCaptureNames(text) {
+  const lines = normalize(text).split('\n');
+  const spans = Object.values(CAPTURE_HEADINGS).map((heading) => ({ heading, ...sectionSpan(lines, heading) })).filter((s) => s.start >= 0);
+  spans.sort((a, b) => a.start - b.start);
+  const names = [];
+  for (const { heading, start, end } of spans) {
+    for (const { text: raw } of parseCaptureSnippets(lines.slice(start, end).join('\n'))) {
+      const name = heading === CAPTURE_HEADINGS.note ? raw.replace(/^\d{4}-\d{2}-\d{2}\s+/, '') : raw;
+      if (name !== '' && name !== 'None.') names.push(name);
+    }
+  }
+  return names;
+}
+
+/**
+ * Captures Cadence 4.5.0 and 4.5.1 kept in the agile folder's old capture file move into the backlog as rough items at the bottom, in file
+ * order, through addItem so the IDs keep counting. The backlog is written and read back valid before the old file goes, so a crash
+ * leaves a duplicate and never a loss. Runs inside the agile lock; a refusal writes nothing and removes nothing.
+ * @param {string} agile @returns {Refused | null}
+ */
+function moveOldCaptures(agile) {
+  const old = oldCaptureFile(agile);
+  let st;
+  try { st = lstatSync(old); } catch (e) {
+    if (/** @type {any} */ (e)?.code === 'ENOENT') return null;
+    return no(`${old} can't be read, so its captures weren't moved into the backlog: ${/** @type {any} */ (e)?.message}`);
+  }
+  if (!st.isFile()) return no(`${old} is a link or folder, not a capture file, so its captures weren't moved into the backlog`);
+  let text;
+  try { text = readFileSync(old, 'utf8'); } catch (e) {
+    return no(`${old} can't be read, so its captures weren't moved into the backlog: ${/** @type {any} */ (e)?.message}`);
+  }
+  const names = oldCaptureNames(text);
+  for (const name of names) {
+    const wrong = recordProblem({ id: 'BL-1', name, epic: '', done_when: [] }, ITEM_FIELDS);
+    if (wrong) return no(`${old} holds a capture that can't be an item (the item ${wrong}): ${name}`);
+  }
+  if (names.length) {
+    const file = backlogFile(agile);
+    const had = readBacklog(file);
+    if (had.ok === false) return had;
+    let backlog = had.backlog;
+    for (const name of names) {
+      const made = addItem(backlog, { name, epic: '', done_when: [] });
+      if ('reason' in made) return made;
+      backlog = made.backlog;
+    }
+    writeBacklog(file, backlog);
+    const now = readBacklog(file);
+    if (now.ok === false) return now;
+  }
+  try { unlinkFile(old); } catch (e) {
+    return no(`${old} can't be removed after its captures moved into the backlog: ${/** @type {any} */ (e)?.message}`);
+  }
+  return null;
+}
+
+/**
  * Add a rough item at the bottom of the backlog (D-11). The payload's `name` is required; `epic` defaults to none and `done_when` to no lines.
  * @param {string} agile @param {unknown} input
  */
@@ -676,6 +740,8 @@ export function addBacklogItem(agile, input) {
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, fields.epic);
     if (gone) return gone;
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
     const file = backlogFile(agile);
     const had = readBacklog(file);
     if (had.ok === false) return had;
@@ -695,6 +761,8 @@ export function addBacklogItem(agile, input) {
 export function moveBacklogEntry(agile, entry, where) {
   if (!validItemId(entry) && !validStoryId(entry)) return no(`${JSON.stringify(entry)} is not an item ID like BL-1 or a story ID like ST-1`, 'bad-id');
   return underAgileLock(agile, () => {
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
     const file = backlogFile(agile);
     const had = readBacklog(file);
     if (had.ok === false) return had;
