@@ -103,12 +103,29 @@ export function closingVersion(name) {
 // --- the records: D-06's layout and D-11's ID rules, the one place either is spelled ---
 
 const STORY_ID = /^ST-([1-9]\d*)$/;
+const ITEM_ID = /^BL-([1-9]\d*)$/;
 const EPIC_ID = /^E-\d{2,}$/;
 const SPRINT_NUMBER = /^[1-9]\d*$/;
 
 /** @param {unknown} id a story ID is ST- and a positive integer with no leading zero */
 export function validStoryId(id) {
   return typeof id === 'string' && STORY_ID.test(id);
+}
+
+/** @param {unknown} id a backlog item's ID is BL- and a positive integer with no leading zero (D-11) */
+export function validItemId(id) {
+  return typeof id === 'string' && ITEM_ID.test(id);
+}
+
+/** The ID of the nth backlog item, the counter's one spelling. @param {number} n */
+export function itemId(n) {
+  return `BL-${n}`;
+}
+
+/** The number a backlog item's ID carries, or null when it isn't one. @param {string} id */
+export function itemIdNumber(id) {
+  const m = typeof id === 'string' ? ITEM_ID.exec(id) : null;
+  return m ? Number(m[1]) : null;
 }
 
 /** @param {unknown} id an epic ID is E- and two or more digits */
@@ -152,6 +169,11 @@ export function storiesDir(agile) {
 /** A story's record. @param {string} agile @param {string} story */
 export function storyRecord(agile, story) {
   return join(storiesDir(agile), `${story}${RECORD}`);
+}
+
+/** The one ordered backlog and its rough items, inside whichever agile folder is being read or built. @param {string} agile */
+export function backlogFile(agile) {
+  return join(agile, `backlog${RECORD}`);
 }
 
 /** Where each epic's folder goes. @param {string} agile */
