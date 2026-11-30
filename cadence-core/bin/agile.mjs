@@ -7,7 +7,7 @@
 // Usage: agile.mjs check [--dir <.planning>]
 //        agile.mjs start [--dir <.planning>]
 //        agile.mjs stage-switch [--dir <.planning>]
-//        agile.mjs epic add --payload <file> | epic show --id <epic ID>   [--dir <.planning>]
+//        agile.mjs epic add --payload <file> | epic show --id <epic ID> | epic close --id <epic ID>   [--dir <.planning>]
 //        agile.mjs story add --payload <file> | story edit --id <story ID> --payload <file> | story show --id <story ID>
 //        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
@@ -26,7 +26,7 @@ import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
-import { addStoryToSprint, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory } from './lib/agile-records.mjs';
+import { addStoryToSprint, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
@@ -411,7 +411,7 @@ function planningDir(given) {
 
 /** Each record call and the flags it reads. */
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
-  'epic add': ['--payload'], 'epic show': ['--id'],
+  'epic add': ['--payload'], 'epic show': ['--id'], 'epic close': ['--id'],
   'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'],
   'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'],
 });
@@ -491,6 +491,7 @@ function recordCall(key, dir, flags) {
   const id = String(flags['--id']);
   const done = key === 'epic add' ? makeEpic(agile, body)
     : key === 'epic show' ? readEpic(agile, id)
+      : key === 'epic close' ? closeEpic(agile, id)
       : key === 'story add' ? makeStory(agile, body)
         : key === 'story edit' ? editStory(agile, id, body)
           : key === 'story show' ? readStory(agile, id)
@@ -515,7 +516,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|show | story add|edit|show|move | sprint add|add-story|show|move' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|show|close | story add|edit|show|move | sprint add|add-story|show|move' });
   }
 } catch (e) {
   emitCaught(e);

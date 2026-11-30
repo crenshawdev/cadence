@@ -510,3 +510,25 @@ export function moveSprint(agile, number, to) {
     return now.ok ? { ...now, before: from } : now;
   });
 }
+
+
+/**
+ * The user's close of an epic, the one way an epic moves from open to done (D-20). Refused while any story of the epic doesn't read
+ * done, and while any story record doesn't read valid, since it can't be shown done. Read and written inside the agile lock.
+ * @param {string} agile @param {string} id
+ */
+export function closeEpic(agile, id) {
+  if (!validEpicId(id)) return no(`${JSON.stringify(id)} is not an epic ID like E-02`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const had = readEpic(agile, id);
+    if (!had.ok) return had;
+    if (had.record.status === 'done') return no(`${id} is already done`, 'bad-move');
+    const { records, bad } = allStories(agile);
+    if (bad.length) return no(`${id} can't close while ${bad.map((b) => b.id).join(', ')} doesn't read valid: ${bad[0].detail}`, 'invalid-record');
+    const open = [...records.values()].filter((r) => r.epic === id && r.status !== 'done').map((r) => `${r.id} (${r.status})`);
+    if (open.length) return no(`${id} can't close while ${open.join(', ')} ${open.length === 1 ? "isn't" : "aren't"} done`, 'not-done');
+    writeRecord(epicFile(agile, id), { ...had.record, status: 'done' });
+    const now = readEpic(agile, id);
+    return now.ok ? { ...now, before: 'open' } : now;
+  });
+}

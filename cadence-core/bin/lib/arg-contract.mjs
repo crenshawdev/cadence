@@ -973,6 +973,10 @@ export const CONTRACTS = {
     'epic show': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the user's close of an epic: the one call that moves it from open to done
+    'epic close': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     'story add': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
