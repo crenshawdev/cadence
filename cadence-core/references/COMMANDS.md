@@ -9,6 +9,7 @@ A project is on this path or on the phase path below, never on both.
 |---|---|
 | `/cad-agile` | Starts the agile path. On an old-path project it lists what it archives into .planning/_archive-old-path/ and what it leaves, asks first, moves the files and commits. In a folder with no old-path files it marks the project as on the agile path. Adding an epic isn't built yet, and it says so. |
 | `/cad-backlog [<entry> to top\|<position>\|before <entry>\|after <entry>]` | Shows the agile backlog in order, one numbered line per entry. With a move it makes that one move, commits the backlog file and shows the new order. |
+| `/cad-next` | Runs the agile path's next step; refinement is the only one so far. It says how many entries at the top of the backlog it will refine and why, and lets you change the number. It proposes each story with its acceptance lines, files, builds-on and size, asks you to approve the sizes, splits an L, then moves the stories to ready, commits and stops. |
 
 ## Build spine (the core loop)
 A phase travels new-project -> context -> plan -> execute -> verify.

@@ -1,0 +1,132 @@
+<purpose>
+The agile path's next step, refinement: the entries at the top of the backlog
+become stories in ready, and the run ends there. A script makes every write.
+</purpose>
+
+<process>
+
+<step name="read">
+Step 1. One call:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog show
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and stop. The entries to
+refine are the ones at the top that aren't ready: items not yet cut into
+stories, and stories still in backlog status. Ready stories are skipped. With
+none, say that nothing at the top of the backlog needs refining, and end.
+</step>
+
+<step name="count">
+Step 2. Before anything is refined, say how many of those top entries this run
+will refine and why: enough for the next sprint, judged from the entries' epics
+and how much each holds. No number is fixed here. Ask once:
+
+- header: "How many"
+- question: "I'll refine the top {N} entries, because {the reason}. Keep {N}, or give another number?"
+- options:
+  - "Keep {N} (recommended) - refine the top {N}"
+  - "Another number - I'll say how many"
+
+Take the number the user gives. Nothing is written yet.
+</step>
+
+<step name="refine">
+Step 3. For each chosen entry, in order, read what it says and the code it
+touches. An item's "done when" lines are what its stories together must meet,
+and they stay on the item. Then propose its stories. Each is a small piece of
+work that delivers something by itself, with:
+- what it delivers
+- its acceptance lines, one check per line, each one Cadence can run or see fail
+- the files it will change
+- the stories it builds on
+
+The splitting rule: cut where something is unknown, never to reach a count, and
+stop when the next cut would leave a half not worth accepting. Propose each
+story's size as S, M or L by the work it holds, never by hours or days. L means
+split.
+</step>
+
+<step name="sizes">
+Step 4. Show every proposed story with its size, one line each, then ask once:
+
+- header: "Sizes"
+- question: "Approve these sizes, or say which to change? Nothing is written until you approve."
+- options:
+  - "Approve (recommended) - write the stories at these sizes"
+  - "Change - I'll say which sizes change"
+
+A story the user or Cadence sizes L is split by the rule before anything is
+written. For a story already in the backlog that is to be split, run
+`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story show --id <story ID>`
+and show its `built_on_by` stories beside the proposed parts. For each of them
+the user says which of the new parts it needs, so no dependency is cut silently.
+Show the changed list and ask again. Nothing is written before the user
+approves, so a size in a record is always one the user approved.
+</step>
+
+<step name="write">
+Step 5. For each item, write the `stories` list, in order, to a scratch file with
+the Write tool, a builds-on to an earlier story in the same list given as its
+place number, and run:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog cut --id <item ID> --payload <file>
+```
+
+A story already in backlog status gets its content and size from:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story edit --id <story ID> --payload <file>
+```
+
+A story this run split gets its `stories` list in order, the first replacing the
+story itself, and the `rev` that step 1's or step 4's show gave:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story split --id <story ID> --payload <file>
+```
+
+After the splits, and before step 6, run the `story edit` above on each
+`built_on_by` story whose builds-on the user re-pointed in step 4, with its new
+builds-on list. On `ok:false`, print `detail` and `hint`, then go to step 7 to
+commit what this run's earlier calls wrote, and end after it. That call wrote
+nothing.
+</step>
+
+<step name="ready">
+Step 6. For each story written or edited, in order:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story ID> --to ready
+```
+
+On `ok:false`, print `detail` and `hint`, then go to step 7 and end after it. The
+stories already moved stay ready, and the next `/cad-next` picks up the rest
+from the top.
+</step>
+
+<step name="commit">
+Step 7. Unless `planning.commit_docs` is false, stage and commit
+`.planning/agile/backlog.json` and `.planning/agile/stories/`, by path, which
+also takes any record an earlier stopped run left uncommitted. The message is
+`docs: refine the backlog`, and the protected-branch guard applies
+(`references/git-guard.md` rail 1):
+
+```
+git add -- .planning/agile/backlog.json .planning/agile/stories/
+git commit -m "docs: refine the backlog" -- .planning/agile/backlog.json .planning/agile/stories/
+```
+</step>
+
+<step name="report">
+Step 8. For each story made ready: its ID, its size, what it delivers and the
+item it was cut from. Then the commit, and then the line:
+
+Refinement is the only step /cad-next runs so far.
+
+The run ends here and starts no other step.
+</step>
+
+</process>
