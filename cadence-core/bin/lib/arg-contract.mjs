@@ -954,7 +954,7 @@ export const CONTRACTS = {
       '--no-numbers': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
   },
-  // check takes only --dir, and start adds --expect: a start needs no design, and it writes no release
+  // check takes only --dir, and start adds --expect: a start needs no design, and it writes no release; the epic and story calls add their payload and id
   'agile.mjs': {
     '*': {
       '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -965,6 +965,23 @@ export const CONTRACTS = {
       '--expect': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'stage-switch': {},
+    // the epic and story records: a payload is the JSON file holding the record's content fields, an id the record named
+    'epic add': {
+      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'epic show': {
+      '--id': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'story add': {
+      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'story edit': {
+      '--id': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'story show': {
+      '--id': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
   },
   // why.mjs takes a query (<path>[:<line>]) as its positional argument, never a subcommand, so the bare row carries
   // the whole flag set, as skim.mjs does. --dir is the repository root and sits on '*' like every seam's
