@@ -389,3 +389,65 @@ export function addStoryToSprint(agile, number, story) {
     return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', Number(number));
   });
 }
+
+
+/** The story moves the table allows, each state to the states it may go to (D-16). The send-back arm is `moveStory`'s own rule. */
+export const STORY_MOVES = Object.freeze({
+  backlog: ['ready'], ready: ['in-progress'], 'in-progress': ['review'], review: ['done', 'in-progress'], done: [],
+});
+
+/**
+ * The send-back arm: a story goes back to ready from any state but ready, only when the sprint the call names lists it,
+ * holds the outcome `sent-back` and is still in review. A closed sprint moves nothing, so an old sprint can't reset a story
+ * finished in a later one (D-08, D-16).
+ * @param {string} agile @param {string} id @param {string | number | undefined} sprint
+ */
+function sendBackRefusal(agile, id, sprint) {
+  if (sprint === undefined) return no(`${id} can only go back to ready from a sprint that was sent back, and the call names no --sprint`, 'bad-move');
+  const got = readSprint(agile, sprint);
+  if (got.ok === false) return got;
+  const rec = got.record;
+  if (!rec.stories.includes(id)) return no(`sprint ${rec.number} doesn't list ${id}`, 'bad-move');
+  if (rec.review !== 'sent-back') return no(`sprint ${rec.number}'s review outcome is ${rec.review === '' ? 'none' : rec.review}, not sent-back`, 'bad-move');
+  if (rec.status !== 'in-review') return no(`sprint ${rec.number} is ${rec.status}, and only a sprint in review sends its stories back`, 'bad-move');
+  return null;
+}
+
+/** The stories in `ids` that don't read `done`, each with why. @param {string} agile @param {string[]} ids */
+export function notDone(agile, ids) {
+  const out = [];
+  for (const id of ids) {
+    const got = readStory(agile, id);
+    if (got.ok === false) out.push(`${id} (${got.reason === 'no-record' ? 'no record' : got.detail})`);
+    else if (got.record.status !== 'done') out.push(`${id} (${got.record.status})`);
+  }
+  return out;
+}
+
+/**
+ * One status move of one story. It reads, checks and writes inside the agile lock (D-23), so two moves can't both act on the
+ * state they both read. A story that doesn't read valid, or a sprint the call names that doesn't, refuses and writes nothing.
+ * @param {string} agile @param {string} id @param {string} to @param {string | number} [sprint]
+ */
+export function moveStory(agile, id, to, sprint) {
+  if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
+  if (!STORY_STATUSES.includes(to)) return no(`${JSON.stringify(to)} is not a story status: ${STORY_STATUSES.join(', ')}`, 'bad-move');
+  return underAgileLock(agile, () => {
+    const had = readStory(agile, id);
+    if (!had.ok) return had;
+    const from = had.record.status;
+    if (from === to) return no(`${id} is already ${to}`, 'bad-move');
+    if (!STORY_MOVES[from].includes(to)) {
+      if (to !== 'ready') return no(`${id} can't go from ${from} to ${to}; from ${from} it can go to ${STORY_MOVES[from].join(', ') || 'nowhere'}`, 'bad-move');
+      const refused = sendBackRefusal(agile, id, sprint);
+      if (refused) return refused;
+    }
+    if (to === 'in-progress') {
+      const waiting = notDone(agile, had.record.builds_on);
+      if (waiting.length) return no(`${id} builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done`, 'waiting');
+    }
+    writeRecord(storyRecord(agile, id), { ...had.record, status: to });
+    const now = readStory(agile, id);
+    return now.ok ? { ...now, before: from } : now;
+  });
+}

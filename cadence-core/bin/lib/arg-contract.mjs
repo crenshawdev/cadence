@@ -983,6 +983,12 @@ export const CONTRACTS = {
     'story show': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // --sprint is a sprint's number (1, 2, ...), not the sprint file planning.mjs's seams take under that name; only a send-back to ready reads it
+    'story move': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // a sprint's number is --id, and the story it takes is --story
     'sprint add': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
