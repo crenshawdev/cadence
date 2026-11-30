@@ -62,7 +62,9 @@ written. For a story already in the backlog that is to be split, run
 `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story show --id <story ID>`
 and show its `built_on_by` stories beside the proposed parts. For each of them
 the user says which of the new parts it needs, so no dependency is cut silently.
-Show the changed list and ask again. Nothing is written before the user
+Its `rev` must be the one step 1 gave: when it differs, the story changed after
+the parts were drafted, so redo step 3 for that story and ask again before
+splitting. Show the changed list and ask again. Nothing is written before the user
 approves, so a size in a record is always one the user approved.
 </step>
 
@@ -82,21 +84,22 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story edit --id <story I
 ```
 
 A story this run split gets its `stories` list in order, the first replacing the
-story itself, and the `rev` that step 1's or step 4's show gave:
+story itself, and the `rev` that step 1's show gave, never one from a later show:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story split --id <story ID> --payload <file>
 ```
 
-After the splits, and before step 6, run the `story edit` above on each
-`built_on_by` story whose builds-on the user re-pointed in step 4, with its new
-builds-on list. On `ok:false`, print `detail` and `hint`, then go to step 7 to
+Right after each split succeeds, and before the next call, run the `story edit`
+above on each `built_on_by` story whose builds-on the user re-pointed in step 4
+for it, with its new builds-on list. On `ok:false`, print `detail` and `hint`, then go to step 7 to
 commit what this run's earlier calls wrote, and end after it. That call wrote
 nothing.
 </step>
 
 <step name="ready">
-Step 6. For each story written or edited, in order:
+Step 6. For each story this run's cuts, splits and refinement edits made, in
+order (a `built_on_by` story edited only to re-point its builds-on isn't moved):
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story ID> --to ready
