@@ -142,6 +142,20 @@ function journalProblem(agile, rec) {
     if (typeof w.text !== 'string') return `holds a write to ${JSON.stringify(w.path)} whose text is not a string`;
     const inside = repoRelative(w.path) && resolve(agile, w.path).startsWith(`${resolve(agile)}${sep}`);
     if (!inside) return `holds a write to ${JSON.stringify(w.path)}, which is not a path inside the agile folder`;
+    const link = linkInside(agile, w.path);
+    if (link) return `holds a write to ${JSON.stringify(w.path)} through ${link}, which is a link, so the write could land outside the agile folder`;
+  }
+  return null;
+}
+
+/** The first folder on a journal path, below the agile folder, that is a link; null when none is, or the path stops at a folder not made yet. @param {string} agile @param {string} path @returns {string | null} */
+function linkInside(agile, path) {
+  let at = agile;
+  for (const seg of path.split(/[\\/]/).slice(0, -1)) {
+    at = join(at, seg);
+    try { if (lstatSync(at).isSymbolicLink()) return at; } catch (e) {
+      return /** @type {any} */ (e)?.code === 'ENOENT' ? null : at;
+    }
   }
   return null;
 }
