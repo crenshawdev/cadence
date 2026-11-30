@@ -42,11 +42,17 @@ this command never reaches it with any other tool.
    On `ok:false`, print `detail` and `hint`. The script has left the backlog
    file unchanged, so stop.
 
-   On `ok:true`, stage ONLY `.planning/agile/backlog.json` and commit it by
-   path with `docs: reorder the backlog` (protected-branch guard applies,
+   On `ok:true`, read the setting:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
+   ```
+
+   Unless it is false, stage ONLY `.planning/agile/backlog.json` and commit it
+   by path with `docs: reorder the backlog` (protected-branch guard applies,
    `references/git-guard.md` rail 1):
    `git commit -m "docs: reorder the backlog" -- .planning/agile/backlog.json`.
-   Then show the new order as step 1 does.
+   When it is false, make no commit. Then show the new order as step 1 does.
 
    An argument that isn't one move is asked about once, in plain words, never
    guessed, and the run ends on the question.

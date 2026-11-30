@@ -77,10 +77,13 @@ the bottom of `.planning/agile/backlog.json`.
    guard applies) - this never touches the user's in-flight changes. Report the
    one line captured and where.
 
-   On an agile project, stage ONLY `.planning/agile/backlog.json` and commit it
+   On an agile project, read `planning.commit_docs` with
+   `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs`.
+   Unless it is false, stage ONLY `.planning/agile/backlog.json` and commit it
    by path with `docs: capture a backlog item` (the same protected-branch guard):
    `git commit -m "docs: capture a backlog item" -- .planning/agile/backlog.json`.
-   Report the new item's ID and that it sits at the bottom of the backlog.
+   When it is false, make no commit. Report the new item's ID and that it sits
+   at the bottom of the backlog.
 
 4. **`--cadence`: the note is about Cadence itself.** REPLACES steps 2-3.
    - **The queue** sits beside the global config layer: `CAPTURE.md` in the
