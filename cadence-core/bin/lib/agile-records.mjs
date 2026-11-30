@@ -166,6 +166,75 @@ export function makeEpic(agile, input) {
 }
 
 /** The next story ID: one more than the highest record in the stories folder, the project's one counter. @param {string} agile */
+/**
+ * Every story record in the stories folder, read and validated, since nothing indexes them (D-09). A record that doesn't read
+ * valid is listed in `bad` with its detail, so a caller that needs every link can refuse by name.
+ * @param {string} agile @returns {{records: Map<string, any>, bad: {id: string, detail: string}[]}}
+ */
+export function allStories(agile) {
+  /** @type {string[]} */
+  let names = [];
+  try { names = readdirSync(storiesDir(agile)); } catch {  }
+  const records = new Map();
+  const bad = [];
+  for (const name of names.sort()) {
+    const id = storyIdOfFile(name);
+    if (id === null) continue;
+    const got = readStory(agile, id);
+    if (got.ok) records.set(id, got.record); else bad.push({ id, detail: String(/** @type {any} */ (got).detail) });
+  }
+  return { records, bad };
+}
+
+/** The first cycle in the builds-on links, as the story IDs along it, or null. @param {Map<string, string[]>} links */
+function buildsOnCycle(links) {
+  const state = new Map();
+  /** @type {string[]} */
+  const path = [];
+  /** @param {string} id @returns {string[] | null} */
+  const walk = (id) => {
+    state.set(id, 1);
+    path.push(id);
+    for (const next of links.get(id) ?? []) {
+      if (state.get(next) === 1) return [...path.slice(path.indexOf(next)), next];
+      if (!state.has(next)) {
+        const found = walk(next);
+        if (found) return found;
+      }
+    }
+    path.pop();
+    state.set(id, 2);
+    return null;
+  };
+  for (const id of links.keys()) {
+    if (!state.has(id)) {
+      const found = walk(id);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/**
+ * D-17's write-time rule, run inside the lock before anything is written: every ID `buildsOn` lists is a story record that reads
+ * valid, and the links of all the stories as they would stand after the write form no cycle. `self` is the story being
+ * replaced, or null for a new one, which nothing builds on yet.
+ * @param {string} agile @param {string | null} self @param {string[]} buildsOn
+ */
+function buildsOnRefusal(agile, self, buildsOn) {
+  const { records, bad } = allStories(agile);
+  const broken = new Set(bad.map((b) => b.id));
+  const unknown = buildsOn.filter((id) => !records.has(id) && !broken.has(id));
+  if (unknown.length) return no(`builds_on names ${unknown.join(', ')}, which ${unknown.length === 1 ? 'has' : 'have'} no story record`, 'unknown-story');
+  const named = bad.filter((b) => buildsOn.includes(b.id));
+  if (named.length) return no(`builds_on names a story that doesn't read valid: ${named.map((b) => b.detail).join('; ')}`, 'unknown-story');
+  if (bad.length) return no(`a story's links can't be checked while ${bad.map((b) => b.id).join(', ')} doesn't read valid: ${bad[0].detail}`, 'invalid-record');
+  const links = new Map([...records].map(([id, r]) => [id, r.builds_on]));
+  if (self !== null) links.set(self, buildsOn);
+  const cycle = buildsOnCycle(links);
+  return cycle ? no(`builds_on would close a cycle: ${cycle.join(' -> ')}`, 'builds-cycle') : null;
+}
+
 function nextStoryId(agile) {
   let top = 0;
   /** @type {string[]} */
@@ -195,6 +264,8 @@ export function makeStory(agile, input) {
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, content.epic);
     if (gone) return gone;
+    const unbuilt = buildsOnRefusal(agile, null, content.builds_on);
+    if (unbuilt) return unbuilt;
     const id = nextStoryId(agile);
     const rec = { id, delivers: content.delivers, acceptance: content.acceptance, files: content.files, builds_on: content.builds_on,
       epic: content.epic, plan: content.plan, result: content.result, status: 'backlog' };
@@ -220,6 +291,8 @@ export function editStory(agile, id, input) {
     const rec = { ...had.record, ...given };
     const wrong = recordProblem(rec, STORY_FIELDS);
     if (wrong) return no(`the story ${wrong}`);
+    const unbuilt = 'builds_on' in given ? buildsOnRefusal(agile, id, rec.builds_on) : null;
+    if (unbuilt) return unbuilt;
     writeRecord(storyRecord(agile, id), rec);
     return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
   });
