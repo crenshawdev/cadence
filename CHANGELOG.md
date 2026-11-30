@@ -11,8 +11,8 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](./docs/his
 
 - **Captures kept by 4.5.0 and 4.5.1 move into the backlog.** On the agile path,
   the captures 4.5.0 and 4.5.1 kept in `.planning/agile/backlog.md` move into
-  the backlog as rough items on the first `backlog add` or `backlog move`, and
-  the old file is removed. Tests: `tests/agile-backlog.test.mjs`.
+  the backlog as rough items on the first `backlog show`, `backlog add`,
+  `backlog move` or `backlog cut`, and the old file is removed. Tests: `tests/agile-backlog.test.mjs`.
 
 ## [4.5.1] - 2026-11-27
 

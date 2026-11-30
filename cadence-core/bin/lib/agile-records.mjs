@@ -916,6 +916,8 @@ export function cutBacklogItem(agile, id, input) {
   if (bad) return no(bad);
   const entries = /** @type {AgileRecord[]} */ (/** @type {AgileRecord} */ (input).stories);
   return underAgileLock(agile, () => {
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
     const file = backlogFile(agile);
     const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
@@ -947,10 +949,20 @@ export function cutBacklogItem(agile, id, input) {
 
 /**
  * The backlog in order, each entry with its record: an item's own, and a story's read through readStory. A story whose record
- * doesn't read valid refuses the show, since every read validates.
+ * doesn't read valid refuses the show, since every read validates. The first show moves the old capture file's captures in, under the
+ * lock, so refinement sees them; a refusal from that refuses the show and writes nothing.
  * @param {string} agile
  */
 export function showBacklog(agile) {
+  return underAgileLock(agile, () => {
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
+    return listBacklog(agile);
+  });
+}
+
+/** @param {string} agile */
+function listBacklog(agile) {
   const had = readBacklogOrSeed(agile);
   if (had.ok === false) return had;
   const items = new Map(had.backlog.items.map((it) => [it.id, it]));

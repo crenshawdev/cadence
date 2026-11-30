@@ -171,7 +171,7 @@ export function backlogFile(agile) {
   return join(agile, `backlog${RECORD}`);
 }
 
-/** The capture file Cadence 4.5.0 and 4.5.1 kept on the agile path; the next backlog write moves what's in it and removes it. The only spelling of that name. @param {string} agile */
+/** The capture file Cadence 4.5.0 and 4.5.1 kept on the agile path; the first backlog show, add, move or cut moves what's in it and removes it. The only spelling of that name. @param {string} agile */
 export function oldCaptureFile(agile) {
   return join(agile, 'backlog.md');
 }
