@@ -722,7 +722,7 @@ export function moveSprint(agile, number, to) {
 
 
 /**
- * The user's close of an epic, the one way an epic moves from open to done (D-20). Refused while any story of the epic doesn't read
+ * The user's close of an epic, the one way an epic moves from open to done (D-20). Refused while the backlog lists any of its items (D-17), while any story of the epic doesn't read
  * done, and while any story record doesn't read valid, since it can't be shown done. Read and written inside the agile lock.
  * @param {string} agile @param {string} id
  */
@@ -734,6 +734,11 @@ export function closeEpic(agile, id) {
     if (had.record.status === 'done') return no(`${id} is already done`, 'bad-move');
     const { records, bad } = allStories(agile);
     if (bad.length) return no(`${id} can't close while ${bad.map((b) => b.id).join(', ')} doesn't read valid: ${bad[0].detail}`, 'invalid-record');
+    // an item the order still lists is uncut, and a cut one has handed its place to stories the check below waits on (D-17)
+    const listed = readBacklogOrSeed(agile);
+    if (listed.ok === false) return listed;
+    const uncut = listed.backlog.items.filter((it) => it.epic === id && listed.backlog.order.includes(it.id)).map((it) => it.id);
+    if (uncut.length) return no(`${id} can't close while the backlog still lists ${uncut.join(', ')}, which ${uncut.length === 1 ? "isn't" : "aren't"} cut into stories`, 'not-done');
     const open = [...records.values()].filter((r) => r.epic === id && r.status !== 'done').map((r) => `${r.id} (${r.status})`);
     if (open.length) return no(`${id} can't close while ${open.join(', ')} ${open.length === 1 ? "isn't" : "aren't"} done`, 'not-done');
     writeRecord(epicFile(agile, id), { ...had.record, status: 'done' });
