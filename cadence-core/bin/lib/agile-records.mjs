@@ -4,7 +4,7 @@
 // every write takes the agile folder's one lock, reads what it depends on inside it, and goes through the planning store
 'use strict';
 
-import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { addItem, moveEntry, readBacklog, writeBacklog } from './agile-backlog.mjs';
 import {
@@ -160,13 +160,29 @@ function linkInside(agile, path) {
   return null;
 }
 
-/** Every write of a journal made again in order, then the journal removed; each is a file's whole text, so a replay is safe to repeat. @param {string} agile @param {{path: string, text: string}[]} writes */
-function applyJournal(agile, writes) {
+/** Where a write's parent folder really is when that isn't inside the agile folder, else null. The folder must exist. @param {string} agile @param {string} path */
+function realOutside(agile, path) {
+  const home = realpathSync(agile);
+  const parent = realpathSync(dirname(join(agile, path)));
+  return parent === home || parent.startsWith(`${home}${sep}`) ? null : parent;
+}
+
+/**
+ * Every write of a journal made again in order, then the journal removed; each is a file's whole text, so a replay is safe to repeat.
+ * The links are checked again right before each write, since a folder can become one after the journal was validated; a write that would land outside refuses and the journal stays.
+ * @param {string} agile @param {{path: string, text: string}[]} writes @returns {Refused | null}
+ */
+export function applyJournal(agile, writes) {
   for (const w of writes) {
+    const swapped = linkInside(agile, w.path);
+    if (swapped) return no(`${pendingFile(agile)} holds a write to ${JSON.stringify(w.path)} through ${swapped}, which is a link, so it was not made`, 'invalid-journal');
     makeDir(dirname(join(agile, w.path)));
+    const outside = realOutside(agile, w.path);
+    if (outside) return no(`${pendingFile(agile)} holds a write to ${JSON.stringify(w.path)} whose folder is really ${outside}, outside the agile folder, so it was not made`, 'invalid-journal');
     atomicWrite(join(agile, w.path), w.text);
   }
   unlinkFile(pendingFile(agile));
+  return null;
 }
 
 /** A journal left by a write that was interrupted is finished before anything else; null when none is there, else the refusal. @param {string} agile @returns {Refused | null} */
@@ -183,8 +199,7 @@ function replayPending(agile) {
   }
   const bad = journalProblem(agile, rec);
   if (bad) return no(`${file} ${bad}`, 'invalid-journal');
-  applyJournal(agile, rec.writes);
-  return null;
+  return applyJournal(agile, rec.writes);
 }
 
 /**
@@ -209,8 +224,7 @@ export function writeTogether(agile, writes) {
   if (bad) return no(`the writes ${bad}`, 'invalid-journal');
   makeDir(agile);
   atomicWrite(pendingFile(agile), `${JSON.stringify(journal, null, 2)}\n`);
-  applyJournal(agile, journal.writes);
-  return { ok: /** @type {const} */ (true) };
+  return applyJournal(agile, journal.writes) ?? { ok: /** @type {const} */ (true) };
 }
 
 /** A record's epic reads valid, or the refusal naming it. @param {string} agile @param {string} epic @returns {Refused | null} */
