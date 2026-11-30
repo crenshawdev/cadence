@@ -160,5 +160,6 @@ export function storyRecordsDirs(agile) {
   try { root = lstatSync(agile); } catch { /* no agile folder: no story, no folder */ }
   if (root && !root.isDirectory()) failed.push({ path: agile, error: 'a link or file where the agile folder should be - not followed' });
   else if (root) walk(agile);
-  return { dirs: dirs.sort(), failed };
+  // code-unit order, what bare .sort() gave; localeCompare would reshuffle it by locale
+  return { dirs: dirs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), failed };
 }
