@@ -7,25 +7,33 @@
 // Usage: agile.mjs check [--dir <.planning>]
 //        agile.mjs start [--dir <.planning>]
 //        agile.mjs stage-switch [--dir <.planning>]
+//        agile.mjs epic add --payload <file> | epic show --id <epic ID> | epic close --id <epic ID>   [--dir <.planning>]
+//        agile.mjs story add --payload <file> | story edit --id <story ID> --payload <file> | story show --id <story ID>
+//        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]
+//        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
+//        agile.mjs sprint move --id <sprint number> --to <state>
 //
 // one JSON object on stdout; a refusal names the next step
 // a start does one of four things (action): `switch` an old-path project, `finish` a switch stopped partway, `mark` a
 // project that has nothing of the old path's, or `already` when the project is on this path and nothing is left to do
 // a switch is judged, moved and marked under its own lock, so a second start waits its turn
+// the epic, story and sprint calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
+// read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
 'use strict';
 
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
-import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile } from './lib/agile-paths.mjs';
-import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
+import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { addStoryToSprint, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory } from './lib/agile-records.mjs';
+import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
 import { ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
 import { signingProblem } from './lib/git-signing.mjs';
 import { atomicWrite, ensureRecordsIgnore, makeDir, movePath, recordsPath, unlinkFile, withPlanningFileLock } from './lib/planning-store.mjs';
-import { convertingRefusal, fromRoot } from './lib/project-homes.mjs';
+import { convertingRefusal, fromRoot, missingRelease, onAgilePath } from './lib/project-homes.mjs';
 import { REBUILDABLE, emptyState, markAgile, readState, recordsReady, statePath } from './lib/project-state.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 
@@ -401,14 +409,115 @@ function planningDir(given) {
   return (given || '.planning').replace(/[/\\]+$/, '') || '/';
 }
 
+/** Each record call and the flags it reads. */
+const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
+  'epic add': ['--payload'], 'epic show': ['--id'], 'epic close': ['--id'],
+  'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'],
+  'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'],
+});
+
+/** The spelling each ID flag must have, and how a refusal says it. */
+/** The flags a call may leave out. */
+const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'] });
+
+
+const ID_RULES = /** @type {Record<string, [(v: string) => boolean, string]>} */ ({
+  epic: [validEpicId, 'an epic ID like E-02'], story: [validStoryId, 'a story ID like ST-1'], sprint: [validSprintNumber, 'a sprint number like 1'],
+});
+
+/** The most a payload file may hold; a record is a few lines, so anything past this is not one. */
+const PAYLOAD_MAX_BYTES = 1 << 20;
+
+/** @param {string} detail @returns {Refusal} */
+function notWritten(detail) {
+  return { reason: 'payload', detail, hint: 'give --payload a readable file holding one JSON object, then re-run; nothing was written' };
+}
+
+/** The JSON a payload file holds, or the refusal. @param {string} file @returns {{ok: true, value: unknown} | {ok: false, refusal: Refusal}} */
+function readPayload(file) {
+  let st;
+  try { st = statSync(file); } catch {
+    return { ok: false, refusal: notWritten(`${file} is not there or can't be read`) };
+  }
+  if (!st.isFile() || st.size > PAYLOAD_MAX_BYTES) return { ok: false, refusal: notWritten(`${file} is not a plain file under ${PAYLOAD_MAX_BYTES} bytes`) };
+  try { return { ok: true, value: JSON.parse(readFileSync(file, 'utf8')) }; } catch (e) {
+    return { ok: false, refusal: notWritten(`${file} isn't JSON: ${e instanceof Error ? e.message : String(e)}`) };
+  }
+}
+
+/** Why a record call can't run on this project at all, or null. Nothing is read or written to find out. @param {string} dir @returns {Refusal | null} */
+function recordRefusal(dir) {
+  const converting = convertingRefusal(dir);
+  if (converting) return { reason: 'needs-converting', ...converting };
+  if (!onAgilePath(dir)) {
+    return { reason: 'not-agile', detail: `${dir} is not on the agile path, so it keeps no epic or story records`,
+      hint: 'start the agile path with /cad-agile, then re-run; nothing was written' };
+  }
+  const missing = missingRelease(dir);
+  return missing === null ? null : { reason: 'no-agile-folder', detail: missing, hint: 'run /cad-agile, which makes the folder, then re-run; nothing was written' };
+}
+
+const RECORD_HINTS = /** @type {Record<string, string>} */ ({
+  'invalid-record': 'put that record back from git or fix it by hand, then re-run; nothing was written',
+  'agile-locked': 'another writer holds the agile folder, so re-run in a moment; nothing was written',
+});
+
+/**
+ * One epic, story or sprint call. A flag is read only when the call takes it, and a payload file only after the project and
+ * every ID pass.
+ * @param {string} key @param {string} dir @param {Record<string, string | undefined>} flags
+ */
+function recordCall(key, dir, flags) {
+  const lacking = Object.keys(flags).find((flag) => flags[flag] === undefined && !(OPTIONAL_FLAGS[key] ?? []).includes(flag));
+  if (lacking) return refuse({ reason: 'missing-flag', detail: `${key} needs ${lacking}`, hint: `add ${lacking} with its value, then re-run; nothing was written` });
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  const agile = agileDir(dir);
+  const [kind, verb] = key.split(' ');
+  for (const [flag, value] of Object.entries(flags)) {
+    const [rule, spelled] = ID_RULES[flag === '--story' ? 'story' : flag === '--sprint' ? 'sprint' : kind];
+    if (flag !== '--payload' && flag !== '--to' && value !== undefined && !rule(value)) {
+      return refuse({ reason: 'bad-id', detail: `${JSON.stringify(value)} is not ${spelled}`,
+        hint: `give ${flag} ${spelled}, then re-run; nothing was written` });
+    }
+  }
+  /** @type {unknown} */
+  let body;
+  if (flags['--payload'] !== undefined) {
+    const got = readPayload(flags['--payload']);
+    if (got.ok === false) return refuse(got.refusal);
+    body = got.value;
+  }
+  const id = String(flags['--id']);
+  const done = key === 'epic add' ? makeEpic(agile, body)
+    : key === 'epic show' ? readEpic(agile, id)
+      : key === 'epic close' ? closeEpic(agile, id)
+      : key === 'story add' ? makeStory(agile, body)
+        : key === 'story edit' ? editStory(agile, id, body)
+          : key === 'story show' ? readStory(agile, id)
+            : key === 'story move' ? moveStory(agile, id, String(flags['--to']), flags['--sprint'])
+            : key === 'sprint add' ? makeSprint(agile, body)
+              : key === 'sprint add-story' ? addStoryToSprint(agile, id, String(flags['--story']))
+                : key === 'sprint move' ? moveSprint(agile, id, String(flags['--to'])) : readSprint(agile, id);
+  if (done.ok === false) {
+    return refuse({ reason: done.reason, detail: done.detail, hint: RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
+  }
+  emit({ ok: true, record: done.record, ...('before' in done ? { before: done.before, after: done.record.status } : {}) });
+}
+
 const argv = process.argv.slice(2);
 const arg = rowReader(argv, CONTRACTS['agile.mjs']);
+const key = subcommandKey(argv, CONTRACTS['agile.mjs']);
 
 try {
   if (argv[0] === 'check') check(planningDir(arg('check', '--dir')));
   else if (argv[0] === 'start') start(planningDir(arg('start', '--dir')), arg('start', '--expect'));
   else if (argv[0] === 'stage-switch') stageSwitch(planningDir(arg('stage-switch', '--dir')));
-  else emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start [--dir <.planning>] | stage-switch [--dir <.planning>]' });
+  else if (key in RECORD_CALLS) {
+    recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
+  } else {
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|show|close | story add|edit|show|move | sprint add|add-story|show|move' });
+  }
 } catch (e) {
   emitCaught(e);
 }

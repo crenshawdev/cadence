@@ -75,11 +75,6 @@ export function releaseFile(agile) {
   return join(agile, 'release.md');
 }
 
-/** An epic's file, inside whichever agile folder is being read or built. @param {string} agile @param {string} epic */
-export function epicFile(agile, epic) {
-  return join(agile, 'epics', epic, 'epic.md');
-}
-
 /** Where each closed release's files go, a folder per version. @param {string} agile */
 export function releasesDir(agile) {
   return join(agile, 'releases');
@@ -105,20 +100,88 @@ export function closingVersion(name) {
   return name.startsWith(CLOSING) && name.length > CLOSING.length ? name.slice(CLOSING.length) : null;
 }
 
-/** An epic's retrospective, written as it's accepted. @param {string} agile @param {string} epic */
-export function retroFile(agile, epic) {
-  return join(agile, 'epics', epic, 'retro.md');
+// --- the records: D-06's layout and D-11's ID rules, the one place either is spelled ---
+
+const STORY_ID = /^ST-([1-9]\d*)$/;
+const EPIC_ID = /^E-\d{2,}$/;
+const SPRINT_NUMBER = /^[1-9]\d*$/;
+
+/** @param {unknown} id a story ID is ST- and a positive integer with no leading zero */
+export function validStoryId(id) {
+  return typeof id === 'string' && STORY_ID.test(id);
 }
 
-/** A story's file, beside its epic's. @param {string} agile @param {string} story */
-export function storyFile(agile, story) {
-  return join(agile, 'epics', story.replace(/-\d+$/, ''), `${story}.md`);
+/** @param {unknown} id an epic ID is E- and two or more digits */
+export function validEpicId(id) {
+  return typeof id === 'string' && EPIC_ID.test(id);
 }
 
-/** The number a story file's name carries in that epic, or null when the name isn't one. @param {string} name @param {string} epic */
-export function storyNumber(name, epic) {
-  const m = /^(E-\d{2,})-([1-9]\d*)\.md$/.exec(name);
-  return m && m[1] === epic ? Number(m[2]) : null;
+/** @param {unknown} n a sprint number is a positive integer with no leading zero, spelled or counted */
+export function validSprintNumber(n) {
+  return (typeof n === 'string' || typeof n === 'number') && SPRINT_NUMBER.test(String(n)) && Number.isSafeInteger(Number(n));
+}
+
+/** The story ID a record's file name carries, or null when the name isn't one. @param {string} name */
+export function storyIdOfFile(name) {
+  return name.endsWith(RECORD) && validStoryId(name.slice(0, -RECORD.length)) ? name.slice(0, -RECORD.length) : null;
+}
+
+/** The sprint number a sprint folder's name carries, or null when the name isn't one. @param {string} name */
+export function sprintNumberOfDir(name) {
+  return validSprintNumber(name) && String(Number(name)) === name ? Number(name) : null;
+}
+
+/** The ID of the nth story, the counter's one spelling. @param {number} n */
+export function storyId(n) {
+  return `ST-${n}`;
+}
+
+/** The number a story ID carries, or null when it isn't one. @param {string} id */
+export function storyIdNumber(id) {
+  const m = typeof id === 'string' ? STORY_ID.exec(id) : null;
+  return m ? Number(m[1]) : null;
+}
+
+const RECORD = '.json';
+
+/** Where every story's record sits, one file each, standalone or in an epic. @param {string} agile */
+export function storiesDir(agile) {
+  return join(agile, 'stories');
+}
+
+/** A story's record. @param {string} agile @param {string} story */
+export function storyRecord(agile, story) {
+  return join(storiesDir(agile), `${story}${RECORD}`);
+}
+
+/** Where each epic's folder goes. @param {string} agile */
+export function epicsDir(agile) {
+  return join(agile, 'epics');
+}
+
+/** An epic's record, inside whichever agile folder is being read or built. @param {string} agile @param {string} epic */
+export function epicFile(agile, epic) {
+  return join(epicsDir(agile), epic, `epic${RECORD}`);
+}
+
+/** Where each sprint's folder goes. @param {string} agile */
+export function sprintsDir(agile) {
+  return join(agile, 'sprints');
+}
+
+/** A sprint's record. @param {string} agile @param {string | number} sprint */
+export function sprintFile(agile, sprint) {
+  return join(sprintsDir(agile), String(sprint), `sprint${RECORD}`);
+}
+
+/** A sprint's retrospective, beside its record. @param {string} agile @param {string | number} sprint */
+export function sprintRetroFile(agile, sprint) {
+  return join(sprintsDir(agile), String(sprint), `retro${RECORD}`);
+}
+
+/** The file the agile folder's one lock is taken on; the lock itself is its `.lock` sibling. @param {string} agile */
+export function agileLockFile(agile) {
+  return join(agile, 'agile');
 }
 
 const STORY_RECORDS = '.records';

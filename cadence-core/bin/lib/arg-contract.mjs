@@ -954,7 +954,7 @@ export const CONTRACTS = {
       '--no-numbers': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
   },
-  // check takes only --dir, and start adds --expect: a start needs no design, and it writes no release
+  // check takes only --dir, and start adds --expect: a start needs no design, and it writes no release; the epic, story and sprint calls add their payload, id and story
   'agile.mjs': {
     '*': {
       '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -965,6 +965,49 @@ export const CONTRACTS = {
       '--expect': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'stage-switch': {},
+    // the record calls: a payload is the JSON file holding the record's content fields, an id the record named. Not required
+    // here: a call with two of these would refuse on whichever is read first, so agile.mjs names the missing one itself
+    'epic add': {
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'epic show': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // the user's close of an epic: the one call that moves it from open to done
+    'epic close': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'story add': {
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'story edit': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'story show': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // --sprint is a sprint's number (1, 2, ...), not the sprint file planning.mjs's seams take under that name; only a send-back to ready reads it
+    'story move': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // a sprint's number is --id, and the story it takes is --story
+    'sprint add': {
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'sprint add-story': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'sprint show': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'sprint move': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
   },
   // why.mjs takes a query (<path>[:<line>]) as its positional argument, never a subcommand, so the bare row carries
   // the whole flag set, as skim.mjs does. --dir is the repository root and sits on '*' like every seam's

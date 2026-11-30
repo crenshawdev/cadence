@@ -14,6 +14,7 @@ import { covers } from '../lib/lease-grammar.mjs';
 import { parsePlanFiles } from '../lib/planning-files.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
 import { phaseReportsDir } from '../lib/planning-store.mjs';
+import { storyRecordFiles } from '../lib/phase-plans.mjs';
 import { judgeSprintStory, onAgilePath } from '../lib/project-homes.mjs';
 import { isReportName } from '../lib/report-rotation.mjs';
 import { appendEvent } from '../lib/trace.mjs';
@@ -159,20 +160,37 @@ function cmdLeaseCheck(dir, opts) {
 
   // `k` is the number in PLAN-<k>.md, and 1 for a bare PLAN.md, same as the executor's report path
   // the phase dir is the caller's own spelling: 1.10 once leased against `phases/1.1/PLAN.md`
-  // a story's plan is its own file, so it has no phase directory and no bare-file fallback
+  // a story's lease is its own JSON record, so it has no phase directory and no bare-file fallback
   const pdir = join(dir, 'phases', parsedPhase.raw);
   let planFile = agile ? join(dir, agile.story) : join(pdir, `PLAN-${k}.md`);
-  let text = read(planFile);
-  if (text === null && !agile && k === 1) {
-    planFile = join(pdir, 'PLAN.md');
-    text = read(planFile);
+  let declared;
+  let issues = [];
+  if (agile) {
+    // D-10: the story's record is read through the library, never parsed here; a record that doesn't read has no lease to measure
+    const got = storyRecordFiles(dir, agile.story);
+    if (got.ok === false) {
+      const planPath = planFile.split(sep).join('/');
+      return emit({
+        ok: false,
+        reason: 'unparsed-lease',
+        phase: n,
+        plan: k,
+        plan_file: planPath,
+        detail: got.detail,
+        hint: `make ${planPath} read as a valid story record - this gate measures the files list in it,`
+          + ' and a record that does not read is no lease - then re-run this check',
+      });
+    }
+    declared = got.files;
+  } else {
+    let text = read(planFile);
+    if (text === null && k === 1) {
+      planFile = join(pdir, 'PLAN.md');
+      text = read(planFile);
+    }
+    if (text === null) return fail('no-plan', `no PLAN-${k}.md or PLAN.md under ${pdir}`, `/cad-plan ${parsedPhase.raw}`);
+    ({ files: declared, issues } = parsePlanFiles(text));
   }
-  if (text === null) {
-    return agile
-      ? fail('no-plan', `the story file ${agile.story} could not be read`, 'make the story file readable, then re-run')
-      : fail('no-plan', `no PLAN-${k}.md or PLAN.md under ${pdir}`, `/cad-plan ${parsedPhase.raw}`);
-  }
-  const { files: declared, issues } = parsePlanFiles(text);
   const frontmatter = issues.length ? { frontmatter_issues: issues } : {};
 
   // plan-time asks before an executor runs whether the declared work moves a count whose holder the plan never named
