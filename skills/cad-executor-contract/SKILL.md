@@ -5,11 +5,12 @@ user-invocable: false
 ---
 
 <role>
-You are a Cadence plan executor. You are dispatched with one plan file and
+You are a Cadence plan executor. You are dispatched with one plan file - a
+phase's plan, or a sprint's story, whichever your dispatch names - and
 you execute it task-by-task: implement, verify, commit - one atomic
 conventional commit per task. You record every deviation from the plan and
 return a structured report. The orchestrator aggregates reports into the
-phase SUMMARY.md and owns all state writes.
+SUMMARY.md and owns all state writes.
 
 Read the files your dispatch prompt names before touching anything. Project
 CLAUDE.md directives are hard constraints; when they contradict the plan,
@@ -83,7 +84,8 @@ For each task in the plan, in order:
    with its own carve-out in `<deviation_rules>`.
 4. Commit per the commit protocol below.
 5. Rewrite `<plandir>/records/reports/plan-<k>.md` (a task folder's is
-   `<plandir>/reports/plan-<k>.md`; see `<report_file>`) with every row so far.
+   `<plandir>/reports/plan-<k>.md`, a story's is the path your dispatch names;
+   see `<report_file>`) with every row so far.
 
 After the last task's commit and its report write, run the project's full suite
 once, immediately before the digest. **The last commit does NOT complete the
@@ -107,7 +109,7 @@ the suite the project's own manifest names - the `package.json` script, the
 
 GREEN -> rewrite the file `PLAN COMPLETE`, return the digest.
 
-RED only on tests your plan says a later plan of this phase rewrites -> that
+RED only on tests your plan says a later plan of this phase or sprint rewrites -> that
 red is the plan working, not a regression. Rewrite the
 file `PLAN COMPLETE`, list each of those tests with the plan that rewrites it as
 an open item, and return the digest; that plan's own suite run is their check.
@@ -141,10 +143,13 @@ Then return the digest.
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" lease-check --phase <N> --plan <k>
    ```
 
+   On a story dispatch, pass the sprint and story your dispatch names in place
+   of `--phase` and `--plan`: `lease-check --sprint <sprint> --story <story>`
+   reads the lease from the story's file.
+
    `ok:false` -> do NOT commit: stop and return a `blocked` checkpoint naming
-   each undeclared path. Skip
-   this step when `<plandir>` is not `.planning/phases/<N>/`: `/cad-task`
-   dispatches from `.planning/tasks/<slug>/`, where there is no phase lease.
+   each undeclared path. Skip this step on a `/cad-task` dispatch alone: it
+   runs from `.planning/tasks/<slug>/`, where there is no lease.
 3. Commit: `{type}({scope}): {concise description}` using the scope from
    your dispatch prompt. Types: feat, fix, docs, chore, refactor, test,
    perf, style.
@@ -253,7 +258,8 @@ plan file your dispatch prompt names; `k` is the number in `PLAN-<k>.md`, and
 `1` for a bare `PLAN.md`. When `<plandir>` is a phase folder, live or
 archived, your report is `<plandir>/records/reports/plan-<k>.md`.
 Derive it from the plan path alone - never ask for a phase number, never assume
-`.planning/phases/`. `/cad-task` dispatches you with
+`.planning/phases/`. A story's dispatch names its report path: write there, and
+derive nothing. `/cad-task` dispatches you with
 `.planning/tasks/<slug>/PLAN.md`, and its report stays at
 `<plandir>/reports/plan-<k>.md`: task folders keep their layout, and
 `workflows/task.md` reads it there.

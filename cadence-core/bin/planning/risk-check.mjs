@@ -13,6 +13,7 @@ import {
 } from './core.mjs';
 import { isPlainObject, mergeLayers } from '../lib/config-merge.mjs';
 import { requirePlanKey } from '../lib/plan-key.mjs';
+import { judgeSprintStory } from '../lib/project-homes.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
 import { requirePhaseArg } from '../lib/require-int.mjs';
 import { scanDiff } from '../lib/risk-diff.mjs';
@@ -54,8 +55,31 @@ const REVIEWER_TEXT_PATHSPECS = Object.freeze([
 // the check used to be prose telling a model to scan a diff, and a skipped one looked the same as a clean one
 // run records on every call past arg validation, and status refuses a phase with a completed range and no record
 
+// The agile path's scope: a sprint and a story, a file each, in the phase and plan slots. Null when neither flag came; a
+// refusal is emitted here and comes back `refused`, so both faces stop on it. The one home of these sentences.
+function agileScope(face, dir, opts) {
+  if (opts.sprint === undefined && opts.story === undefined) return null;
+  for (const flag of ['phase', 'plan']) {
+    if (opts[flag] !== undefined) {
+      fail('bad-args', `${face} --sprint and --story take the place of --phase and --plan, so --${flag} can't be given with them`,
+        'name the work by its sprint and story files or by --phase and --plan, never both - nothing was recorded');
+      return { refused: true };
+    }
+  }
+  const judged = judgeSprintStory(dir, opts.sprint, opts.story);
+  if (judged.ok === false) {
+    fail('bad-args', `${face} ${judged.reason}`,
+      'name a plain file inside the agile folder for each, with no space or comma in its path, and give --sprint with'
+      + ' --story - nothing was recorded');
+    return { refused: true };
+  }
+  return { refused: false, sprint: judged.sprint, story: judged.story };
+}
+
 function cmdRiskCheckRun(dir, opts) {
-  const parsedPhase = requirePhaseArg(opts.phase);
+  const agile = agileScope('risk-check run', dir, opts);
+  if (agile && agile.refused) return;
+  const parsedPhase = agile ? { ok: true, raw: agile.sprint, value: agile.sprint } : requirePhaseArg(opts.phase);
   if (!parsedPhase.ok) {
     return fail('bad-args', 'risk-check run needs --phase <N>',
       'pass --phase <N> for the phase whose committed range is being checked, then re-run');
@@ -64,8 +88,8 @@ function cmdRiskCheckRun(dir, opts) {
 
   // same key grammar as status, which derives keys like `1-fix`; requireInt refused them and left the gate stuck
   // a valueless flag arrives as boolean true and Number(true) is 1, so refuse a non-string first
-  let plan;
-  if ('plan' in opts) {
+  let plan = agile ? agile.story : undefined;
+  if (!agile && 'plan' in opts) {
     const parsedPlan = requirePlanKey(opts.plan);
     if (!parsedPlan.ok) {
       return fail('bad-args', 'risk-check run --plan needs the worker key after it - a plan number '
@@ -278,7 +302,9 @@ const RISK_SKIP_EVENT = 'risk_check_skipped';
 const FIRE_RECEIPTS = ['adjudication', 'rearm', 'gate_pass', 'override', 'deferral'];
 
 function cmdRiskCheckStatus(dir, opts) {
-  const parsedPhase = requirePhaseArg(opts.phase);
+  const agile = agileScope('risk-check status', dir, opts);
+  if (agile && agile.refused) return;
+  const parsedPhase = agile ? { ok: true, raw: agile.sprint, value: agile.sprint } : requirePhaseArg(opts.phase);
   if (!parsedPhase.ok) {
     return fail('bad-args', 'risk-check status needs --phase <N>',
       'pass --phase <N> for the phase whose fires are being reported, then re-run');
@@ -287,23 +313,26 @@ function cmdRiskCheckStatus(dir, opts) {
 
   // a named range is all or none: a plan number alone isn't a range identity, and a partial one reads as phase-wide
   // all of it is `--plan <k> --base <ref>` plus one scope, `--head <ref>` or `--staged`, since run records both
-  const given = ['plan', 'base', 'head', 'staged'].filter((f) => f in opts);
+  // on the sprint form the story stands where --plan does
+  const named = (f) => (f === 'plan' && agile ? agile.story !== undefined : f in opts);
+  const given = ['plan', 'base', 'head', 'staged'].filter(named);
   const staged = 'staged' in opts;
+  const planFlag = agile ? '--story' : '--plan';
   /** @type {{plan: string, base: string, head: string|null, base_id: string,
    *   head_id: string|null, staged?: boolean, index_id?: string|null} | null} */
   let wanted = null;
   if (given.length) {
     const scopes = ['head', 'staged'].filter((f) => f in opts);
-    if (!('plan' in opts) || !('base' in opts) || scopes.length !== 1) {
+    if (!named('plan') || !('base' in opts) || scopes.length !== 1) {
       return fail('bad-args',
-        'risk-check status takes --plan <k> --base <ref> and exactly one of --head <ref> or'
+        `risk-check status takes ${agile ? '--story <file>' : '--plan <k>'} --base <ref> and exactly one of --head <ref> or`
         + ' --staged, or none of the four',
-        'send --plan and --base with ONE scope - --head <ref> for a committed range, --staged for'
-        + ' the index against --base - or none of them for the phase-wide answer; a half-named'
+        `send ${planFlag} and --base with ONE scope - --head <ref> for a committed range, --staged for`
+        + ` the index against --base - or none of them for the ${agile ? 'sprint' : 'phase'}-wide answer; a half-named`
         + ' range would report on a record some other range left');
     }
     // the same predicate risk-check run reads, so enforce and report can't disagree on what a key is
-    const parsedPlan = requirePlanKey(opts.plan);
+    const parsedPlan = agile ? { ok: true, key: agile.story } : requirePlanKey(opts.plan);
     if (!parsedPlan.ok) {
       return fail('bad-args', 'risk-check status --plan needs the worker key after it - a plan '
         + 'number or the key the dispatch was bracketed under (`1-fix`): --plan <k>',
@@ -624,14 +653,20 @@ function cmdRiskCheckStatus(dir, opts) {
       missing: offending.map((row) => row.plan),
       // never folded into `missing`: no record can be written for these keys, so run would send the caller to a refusal
       ...(malformed.size ? { malformed: [...malformed] } : {}),
+      // the --phase form refuses a sprint's file, so the sprint form's hint names the flags that take it
       hint: unfiredOnly
-        ? `fire the blocking ${RISK_TRIGGER} review for each plan listed and record its outcome`
-          + ` (one of ${FIRE_RECEIPTS.join(', ')}) under this phase's correlation id and that plan,`
+        ? `fire the blocking ${RISK_TRIGGER} review for each ${agile ? 'story' : 'plan'} listed and record its outcome`
+          + ` (one of ${FIRE_RECEIPTS.join(', ')}) under this ${agile ? 'sprint' : 'phase'}'s correlation id and that ${agile ? 'story' : 'plan'},`
           + ' then re-run this check'
-        : `run risk-check run --phase ${parsedPhase.raw} --plan <k> --base <ref> --head <ref>`
-          + ' for each plan listed (or, for a plan that landed no commits,'
-          + ` trace append --family outcome --event ${RISK_SKIP_EVENT} --plan <k> --sha <that end>),`
-          + ' then re-run this check',
+        : agile
+          ? `run risk-check run --sprint ${opts.sprint} --story <file> --base <ref> --head <ref>`
+            + ' for each story listed (or, for a story that landed no commits,'
+            + ` trace append --sprint ${opts.sprint} --story <file> --family outcome --event ${RISK_SKIP_EVENT} --sha <that end>),`
+            + ' then re-run this check'
+          : `run risk-check run --phase ${parsedPhase.raw} --plan <k> --base <ref> --head <ref>`
+            + ' for each plan listed (or, for a plan that landed no commits,'
+            + ` trace append --family outcome --event ${RISK_SKIP_EVENT} --plan <k> --sha <that end>),`
+            + ' then re-run this check',
     });
   }
   // nothing to require isn't a failure, or a gate would block every phase's first plan; a malformed key rides the pass

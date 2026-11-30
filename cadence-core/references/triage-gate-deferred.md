@@ -24,6 +24,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" deferred record --pha
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase <N> --family outcome --event deferral --trigger <trigger> --plan <k> --base <base> --sha <head> [--round <round>]
 ```
 
+  A story's fire passes `--sprint <sprint> --story <story>` in place of `--phase <N>` and `--plan`.
+  A task's fire on the agile path passes `--phase 0 --task <slug>` to `deferred record`.
+
   Then the run CONTINUES. No halt, no ask, no re-arm here, and nothing is fixed
   at the fire - the finding is answered at `/cad-land`, which refuses while any
   queue member is unadjudicated. The queue member is COMMITTED, unlike the

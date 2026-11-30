@@ -1,7 +1,7 @@
 ---
 name: cad-agile
-description: "The agile path's one command - starts a release from a Seldon design with --brief, or from a short interview without one, and on a project that has one open refines its next epic with you, builds its next story, asks you to accept a finished epic, closes a finished release or names what comes next"
-argument-hint: "[--brief <design folder>]"
+description: "Starts the agile path - archives an old-path project's files or marks a new project"
+argument-hint: ""
 allowed-tools:
   - Read
   - Write
@@ -10,20 +10,13 @@ allowed-tools:
   - Glob
   - AskUserQuestion
   - PushNotification
-  - Task
-  - Workflow
-  - Workflow(cadence:review-panel)
   - SlashCommand
 ---
 
 <objective>
-With no release open, ask what the project's setup leaves open, then turn the
-Seldon design `--brief` names, or one written from a short interview without
-it, into `.planning/agile/` and commit it. With one
-open, refine its next epic with the user, have an executor agent build its
-next story, ask the user
-to accept a finished epic, close the release once every epic is done, or name
-its next step.
+Start the agile path: an old-path project's files move into
+`.planning/_archive-old-path/` once you say yes, and any other project is
+marked. Adding an epic isn't built yet.
 </objective>
 
 <execution_context>

@@ -1,9 +1,10 @@
 // @ts-check
 // agile-paths.mjs - the one place that spells where the agile path keeps its files, so a planning store can move them later
-// pure: a planning root in, a path out
+// pure: a planning root in, a path out, except storyRecordsDirs, which lists folders
 'use strict';
 
-import { join } from 'node:path';
+import { lstatSync, readdirSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 const AGILE_DIR = 'agile';
 
@@ -44,7 +45,7 @@ export function agileTasksDir(agile) {
   return join(agile, 'tasks');
 }
 
-/** The open todos, seeds and notes a refinement reads. @param {string} agile */
+/** The agile path's backlog of open todos, seeds and notes. @param {string} agile */
 export function agileBacklogFile(agile) {
   return join(agile, 'backlog.md');
 }
@@ -118,4 +119,47 @@ export function storyFile(agile, story) {
 export function storyNumber(name, epic) {
   const m = /^(E-\d{2,})-([1-9]\d*)\.md$/.exec(name);
   return m && m[1] === epic ? Number(m[2]) : null;
+}
+
+const STORY_RECORDS = '.records';
+
+/** Where a story's review fires leave their records: a folder beside its file, named for it. @param {string} file a story's file */
+export function storyRecordsDir(file) {
+  return join(dirname(file), `${basename(file)}${STORY_RECORDS}`);
+}
+
+/**
+ * Every story records folder under the agile folder, and what couldn't be read on the way. Nothing is followed: a link
+ * is listed as the folder it stands in for, so its reader refuses it, and a link to a folder is never walked.
+ * @param {string} agile @returns {{dirs: string[], failed: {path: string, error: string}[]}}
+ */
+export function storyRecordsDirs(agile) {
+  /** @type {string[]} */
+  const dirs = [];
+  /** @type {{path: string, error: string}[]} */
+  const failed = [];
+  const walk = (/** @type {string} */ at) => {
+    let ents;
+    try { ents = readdirSync(at, { withFileTypes: true }); } catch (e) {
+      if (!e || /** @type {any} */ (e).code !== 'ENOENT') failed.push({ path: at, error: e && /** @type {any} */ (e).message ? /** @type {any} */ (e).message : String(e) });
+      return;
+    }
+    for (const ent of ents) {
+      const path = join(at, ent.name);
+      // the writer builds the lowercase name and accepts any story file, so a case-folding volume or a story inside a
+      // records folder must still be found, and anything else at a records name is a fault for the reader to refuse
+      if (ent.name.toLowerCase().endsWith(STORY_RECORDS) && !ent.isDirectory() && !ent.isSymbolicLink()) {
+        failed.push({ path, error: 'a file where a story records folder should be - not read' });
+        continue;
+      }
+      if (ent.name.toLowerCase().endsWith(STORY_RECORDS)) dirs.push(path);
+      if (ent.isDirectory()) walk(path);
+    }
+  };
+  let root = null;
+  try { root = lstatSync(agile); } catch { /* no agile folder: no story, no folder */ }
+  if (root && !root.isDirectory()) failed.push({ path: agile, error: 'a link or file where the agile folder should be - not followed' });
+  else if (root) walk(agile);
+  // code-unit order, what bare .sort() gave; localeCompare would reshuffle it by locale
+  return { dirs: dirs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), failed };
 }

@@ -12,7 +12,7 @@ allowed-tools:
 <objective>
 Three kinds, landing in `.planning/CAPTURE.md`, or on an agile project
 (`.planning/agile/` exists and `.planning/PROJECT.md` doesn't) in
-`.planning/agile/backlog.md`, which the next refinement reads - or, with
+`.planning/agile/backlog.md` - or, with
 `--cadence`, in Cadence's own queue (step 4):
 - **todo** - an actionable item, tagged to a phase, so it resurfaces where it
   matters.

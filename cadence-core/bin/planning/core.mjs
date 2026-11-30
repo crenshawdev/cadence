@@ -17,7 +17,8 @@ import { isQueueName, queueIdentity } from '../lib/deferred-queue.mjs';
 import { PLAN_FILE, planFilesIn, planFilesOf, planNumber } from '../lib/phase-plans.mjs';
 import { classifyPhaseList, parseRequirements, parseUat, uatComplete } from '../lib/planning-files.mjs';
 import { codemapDir, deferredDir, phaseRecordsDir, phaseReportsDir, recordsPath } from '../lib/planning-store.mjs';
-import { onAgilePath, tasksHome } from '../lib/project-homes.mjs';
+import { agileDir, storyRecordsDir, storyRecordsDirs } from '../lib/agile-paths.mjs';
+import { agileFileJudge, fromRoot, judgeSprintStory, onAgilePath, tasksHome } from '../lib/project-homes.mjs';
 import { READS_FILE, isReadsRotationMarker } from '../lib/read-trace.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
 import { requirePhaseArg, requireInt } from '../lib/require-int.mjs';
@@ -492,6 +493,33 @@ const planKey = (v) => (v === undefined || v === null ? '' : String(v));
 const RECORD_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
+ * A fire's sprint and story, judged, or null when it named neither: they stand where --phase and --task do, so each is
+ * refused beside them. A sprint with no story is refused too, since a sprint has no records home of its own here.
+ * A refusal is emitted here and answers `refused`; the one home of these sentences. One shape, as resolveRange has: strict
+ * is off in CI, where a JSDoc union doesn't narrow.
+ * @param {string} face @param {string} dir @param {any} opts
+ * @returns {{refused: boolean, sprint: string, story: string} | null}
+ */
+function fireStory(face, dir, opts) {
+  if (opts.sprint === undefined && opts.story === undefined) return null;
+  for (const flag of ['phase', 'task']) {
+    if (opts[flag] !== undefined) {
+      fail('bad-args', `${face} --sprint and --story take the place of --phase and --task, so --${flag} can't be given with them`,
+        'name the fire by its sprint and story files or by --phase (and --task for a task), never both - nothing was written');
+      return { refused: true, sprint: '', story: '' };
+    }
+  }
+  const judged = judgeSprintStory(dir, opts.sprint, opts.story);
+  if (judged.ok === false || judged.story === undefined) {
+    fail('bad-args', `${face} ${judged.ok === false ? judged.reason : '--sprint needs --story, the story the fire belongs to'}`,
+      'name a plain file inside the agile folder for each, with no space or comma in its path, and give --story with'
+      + ' --sprint - nothing was written');
+    return { refused: true, sprint: '', story: '' };
+  }
+  return { refused: false, sprint: judged.sprint ?? '', story: judged.story };
+}
+
+/**
  * The identity a fire's artifact is filed under, validated once: phase as spelled, two tokens, re-arm round, two refs.
  * Shared because `adjudication` and `deferred record` write into one directory and could disagree on the fire.
  * It emits its own refusal and answers null, like readJsonPayload, so the caller's arm is `if (!id) return;`.
@@ -499,12 +527,15 @@ const RECORD_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
  * @param {string} dir the planning directory, for the tree-aware spelling check
  * @param {any} opts
  * @returns {{n: string, trigger: string, discriminator: string, round: number,
- *            base: string, head: string, task?: string} | null}
- *   `task` is only there when the fire named one.
+ *            base: string, head: string, task?: string, story?: string} | null}
+ *   `task` is only there when the fire named one. A story's fire carries `n` as its sprint's file and `story` as its own.
  */
 function fireIdentity(face, dir, opts) {
+  // an agile fire names a sprint and a story, each a file, where a phase fire names --phase and a task fire --task
+  const agile = fireStory(face, dir, opts);
+  if (agile && agile.refused) return null;
   // before the token rails and fireHome, whose `no-phase-dir` names the right directory but neither fix
-  const parsedPhase = phaseGuard(face, dir, opts.phase, `${face} needs --phase <N>`,
+  const parsedPhase = agile ? { raw: agile.sprint } : phaseGuard(face, dir, opts.phase, `${face} needs --phase <N>`,
     `pass --phase <N> for the phase this fire belongs to, then re-run the ${face}`,
     `re-run the ${face} with one of those two spellings - nothing was written`);
   if (!parsedPhase) return null;
@@ -569,9 +600,7 @@ function fireIdentity(face, dir, opts) {
     fail('bad-args',
       `${face} --phase 0 is a TASK's number and resolves no phase home - a task keeps its `
       + `record beside the sibling REVIEW file under .planning/${tasksHome(dir).rel}/<slug>/`,
-      'pass --task <slug> naming the task directory. `deferred record` takes it for an agile '
-      + 'story only: the old path\'s queue reads the two phase homes, so a member written under a '
-      + 'slug there would never be found');
+      'pass --task <slug> naming the task directory');
     return null;
   }
 
@@ -588,7 +617,7 @@ function fireIdentity(face, dir, opts) {
     return null;
   }
 
-  return { n, trigger, discriminator, round, base, head, task };
+  return { n, trigger, discriminator, round, base, head, task, ...(agile ? { story: agile.story } : {}) };
 }
 
 /**
@@ -599,9 +628,29 @@ function fireIdentity(face, dir, opts) {
  * @param {string} dir @param {string} n the phase as the caller spelled it
  * @param {string} what the artifact, for the refusal's wording
  * @param {string} [task] the task slug, when this fire is a task's
+ * @param {string} [story] the story's file as the planning root names it, when this fire is a story's: its own records folder
  * @returns {string|null}
  */
-function fireHome(dir, n, what, task) {
+function fireHome(dir, n, what, task, story) {
+  if (story) {
+    // like a phase's records folder: the writer makes it on its first write, and one already there must be real
+    const sdir = storyRecordsDir(join(dir, story));
+    const rel = fromRoot(dir, sdir);
+    let sstat = null;
+    if (realChain(dir, dirname(rel))) {
+      try { sstat = lstatSync(sdir); } catch { /* not made yet */ }
+    } else {
+      fail('records-unusable', `${dirname(rel)}/ is not a real folder under ${dir}, so a write there could leave the tree`,
+        'clear that path and re-run - nothing was written');
+      return null;
+    }
+    if (sstat && !sstat.isDirectory()) {
+      fail('records-unusable', notRealDirDetail(`${rel}/`, sstat, 'a write'),
+        'clear that path and re-run - nothing was written');
+      return null;
+    }
+    return sdir;
+  }
   if (task) {
     const { path, rel } = tasksHome(dir);
     const tdir = join(path, task);
@@ -745,14 +794,22 @@ const PHASE_RECORDS_REL = posixRel(phaseRecordsDir('.'));
 /**
  * The directories a queue member may live in: `rel` is how an answer names it, `path` where it is on disk.
  * Each holds one directory per phase; `inner` is the folder inside a phase's directory that holds its members, empty
- * for the carried queue, whose phase directory holds them directly. On the agile path the one home is the tasks
- * folder, one directory per task, and `task` says so.
+ * for the carried queue, whose phase directory holds them directly. On the agile path the tasks folder is one home, one
+ * directory per task, and `task` says so; each story's records folder is one more, holding its members directly, and
+ * `story` says so, with `fault` set where the agile folder couldn't be listed for them.
  * @param {string} dir the planning directory
- * @returns {{rel: string, path: string, inner: string, task?: boolean}[]}
+ * @returns {{rel: string, path: string, inner: string, task?: boolean, story?: boolean, fault?: string}[]}
  */
 function queueHomes(dir) {
-  // the agile path has no phases: a story's deferred fire leaves its member beside its review, in its task's folder
-  if (onAgilePath(dir)) { const home = tasksHome(dir); return [{ rel: home.rel, path: home.path, inner: '', task: true }]; }
+  // the agile path has no phases: a task's fire leaves its member in its task's folder, a story's in its records folder
+  if (onAgilePath(dir)) {
+    const home = tasksHome(dir);
+    const stories = storyRecordsDirs(agileDir(dir));
+    return [{ rel: home.rel, path: home.path, inner: '', task: true },
+      ...stories.dirs.map((path) => ({ rel: fromRoot(dir, path), path, inner: '', story: true })),
+      // a folder that couldn't be listed may hold members, so it rides as a home that says why it can't be read
+      ...stories.failed.map((f) => ({ rel: fromRoot(dir, f.path), path: f.path, inner: '', story: true, fault: f.error }))];
+  }
   return [{ rel: 'phases', path: join(dir, 'phases'), inner: PHASE_RECORDS_REL },
     { rel: DEFERRED_REL, path: deferredDir(dir), inner: '' }];
 }
@@ -787,7 +844,99 @@ function readQueue(dir, wantPhase) {
   // redactUrl on every message: a land refusal prints these, and they can carry a path nobody wants published
   const why = (/** @type {any} */ e) => redactUrl(e && e.message ? e.message : String(e));
 
+  // one folder's members. `check` answers whether to keep one: true, false to leave it out, or the detail that lists it unreadable
+  const readMembers = (/** @type {string} */ pdir, /** @type {string} */ where, /** @type {boolean} */ absentOk,
+    /** @type {(id: {phase: string}) => boolean|string} */ check, /** @type {boolean} */ storyHome = false) => {
+    /** @type {string[]} */
+    let names;
+    try { names = readdirSync(pdir); } catch (e) {
+      // a phase that wrote no record has no records folder, which is absence and not a fault
+      if (absentOk && e && /** @type {any} */ (e).code === 'ENOENT') return;
+      unreadable.push({ path: where, detail: why(e) });
+      return;
+    }
+    const present = new Set(names);
+    for (const name of names) {
+      if (!isQueueName(name)) continue;
+      const path = `${where}/${name}`;
+      const file = join(pdir, name);
+      let stat = null;
+      try { stat = lstatSync(file); } catch (e) {
+        unreadable.push({ path, detail: why(e) });
+        continue;
+      }
+      if (!stat.isFile()) {
+        unreadable.push({ path, detail: 'not a regular file - a symlink wearing a queue member\'s name is not a queue member' });
+        continue;
+      }
+      let parsed;
+      try { parsed = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
+        unreadable.push({ path, detail: why(e) });
+        continue;
+      }
+      const id = queueIdentity(name, parsed);
+      if (!id.ok) {
+        unreadable.push({ path, detail: id.detail });
+        continue;
+      }
+      // supersession is one filename comparison, regular files only, or a link to anything could clear a queue
+      const record = recordName(id.trigger, id.discriminator, id.round);
+      const superseded = () => {
+        if (!present.has(record)) return false;
+        let rstat = null;
+        try { rstat = lstatSync(join(pdir, record)); } catch { return false; /* unreadable is not superseded */ }
+        if (!rstat.isFile()) return false;
+        if (!storyHome) return true;
+        // a story's folder is shared by every sprint it passes through, so only its own sprint's ruling clears it
+        try { return JSON.parse(readFileSync(join(pdir, record), 'utf8'))?.phase === id.phase; } catch { return false; }
+      };
+      // a story's ruling clears its member before the sprint is judged, so a sprint file moved away unblocks no land
+      if (storyHome && superseded()) continue;
+      const kept = check(id);
+      if (typeof kept === 'string') {
+        unreadable.push({ path, detail: kept });
+        continue;
+      }
+      if (!kept) continue;
+      if (!storyHome && superseded()) continue;
+      members.push({
+        phase: id.phase,
+        trigger: id.trigger,
+        discriminator: id.discriminator,
+        round: id.round,
+        path,
+        findings: id.findings,
+      });
+    }
+  };
+
   for (const home of queueHomes(dir)) {
+    if (home.fault !== undefined) {
+      unreadable.push({ path: `${home.rel}/`, detail: why(home.fault) });
+      continue;
+    }
+    if (home.story) {
+      // readdirSync follows a link, so the folder is asked first, as a records folder is: a link would list files from outside the tree
+      let sstat = null;
+      try { sstat = lstatSync(home.path); } catch (e) {
+        if (e && /** @type {any} */ (e).code === 'ENOENT') continue;
+        unreadable.push({ path: `${home.rel}/`, detail: why(e) });
+        continue;
+      }
+      if (!sstat.isDirectory()) {
+        unreadable.push({ path: `${home.rel}/`, detail: 'a symlink or file where the records folder should be - not followed' });
+        continue;
+      }
+      // the member's phase is the sprint its fire named, a file the agile folder holds as the planning root spells it
+      readMembers(home.path, home.rel, true, (id) => {
+        const sprint = agileFileJudge(dir, join(dir, id.phase));
+        if (sprint.ok === false || sprint.rel !== id.phase) {
+          return `queue member says phase ${id.phase} but that is not a sprint file the agile folder holds`;
+        }
+        return wantPhase === null || id.phase === wantPhase;
+      }, true);
+      continue;
+    }
     let entries;
     try { entries = readdirSync(home.path, { withFileTypes: true }); } catch (e) {
       // ENOENT is absence (the carried queue only exists once a close carried something); anything else might hide one
@@ -821,60 +970,10 @@ function readQueue(dir, wantPhase) {
           continue;
         }
       }
-      /** @type {string[]} */
-      let names;
-      try { names = readdirSync(pdir); } catch (e) {
-        // a phase that wrote no record has no records folder, which is absence and not a fault
-        if (home.inner && e && /** @type {any} */ (e).code === 'ENOENT') continue;
-        unreadable.push({ path: where, detail: why(e) });
-        continue;
-      }
-      const present = new Set(names);
-      for (const name of names) {
-        if (!isQueueName(name)) continue;
-        const path = `${where}/${name}`;
-        const file = join(pdir, name);
-        let stat = null;
-        try { stat = lstatSync(file); } catch (e) {
-          unreadable.push({ path, detail: why(e) });
-          continue;
-        }
-        if (!stat.isFile()) {
-          unreadable.push({ path, detail: 'not a regular file - a symlink wearing a queue member\'s name is not a queue member' });
-          continue;
-        }
-        let parsed;
-        try { parsed = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
-          unreadable.push({ path, detail: why(e) });
-          continue;
-        }
-        const id = queueIdentity(name, parsed);
-        if (!id.ok) {
-          unreadable.push({ path, detail: id.detail });
-          continue;
-        }
-        // a member's phase must match its directory, or a hand move makes --phase narrow to a phase it doesn't claim;
-        // a task's member is a phase 0 fire, in the folder of the task it was fired for
-        if (home.task ? id.phase !== '0' : id.phase !== ent.name) {
-          unreadable.push({ path, detail: `queue member says phase ${id.phase} but sits in ${where}/` });
-          continue;
-        }
-        // supersession is one filename comparison, regular files only, or a link to anything could clear a queue
-        const record = recordName(id.trigger, id.discriminator, id.round);
-        if (present.has(record)) {
-          let rstat = null;
-          try { rstat = lstatSync(join(pdir, record)); } catch { /* unreadable is not superseded */ }
-          if (rstat && rstat.isFile()) continue;
-        }
-        members.push({
-          phase: id.phase,
-          trigger: id.trigger,
-          discriminator: id.discriminator,
-          round: id.round,
-          path,
-          findings: id.findings,
-        });
-      }
+      // a member's phase must match its directory, or a hand move makes --phase narrow to a phase it doesn't claim;
+      // a task's member is a phase 0 fire, in the folder of the task it was fired for
+      readMembers(pdir, where, !!home.inner, (id) => (home.task ? id.phase !== '0' : id.phase !== ent.name)
+        ? `queue member says phase ${id.phase} but sits in ${where}/` : true);
     }
   }
   // sorted so a refusal prints the same list twice running and the two homes interleave by phase

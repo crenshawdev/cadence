@@ -18,7 +18,7 @@ import { integrationBranchName, configuredNameProblem, releaseBranchName } from 
 import { agileDir, releaseFile, releasesDir, tagSafeVersion } from './lib/agile-paths.mjs';
 import { newerRelease } from './lib/release-decision.mjs';
 import { readReleaseFile } from './lib/agile-read.mjs';
-import { onAgilePath } from './lib/project-homes.mjs';
+import { convertingRefusal, onAgilePath } from './lib/project-homes.mjs';
 import { resolveReapBranch, decideCleanup, decideGateHalt } from './lib/close-decision.mjs';
 // the one statement of what an entry means to a settling fire; here because lib/close-decision.mjs has no deps or I/O
 import { unfixedFromEntries } from './lib/filing-decision.mjs';
@@ -103,6 +103,13 @@ function cleanup(dir, branchArg, baseArg, mergedArg) {
     return emit({ ok: true, action: 'skip', returnToBase: false, pull: false, reap: false,
       baseRefused: true, branch: null, clearIntegrationName: false, reason: `${refused}: leave HEAD and the integration branch in place`,
       base, warnings });
+  }
+  // a 4.5.1 agile project's branch lives in its release folder, which this Cadence no longer reads: guessing one from PROJECT.md could reap the wrong branch
+  const converting = convertingRefusal(join(dir, '.planning'));
+  if (converting !== null) {
+    return emit({ ok: true, action: 'skip', returnToBase: false, pull: false, reap: false,
+      baseRefused: false, branch: null, clearIntegrationName: false,
+      reason: `${converting.hint}: leave HEAD and the integration branch in place`, base, warnings });
   }
   const mergedList = readMergedBranches(dir, base);
   // a hand-edited layer never met `config.mjs set`, so a name failing the grammar counts as unset and is named

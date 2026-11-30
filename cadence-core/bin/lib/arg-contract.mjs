@@ -318,11 +318,16 @@ export const CONTRACTS = {
     // no flags of its own: it rebuilds the state file of the planning directory --dir names
     'state-rebuild': {},
     // --plan-time is the same operation asked before an executor runs, against the plan's declared lease and the
-    // census registry, not after the fact against the staged set. A flag, not a second word. --plan stays required on
-    // both arms, since neither can resolve a plan file without it.
+    // census registry, not after the fact against the staged set. A flag, not a second word.
     'lease-check': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
-      '--plan': { required: true, type: 'int', value: 'refuse', bare: 'refuse' },
+      // --phase and --plan are `required: false` because exactly one of them and --sprint <file> with --story <file> names the
+      // lease; the handler refuses neither, as it always has
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      '--plan': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint and story, a file in the agile folder each: the lease is the story file's `files:`. The seam
+      // refuses either with --phase or --plan, a sprint with no story, a story with no sprint, and a file the agile judge turns away
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--plan-time': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
     // --out-dir is an existing directory: with it the brief is written there, without it the brief is composed and checked only;
@@ -394,7 +399,12 @@ export const CONTRACTS = {
     // either-or the four fields can't state. risk-check run refuses both-or-neither. --staged is boolean, so both
     // axes are fallback.
     'risk-check run': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` because exactly one of --phase <N> and --sprint <file> names the work; the seam refuses neither
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint and story, a file in the agile folder each, standing where --phase and --plan do. The seam
+      // refuses either with --phase or --plan, a story without its sprint, and a file the agile judge turns away
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--plan': { required: false, type: 'plan-key', value: 'refuse', bare: 'refuse' },
       '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--head': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -405,7 +415,11 @@ export const CONTRACTS = {
     // exactly one of --head and --staged) needs a record for that scope, so an earlier narrower range can't satisfy a
     // later one. --staged mirrors the run row; exactly-one is the seam's check.
     'risk-check status': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` for the reason it is on `risk-check run`: a sprint stands in its place
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the sprint and story, as on `risk-check run`; the story takes --plan's place in the named range
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--plan': { required: false, type: 'plan-key', value: 'refuse', bare: 'refuse' },
       // optional here, required on run: the named range is all-or-none and the seam owns that rule
       '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -414,7 +428,12 @@ export const CONTRACTS = {
     },
     // The adjudication record a blocking or adjudicated fire leaves beside its REVIEW-<trigger>-<discriminator>.md.
     adjudication: {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` because exactly one of --phase <N> and --sprint <file> names the fire; the seam refuses neither
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint and story, a file each, standing where --phase and --task do: the record lands in the
+      // story's own records folder. The seam refuses either with --phase or --task, a sprint with no story, and a file the judge turns away
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--discriminator': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       // --base and --head are both required, as on risk-check run; the seam stores full ids, not the caller's spelling
@@ -434,7 +453,10 @@ export const CONTRACTS = {
     // The adjudicated gate's REVIEW-<trigger>-<discriminator>.md: Markdown, six headings per survivor. --base and
     // --head ride the file's header; fireIdentity requires both, as it does for the record and the queue member.
     'review-file': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` for the reason it is on `adjudication`: a sprint and a story stand in its place
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--discriminator': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -456,7 +478,10 @@ export const CONTRACTS = {
     // --answers-file is the main session's answers (voice, index, then a ruling and/or fix_commit, fix_file or overridden); each
     // call keeps what earlier ones were given in the out-dir, so a later answer replaces only its own finding's.
     'workflow-run': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` because exactly one of --phase <N> and --sprint <file> names the run; the seam refuses neither
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint, a file in the agile folder standing where --phase does; --plans and --plan-reads then take story keys
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--run-file': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--out-dir': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--answers-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -499,14 +524,17 @@ export const CONTRACTS = {
     },
     // the queue member a deferred gate leaves beside its REVIEW file: findings on disk, nothing ruled yet
     'deferred record': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` for the reason it is on `adjudication`: a sprint and a story stand in its place
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--discriminator': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--head': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--round': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // --task is an agile story's, whose member sits beside its REVIEW file for the land there to read; the old path's
+      // --task is 4.5.1's story form, whose member sits beside its REVIEW file for the land there to read; the old path's
       // land walks the two phase homes only, so the handler refuses it on an old-path project
       '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
@@ -527,7 +555,12 @@ export const CONTRACTS = {
       '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
     },
     'trace append': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` because exactly one of --phase <N> and --sprint <file> names the work; the seam refuses neither
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint and story, a file in the agile folder each, standing where --phase and --plan do. The seam
+      // refuses either with --phase or --plan, a story without its sprint, and a file the agile judge turns away
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--family': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--event': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       // --plan, --sha, --base and --detail fall back on both axes, the drop the shared body already performs. --step,
@@ -579,7 +612,12 @@ export const CONTRACTS = {
     // the arm is inferred from --detail (present -> checkpoint, absent -> return). The inference reads the resolved
     // detail, so --detail-file selects checkpoint exactly as the inline form does.
     'trace close': {
-      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // --phase is `required: false` for the reason it is on `trace append`: a sprint stands in its place
+      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
+      // the agile path's sprint and story, a file in the agile folder each, standing where --phase and --plan do. The seam
+      // refuses either with --phase or --plan, a story without its sprint, and a file the agile judge turns away
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--plan': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
       '--role': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--tokens': { required: false, type: 'int', value: 'fallback', bare: 'refuse' },
@@ -829,6 +867,10 @@ export const CONTRACTS = {
       // run record, and --planning-root keeps the phase, plans and floor on the real tree while --file names the copy
       '--no-record': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
       '--planning-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // the agile path's phase and plan: a file in the agile folder each. They refuse on both axes, as --phase and --plan do, and
+      // a story needs its sprint; the bin refuses either with --phase or --plan, and a story with --bracket-plan
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // the prefixed name for the two reviews that resolve no routing: they dispatch the base cad-reviewer
     'agent-type': {
@@ -846,18 +888,23 @@ export const CONTRACTS = {
       '--key-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // --trigger rides the provider trace event so a cross-model fire joins its trigger. Review-only: consults have none
+    // --sprint and --story are route.mjs resolve's: the files an agile call records under, and a story needs its sprint
     review: {
       '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--model': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--effort': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--trigger': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     consult: {
       '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--model': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--effort': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'detect-models': {
       '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -907,55 +954,17 @@ export const CONTRACTS = {
       '--no-numbers': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
   },
-  // --design has no default: a start never picks a design on its own
+  // check takes only --dir, and start adds --expect: a start needs no design, and it writes no release
   'agile.mjs': {
     '*': {
       '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    next: {},
-    'design-folder': {
-      '--title': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    check: {
-      '--design': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
+    check: {},
+    // --expect is the digest check answered: a start refuses a project that has changed since
     start: {
-      '--design': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--commit-here': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--expect': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    answer: {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    propose: {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    refine: {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    size: {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'check-commands': {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'run-checks': {},
     'stage-switch': {},
-    move: {
-      '--to': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    note: {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    accept: {
-      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    evidence: {},
-    close: {
-      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'not-yet': {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
   },
   // why.mjs takes a query (<path>[:<line>]) as its positional argument, never a subcommand, so the bare row carries
   // the whole flag set, as skim.mjs does. --dir is the repository root and sits on '*' like every seam's
