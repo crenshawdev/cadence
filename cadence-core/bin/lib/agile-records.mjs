@@ -144,12 +144,26 @@ function journalProblem(agile, rec) {
     if (!inside) return `holds a write to ${JSON.stringify(w.path)}, which is not a path inside the agile folder`;
     const link = linkInside(agile, w.path);
     if (link) return `holds a write to ${JSON.stringify(w.path)} through ${link}, which is a link, so the write could land outside the agile folder`;
+    const twin = caseVariantOf(agile, w.path);
+    if (twin) return `holds a write to ${JSON.stringify(w.path)}, which differs from ${twin} only in letter case, so on a case-insensitive volume it would replace that record unchecked`;
     const wrong = textProblem(agile, w);
     if (wrong) return `holds a write to ${JSON.stringify(w.path)} whose text ${wrong}`;
   }
   return null;
 }
 
+
+/** The backlog or story file a path matches when letter case is ignored but not when it's exact, else null. @param {string} agile @param {string} path @returns {string | null} */
+function caseVariantOf(agile, path) {
+  const at = resolve(agile, path);
+  const backlog = resolve(backlogFile(agile));
+  if (at !== backlog && at.toLowerCase() === backlog.toLowerCase()) return backlog;
+  const parts = relative(resolve(agile), at).split(sep);
+  if (parts.length !== 2 || parts[0].toLowerCase() !== 'stories') return null;
+  const id = storyIdOfFile(parts[1].toUpperCase().replace(/\.JSON$/, '.json'));
+  const story = id === null ? null : resolve(storyRecord(agile, id));
+  return story !== null && at !== story ? story : null;
+}
 
 /** What a write's text holds wrong for the record its path names, or null; any other path is not checked. @param {string} agile @param {{path: string, text: string}} w @returns {string | null} */
 function textProblem(agile, w) {
