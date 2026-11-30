@@ -238,16 +238,25 @@ export function declaredPlanFiles(planningRoot, phase, planKey) {
 }
 
 /**
- * The story-scope face: a story's own file holds its plan (D-17), so its `files:` frontmatter is read through the reader
- * a plan's lease uses, and an unreadable file fails closed the same way. `story` is the path from the planning root.
+ * The story-scope face: the files list in a story's JSON record, read the way the lease check reads it (`storyRecordFiles`,
+ * D-10, D-21). A valid record is found and clean, and an empty list is undeclared as a plan with no `files:` is. A file that
+ * is no valid story record is found and not clean, so the floor is raised on a story whose lease can't be proved.
+ * `story` is the path from the planning root.
  * @param {string} planningRoot
  * @param {string} story
  * @returns {{files: string[], warnings: string[], found: number, clean: number,
  *   undeclared: string[]}}
  */
 export function declaredStoryFiles(planningRoot, story) {
-  const acc = { files: [], warnings: [], found: 0, clean: 0, undeclared: [] };
-  readOnePlan(join(planningRoot, story), acc, new Set());
+  const acc = { files: [], warnings: [], found: 1, clean: 0, undeclared: [] };
+  const got = storyRecordFiles(planningRoot, story);
+  if (got.ok === false) {
+    acc.warnings.push(`${W}${story} is not a valid story record (${got.detail}); no risk surface was computed from it`);
+    return acc;
+  }
+  acc.clean = 1;
+  if (!got.files.length) acc.undeclared.push(story);
+  acc.files = [...new Set(got.files)];
   return acc;
 }
 
