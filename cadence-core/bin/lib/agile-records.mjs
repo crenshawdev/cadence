@@ -505,7 +505,8 @@ export function moveSprint(agile, number, to) {
       const refused = closeRefusal(agile, rec);
       if (refused) return refused;
     }
-    writeRecord(sprintFile(agile, number), { ...rec, status: to });
+    // back to building starts a new round: the earlier round's outcome must not carry into the next review
+    writeRecord(sprintFile(agile, number), { ...rec, status: to, ...(to === 'building' ? { review: '' } : {}) });
     const now = readSprint(agile, number);
     return now.ok ? { ...now, before: from } : now;
   });
