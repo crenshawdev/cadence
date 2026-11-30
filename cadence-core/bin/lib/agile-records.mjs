@@ -177,7 +177,8 @@ export function allStories(agile) {
   try { names = readdirSync(storiesDir(agile)); } catch {  }
   const records = new Map();
   const bad = [];
-  for (const name of names.sort()) {
+  // code-unit order, what bare .sort() gave; localeCompare would reshuffle it by locale
+  for (const name of names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     const id = storyIdOfFile(name);
     if (id === null) continue;
     const got = readStory(agile, id);
