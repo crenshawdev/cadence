@@ -7,7 +7,7 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
-  agileLockFile, epicFile, sprintFile, sprintNumberOfDir, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, epicFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
 import { atomicWrite, makeDir, withPlanningFileLock } from './planning-store.mjs';
@@ -371,9 +371,12 @@ export function makeSprint(agile, input) {
   });
 }
 
+/** The sprint states that still take a story. */
+const ADDS_OPEN = ['planned', 'building'];
+
 /**
- * Add one story to a sprint: the same checks a make runs, and a story the sprint already lists is refused. Only the sprint
- * record is written, since the sprint owns the link.
+ * Add one story to a sprint: the same checks a make runs, and a story the sprint already lists is refused. A sprint in review
+ * or closed takes none, so no story joins after the done check. Only the sprint record is written, since the sprint owns the link.
  * @param {string} agile @param {string | number} number @param {string} story @returns {{ok: true, record: AgileRecord} | Refused}
  */
 export function addStoryToSprint(agile, number, story) {
@@ -382,6 +385,8 @@ export function addStoryToSprint(agile, number, story) {
   return underAgileLock(agile, () => {
     const had = readSprint(agile, number);
     if (had.ok === false) return had;
+    // the done check on the move to in review holds only while no story joins after it
+    if (!ADDS_OPEN.includes(had.record.status)) return no(`sprint ${number} is ${had.record.status}, and only a planned or building sprint takes a story`, 'sprint-shut');
     if (had.record.stories.includes(story)) return no(`sprint ${number} already lists ${story}`, 'story-listed');
     const refused = storiesRefusal(agile, had.record.epic, [story], Number(number));
     if (refused) return refused;
@@ -448,6 +453,60 @@ export function moveStory(agile, id, to, sprint) {
     }
     writeRecord(storyRecord(agile, id), { ...had.record, status: to });
     const now = readStory(agile, id);
+    return now.ok ? { ...now, before: from } : now;
+  });
+}
+
+
+/** The sprint moves the table allows: planned, building and in review, and a sprint in review can go back to building (D-08). */
+export const SPRINT_MOVES = Object.freeze({
+  planned: ['building'], building: ['in-review'], 'in-review': ['building', 'closed'], closed: [],
+});
+
+/** D-18's close guards: an outcome recorded, a retrospective file there, and with `accepted` every story done. @param {string} agile @param {any} sprint */
+function closeRefusal(agile, sprint) {
+  const n = sprint.number;
+  if (sprint.review === '') return no(`sprint ${n} has no acceptance or send-back recorded, so it can't close`, 'not-reviewed');
+  const retro = sprintRetroFile(agile, n);
+  let plain = false;
+  try { plain = lstatSync(retro).isFile(); } catch {  }
+  if (!plain) return no(`sprint ${n} has no retrospective at ${retro}, so it can't close`, 'no-retro');
+  if (sprint.review === 'accepted') {
+    const waiting = notDone(agile, sprint.stories);
+    if (waiting.length) return no(`sprint ${n} is accepted but ${waiting.join(', ')} ${waiting.length === 1 ? "isn't" : "aren't"} done`, 'not-done');
+  }
+  return null;
+}
+
+/**
+ * One status move of one sprint, read, checked and written inside the agile lock (D-23). A sprint, or one of its stories, that
+ * doesn't read valid refuses and writes nothing.
+ * @param {string} agile @param {string | number} number @param {string} to
+ */
+export function moveSprint(agile, number, to) {
+  if (!validSprintNumber(number)) return no(`${JSON.stringify(number)} is not a sprint number like 1`, 'bad-id');
+  if (!SPRINT_STATUSES.includes(to)) return no(`${JSON.stringify(to)} is not a sprint status: ${SPRINT_STATUSES.join(', ')}`, 'bad-move');
+  return underAgileLock(agile, () => {
+    const had = readSprint(agile, number);
+    if (!had.ok) return had;
+    const rec = had.record;
+    const from = rec.status;
+    if (from === to) return no(`sprint ${number} is already ${to}`, 'bad-move');
+    if (!SPRINT_MOVES[from].includes(to)) return no(`sprint ${number} can't go from ${from} to ${to}; from ${from} it can go to ${SPRINT_MOVES[from].join(', ') || 'nowhere'}`, 'bad-move');
+    for (const id of rec.stories) {
+      const got = readStory(agile, id);
+      if (got.ok === false) return no(`sprint ${number} lists ${id}, which doesn't read valid: ${got.detail}`, 'invalid-record');
+    }
+    if (to === 'in-review') {
+      const waiting = notDone(agile, rec.stories);
+      if (waiting.length) return no(`sprint ${number} can't go to in-review while ${waiting.join(', ')} ${waiting.length === 1 ? "isn't" : "aren't"} done`, 'not-done');
+    }
+    if (to === 'closed') {
+      const refused = closeRefusal(agile, rec);
+      if (refused) return refused;
+    }
+    writeRecord(sprintFile(agile, number), { ...rec, status: to });
+    const now = readSprint(agile, number);
     return now.ok ? { ...now, before: from } : now;
   });
 }

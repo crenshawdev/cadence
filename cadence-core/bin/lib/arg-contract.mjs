@@ -1000,6 +1000,10 @@ export const CONTRACTS = {
     'sprint show': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    'sprint move': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
   },
   // why.mjs takes a query (<path>[:<line>]) as its positional argument, never a subcommand, so the bare row carries
   // the whole flag set, as skim.mjs does. --dir is the repository root and sits on '*' like every seam's

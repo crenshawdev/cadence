@@ -11,6 +11,7 @@
 //        agile.mjs story add --payload <file> | story edit --id <story ID> --payload <file> | story show --id <story ID>
 //        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
+//        agile.mjs sprint move --id <sprint number> --to <state>
 //
 // one JSON object on stdout; a refusal names the next step
 // a start does one of four things (action): `switch` an old-path project, `finish` a switch stopped partway, `mark` a
@@ -25,7 +26,7 @@ import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
-import { addStoryToSprint, editStory, makeEpic, makeSprint, makeStory, moveStory, readEpic, readSprint, readStory } from './lib/agile-records.mjs';
+import { addStoryToSprint, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
@@ -412,7 +413,7 @@ function planningDir(given) {
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
   'epic add': ['--payload'], 'epic show': ['--id'],
   'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'],
-  'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'],
+  'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'],
 });
 
 /** The spelling each ID flag must have, and how a refusal says it. */
@@ -495,7 +496,8 @@ function recordCall(key, dir, flags) {
           : key === 'story show' ? readStory(agile, id)
             : key === 'story move' ? moveStory(agile, id, String(flags['--to']), flags['--sprint'])
             : key === 'sprint add' ? makeSprint(agile, body)
-              : key === 'sprint add-story' ? addStoryToSprint(agile, id, String(flags['--story'])) : readSprint(agile, id);
+              : key === 'sprint add-story' ? addStoryToSprint(agile, id, String(flags['--story']))
+                : key === 'sprint move' ? moveSprint(agile, id, String(flags['--to'])) : readSprint(agile, id);
   if (done.ok === false) {
     return refuse({ reason: done.reason, detail: done.detail, hint: RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
   }
@@ -513,7 +515,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|show | story add|edit|show|move | sprint add|add-story|show' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|show | story add|edit|show|move | sprint add|add-story|show|move' });
   }
 } catch (e) {
   emitCaught(e);
