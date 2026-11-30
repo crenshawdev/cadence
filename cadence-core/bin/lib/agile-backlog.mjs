@@ -27,7 +27,7 @@ const no = (detail, reason = 'invalid-record') => ({ ok: false, reason, detail }
 const plain = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** What a backlog read as `rec` holds wrong, or null. @param {unknown} rec @returns {string | null} */
-function backlogProblem(rec) {
+export function backlogProblem(rec) {
   if (!plain(rec)) return 'is not a JSON object';
   const top = /** @type {Record<string, unknown>} */ (rec);
   for (const k of Object.keys(top)) if (!TOP_FIELDS.includes(k)) return `has a field it shouldn't: ${k}`;

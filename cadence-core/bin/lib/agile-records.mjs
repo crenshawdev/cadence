@@ -5,8 +5,8 @@
 'use strict';
 
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { addItem, moveEntry, readBacklog, writeBacklog } from './agile-backlog.mjs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { addItem, backlogProblem, moveEntry, readBacklog, writeBacklog } from './agile-backlog.mjs';
 import {
   agileLockFile, backlogFile, epicFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
@@ -129,7 +129,7 @@ export function writeRecord(file, rec) {
 }
 
 /**
- * What a redo journal holds wrong, or null: `{writes: [{path, text}]}`, each path inside the agile folder and relative to it, and each text a string.
+ * What a redo journal holds wrong, or null: `{writes: [{path, text}]}`, each path inside the agile folder and relative to it, each text a string, and a text bound for backlog.json or a story file valid for that record.
  * @param {string} agile @param {unknown} rec @returns {string | null}
  */
 function journalProblem(agile, rec) {
@@ -144,8 +144,26 @@ function journalProblem(agile, rec) {
     if (!inside) return `holds a write to ${JSON.stringify(w.path)}, which is not a path inside the agile folder`;
     const link = linkInside(agile, w.path);
     if (link) return `holds a write to ${JSON.stringify(w.path)} through ${link}, which is a link, so the write could land outside the agile folder`;
+    const wrong = textProblem(agile, w);
+    if (wrong) return `holds a write to ${JSON.stringify(w.path)} whose text ${wrong}`;
   }
   return null;
+}
+
+
+/** What a write's text holds wrong for the record its path names, or null; any other path is not checked. @param {string} agile @param {{path: string, text: string}} w @returns {string | null} */
+function textProblem(agile, w) {
+  const at = resolve(agile, w.path);
+  const story = dirname(at) === resolve(storiesDir(agile)) ? storyIdOfFile(basename(at)) : null;
+  if (at !== resolve(backlogFile(agile)) && story === null) return null;
+  let rec;
+  try { rec = JSON.parse(w.text); } catch (e) { return `isn't JSON: ${/** @type {any} */ (e)?.message}`; }
+  if (story === null) {
+    const bad = backlogProblem(rec);
+    return bad ? `isn't a valid backlog: ${bad}` : null;
+  }
+  const bad = recordProblem(rec, STORY_FIELDS) ?? (rec.id === story ? null : `says its id is ${JSON.stringify(rec.id)}, not ${story}`);
+  return bad ? `isn't a valid story: ${bad}` : null;
 }
 
 /** The first folder on a journal path, below the agile folder, that is a link; null when none is, or the path stops at a folder not made yet. @param {string} agile @param {string} path @returns {string | null} */
