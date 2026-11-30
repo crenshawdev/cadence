@@ -6,7 +6,7 @@
 import { lstatSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { insideRoot, within } from './contained.mjs';
-import { agileBacklogFile, agileDeclinedFile, agileDir, agileFiledFile, agileTasksDir } from './agile-paths.mjs';
+import { agileDeclinedFile, agileDir, agileFiledFile, agileTasksDir } from './agile-paths.mjs';
 import { declinedPath, ensureRecordsDir, filedPath, makeDir } from './planning-store.mjs';
 import { readState } from './project-state.mjs';
 
@@ -50,9 +50,9 @@ export function tasksHome(planningRoot) {
   return { path, rel: fromRoot(planningRoot, path) };
 }
 
-/** The file a capture is added to. @param {string} planningRoot */
+/** The old path's capture file. The agile path keeps no capture file: its captures are backlog items. @param {string} planningRoot */
 export function captureHome(planningRoot) {
-  return onAgilePath(planningRoot) ? agileBacklogFile(agileDir(planningRoot)) : join(planningRoot, 'CAPTURE.md');
+  return join(planningRoot, 'CAPTURE.md');
 }
 
 /** @param {string} planningRoot */
