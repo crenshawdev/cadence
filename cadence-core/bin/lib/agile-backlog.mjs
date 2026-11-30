@@ -102,6 +102,21 @@ export function addItem(backlog, fields) {
   return { backlog: { order: [...backlog.order, item.id], items: [...backlog.items, item] }, item };
 }
 
+/** The backlog with a story at the bottom of the order (D-12). @param {Backlog} backlog @param {string} entry @returns {Backlog} */
+export function appendEntry(backlog, entry) {
+  return { order: [...backlog.order, entry], items: backlog.items };
+}
+
+/** The backlog with a story at the top of the order. @param {Backlog} backlog @param {string} entry @returns {Backlog} */
+export function prependEntry(backlog, entry) {
+  return { order: [entry, ...backlog.order], items: backlog.items };
+}
+
+/** The backlog without these entries, those it lists; the rest keep their order. @param {Backlog} backlog @param {string[]} entries @returns {Backlog} */
+export function removeEntries(backlog, entries) {
+  return { order: backlog.order.filter((e) => !entries.includes(e)), items: backlog.items };
+}
+
 /**
  * The backlog with one listed item replaced, in its place, by the story IDs, in their order; `items` stays as it was, since a cut item's record stays (D-11).
  * @param {Backlog} backlog @param {string} item @param {string[]} stories @returns {{ok: true, backlog: Backlog} | Refused}

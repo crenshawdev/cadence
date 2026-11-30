@@ -6,7 +6,7 @@
 
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { addItem, backlogProblem, cutEntry, moveEntry, readBacklog, writeBacklog } from './agile-backlog.mjs';
+import { addItem, appendEntry, backlogProblem, cutEntry, moveEntry, prependEntry, readBacklog, removeEntries, writeBacklog } from './agile-backlog.mjs';
 import {
   agileLockFile, backlogFile, epicFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
@@ -136,6 +136,9 @@ export function writeRecord(file, rec) {
   makeDir(dirname(file));
   atomicWrite(file, `${JSON.stringify(rec, null, 2)}\n`);
 }
+
+/** A record's file text, as writeRecord writes it. @param {unknown} rec */
+const recordText = (rec) => `${JSON.stringify(rec, null, 2)}\n`;
 
 /**
  * What a redo journal holds wrong, or null: `{writes: [{path, text}]}`, each path inside the agile folder and relative to it, each text a string, and a text bound for backlog.json or a story file valid for that record.
@@ -386,6 +389,30 @@ function nextStoryId(agile) {
 }
 
 /**
+ * The backlog a locked call edits: its file, or when the project has none yet the stories already waiting, as a project phase 2's code
+ * wrote has them: every `backlog` story and every `ready` story no open sprint holds, in ID order, with no items. The first locked write
+ * saves that order. A story or sprint that doesn't read valid refuses, since what is waiting can't be told without it.
+ * @param {string} agile @returns {{ok: true, backlog: import('./agile-backlog.mjs').Backlog} | Refused}
+ */
+function readBacklogOrSeed(agile) {
+  const file = backlogFile(agile);
+  try { lstatSync(file); return readBacklog(file); } catch (e) {
+    if (/** @type {any} */ (e)?.code !== 'ENOENT') return readBacklog(file);
+  }
+  const { records, bad } = allStories(agile);
+  if (bad.length) return no(`there is no ${file}, and what is waiting can't be listed from the stories while ${bad[0].id} doesn't read valid: ${bad[0].detail}`, 'invalid-record');
+  const held = new Set();
+  for (const n of sprintNumbers(agile)) {
+    const got = readSprint(agile, n);
+    if (got.ok === false) return got;
+    if (got.record.status !== 'closed') for (const id of got.record.stories) held.add(id);
+  }
+  const waiting = [...records.values()].filter((r) => r.status === 'backlog' || (r.status === 'ready' && !held.has(r.id)));
+  waiting.sort((a, b) => (storyIdNumber(a.id) ?? 0) - (storyIdNumber(b.id) ?? 0));
+  return { ok: true, backlog: { order: waiting.map((r) => r.id), items: [] } };
+}
+
+/**
  * Make a story, backlog, with the next ID. A story that names an epic needs that epic's record to read valid.
  * @param {string} agile @param {unknown} input @returns {{ok: true, record: AgileRecord} | Refused}
  */
@@ -406,7 +433,11 @@ export function makeStory(agile, input) {
     const id = nextStoryId(agile);
     const rec = { id, delivers: content.delivers, acceptance: content.acceptance, files: content.files, builds_on: content.builds_on,
       epic: content.epic, size: content.size, item: '', plan: content.plan, result: content.result, status: 'backlog' };
-    writeRecord(storyRecord(agile, id), rec);
+    // a story just made is waiting, so it goes at the bottom of the backlog under the same lock (D-12)
+    const had = readBacklogOrSeed(agile);
+    if (had.ok === false) return had;
+    const wrote = writeTogether(agile, [{ path: storyRecord(agile, id), text: recordText(rec) }, { path: backlogFile(agile), text: recordText(appendEntry(had.backlog, id)) }]);
+    if (wrote.ok === false) return wrote;
     return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
   });
 }
@@ -522,7 +553,11 @@ export function makeSprint(agile, input) {
     if (refused) return refused;
     const numbers = sprintNumbers(agile);
     const number = (numbers.length ? numbers[numbers.length - 1] : 0) + 1;
-    writeRecord(sprintFile(agile, number), { number, epic, stories, status: 'planned', review: '' });
+    const had = readBacklogOrSeed(agile);
+    if (had.ok === false) return had;
+    const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ number, epic, stories, status: 'planned', review: '' }) },
+      { path: backlogFile(agile), text: recordText(removeEntries(had.backlog, stories)) }]);
+    if (wrote.ok === false) return wrote;
     return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', number);
   });
 }
@@ -546,7 +581,11 @@ export function addStoryToSprint(agile, number, story) {
     if (had.record.stories.includes(story)) return no(`sprint ${number} already lists ${story}`, 'story-listed');
     const refused = storiesRefusal(agile, had.record.epic, [story], Number(number));
     if (refused) return refused;
-    writeRecord(sprintFile(agile, number), { ...had.record, stories: [...had.record.stories, story] });
+    const listed = readBacklogOrSeed(agile);
+    if (listed.ok === false) return listed;
+    const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ ...had.record, stories: [...had.record.stories, story] }) },
+      { path: backlogFile(agile), text: recordText(removeEntries(listed.backlog, [story])) }]);
+    if (wrote.ok === false) return wrote;
     return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', Number(number));
   });
 }
@@ -598,7 +637,8 @@ export function moveStory(agile, id, to, sprint) {
     if (!had.ok) return had;
     const from = had.record.status;
     if (from === to) return no(`${id} is already ${to}`, 'bad-move');
-    if (!STORY_MOVES[from].includes(to)) {
+    const sentBack = !STORY_MOVES[from].includes(to);
+    if (sentBack) {
       if (to !== 'ready') return no(`${id} can't go from ${from} to ${to}; from ${from} it can go to ${STORY_MOVES[from].join(', ') || 'nowhere'}`, 'bad-move');
       const refused = sendBackRefusal(agile, id, sprint);
       if (refused) return refused;
@@ -611,7 +651,15 @@ export function moveStory(agile, id, to, sprint) {
       const waiting = notDone(agile, had.record.builds_on);
       if (waiting.length) return no(`${id} builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done`, 'waiting');
     }
-    writeRecord(storyRecord(agile, id), { ...had.record, status: to });
+    const moved = { ...had.record, status: to };
+    if (sentBack) {
+      // the story was committed from the top of the order, so it goes back there unless the order lists it already (D-12)
+      const listed = readBacklogOrSeed(agile);
+      if (listed.ok === false) return listed;
+      const back = listed.backlog.order.includes(id) ? listed.backlog : prependEntry(listed.backlog, id);
+      const wrote = writeTogether(agile, [{ path: storyRecord(agile, id), text: recordText(moved) }, { path: backlogFile(agile), text: recordText(back) }]);
+      if (wrote.ok === false) return wrote;
+    } else writeRecord(storyRecord(agile, id), moved);
     const now = readStory(agile, id);
     return now.ok ? { ...now, before: from } : now;
   });
@@ -738,7 +786,7 @@ function moveOldCaptures(agile) {
   }
   if (names.length) {
     const file = backlogFile(agile);
-    const had = readBacklog(file);
+    const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
     let backlog = had.backlog;
     for (const name of names) {
@@ -773,7 +821,7 @@ export function addBacklogItem(agile, input) {
     const migrated = moveOldCaptures(agile);
     if (migrated) return migrated;
     const file = backlogFile(agile);
-    const had = readBacklog(file);
+    const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
     const made = addItem(had.backlog, fields);
     if ('reason' in made) return made;
@@ -794,7 +842,7 @@ export function moveBacklogEntry(agile, entry, where) {
     const migrated = moveOldCaptures(agile);
     if (migrated) return migrated;
     const file = backlogFile(agile);
-    const had = readBacklog(file);
+    const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
     const moved = moveEntry(had.backlog, entry, where);
     if (moved.ok === false) return moved;
@@ -845,7 +893,7 @@ export function cutBacklogItem(agile, id, input) {
   const entries = /** @type {AgileRecord[]} */ (/** @type {AgileRecord} */ (input).stories);
   return underAgileLock(agile, () => {
     const file = backlogFile(agile);
-    const had = readBacklog(file);
+    const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
     const item = had.backlog.items.find((it) => it.id === id);
     if (!item || !had.backlog.order.includes(id)) return no(`${id} is not in the backlog's order, so it is already cut or unknown`, 'not-listed');
@@ -861,8 +909,7 @@ export function cutBacklogItem(agile, id, input) {
       epic: item.epic, size: e.size ?? '', item: id, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog' }));
     const cut = cutEntry(had.backlog, id, ids);
     if (cut.ok === false) return cut;
-    const text = (/** @type {unknown} */ rec) => `${JSON.stringify(rec, null, 2)}\n`;
-    const wrote = writeTogether(agile, [...records.map((r) => ({ path: storyRecord(agile, r.id), text: text(r) })), { path: file, text: text(cut.backlog) }]);
+    const wrote = writeTogether(agile, [...records.map((r) => ({ path: storyRecord(agile, r.id), text: recordText(r) })), { path: file, text: recordText(cut.backlog) }]);
     if (wrote.ok === false) return wrote;
     const out = [];
     for (const r of records) {
@@ -880,7 +927,7 @@ export function cutBacklogItem(agile, id, input) {
  * @param {string} agile
  */
 export function showBacklog(agile) {
-  const had = readBacklog(backlogFile(agile));
+  const had = readBacklogOrSeed(agile);
   if (had.ok === false) return had;
   const items = new Map(had.backlog.items.map((it) => [it.id, it]));
   const entries = [];
