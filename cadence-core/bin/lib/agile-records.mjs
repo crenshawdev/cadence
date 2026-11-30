@@ -29,8 +29,11 @@ export const SPRINT_REVIEWS = Object.freeze(['', 'accepted', 'sent-back']);
 /** @type {Record<string, Kind>} */
 const STORY_FIELDS = {
   id: 'story-id', delivers: 'text', acceptance: 'texts', files: 'paths', builds_on: 'story-ids', epic: 'epic-or-empty',
-  plan: 'text', result: 'text', status: STORY_STATUSES,
+  size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES,
 };
+
+/** A story file phase 2's code wrote has neither of these, and the read takes them as empty (D-22). */
+const STORY_FILL = { size: '', item: '' };
 
 /** @type {Record<string, Kind>} */
 const EPIC_FIELDS = { id: 'epic-id', name: 'text', outcome: 'text', status: EPIC_STATUSES };
@@ -42,7 +45,7 @@ const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories:
 /** A backlog item's fields (D-11): no status, since an item is uncut while the backlog's order lists it. */
 const ITEM_FIELDS = { id: 'item-id', name: 'text', epic: 'epic-or-empty', done_when: 'texts' };
 
-const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'plan', 'result'];
+const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'size', 'plan', 'result'];
 
 /** @param {unknown} v */
 const plain = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -68,6 +71,8 @@ function kindProblem(kind, v) {
     case 'story-id': return validStoryId(v) ? null : 'must be a story ID like ST-1';
     case 'epic-id': return validEpicId(v) ? null : 'must be an epic ID like E-02';
     case 'epic-or-empty': return v === '' || validEpicId(v) ? null : 'must be an epic ID like E-02, or empty';
+    case 'size': return v === '' || v === 'S' || v === 'M' || v === 'L' ? null : 'must be S, M or L, or empty';
+    case 'item-or-empty': return v === '' || validItemId(v) ? null : 'must be an item ID like BL-1, or empty';
     default: return `has no rule (${String(kind)})`;
   }
 }
@@ -93,10 +98,11 @@ const no = (detail, reason = 'invalid') => ({ ok: false, reason, detail });
 
 /**
  * One record read back and validated: it is a plain file, parses, fits its fields and carries the ID its file name does.
- * @param {string} file @param {Record<string, Kind>} fields @param {string} idKey @param {string | number} id
+ * A field in `fill` that the file lacks reads as that value; any other missing field refuses.
+ * @param {string} file @param {Record<string, Kind>} fields @param {string} idKey @param {string | number} id @param {Record<string, unknown>} [fill]
  * @returns {{ok: true, record: AgileRecord} | Refused}
  */
-export function readRecord(file, fields, idKey, id) {
+export function readRecord(file, fields, idKey, id, fill = {}) {
   let st;
   try { st = lstatSync(file); } catch (e) {
     return /** @type {any} */ (e)?.code === 'ENOENT' ? no(`${file} is not there`, 'no-record') : no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
@@ -106,6 +112,7 @@ export function readRecord(file, fields, idKey, id) {
   try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
     return no(`${file} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
   }
+  if (plain(rec)) for (const [k, v] of Object.entries(fill)) if (!(k in rec)) rec[k] = v;
   const bad = recordProblem(rec, fields);
   if (bad) return no(`${file} ${bad}`, 'invalid-record');
   if (rec[idKey] !== id) return no(`${file} says its ${idKey} is ${JSON.stringify(rec[idKey])}, not ${id}`, 'invalid-record');
@@ -121,7 +128,7 @@ export function readEpic(agile, id) {
 /** @param {string} agile @param {string} id */
 export function readStory(agile, id) {
   if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
-  return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
+  return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id, STORY_FILL);
 }
 
 /** @param {string} file @param {AgileRecord} rec */
@@ -387,9 +394,9 @@ export function makeStory(agile, input) {
   if (bad) return no(bad);
   const given = /** @type {AgileRecord} */ (input);
   /** @type {AgileRecord} */
-  const content = { epic: '', plan: '', result: '' };
+  const content = { epic: '', size: '', plan: '', result: '' };
   for (const k of [...STORY_CONTENT, 'epic']) if (k in given) content[k] = given[k];
-  const wrong = recordProblem({ id: 'ST-1', status: 'backlog', ...content }, STORY_FIELDS);
+  const wrong = recordProblem({ id: 'ST-1', status: 'backlog', item: '', ...content }, STORY_FIELDS);
   if (wrong) return no(`the story ${wrong}`);
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, content.epic);
@@ -398,15 +405,31 @@ export function makeStory(agile, input) {
     if (unbuilt) return unbuilt;
     const id = nextStoryId(agile);
     const rec = { id, delivers: content.delivers, acceptance: content.acceptance, files: content.files, builds_on: content.builds_on,
-      epic: content.epic, plan: content.plan, result: content.result, status: 'backlog' };
+      epic: content.epic, size: content.size, item: '', plan: content.plan, result: content.result, status: 'backlog' };
     writeRecord(storyRecord(agile, id), rec);
     return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
   });
 }
 
 /**
- * Replace the fields of a story's content that the payload carries. Its ID, epic and status are not here: the epic is the
- * link a sprint was checked against, and a status moves only through the transition table.
+ * D-24's four conditions for a story that is ready or later: an acceptance line, a files list, a size of S or M, and builds-on links
+ * `buildsOnRefusal` passes. One refusal names every gap. A size of L is refused only here (D-25).
+ * @param {string} agile @param {AgileRecord} rec @returns {Refused | null}
+ */
+function refinedRefusal(agile, rec) {
+  const gaps = [];
+  if (!rec.acceptance.length) gaps.push('it has no acceptance line');
+  if (!rec.files.length) gaps.push('its files list is empty');
+  if (rec.size === '') gaps.push('it has no size');
+  else if (rec.size === 'L') gaps.push('its size is L, which is split before it is ready');
+  const unbuilt = buildsOnRefusal(agile, rec.id, rec.builds_on);
+  if (unbuilt) gaps.push(unbuilt.detail);
+  return gaps.length ? no(`${rec.id} isn't refined: ${gaps.join('; ')}`, 'not-refined') : null;
+}
+
+/**
+ * Replace the fields of a story's content that the payload carries. Its ID, epic, item and status are not here: the epic is the
+ * link a sprint was checked against, the item is set only by a cut, and a status moves only through the transition table.
  * @param {string} agile @param {string} id @param {unknown} input @returns {{ok: true, record: AgileRecord} | Refused}
  */
 export function editStory(agile, id, input) {
@@ -423,6 +446,9 @@ export function editStory(agile, id, input) {
     if (wrong) return no(`the story ${wrong}`);
     const unbuilt = 'builds_on' in given ? buildsOnRefusal(agile, id, rec.builds_on) : null;
     if (unbuilt) return unbuilt;
+    // a story past backlog stays refined, so an L never reaches ready by an edit either (D-25)
+    const unrefined = rec.status === 'backlog' ? null : refinedRefusal(agile, rec);
+    if (unrefined) return unrefined;
     writeRecord(storyRecord(agile, id), rec);
     return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
   });
@@ -576,6 +602,10 @@ export function moveStory(agile, id, to, sprint) {
       if (to !== 'ready') return no(`${id} can't go from ${from} to ${to}; from ${from} it can go to ${STORY_MOVES[from].join(', ') || 'nowhere'}`, 'bad-move');
       const refused = sendBackRefusal(agile, id, sprint);
       if (refused) return refused;
+    }
+    if (from === 'backlog' && to === 'ready') {
+      const unrefined = refinedRefusal(agile, had.record);
+      if (unrefined) return unrefined;
     }
     if (to === 'in-progress') {
       const waiting = notDone(agile, had.record.builds_on);
