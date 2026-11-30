@@ -633,7 +633,9 @@ export function addBacklogItem(agile, input) {
     const file = backlogFile(agile);
     const had = readBacklog(file);
     if (had.ok === false) return had;
-    const { backlog, item } = addItem(had.backlog, fields);
+    const made = addItem(had.backlog, fields);
+    if ('reason' in made) return made;
+    const { backlog, item } = made;
     writeBacklog(file, backlog);
     const now = readBacklog(file);
     return now.ok === false ? now : { ok: /** @type {const} */ (true), record: item };

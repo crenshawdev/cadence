@@ -83,20 +83,22 @@ export function writeBacklog(file, backlog) {
   atomicWrite(file, `${JSON.stringify(backlog, null, 2)}\n`);
 }
 
-/** The next item's ID: one more than the highest number in items, cut items included. @param {Backlog} backlog */
+/** The next item's ID: one more than the highest number in items, cut items included; null when that number isn't a safe integer, so no ID is reused or spelled in exponent form. @param {Backlog} backlog @returns {string | null} */
 export function nextItemId(backlog) {
   let top = 0;
   for (const it of backlog.items) top = Math.max(top, itemIdNumber(it.id) ?? 0);
-  return itemId(top + 1);
+  return Number.isSafeInteger(top + 1) ? itemId(top + 1) : null;
 }
 
 /**
- * The backlog with a new item at the bottom, and the item.
+ * The backlog with a new item at the bottom, and the item; refused when the counter can't advance.
  * @param {Backlog} backlog @param {{name: string, epic: string, done_when: string[]}} fields
- * @returns {{backlog: Backlog, item: Item}}
+ * @returns {{backlog: Backlog, item: Item} | Refused}
  */
 export function addItem(backlog, fields) {
-  const item = { id: nextItemId(backlog), name: fields.name, epic: fields.epic, done_when: fields.done_when };
+  const id = nextItemId(backlog);
+  if (id === null) return no('the backlog holds an item number too large to count past, so no new item can be numbered', 'counter-exhausted');
+  const item = { id, name: fields.name, epic: fields.epic, done_when: fields.done_when };
   return { backlog: { order: [...backlog.order, item.id], items: [...backlog.items, item] }, item };
 }
 
