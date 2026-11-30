@@ -1,5 +1,5 @@
 // @ts-check
-// agile-records.mjs - reads, validates and writes the agile path's epic and story records (D-13), and nothing else does
+// agile-records.mjs - reads, validates and writes the agile path's epic, sprint and story records (D-13), and nothing else does
 // every read validates, since no hook stops a hand edit; a refusal is a value naming the file and the problem, never a throw
 // every write takes the agile folder's one lock, reads what it depends on inside it, and goes through the planning store
 'use strict';
@@ -7,7 +7,8 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
-  agileLockFile, epicFile, storiesDir, storyId, storyIdNumber, storyIdOfFile, storyRecord, validEpicId, validStoryId,
+  agileLockFile, epicFile, sprintFile, sprintNumberOfDir, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
+  storyRecord, validEpicId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
 import { atomicWrite, makeDir, withPlanningFileLock } from './planning-store.mjs';
 
@@ -16,6 +17,9 @@ import { atomicWrite, makeDir, withPlanningFileLock } from './planning-store.mjs
 
 export const STORY_STATUSES = Object.freeze(['backlog', 'ready', 'in-progress', 'review', 'done']);
 export const EPIC_STATUSES = Object.freeze(['open', 'done']);
+export const SPRINT_STATUSES = Object.freeze(['planned', 'building', 'in-review', 'closed']);
+/** A sprint's review outcome: empty until the user's acceptance or send-back is recorded. */
+export const SPRINT_REVIEWS = Object.freeze(['', 'accepted', 'sent-back']);
 
 /** A field's kind is a name below, or the list of values it may hold. @typedef {string | readonly string[]} Kind */
 
@@ -27,6 +31,9 @@ const STORY_FIELDS = {
 
 /** @type {Record<string, Kind>} */
 const EPIC_FIELDS = { id: 'epic-id', name: 'text', outcome: 'text', status: EPIC_STATUSES };
+
+/** @type {Record<string, Kind>} */
+const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories: 'unique-story-ids', status: SPRINT_STATUSES, review: SPRINT_REVIEWS };
 
 /** What a story's content is: the fields a make gives and an edit replaces. The rest are the script's. */
 const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'plan', 'result'];
@@ -49,6 +56,8 @@ function kindProblem(kind, v) {
     case 'texts': return list((x) => typeof x === 'string', 'text');
     case 'paths': return list(repoRelative, 'repository-relative paths');
     case 'story-ids': return list(validStoryId, 'story IDs like ST-1');
+    case 'unique-story-ids': return list(validStoryId, 'story IDs like ST-1') || (new Set(/** @type {unknown[]} */ (v)).size === /** @type {unknown[]} */ (v).length ? null : 'lists a story twice');
+    case 'sprint-number': return typeof v === 'number' && validSprintNumber(v) ? null : 'must be a positive whole number';
     case 'story-id': return validStoryId(v) ? null : 'must be a story ID like ST-1';
     case 'epic-id': return validEpicId(v) ? null : 'must be an epic ID like E-02';
     case 'epic-or-empty': return v === '' || validEpicId(v) ? null : 'must be an epic ID like E-02, or empty';
@@ -213,5 +222,97 @@ export function editStory(agile, id, input) {
     if (wrong) return no(`the story ${wrong}`);
     writeRecord(storyRecord(agile, id), rec);
     return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
+  });
+}
+
+/** @param {string} agile @param {string | number} n */
+export function readSprint(agile, n) {
+  if (!validSprintNumber(n)) return no(`${JSON.stringify(n)} is not a sprint number like 1`, 'bad-id');
+  return readRecord(sprintFile(agile, n), SPRINT_FIELDS, 'number', Number(n));
+}
+
+/** The sprint numbers that have a folder, ascending. @param {string} agile @returns {number[]} */
+function sprintNumbers(agile) {
+  /** @type {string[]} */
+  let names = [];
+  try { names = readdirSync(sprintsDir(agile)); } catch { /* no sprints yet */ }
+  /** @type {number[]} */
+  const out = [];
+  for (const name of names) {
+    const n = sprintNumberOfDir(name);
+    if (n !== null) out.push(n);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/**
+ * Whether these stories may sit in this sprint: each reads valid, each is in the sprint's epic or in none, and none is
+ * listed by another sprint that isn't closed. Every sprint record is read, since a story holds no sprint (D-09), and one
+ * that can't be read can't be ruled out, so it refuses. `self` is the sprint the stories join, or null when it is being made.
+ * @param {string} agile @param {string} epic the sprint's epic, or '' @param {string[]} ids @param {number | null} self @returns {Refused | null}
+ */
+function storiesRefusal(agile, epic, ids, self) {
+  /** @type {AgileRecord[]} */
+  const others = [];
+  for (const n of sprintNumbers(agile)) {
+    if (n === self) continue;
+    const got = readSprint(agile, n);
+    if (got.ok === false) return got;
+    others.push(got.record);
+  }
+  const where = self === null ? 'the sprint' : `sprint ${self}`;
+  for (const id of ids) {
+    const got = readStory(agile, id);
+    if (got.ok === false) return got.reason === 'no-record' ? no(`${id} has no record`, 'unknown-story') : got;
+    const theirs = got.record.epic;
+    if (theirs !== '' && theirs !== epic) {
+      return no(`${id} is in epic ${theirs}, but ${where} ${epic === '' ? 'has no epic' : `is epic ${epic}`}`, 'epic-mismatch');
+    }
+    const held = others.find((o) => o.status !== 'closed' && o.stories.includes(id));
+    if (held) return no(`${id} is already in sprint ${held.number}, which isn't closed`, 'story-taken');
+  }
+  return null;
+}
+
+/**
+ * Make a sprint, planned, with the next number on the project's one counter. Its epic is set here and never changes.
+ * @param {string} agile @param {unknown} input {epic?, stories?} @returns {{ok: true, record: AgileRecord} | Refused}
+ */
+export function makeSprint(agile, input) {
+  const bad = inputProblem(input, ['epic', 'stories'], []);
+  if (bad) return no(bad);
+  const given = /** @type {AgileRecord} */ (input);
+  const epic = 'epic' in given ? given.epic : '';
+  const stories = 'stories' in given ? given.stories : [];
+  const wrong = recordProblem({ number: 1, epic, stories, status: 'planned', review: '' }, SPRINT_FIELDS);
+  if (wrong) return no(`the sprint ${wrong}`);
+  return underAgileLock(agile, () => {
+    const gone = epicRefusal(agile, epic);
+    if (gone) return gone;
+    const refused = storiesRefusal(agile, epic, stories, null);
+    if (refused) return refused;
+    const numbers = sprintNumbers(agile);
+    const number = (numbers.length ? numbers[numbers.length - 1] : 0) + 1;
+    writeRecord(sprintFile(agile, number), { number, epic, stories, status: 'planned', review: '' });
+    return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', number);
+  });
+}
+
+/**
+ * Add one story to a sprint: the same checks a make runs, and a story the sprint already lists is refused. Only the sprint
+ * record is written, since the sprint owns the link.
+ * @param {string} agile @param {string | number} number @param {string} story @returns {{ok: true, record: AgileRecord} | Refused}
+ */
+export function addStoryToSprint(agile, number, story) {
+  if (!validSprintNumber(number)) return no(`${JSON.stringify(number)} is not a sprint number like 1`, 'bad-id');
+  if (!validStoryId(story)) return no(`${JSON.stringify(story)} is not a story ID like ST-1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const had = readSprint(agile, number);
+    if (had.ok === false) return had;
+    if (had.record.stories.includes(story)) return no(`sprint ${number} already lists ${story}`, 'story-listed');
+    const refused = storiesRefusal(agile, had.record.epic, [story], Number(number));
+    if (refused) return refused;
+    writeRecord(sprintFile(agile, number), { ...had.record, stories: [...had.record.stories, story] });
+    return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', Number(number));
   });
 }

@@ -954,7 +954,7 @@ export const CONTRACTS = {
       '--no-numbers': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
   },
-  // check takes only --dir, and start adds --expect: a start needs no design, and it writes no release; the epic and story calls add their payload and id
+  // check takes only --dir, and start adds --expect: a start needs no design, and it writes no release; the epic, story and sprint calls add their payload, id and story
   'agile.mjs': {
     '*': {
       '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -980,6 +980,17 @@ export const CONTRACTS = {
       '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'story show': {
+      '--id': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // a sprint's number is --id, and the story it takes is --story
+    'sprint add': {
+      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'sprint add-story': {
+      '--id': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'sprint show': {
       '--id': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
     },
   },
