@@ -103,6 +103,16 @@ export function addItem(backlog, fields) {
 }
 
 /**
+ * The backlog with one listed item replaced, in its place, by the story IDs, in their order; `items` stays as it was, since a cut item's record stays (D-11).
+ * @param {Backlog} backlog @param {string} item @param {string[]} stories @returns {{ok: true, backlog: Backlog} | Refused}
+ */
+export function cutEntry(backlog, item, stories) {
+  const at = backlog.order.indexOf(item);
+  if (at < 0) return no(`${item} is not in the backlog's order, so it is already cut or unknown`, 'not-listed');
+  return { ok: true, backlog: { order: [...backlog.order.slice(0, at), ...stories, ...backlog.order.slice(at + 1)], items: backlog.items } };
+}
+
+/**
  * The backlog with one listed entry moved: to the top, to a 1-based position, or just before or after another listed entry.
  * @param {Backlog} backlog @param {string} entry @param {Placement} where @returns {{ok: true, backlog: Backlog} | Refused}
  */

@@ -6,7 +6,7 @@
 
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { addItem, backlogProblem, moveEntry, readBacklog, writeBacklog } from './agile-backlog.mjs';
+import { addItem, backlogProblem, cutEntry, moveEntry, readBacklog, writeBacklog } from './agile-backlog.mjs';
 import {
   agileLockFile, backlogFile, epicFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
@@ -801,6 +801,76 @@ export function moveBacklogEntry(agile, entry, where) {
     writeBacklog(file, moved.backlog);
     const now = readBacklog(file);
     return now.ok === false ? now : { ok: /** @type {const} */ (true), record: now.backlog.order };
+  });
+}
+
+/**
+ * What is wrong with a cut payload's stories, or null; checked before the lock since none of it reads the project. A builds-on entry is
+ * a story ID, or a whole number naming an earlier place in the list.
+ * @param {unknown} input @returns {string | null}
+ */
+function cutProblem(input) {
+  const bad = inputProblem(input, ['stories'], ['stories']);
+  if (bad) return bad;
+  const { stories } = /** @type {AgileRecord} */ (input);
+  if (!Array.isArray(stories) || stories.length === 0) return 'the payload lists no story';
+  for (const [i, entry] of stories.entries()) {
+    const place = i + 1;
+    const wrong = inputProblem(entry, STORY_CONTENT, ['delivers', 'acceptance', 'files', 'builds_on']);
+    if (wrong) return `story ${place}: ${wrong}`;
+    const given = /** @type {AgileRecord} */ (entry);
+    if (!Array.isArray(given.builds_on)) return `story ${place}: field builds_on must be a list of story IDs like ST-1 or earlier places`;
+    for (const b of given.builds_on) {
+      if (typeof b === 'number' && !(Number.isInteger(b) && b >= 1 && b < place)) return `story ${place}: builds_on names place ${b}, which is not an earlier place in the list`;
+    }
+    // a place number stands in as a valid ID, so the same content rules that story add applies read the rest
+    const shaped = { size: '', plan: '', result: '', ...given, builds_on: given.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? 'ST-1' : b)) };
+    const invalid = recordProblem({ id: 'ST-1', status: 'backlog', epic: '', item: '', ...shaped }, STORY_FIELDS);
+    if (invalid) return `story ${place}: the story ${invalid}`;
+  }
+  return null;
+}
+
+/**
+ * Cut one backlog item into stories in its place (D-11, D-12). Every check runs before the first write: the item is listed, its epic reads
+ * valid, the stories' content and links are valid. The new stories and the backlog then go down as one journaled write, the backlog last,
+ * so an interrupted cut is finished by the next locked call and a retry finds the item already cut. The item's own record is not written.
+ * @param {string} agile @param {string} id @param {unknown} input {stories: [...]}, each entry story add's content fields but epic
+ */
+export function cutBacklogItem(agile, id, input) {
+  if (validStoryId(id)) return no(`${id} is a story, and only a backlog item is cut`, 'bad-id');
+  if (!validItemId(id)) return no(`${JSON.stringify(id)} is not an item ID like BL-1`, 'bad-id');
+  const bad = cutProblem(input);
+  if (bad) return no(bad);
+  const entries = /** @type {AgileRecord[]} */ (/** @type {AgileRecord} */ (input).stories);
+  return underAgileLock(agile, () => {
+    const file = backlogFile(agile);
+    const had = readBacklog(file);
+    if (had.ok === false) return had;
+    const item = had.backlog.items.find((it) => it.id === id);
+    if (!item || !had.backlog.order.includes(id)) return no(`${id} is not in the backlog's order, so it is already cut or unknown`, 'not-listed');
+    const gone = epicRefusal(agile, item.epic);
+    if (gone) return gone;
+    const existing = entries.flatMap((e) => e.builds_on.filter((/** @type {unknown} */ b) => typeof b === 'string'));
+    const unbuilt = buildsOnRefusal(agile, null, existing);
+    if (unbuilt) return unbuilt;
+    const first = storyIdNumber(nextStoryId(agile)) ?? 1;
+    const ids = entries.map((_, i) => storyId(first + i));
+    const records = entries.map((e, i) => ({ id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files,
+      builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
+      epic: item.epic, size: e.size ?? '', item: id, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog' }));
+    const cut = cutEntry(had.backlog, id, ids);
+    if (cut.ok === false) return cut;
+    const text = (/** @type {unknown} */ rec) => `${JSON.stringify(rec, null, 2)}\n`;
+    const wrote = writeTogether(agile, [...records.map((r) => ({ path: storyRecord(agile, r.id), text: text(r) })), { path: file, text: text(cut.backlog) }]);
+    if (wrote.ok === false) return wrote;
+    const out = [];
+    for (const r of records) {
+      const now = readStory(agile, r.id);
+      if (now.ok === false) return now;
+      out.push(now.record);
+    }
+    return { ok: /** @type {const} */ (true), record: out };
   });
 }
 

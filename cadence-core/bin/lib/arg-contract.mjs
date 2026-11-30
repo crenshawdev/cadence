@@ -1019,6 +1019,11 @@ export const CONTRACTS = {
       '--before': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--after': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the cut names the item as --id and holds its stories in the payload
+    'backlog cut': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
   },
   // why.mjs takes a query (<path>[:<line>]) as its positional argument, never a subcommand, so the bare row carries
   // the whole flag set, as skim.mjs does. --dir is the repository root and sits on '*' like every seam's
