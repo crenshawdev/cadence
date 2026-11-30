@@ -6,9 +6,10 @@
 
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { addItem, moveEntry, readBacklog, writeBacklog } from './agile-backlog.mjs';
 import {
-  agileLockFile, epicFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
-  storyRecord, validEpicId, validSprintNumber, validStoryId,
+  agileLockFile, backlogFile, epicFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
+  storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
 import { atomicWrite, makeDir, withPlanningFileLock } from './planning-store.mjs';
 
@@ -36,6 +37,9 @@ const EPIC_FIELDS = { id: 'epic-id', name: 'text', outcome: 'text', status: EPIC
 const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories: 'unique-story-ids', status: SPRINT_STATUSES, review: SPRINT_REVIEWS };
 
 /** What a story's content is: the fields a make gives and an edit replaces. The rest are the script's. */
+/** A backlog item's fields (D-11): no status, since an item is uncut while the backlog's order lists it. */
+const ITEM_FIELDS = { id: 'item-id', name: 'text', epic: 'epic-or-empty', done_when: 'texts' };
+
 const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'plan', 'result'];
 
 /** @param {unknown} v */
@@ -58,6 +62,7 @@ function kindProblem(kind, v) {
     case 'story-ids': return list(validStoryId, 'story IDs like ST-1');
     case 'unique-story-ids': return list(validStoryId, 'story IDs like ST-1') || (new Set(/** @type {unknown[]} */ (v)).size === /** @type {unknown[]} */ (v).length ? null : 'lists a story twice');
     case 'sprint-number': return typeof v === 'number' && validSprintNumber(v) ? null : 'must be a positive whole number';
+    case 'item-id': return validItemId(v) ? null : 'must be an item ID like BL-1';
     case 'story-id': return validStoryId(v) ? null : 'must be a story ID like ST-1';
     case 'epic-id': return validEpicId(v) ? null : 'must be an epic ID like E-02';
     case 'epic-or-empty': return v === '' || validEpicId(v) ? null : 'must be an epic ID like E-02, or empty';
@@ -533,4 +538,65 @@ export function closeEpic(agile, id) {
     const now = readEpic(agile, id);
     return now.ok ? { ...now, before: 'open' } : now;
   });
+}
+
+/**
+ * Add a rough item at the bottom of the backlog (D-11). The payload's `name` is required; `epic` defaults to none and `done_when` to no lines.
+ * @param {string} agile @param {unknown} input
+ */
+export function addBacklogItem(agile, input) {
+  const bad = inputProblem(input, ['name', 'epic', 'done_when'], ['name']);
+  if (bad) return no(bad);
+  const given = /** @type {AgileRecord} */ (input);
+  const fields = { name: given.name, epic: 'epic' in given ? given.epic : '', done_when: 'done_when' in given ? given.done_when : [] };
+  const wrong = recordProblem({ id: 'BL-1', ...fields }, ITEM_FIELDS);
+  if (wrong) return no(`the item ${wrong}`);
+  return underAgileLock(agile, () => {
+    const gone = epicRefusal(agile, fields.epic);
+    if (gone) return gone;
+    const file = backlogFile(agile);
+    const had = readBacklog(file);
+    if (had.ok === false) return had;
+    const { backlog, item } = addItem(had.backlog, fields);
+    writeBacklog(file, backlog);
+    const now = readBacklog(file);
+    return now.ok === false ? now : { ok: /** @type {const} */ (true), record: item };
+  });
+}
+
+/**
+ * Move one listed entry: to the top, to a 1-based position, or before or after another entry. The answer's record is the new order.
+ * @param {string} agile @param {string} entry @param {import('./agile-backlog.mjs').Placement} where
+ */
+export function moveBacklogEntry(agile, entry, where) {
+  if (!validItemId(entry) && !validStoryId(entry)) return no(`${JSON.stringify(entry)} is not an item ID like BL-1 or a story ID like ST-1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const file = backlogFile(agile);
+    const had = readBacklog(file);
+    if (had.ok === false) return had;
+    const moved = moveEntry(had.backlog, entry, where);
+    if (moved.ok === false) return moved;
+    writeBacklog(file, moved.backlog);
+    const now = readBacklog(file);
+    return now.ok === false ? now : { ok: /** @type {const} */ (true), record: now.backlog.order };
+  });
+}
+
+/**
+ * The backlog in order, each entry with its record: an item's own, and a story's read through readStory. A story whose record
+ * doesn't read valid refuses the show, since every read validates.
+ * @param {string} agile
+ */
+export function showBacklog(agile) {
+  const had = readBacklog(backlogFile(agile));
+  if (had.ok === false) return had;
+  const items = new Map(had.backlog.items.map((it) => [it.id, it]));
+  const entries = [];
+  for (const id of had.backlog.order) {
+    if (validItemId(id)) { entries.push({ id, kind: 'item', record: items.get(id) }); continue; }
+    const got = readStory(agile, id);
+    if (got.ok === false) return no(`${id} is in the backlog but doesn't read valid: ${got.detail}`, got.reason);
+    entries.push({ id, kind: 'story', record: got.record });
+  }
+  return { ok: /** @type {const} */ (true), record: entries };
 }
