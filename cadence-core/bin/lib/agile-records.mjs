@@ -4,6 +4,7 @@
 // every write takes the agile folder's one lock, reads what it depends on inside it, and goes through the planning store
 'use strict';
 
+import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { addItem, appendEntry, backlogProblem, cutEntry, moveEntry, prependEntry, readBacklog, removeEntries, writeBacklog } from './agile-backlog.mjs';
@@ -16,7 +17,7 @@ import { normalize, parseCaptureSnippets, sectionSpan } from './planning-files.m
 import { atomicWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
 
 /** @typedef {Record<string, any>} AgileRecord */
-/** @typedef {{ok: false, reason: string, detail: string}} Refused */
+/** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
 
 export const STORY_STATUSES = Object.freeze(['backlog', 'ready', 'in-progress', 'review', 'done']);
 export const EPIC_STATUSES = Object.freeze(['open', 'done']);
@@ -878,11 +879,11 @@ export function moveBacklogEntry(agile, entry, where) {
 
 /**
  * What is wrong with a cut payload's stories, or null; checked before the lock since none of it reads the project. A builds-on entry is
- * a story ID, or a whole number naming an earlier place in the list.
- * @param {unknown} input @returns {string | null}
+ * a story ID, or a whole number naming an earlier place in the list. `extra` names the other fields the payload must carry (a split's `rev`).
+ * @param {unknown} input @param {string[]} [extra] @returns {string | null}
  */
-function cutProblem(input) {
-  const bad = inputProblem(input, ['stories'], ['stories']);
+function cutProblem(input, extra = []) {
+  const bad = inputProblem(input, ['stories', ...extra], ['stories', ...extra]);
   if (bad) return bad;
   const { stories } = /** @type {AgileRecord} */ (input);
   if (!Array.isArray(stories) || stories.length === 0) return 'the payload lists no story';
@@ -947,6 +948,77 @@ export function cutBacklogItem(agile, id, input) {
   });
 }
 
+/** A story record's revision: the first 16 hex characters of the sha256 of its file's bytes, the read a split must still find. @param {string} agile @param {string} id */
+function revOf(agile, id) {
+  return createHash('sha256').update(readFileSync(storyRecord(agile, id))).digest('hex').slice(0, 16);
+}
+
+/** A refusal that carries its own hint, for agile.mjs to print in place of the generic one. @param {string} detail @param {string} reason @param {string} hint @returns {Refused} */
+const noHint = (detail, reason, hint) => ({ ...no(detail, reason), hint });
+
+/**
+ * Split one backlog story in place (BACKLOG-05, D-25). The first entry of the payload's `stories` rewrites the story's content fields, so its ID,
+ * status, item and epic stay and a story that builds on it still names it; the rest are new stories after it in the backlog, each with its item
+ * and epic. Every check runs before the first write, and the three writes go down as one journaled write, the backlog last. `rev` is the story's
+ * revision as a show gave it: a story that changed since, or one already split from that read, is refused as stale. No size is checked here.
+ * @param {string} agile @param {string} id @param {unknown} input {rev, stories: [...]}, the stories as a cut's are
+ */
+export function splitBacklogStory(agile, id, input) {
+  if (validItemId(id)) return noHint(`${id} is a backlog item, and only a story is split`, 'bad-id', 'cut an item with backlog cut, then re-run; nothing was written');
+  if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
+  const bad = cutProblem(input, ['rev']);
+  if (bad) return no(bad);
+  const { rev, stories } = /** @type {AgileRecord} */ (input);
+  if (typeof rev !== 'string') return no('field rev must be text, the revision a show gave');
+  if (stories.length < 2) return noHint(`the payload lists ${stories.length} story, and a split makes at least two`, 'one-story', 'change a story that only changes with story edit, then re-run; nothing was written');
+  const entries = /** @type {AgileRecord[]} */ (stories);
+  return underAgileLock(agile, () => {
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
+    const had = readStory(agile, id);
+    if (had.ok === false) return had;
+    const story = had.record;
+    if (story.status !== 'backlog') return no(`${id} is ${story.status}, and only a story in backlog is split`, 'not-backlog');
+    const listed = readBacklogOrSeed(agile);
+    if (listed.ok === false) return listed;
+    if (!listed.backlog.order.includes(id)) return no(`${id} is not in the backlog's order`, 'not-listed');
+    if (rev !== revOf(agile, id)) {
+      return noHint(`${id} changed since it was shown, so the rev ${rev} is no longer its revision`, 'stale', 'show the story again, propose the split again, then re-run; nothing was written');
+    }
+    const named = (/** @type {AgileRecord} */ e) => e.builds_on.filter((/** @type {unknown} */ b) => typeof b === 'string');
+    const unbuilt = buildsOnRefusal(agile, id, named(entries[0])) ?? buildsOnRefusal(agile, null, entries.slice(1).flatMap(named));
+    if (unbuilt) return unbuilt;
+    const first = storyIdNumber(nextStoryId(agile)) ?? 1;
+    const ids = [id, ...entries.slice(1).map((_, i) => storyId(first + i))];
+    const records = entries.map((e, i) => ({ id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files,
+      builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
+      epic: story.epic, size: e.size ?? '', item: story.item, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog' }));
+    const cut = cutEntry(listed.backlog, id, ids);
+    if (cut.ok === false) return cut;
+    const wrote = writeTogether(agile, [...records.map((r) => ({ path: storyRecord(agile, r.id), text: recordText(r) })), { path: backlogFile(agile), text: recordText(cut.backlog) }]);
+    if (wrote.ok === false) return wrote;
+    const out = [];
+    for (const r of records) {
+      const now = readStory(agile, r.id);
+      if (now.ok === false) return now;
+      out.push(now.record);
+    }
+    return { ok: /** @type {const} */ (true), record: out };
+  });
+}
+
+/**
+ * One story with its revision and the stories that build on it, so a split shows what it may cut off (plan review finding 2).
+ * @param {string} agile @param {string} id
+ */
+export function showStory(agile, id) {
+  const got = readStory(agile, id);
+  if (got.ok === false) return got;
+  const builtOnBy = [...allStories(agile).records.values()].filter((r) => r.builds_on.includes(id)).map((r) => r.id)
+    .sort((a, b) => (storyIdNumber(a) ?? 0) - (storyIdNumber(b) ?? 0));
+  return { ok: /** @type {const} */ (true), record: got.record, rev: revOf(agile, id), built_on_by: builtOnBy };
+}
+
 /**
  * The backlog in order, each entry with its record: an item's own, and a story's read through readStory. A story whose record
  * doesn't read valid refuses the show, since every read validates. The first show moves the old capture file's captures in, under the
@@ -971,7 +1043,7 @@ function listBacklog(agile) {
     if (validItemId(id)) { entries.push({ id, kind: 'item', record: items.get(id) }); continue; }
     const got = readStory(agile, id);
     if (got.ok === false) return no(`${id} is in the backlog but doesn't read valid: ${got.detail}`, got.reason);
-    entries.push({ id, kind: 'story', record: got.record });
+    entries.push({ id, kind: 'story', record: got.record, rev: revOf(agile, id) });
   }
   return { ok: /** @type {const} */ (true), record: entries };
 }

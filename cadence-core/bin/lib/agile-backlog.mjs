@@ -13,7 +13,7 @@ import { atomicWrite, makeDir } from './planning-store.mjs';
  * order: what's waiting, top first, each an item ID or a story ID. items: every item record, cut ones too, so a number is never used twice.
  * @typedef {{id: string, name: string, epic: string, done_when: string[]}} Item
  * @typedef {{order: string[], items: Item[]}} Backlog
- * @typedef {{ok: false, reason: string, detail: string}} Refused
+ * @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused
  * @typedef {{to: 'top' | number} | {before: string} | {after: string}} Placement
  */
 
@@ -118,7 +118,7 @@ export function removeEntries(backlog, entries) {
 }
 
 /**
- * The backlog with one listed item replaced, in its place, by the story IDs, in their order; `items` stays as it was, since a cut item's record stays (D-11).
+ * The backlog with one listed entry, an item or a story, replaced in its place by the story IDs, in their order; a split lists the story's own ID first. `items` stays as it was, since a cut item's record stays (D-11).
  * @param {Backlog} backlog @param {string} item @param {string[]} stories @returns {{ok: true, backlog: Backlog} | Refused}
  */
 export function cutEntry(backlog, item, stories) {

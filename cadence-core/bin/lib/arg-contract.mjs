@@ -993,6 +993,11 @@ export const CONTRACTS = {
       '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the split names the story as --id and holds its parts, and the rev its show gave, in the payload
+    'story split': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // a sprint's number is --id, and the story it takes is --story
     'sprint add': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
