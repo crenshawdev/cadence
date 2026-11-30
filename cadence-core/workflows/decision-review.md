@@ -15,12 +15,12 @@ to an existing decision doc - a CONTEXT.md or PROJECT.md). If the path or the
 decision is missing or unclear, ask (ask-user seam): "Which decision? (path to
 a CONTEXT.md or PROJECT.md, plus which D-NN or Key Decisions row)" - on an agile
 project (`.planning/agile/` exists and `.planning/PROJECT.md` doesn't), "Which
-decision? (path to project.md or an epic.md under .planning/agile/, plus which
+decision? (path to project.md under .planning/agile/, plus which
 S-NN or decision line)". Read the file and isolate:
 - a CONTEXT.md: the named `- D-NN (area): decision. Evidence: ...` line
   under `## Durable decisions` or `## Decisions`.
 - a PROJECT.md: the named row of the `## Key Decisions` table.
-- an agile project's `project.md` or `epic.md`, under `.planning/agile/`: the
+- an agile project's `project.md`, under `.planning/agile/`: the
   named `S-NN` line, or the named line under Key decisions or Decisions.
 
 If the file exists but the named decision cannot be found in it, say so and
