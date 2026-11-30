@@ -965,33 +965,34 @@ export const CONTRACTS = {
       '--expect': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'stage-switch': {},
-    // the epic and story records: a payload is the JSON file holding the record's content fields, an id the record named
+    // the record calls: a payload is the JSON file holding the record's content fields, an id the record named. Not required
+    // here: a call with two of these would refuse on whichever is read first, so agile.mjs names the missing one itself
     'epic add': {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'epic show': {
-      '--id': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'story add': {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'story edit': {
-      '--id': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'story show': {
-      '--id': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // a sprint's number is --id, and the story it takes is --story
     'sprint add': {
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'sprint add-story': {
-      '--id': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'sprint show': {
-      '--id': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
   },
   // why.mjs takes a query (<path>[:<line>]) as its positional argument, never a subcommand, so the bare row carries

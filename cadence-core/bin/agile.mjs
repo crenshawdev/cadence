@@ -462,6 +462,8 @@ const RECORD_HINTS = /** @type {Record<string, string>} */ ({
  * @param {string} key @param {string} dir @param {Record<string, string | undefined>} flags
  */
 function recordCall(key, dir, flags) {
+  const lacking = Object.keys(flags).find((flag) => flags[flag] === undefined);
+  if (lacking) return refuse({ reason: 'missing-flag', detail: `${key} needs ${lacking}`, hint: `add ${lacking} with its value, then re-run; nothing was written` });
   const refused = recordRefusal(dir);
   if (refused) return refuse(refused);
   const agile = agileDir(dir);
