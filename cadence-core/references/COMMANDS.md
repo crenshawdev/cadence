@@ -49,7 +49,7 @@ These run on demand; the automatic reviews are under Capabilities.
 ## Support
 | Command | What it does |
 |---|---|
-| `/cad-capture [todo\|seed\|note] <text> [--cadence]` | Park a phase-linked todo, a backlog seed, or a note without derailing. `--cadence` sends it to Cadence's own queue instead, for friction with Cadence noticed on another project. |
+| `/cad-capture [todo\|seed\|note] <text> [--cadence]` | Park a phase-linked todo, a backlog seed, or a note without derailing. On an agile project it adds the text as an item at the bottom of the backlog instead. `--cadence` sends it to Cadence's own queue instead, for friction with Cadence noticed on another project. |
 | `/cad-config [--walk \| --review \| --surfaces \| --testing \| --roles [--global] \| key=value \| a sentence]` | Configure the config. The opt-in menu is off by default; `/cad-config workflow.config_menu=true` turns it on. With it on, no argument opens six groups with counts, and a sentence (`make reviews cheaper`) shows each matching setting's current value, new value and file and writes after a yes. With it off, no argument opens the walk. `--walk` walks the settings the walk carries. `--review` sets up review providers with model detection. `--surfaces` re-opens the risk-surface question. `--testing` accepts or reopens the testing policy, then asks whether verification may publish. `--roles` sets a model and a start rung per role, then the risk floor, writing repo diffs, or the user-global layer with `--global`. |
 | `/cad-help [command]` | This reference (a command name shows just that entry). |
 | `/cad-pause [note]` | Pause cleanly - WIP commit + cursor set to paused with a resume pointer. Resume via `/cad-progress`. |

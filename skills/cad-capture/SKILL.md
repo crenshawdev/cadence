@@ -1,6 +1,6 @@
 ---
 name: cad-capture
-description: "Capture a phase-linked todo, a seed idea for a future milestone, or a note, without losing your place - .planning/CAPTURE.md, or --cadence for friction with Cadence itself"
+description: "Capture a phase-linked todo, a seed idea for a future milestone, or a note, without losing your place - .planning/CAPTURE.md, or --cadence for friction with Cadence itself; on an agile project, a backlog item"
 argument-hint: "[todo | seed | note] <text> [--phase N] [--cadence]"
 allowed-tools:
   - Read
@@ -10,16 +10,18 @@ allowed-tools:
 ---
 
 <objective>
-Three kinds, landing in `.planning/CAPTURE.md`, or on an agile project
-(`.planning/agile/` exists and `.planning/PROJECT.md` doesn't) in
-`.planning/agile/backlog.md` - or, with
-`--cadence`, in Cadence's own queue (step 4):
+Three kinds, landing in `.planning/CAPTURE.md`, or with `--cadence` in Cadence's
+own queue (step 4):
 - **todo** - an actionable item, tagged to a phase, so it resurfaces where it
   matters.
 - **seed** - an idea for a future phase or milestone, parked in the backlog.
 - **note** - a free note; lands in the file like the rest. With
   `memory.backend: builtin` (the default) the note becomes recallable: `builtin`
   only reads `.planning/` back, never relocates the write.
+
+On an agile project (`.planning/agile/` exists and `.planning/PROJECT.md`
+doesn't) none of the three kinds applies: a capture is one backlog item, added at
+the bottom of `.planning/agile/backlog.json`.
 </objective>
 
 <process>
@@ -30,10 +32,25 @@ Three kinds, landing in `.planning/CAPTURE.md`, or on an agile project
    current phase from the STATE cursor (`cursor get`); if the cursor is absent
    or unparseable, capture it unphased - pass no `--phase` at all - rather than
    guessing a phase or stopping. Under `--cadence`, and on an agile project, skip
-   the cursor; an agile project takes no `--phase`, and the seam refuses one.
+   the cursor. On an agile project the kinds and `--phase` don't apply: the
+   user's sentence, whole, is the name of one backlog item.
 
-2. **Capture through the seam** - one call, and the only way this command
-   reaches `.planning/CAPTURE.md`:
+2. **Capture through the seam.**
+
+   **On an agile project**, write the payload, a JSON object whose `name` is the
+   user's sentence, to a scratch file with the Write tool, and pass its PATH to
+   one call - never put the sentence in the command line:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog add --payload <path>
+   ```
+
+   An `ok:false` return STOPS the capture: report its `detail` and `hint` back
+   with the user's own sentence, and skip step 3. An item that did not land is
+   never reported as captured.
+
+   **Otherwise** it is one call, and the only way this command reaches
+   `.planning/CAPTURE.md`:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" capture --kind <kind> --text-file <path> --phase <N>
@@ -56,12 +73,14 @@ Three kinds, landing in `.planning/CAPTURE.md`, or on an agile project
    running the call again is the whole fix.
 
 3. **Persist** - the project-directed arm only, never under `--cadence`. Stage
-   ONLY `.planning/CAPTURE.md`, or `.planning/agile/backlog.md` on an agile
-   project, and commit `docs: capture <kind>` (protected-branch guard applies; on
-   an agile project by path,
-   `git commit -m "docs: capture <kind>" -- .planning/agile/backlog.md`) - this
-   never touches the user's in-flight changes. Report the one line captured and
-   where.
+   ONLY `.planning/CAPTURE.md` and commit `docs: capture <kind>` (protected-branch
+   guard applies) - this never touches the user's in-flight changes. Report the
+   one line captured and where.
+
+   On an agile project, stage ONLY `.planning/agile/backlog.json` and commit it
+   by path with `docs: capture a backlog item` (the same protected-branch guard):
+   `git commit -m "docs: capture a backlog item" -- .planning/agile/backlog.json`.
+   Report the new item's ID and that it sits at the bottom of the backlog.
 
 4. **`--cadence`: the note is about Cadence itself.** REPLACES steps 2-3.
    - **The queue** sits beside the global config layer: `CAPTURE.md` in the
