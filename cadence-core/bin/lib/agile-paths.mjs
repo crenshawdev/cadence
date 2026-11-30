@@ -176,6 +176,11 @@ export function backlogFile(agile) {
   return join(agile, `backlog${RECORD}`);
 }
 
+/** The redo journal a locked write that spans files leaves while it runs; the next locked call finishes it. @param {string} agile */
+export function pendingFile(agile) {
+  return join(agile, `pending${RECORD}`);
+}
+
 /** Where each epic's folder goes. @param {string} agile */
 export function epicsDir(agile) {
   return join(agile, 'epics');

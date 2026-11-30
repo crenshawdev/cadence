@@ -5,13 +5,13 @@
 'use strict';
 
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { addItem, moveEntry, readBacklog, writeBacklog } from './agile-backlog.mjs';
 import {
-  agileLockFile, backlogFile, epicFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, backlogFile, epicFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
-import { atomicWrite, makeDir, withPlanningFileLock } from './planning-store.mjs';
+import { atomicWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
 
 /** @typedef {Record<string, any>} AgileRecord */
 /** @typedef {{ok: false, reason: string, detail: string}} Refused */
@@ -129,12 +129,74 @@ export function writeRecord(file, rec) {
 }
 
 /**
- * `fn` under the agile folder's one lock, so a read and the write that depends on it are one step.
+ * What a redo journal holds wrong, or null: `{writes: [{path, text}]}`, each path inside the agile folder and relative to it, and each text a string.
+ * @param {string} agile @param {unknown} rec @returns {string | null}
+ */
+function journalProblem(agile, rec) {
+  if (!plain(rec)) return 'is not a JSON object';
+  const r = /** @type {AgileRecord} */ (rec);
+  for (const k of Object.keys(r)) if (k !== 'writes') return `has a field it shouldn't: ${k}`;
+  if (!Array.isArray(r.writes)) return 'lacks a writes list';
+  for (const w of r.writes) {
+    if (!plain(w) || Object.keys(w).sort().join() !== 'path,text') return 'holds a write that is not {path, text}';
+    if (typeof w.text !== 'string') return `holds a write to ${JSON.stringify(w.path)} whose text is not a string`;
+    const inside = repoRelative(w.path) && resolve(agile, w.path).startsWith(`${resolve(agile)}${sep}`);
+    if (!inside) return `holds a write to ${JSON.stringify(w.path)}, which is not a path inside the agile folder`;
+  }
+  return null;
+}
+
+/** Every write of a journal made again in order, then the journal removed; each is a file's whole text, so a replay is safe to repeat. @param {string} agile @param {{path: string, text: string}[]} writes */
+function applyJournal(agile, writes) {
+  for (const w of writes) {
+    makeDir(dirname(join(agile, w.path)));
+    atomicWrite(join(agile, w.path), w.text);
+  }
+  unlinkFile(pendingFile(agile));
+}
+
+/** A journal left by a write that was interrupted is finished before anything else; null when none is there, else the refusal. @param {string} agile @returns {Refused | null} */
+function replayPending(agile) {
+  const file = pendingFile(agile);
+  let st;
+  try { st = lstatSync(file); } catch (e) {
+    return /** @type {any} */ (e)?.code === 'ENOENT' ? null : no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-journal');
+  }
+  if (!st.isFile()) return no(`${file} is a link or folder, not a journal`, 'invalid-journal');
+  let rec;
+  try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
+    return no(`${file} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-journal');
+  }
+  const bad = journalProblem(agile, rec);
+  if (bad) return no(`${file} ${bad}`, 'invalid-journal');
+  applyJournal(agile, rec.writes);
+  return null;
+}
+
+/**
+ * `fn` under the agile folder's one lock, so a read and the write that depends on it are one step. A journal an interrupted write left is
+ * finished first, and one that doesn't validate refuses the call before `fn` runs.
  * @template T @param {string} agile @param {() => T} fn @returns {T | Refused}
  */
 export function underAgileLock(agile, fn) {
-  const held = withPlanningFileLock(agileLockFile(agile), fn, 'agile-locked');
+  const held = withPlanningFileLock(agileLockFile(agile), () => replayPending(agile) ?? fn(), 'agile-locked');
   return held.ok === false ? no(held.detail, held.reason) : held.value;
+}
+
+/**
+ * A locked call's several files, written as one: the journal holding every write goes down first, then each write in order, then the journal
+ * goes, so an interruption leaves a journal the next locked call finishes. Runs inside the caller's lock and takes none.
+ * @param {string} agile @param {{path: string, text: string}[]} writes each path inside the agile folder, each text that file's whole new content
+ * @returns {{ok: true} | Refused}
+ */
+export function writeTogether(agile, writes) {
+  const journal = { writes: writes.map((w) => ({ path: relative(agile, w.path), text: w.text })) };
+  const bad = journalProblem(agile, journal);
+  if (bad) return no(`the writes ${bad}`, 'invalid-journal');
+  makeDir(agile);
+  atomicWrite(pendingFile(agile), `${JSON.stringify(journal, null, 2)}\n`);
+  applyJournal(agile, journal.writes);
+  return { ok: /** @type {const} */ (true) };
 }
 
 /** A record's epic reads valid, or the refusal naming it. @param {string} agile @param {string} epic @returns {Refused | null} */
