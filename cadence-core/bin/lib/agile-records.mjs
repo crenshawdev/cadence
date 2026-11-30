@@ -949,29 +949,29 @@ export function cutBacklogItem(agile, id, input) {
 }
 
 /**
- * What a revision covers besides a story's own file: which stories build on each story, and the backlog's order. Read once under the
- * lock, so every story handed a rev in one call gets it from the same view.
- * @param {string} agile @param {string[]} order the backlog's order
- * @returns {{order: string[], builtOnBy: Map<string, string[]>}}
+ * What a revision covers besides a story's own file: which stories build on each story. Read once under the lock, so every story handed a
+ * rev in one call gets it from the same view. The backlog's order stays out, or a run's own cut would turn its later splits stale.
+ * @param {string} agile
+ * @returns {{builtOnBy: Map<string, string[]>}}
  */
-function revContext(agile, order) {
+function revContext(agile) {
   /** @type {Map<string, string[]>} */
   const builtOnBy = new Map();
   for (const r of allStories(agile).records.values()) {
     for (const b of r.builds_on) builtOnBy.set(b, [...(builtOnBy.get(b) ?? []), r.id]);
   }
   for (const ids of builtOnBy.values()) ids.sort((a, b) => (storyIdNumber(a) ?? 0) - (storyIdNumber(b) ?? 0));
-  return { order, builtOnBy };
+  return { builtOnBy };
 }
 
 /**
- * A story's revision: the first 16 hex characters of the sha256 of its file's bytes, the sorted IDs of the stories that build on it and the
- * backlog's order. A split, or a link another story adds, changes what a show saw, so an old rev goes stale. Every rev comes from here, under the lock.
- * @param {string} agile @param {string} id @param {{order: string[], builtOnBy: Map<string, string[]>}} ctx
+ * A story's revision: the first 16 hex characters of the sha256 of its file's bytes and the sorted IDs of the stories that build on it. A
+ * split always rewrites the file, and a link another story adds changes the list, so either turns an old rev stale. Every rev comes from here, under the lock.
+ * @param {string} agile @param {string} id @param {{builtOnBy: Map<string, string[]>}} ctx
  */
 function revOf(agile, id, ctx) {
   return createHash('sha256').update(readFileSync(storyRecord(agile, id))).update('\0')
-    .update(JSON.stringify({ built_on_by: ctx.builtOnBy.get(id) ?? [], order: ctx.order })).digest('hex').slice(0, 16);
+    .update(JSON.stringify(ctx.builtOnBy.get(id) ?? [])).digest('hex').slice(0, 16);
 }
 
 /** A refusal that carries its own hint, for agile.mjs to print in place of the generic one. @param {string} detail @param {string} reason @param {string} hint @returns {Refused} */
@@ -981,7 +981,8 @@ const noHint = (detail, reason, hint) => ({ ...no(detail, reason), hint });
  * Split one backlog story in place (BACKLOG-05, D-25). The first entry of the payload's `stories` rewrites the story's content fields, so its ID,
  * status, item and epic stay and a story that builds on it still names it; the rest are new stories after it in the backlog, each with its item
  * and epic. Every check runs before the first write, and the three writes go down as one journaled write, the backlog last. `rev` is the story's
- * revision as a show gave it: a story that changed since, or one already split from that read, is refused as stale. No size is checked here.
+ * revision as a show gave it: a story that changed since, or one already split from that read, is refused as stale. A first part that leaves
+ * the story's file as it is would only add stories, and a replay could add them twice, so it's refused. No size is checked here.
  * @param {string} agile @param {string} id @param {unknown} input {rev, stories: [...]}, the stories as a cut's are
  */
 export function splitBacklogStory(agile, id, input) {
@@ -1003,7 +1004,7 @@ export function splitBacklogStory(agile, id, input) {
     const listed = readBacklogOrSeed(agile);
     if (listed.ok === false) return listed;
     if (!listed.backlog.order.includes(id)) return no(`${id} is not in the backlog's order`, 'not-listed');
-    if (rev !== revOf(agile, id, revContext(agile, listed.backlog.order))) {
+    if (rev !== revOf(agile, id, revContext(agile))) {
       return noHint(`${id} changed since it was shown, so the rev ${rev} is no longer its revision`, 'stale', 'show the story again, propose the split again, then re-run; nothing was written');
     }
     const named = (/** @type {AgileRecord} */ e) => e.builds_on.filter((/** @type {unknown} */ b) => typeof b === 'string');
@@ -1014,6 +1015,9 @@ export function splitBacklogStory(agile, id, input) {
     const records = entries.map((e, i) => ({ id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files,
       builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
       epic: story.epic, size: e.size ?? '', item: story.item, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog' }));
+    if (recordText(records[0]) === readFileSync(storyRecord(agile, id), 'utf8')) {
+      return noHint(`the first part leaves ${id} as it is, so the split would only add stories`, 'no-change', "make the first part the story's own smaller share, then re-run; nothing was written");
+    }
     const cut = cutEntry(listed.backlog, id, ids);
     if (cut.ok === false) return cut;
     const wrote = writeTogether(agile, [...records.map((r) => ({ path: storyRecord(agile, r.id), text: recordText(r) })), { path: backlogFile(agile), text: recordText(cut.backlog) }]);
@@ -1036,9 +1040,7 @@ export function showStory(agile, id) {
   return underAgileLock(agile, () => {
     const got = readStory(agile, id);
     if (got.ok === false) return got;
-    const listed = readBacklogOrSeed(agile);
-    if (listed.ok === false) return listed;
-    const ctx = revContext(agile, listed.backlog.order);
+    const ctx = revContext(agile);
     return { ok: /** @type {const} */ (true), record: got.record, rev: revOf(agile, id, ctx), built_on_by: ctx.builtOnBy.get(id) ?? [] };
   });
 }
@@ -1062,7 +1064,7 @@ function listBacklog(agile) {
   const had = readBacklogOrSeed(agile);
   if (had.ok === false) return had;
   const items = new Map(had.backlog.items.map((it) => [it.id, it]));
-  const ctx = revContext(agile, had.backlog.order);
+  const ctx = revContext(agile);
   const entries = [];
   for (const id of had.backlog.order) {
     if (validItemId(id)) { entries.push({ id, kind: 'item', record: items.get(id) }); continue; }

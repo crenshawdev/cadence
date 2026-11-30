@@ -62,7 +62,7 @@ written. For a story already in the backlog that is to be split, run
 `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story show --id <story ID>`
 and show its `built_on_by` stories beside the proposed parts. For each of them
 the user says which of the new parts it needs, so no dependency is cut silently.
-Its `rev` must be the one step 1 gave: when it differs, the story changed after
+When its `record` differs from the one step 1 gave, the story changed after
 the parts were drafted, so redo step 3 for that story and ask again before
 splitting. Show the changed list and ask again. Nothing is written before the user
 approves, so a size in a record is always one the user approved.
@@ -84,7 +84,11 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story edit --id <story I
 ```
 
 A story this run split gets its `stories` list in order, the first replacing the
-story itself, and the `rev` that step 1's show gave, never one from a later show:
+story itself, and the `rev` from a `story show` run right before that split.
+When that show's `record` differs from the one step 4 showed, redo step 3 for
+that story and ask again. When its `built_on_by` lists a story step 4 didn't
+show, ask which of the new parts it needs, as step 4 does. Then split with that
+show's `rev`:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story split --id <story ID> --payload <file>
