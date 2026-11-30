@@ -82,6 +82,9 @@ the bottom of `.planning/agile/backlog.json`.
    Unless it is false, stage ONLY `.planning/agile/backlog.json` and commit it
    by path with `docs: capture a backlog item` (the same protected-branch guard):
    `git commit -m "docs: capture a backlog item" -- .planning/agile/backlog.json`.
+   When `git ls-files --deleted -- .planning/agile/backlog.md` prints that path,
+   stage it and add it to the commit's paths, so the old capture file's removal
+   lands with the backlog.
    When it is false, make no commit. Report the new item's ID and that it sits
    at the bottom of the backlog.
 

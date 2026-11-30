@@ -117,8 +117,10 @@ from the top.
 <step name="commit">
 Step 7. Unless `planning.commit_docs` is false, stage and commit
 `.planning/agile/backlog.json` and `.planning/agile/stories/`, by path, which
-also takes any record an earlier stopped run left uncommitted. The message is
-`docs: refine the backlog`, and the protected-branch guard applies
+also takes any record an earlier stopped run left uncommitted. When
+`git ls-files --deleted -- .planning/agile/backlog.md` prints that path, add it
+to both commands, so the old capture file's removal lands with the backlog. The
+message is `docs: refine the backlog`, and the protected-branch guard applies
 (`references/git-guard.md` rail 1):
 
 ```

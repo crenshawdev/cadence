@@ -52,6 +52,9 @@ this command never reaches it with any other tool.
    by path with `docs: reorder the backlog` (protected-branch guard applies,
    `references/git-guard.md` rail 1):
    `git commit -m "docs: reorder the backlog" -- .planning/agile/backlog.json`.
+   When `git ls-files --deleted -- .planning/agile/backlog.md` prints that path,
+   stage it and add it to the commit's paths, so the old capture file's removal
+   lands with the backlog.
    When it is false, make no commit. Then show the new order as step 1 does.
 
    An argument that isn't one move is asked about once, in plain words, never
