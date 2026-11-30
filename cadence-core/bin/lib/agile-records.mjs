@@ -613,6 +613,21 @@ function sendBackRefusal(agile, id, sprint) {
   return null;
 }
 
+/**
+ * A ready story starts only from a sprint that isn't closed: a build takes its sprint's stories and no others (D-07, D-08), and a
+ * story that no sprint holds is still waiting, so it stays in the backlog's order (D-12). Every sprint record is read, and one that
+ * can't be read can't be ruled out, so it refuses.
+ * @param {string} agile @param {string} id @returns {Refused | null}
+ */
+function startRefusal(agile, id) {
+  for (const n of sprintNumbers(agile)) {
+    const got = readSprint(agile, n);
+    if (got.ok === false) return got;
+    if (got.record.status !== 'closed' && got.record.stories.includes(id)) return null;
+  }
+  return no(`${id} isn't in a sprint that's still open, and only a sprint's build moves a story to in-progress`, 'no-sprint');
+}
+
 /** The stories in `ids` that don't read `done`, each with why. @param {string} agile @param {string[]} ids */
 export function notDone(agile, ids) {
   const out = [];
@@ -648,6 +663,10 @@ export function moveStory(agile, id, to, sprint) {
       if (unrefined) return unrefined;
     }
     if (to === 'in-progress') {
+      if (from === 'ready') {
+        const unheld = startRefusal(agile, id);
+        if (unheld) return unheld;
+      }
       const waiting = notDone(agile, had.record.builds_on);
       if (waiting.length) return no(`${id} builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done`, 'waiting');
     }
