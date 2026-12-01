@@ -11,7 +11,7 @@ import {
   addItem, appendEntry, backlogProblem, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
 } from './agile-backlog.mjs';
 import {
-  agileLockFile, backlogFile, epicFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, backlogFile, epicFile, landingFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
 import { CAPTURE_HEADINGS } from './capture-file.mjs';
@@ -60,6 +60,16 @@ const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories:
 
 /** A sprint file written before the branch field has none, and the read takes it as empty: no branch has been made (D-15). */
 const SPRINT_FILL = { branch: '' };
+
+/**
+ * A sent-back sprint's landing working file (Phase 5, D-06). It is the script's alone and git ignores it, so a landing that runs while the project's
+ * records are committed changes no tracked file. It holds what the start settled, then what the pick and the suite call recorded.
+ * @type {Record<string, Kind>}
+ */
+const LANDING_FIELDS = {
+  sprint: 'sprint-number', release_branch: 'branch', landing_branch: 'branch-or-empty', landing_base: 'commit-or-empty', sprint_branch: 'branch', sprint_tip: 'commit',
+  going_back: 'story-ids', accepted: 'landing-picks', picked_tip: 'commit-or-empty', passed: 'commit-or-empty',
+};
 
 /** What a story's content is: the fields a make gives and an edit replaces. The rest are the script's. */
 /** A backlog item's fields (D-11): no status, since an item is uncut while the backlog's order lists it. */
@@ -110,6 +120,12 @@ function kindProblem(kind, v) {
     case 'epic-or-empty': return v === '' || validEpicId(v) ? null : 'must be an epic ID like E-02, or empty';
     case 'branch-or-empty': return v === '' || isBranchName(v) ? null : 'must be a branch name, or empty';
     case 'commit-range': return rangeProblem(v);
+    case 'commit': return typeof v === 'string' && OBJECT_ID.test(v) ? null : 'must be a full commit ID';
+    case 'commit-or-empty': return v === '' || (typeof v === 'string' && OBJECT_ID.test(v)) ? null : 'must be a full commit ID, or empty';
+    case 'branch': return typeof v === 'string' && v !== '' && isBranchName(v) ? null : 'must be a branch name';
+    case 'landing-picks':
+      return Array.isArray(v) && v.every((e) => plain(e) && Object.keys(e).sort().join() === 'picks,story' && validStoryId(e.story)
+        && Array.isArray(e.picks) && e.picks.every((/** @type {unknown} */ p) => typeof p === 'string' && OBJECT_ID.test(p))) ? null : 'must be a list of {story, picks}';
     case 'size': return v === '' || v === 'S' || v === 'M' || v === 'L' ? null : 'must be S, M or L, or empty';
     case 'item-or-empty': return v === '' || validItemId(v) ? null : 'must be an item ID like BL-1, or empty';
     default: return `has no rule (${String(kind)})`;
@@ -641,7 +657,7 @@ export const STORY_MOVES = Object.freeze({
  * finished in a later one (D-08, D-16).
  * @param {string} agile @param {string} id @param {string | number | undefined} sprint
  */
-function sendBackRefusal(agile, id, sprint) {
+export function sendBackRefusal(agile, id, sprint) {
   if (sprint === undefined) return no(`${id} can only go back to ready from a sprint that was sent back, and the call names no --sprint`, 'bad-move');
   const got = readSprint(agile, sprint);
   if (got.ok === false) return got;
@@ -806,6 +822,81 @@ export function recordSprintBranch(agile, number, step) {
   });
 }
 
+
+/** What is wrong with a landing file across its fields, or null: a branch and its base come together, a pick's tip and a pass need a branch, and a pass is the pick's tip. @param {AgileRecord} r */
+function landingProblem(r) {
+  if ((r.landing_branch === '') !== (r.landing_base === '')) return 'must hold a landing branch and the commit it was made at together, or neither';
+  if (r.landing_branch === '' && (r.picked_tip !== '' || r.accepted.length)) return 'holds picks but no landing branch';
+  if (r.passed !== '' && r.passed !== r.picked_tip) return 'holds a pass on a commit the pick did not record';
+  if (r.accepted.some((/** @type {{story: string}} */ a) => r.going_back.includes(a.story))) return 'lists a story as both going back and accepted';
+  return null;
+}
+
+/** What a step on a landing file answers: a refusal, or ok with the record to write and whatever else the call wants back. @typedef {{ok: boolean, record?: AgileRecord} & Record<string, any>} LandingStep */
+
+/** A sprint's landing file, read and checked as a record is. @param {string} agile @param {string | number} n */
+export function readLanding(agile, n) {
+  if (!validSprintNumber(n)) return no(`${JSON.stringify(n)} is not a sprint number like 1`, 'bad-id');
+  const got = readRecord(landingFile(agile, n), LANDING_FIELDS, 'sprint', Number(n));
+  if (got.ok === false) return got;
+  const bad = landingProblem(got.record);
+  return bad === null ? got : no(`${landingFile(agile, n)} ${bad}`, 'invalid-record');
+}
+
+/**
+ * One step on a sprint's landing file inside the agile lock: `step` gets the file's record, or null when none was made, and answers a refusal,
+ * or ok with a `record` to write (omitted to write nothing) and whatever else the caller wants back. The file is the script's only write
+ * for a landing, so no sprint or story record changes here.
+ * @param {string} agile @param {string | number} number
+ * @param {(had: AgileRecord | null) => LandingStep} step
+ * @returns {LandingStep}
+ */
+export function updateLanding(agile, number, step) {
+  if (!validSprintNumber(number)) return no(`${JSON.stringify(number)} is not a sprint number like 1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const had = readLanding(agile, number);
+    if (had.ok === false && had.reason !== 'no-record') return had;
+    const got = step(had.ok ? had.record : null);
+    if (got.ok === false || got.record === undefined) return got;
+    writeRecord(landingFile(agile, number), got.record);
+    return got;
+  });
+}
+
+/**
+ * The stories going back (D-06): the ones named plus every story that builds on one going back, directly or through another. In ID order.
+ * @param {Record<string, AgileRecord>} byId the sprint's stories @param {string[]} named
+ */
+export function storiesGoingBack(byId, named) {
+  const back = new Set(named);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [id, rec] of Object.entries(byId)) {
+      if (!back.has(id) && rec.builds_on.some((/** @type {string} */ b) => back.has(b))) { back.add(id); grew = true; }
+    }
+  }
+  return [...back].sort((a, b) => Number(storyIdNumber(a)) - Number(storyIdNumber(b)));
+}
+
+/**
+ * The accepted stories in build order: a story after every accepted story it builds on, and among those free to go, the one whose range ends
+ * earliest in the sprint branch's history first (ID order breaks a tie).
+ * @param {string[]} accepted @param {Record<string, AgileRecord>} byId @param {Record<string, number>} rank where each story's last commit sits
+ */
+export function buildOrder(accepted, byId, rank) {
+  const left = new Set(accepted);
+  /** @type {string[]} */
+  const out = [];
+  while (left.size) {
+    const free = [...left].filter((id) => !byId[id].builds_on.some((/** @type {string} */ b) => left.has(b)));
+    // a cycle can't be written, so a hand-edited one is the only way none is free, and it still ends
+    const pool = free.length ? free : [...left];
+    const next = pool.reduce((a, b) => (rank[b] - rank[a] || Number(storyIdNumber(b)) - Number(storyIdNumber(a))) < 0 ? b : a);
+    out.push(next);
+    left.delete(next);
+  }
+  return out;
+}
 
 /**
  * The user's close of an epic, the one way an epic moves from open to done (D-20). Refused while the backlog lists any of its items (D-17), while any story of the epic doesn't read

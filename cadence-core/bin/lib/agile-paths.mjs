@@ -201,6 +201,17 @@ export function sprintFile(agile, sprint) {
   return join(sprintsDir(agile), String(sprint), `sprint${RECORD}`);
 }
 
+/** A sprint's landing working file, beside its record. Git ignores it, so no tracked file changes while a landing runs. @param {string} agile @param {string | number} sprint */
+export function landingFile(agile, sprint) {
+  return join(sprintsDir(agile), String(sprint), `landing${RECORD}`);
+}
+
+/** Every sprint's landing file as one glob, spelled the way the repository's exclude file takes it once it is made relative to the repository. @param {string} agile */
+export function landingGlob(agile) {
+  return join(sprintsDir(agile), '*', `landing${RECORD}`);
+}
+
+
 /** A sprint's retrospective, beside its record. @param {string} agile @param {string | number} sprint */
 export function sprintRetroFile(agile, sprint) {
   return join(sprintsDir(agile), String(sprint), `retro${RECORD}`);

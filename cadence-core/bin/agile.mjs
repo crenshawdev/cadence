@@ -33,16 +33,16 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
-import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
-import { checkRepo, ensureReleaseBranch, makeBranch, makeFixBranch, mergeInto, readBranch, readMain } from './lib/agile-git.mjs';
+import { checkRepo, ensureReleaseBranch, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, readBranch, readMain, readRange } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, recordSprintBranch, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, showBacklog, showStory, splitBacklogStory } from './lib/agile-records.mjs';
+import { addBacklogItem, addStoryToSprint, buildOrder, recordSprintBranch, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -717,6 +717,139 @@ function mergeBackCall(dir, id) {
   mergeAnswer(mergeInto(root, { into: release, sha: from.sha, name: sprint.branch }), { sprint: Number(id), branch: sprint.branch, release_branch: release }, warnings);
 }
 
+
+// --- the landing of a sent-back sprint's accepted stories (D-06): a start, a pick and a suite call here, the finish in Plan 5 ---
+// no call checks out a branch, so the caller switches between them; the working state is one file git ignores, and no tracked file changes
+
+/** The sprint number a landing call takes, or the refusal. @param {string | undefined} id @param {string} call */
+function landingId(id, call) {
+  if (id === undefined) return { reason: 'missing-flag', detail: `${call} needs --id`, hint: 'add --id with a sprint number, then re-run; nothing was written' };
+  if (!validSprintNumber(id)) return { reason: 'bad-id', detail: `${JSON.stringify(id)} is not a sprint number like 1`, hint: 'give --id a sprint number like 1, then re-run; nothing was written' };
+  return null;
+}
+
+/** @param {string | number} id */
+const noLanding = (id) => ({ ok: false, reason: 'no-landing', detail: `no landing was started for sprint ${id}`,
+  hint: `run agile.mjs sprint landing-start --id ${id} --back <the stories going back>, then re-run; nothing was written` });
+
+/** What a landing's calls answer about it. @param {Record<string, any>} rec @param {string[]} warnings */
+function landingAnswer(rec, warnings) {
+  return { sprint: rec.sprint, landing_branch: rec.landing_branch || null, release_branch: rec.release_branch, nothing_to_land: rec.landing_branch === '',
+    accepted: rec.accepted, going_back: rec.going_back, warnings };
+}
+
+/** @param {{id: string, named: string[], root: string, release: string, relTip: string, agile: string}} c @param {Record<string, any> | null} had */
+function landingStart(c, had) {
+  const { id, named, root, release, relTip, agile } = c;
+  for (const story of named) {
+    const refused = sendBackRefusal(agile, story, id);
+    if (refused) return refused;
+  }
+  const sprint = readSprint(agile, id);
+  if (sprint.ok === false) return sprint;
+  const rec = sprint.record;
+  if (rec.branch === '') return { ok: false, reason: 'no-sprint-branch', detail: `sprint ${id}'s record names no branch`, hint: 'run agile.mjs sprint branch --id, then re-run; nothing was written' };
+  const from = readBranch(root, rec.branch);
+  if (from.ok === false) return from;
+  if (from.sha === null) {
+    return { ok: false, reason: 'branch-gone', detail: `sprint ${id}'s record names the branch ${rec.branch}, which doesn't exist`,
+      hint: `restore ${rec.branch} from a backup or a reflog, then re-run; nothing was written` };
+  }
+  /** @type {Record<string, any>} */
+  const byId = {};
+  for (const story of rec.stories) {
+    const got = readStory(agile, story);
+    if (got.ok === false) return got;
+    byId[story] = got.record;
+  }
+  const back = storiesGoingBack(byId, named);
+  const accepted = rec.stories.filter((/** @type {string} */ s) => !back.includes(s));
+  const name = `cadence/sprint-${Number(id)}-landing`;
+  // the same stories again answer as the first start did and write nothing
+  if (had !== null && JSON.stringify(had.going_back) === JSON.stringify(back)) return { ok: true, record: undefined, was: had };
+  if (had !== null && had.landing_branch !== '') {
+    const at = readBranch(root, had.landing_branch);
+    if (at.ok === false) return at;
+    if (at.sha !== null && at.sha !== had.landing_base) {
+      return { ok: false, reason: 'landing-moved', detail: `${had.landing_branch} has moved off ${had.landing_base.slice(0, 10)}, where the start made it, so the stories going back can't change`,
+        hint: `finish the landing, or with HEAD on ${had.landing_branch} run git reset --hard ${had.landing_base}, then re-run; nothing was written` };
+    }
+  }
+  /** @type {Record<string, string[]>} */
+  const picks = {};
+  /** @type {Record<string, number>} */
+  const rank = {};
+  if (accepted.length) {
+    const gone = accepted.filter((/** @type {string} */ s) => byId[s].range.first === '');
+    if (gone.length) {
+      return { ok: false, reason: 'no-range', detail: `${gone.join(', ')} ${gone.length === 1 ? 'has' : 'have'} no recorded commit range, so what to cherry-pick isn't known`,
+        hint: 'a story\'s build records its range; fill it in or send the story back, then re-run; nothing was written' };
+    }
+    const hist = historyRanks(root, from.sha);
+    if (hist.ok === false) return hist;
+    /** @type {string[]} */
+    const bad = [];
+    for (const story of accepted) {
+      const got = readRange(root, from.sha, byId[story].range);
+      if ('why' in got) bad.push(`${story}: ${got.why}`);
+      else if (got.ok === false) return got;
+      else picks[story] = got.picks;
+      rank[story] = hist.rank.get(byId[story].range.last.toLowerCase()) ?? 0;
+    }
+    if (bad.length) {
+      return { ok: false, reason: 'bad-range', detail: `a story's recorded range can't be cherry-picked: ${bad.join('; ')}`,
+        hint: 'fix the range the story recorded, or send the story back, then re-run; nothing was written' };
+    }
+  }
+  const made = { sprint: Number(id), release_branch: release, landing_branch: '', landing_base: '', sprint_branch: rec.branch, sprint_tip: from.sha,
+    going_back: back, accepted: /** @type {{story: string, picks: string[]}[]} */ ([]), picked_tip: '', passed: '' };
+  // the ignore line goes in before the file is made, so the file is never there unignored
+  const ignored = ignoreLandingFiles(root, fromRoot(root, landingGlob(resolve(agile))));
+  if (ignored.ok === false) return ignored;
+  if (accepted.length) {
+    const taken = (/** @type {string} */ sha) => ({ ok: false, reason: 'branch-taken', detail: `${name} exists at ${sha.slice(0, 10)}, and ${release} is at ${relTip.slice(0, 10)}`,
+      hint: `delete or rename the branch ${name}, then re-run; nothing was written` });
+    const there = readBranch(root, name);
+    if (there.ok === false) return there;
+    let base = there.sha;
+    if (base !== null) {
+      // a landing branch an earlier start made stays at the commit it was made at, whatever the release branch did since
+      if (base !== (had !== null && had.landing_branch === name ? had.landing_base : relTip)) return taken(base);
+    } else {
+      const branch = makeBranch(root, name, relTip);
+      if (branch.ok === false) return branch;
+      base = branch.sha;
+      if (base !== relTip) return taken(base);
+    }
+    made.landing_branch = name;
+    made.landing_base = base;
+    made.accepted = buildOrder(accepted, byId, rank).map((story) => ({ story, picks: picks[story] }));
+  }
+  return { ok: true, record: made, was: made };
+}
+
+/** @param {string} dir @param {string | undefined} id @param {string | undefined} back */
+function landingStartCall(dir, id, back) {
+  const bad = landingId(id, 'sprint landing-start');
+  if (bad) return refuse(bad);
+  if (back === undefined) {
+    return refuse({ reason: 'missing-flag', detail: 'sprint landing-start needs --back', hint: 'add --back with the stories going back, like ST-1,ST-2, then re-run; nothing was written' });
+  }
+  const named = [...new Set(back.split(',').map((s) => s.trim()).filter((s) => s !== ''))];
+  if (!named.length) return refuse({ reason: 'no-stories', detail: 'the call names no story going back', hint: 'give --back at least one story, like ST-1, then re-run; nothing was written' });
+  const wrong = named.find((s) => !validStoryId(s));
+  if (wrong !== undefined) return refuse({ reason: 'bad-id', detail: `${JSON.stringify(wrong)} is not a story ID like ST-1`, hint: 'give --back story IDs like ST-1,ST-2, then re-run; nothing was written' });
+  const ground = branchGround(dir);
+  if ('refusal' in ground) return refuse(ground.refusal);
+  const { release, root, warnings } = ground;
+  const at = releaseTip(root, release);
+  if (at.ok === false) return refuse(at);
+  const agile = agileDir(dir);
+  const done = updateLanding(agile, /** @type {string} */ (id), (had) => landingStart({ id: /** @type {string} */ (id), named, root, release, relTip: String(/** @type {{sha?: string}} */ (at).sha), agile }, had));
+  if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, ...(done.files ? { files: done.files } : {}), hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
+  emit({ ok: true, ...landingAnswer(done.was, warnings) });
+}
+
 const FIX_SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 function fixBranchCall(dir, slug) {
@@ -762,12 +895,13 @@ try {
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
   else if (key === 'sprint branch') sprintBranchCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint merge-back') mergeBackCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
+  else if (key === 'sprint landing-start') landingStartCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--back'));
   else if (argv[0] === 'fix-branch') fixBranchCall(planningDir(arg('fix-branch', '--dir')), arg('fix-branch', '--slug'));
   else if (argv[0] === 'pull-in') pullInCall(planningDir(arg('pull-in', '--dir')));
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|branch|merge-back | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|branch|merge-back|landing-start | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);

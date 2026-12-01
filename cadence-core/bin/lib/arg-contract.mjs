@@ -1033,6 +1033,12 @@ export const CONTRACTS = {
     'sprint merge-back': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // a sent-back sprint's landing, in three calls with the caller switching branches between them: the start settles what lands (--back names the stories
+    // going back, comma separated) and makes cadence/sprint-<n>-landing; the pick cherry-picks onto it; the suite call runs the user-global test command on its tip
+    'sprint landing-start': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--back': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // makes a fix's branch cadence/fix-<slug> at main's commit, without checking it out
     'fix-branch': {
       '--slug': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

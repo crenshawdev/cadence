@@ -3,11 +3,12 @@
 // no call here checks out a branch: HEAD is where it was when the call came in (D-14)
 'use strict';
 
-import { lstatSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
 import { readCurrentBranch } from './git-head.mjs';
-import { withPlanningFileLock } from './planning-store.mjs';
+import { appendFile, makeDir, withPlanningFileLock } from './planning-store.mjs';
 import { sleep } from './text-util.mjs';
 
 const CHILD_TIMEOUT_MS = 10000;
@@ -268,4 +269,63 @@ function mergeLocked(root, { into, sha, name }) {
   if (commit !== null) return { ok: true, merged: true, commit };
   if (made.ok) return mergeFailed(`confirm the merge of ${name} landed on ${into}, which HEAD is no longer on`, false);
   return abortMerge(root, sha) ? mergeFailed(`commit the merge of ${name}`, made.timedOut) : mergeFailed(`commit the merge of ${name}, or abort it`, made.timedOut);
+}
+
+// --- the landing of a sent-back sprint (D-06): a start settles what lands, a pick cherry-picks it, a suite call proves the tip ---
+
+const lines = (/** @type {string} */ out) => out.split('\n').filter((l) => l !== '');
+
+
+function noRange(why) {
+  return { ok: false, why };
+}
+
+/**
+ * One story's picks from its recorded range (D-11), or why the range can't be read: the commits on the first-parent line from `last` back to
+ * `first`, less the merges, oldest first. A commit that came in through a merge's other parent is the story that built it's, never this one's.
+ * @param {string} root @param {string} sprintSha the sprint branch's commit @param {{first: string, last: string}} range
+ */
+export function readRange(root, sprintSha, { first, last }) {
+  for (const sha of [first, last]) {
+    const held = git(root, ['merge-base', '--is-ancestor', sha, sprintSha]);
+    if (held.timedOut) return failed('read the sprint branch\'s history');
+    if (!held.ok) return noRange(`the sprint's branch doesn't hold ${sha.slice(0, 10)}`);
+  }
+  const line = merging(root, ['rev-list', '--first-parent', '--parents', last]);
+  if (!line.ok) return mergeFailed('walk the first-parent line of a range', line.timedOut);
+  const commits = lines(line.stdout).map((l) => l.split(' '));
+  const at = commits.findIndex((c) => c[0] === first.toLowerCase());
+  if (at < 0) return noRange(`its first commit ${first.slice(0, 10)} is not on the first-parent line of its last commit ${last.slice(0, 10)}`);
+  if (at === 0) return noRange('its range holds no commit: the first and the last are one');
+  return { ok: true, picks: commits.slice(0, at).filter((c) => c.length <= 2).map((c) => c[0]).reverse() };
+}
+
+/** Where each commit of `sha`'s history sits, oldest first, so two ranges' last commits can be put in order. @param {string} root @param {string} sha */
+export function historyRanks(root, sha) {
+  const got = merging(root, ['rev-list', '--topo-order', '--reverse', sha]);
+  if (!got.ok) return mergeFailed('read the sprint branch\'s history', got.timedOut);
+  return { ok: true, rank: new Map(lines(got.stdout).map((c, i) => [c, i])) };
+}
+
+/** A glob metacharacter in a path is the path's, so it is escaped; the `*` of the sprint folder is the one thing left to match. @param {string} p */
+const exclusionOf = (p) => p.replace(/[\\?[\]]/g, '\\$&');
+
+/**
+ * Makes git ignore the landing's working files through the repository's own `info/exclude`, at the path git gives for it, so a linked worktree reaches
+ * the shared one. Adds the one line when it isn't there and leaves every other byte alone. No tracked file is written.
+ * @param {string} root @param {string} glob the working files' glob, relative to `root`
+ */
+export function ignoreLandingFiles(root, glob) {
+  const where = git(root, ['rev-parse', '--git-path', 'info/exclude']);
+  const prefix = git(root, ['rev-parse', '--show-prefix']);
+  if (!where.ok || where.stdout.trim() === '' || !prefix.ok) return failed('find the repository\'s exclude file');
+  const file = resolve(root, where.stdout.trim());
+  const line = `/${prefix.stdout.trim()}${exclusionOf(glob)}`;
+  /** @type {string} */
+  let had = '';
+  try { had = readFileSync(file, 'utf8'); } catch (e) { if (/** @type {any} */ (e)?.code !== 'ENOENT') return failed('read the repository\'s exclude file'); }
+  if (had.split('\n').includes(line)) return { ok: true, added: false };
+  makeDir(dirname(file));
+  appendFile(file, `${had === '' || had.endsWith('\n') ? '' : '\n'}${line}\n`);
+  return { ok: true, added: true };
 }
