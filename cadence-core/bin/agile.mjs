@@ -37,7 +37,7 @@ import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicI
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
 import { checkRepo, ensureReleaseBranch, headBranch, makeBranch, readBranch } from './lib/agile-git.mjs';
-import { answeredReleaseBranch, openQuestions } from './lib/agile-setup.mjs';
+import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
 import { addBacklogItem, addStoryToSprint, recordSprintBranch, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, showBacklog, showStory, splitBacklogStory } from './lib/agile-records.mjs';
@@ -610,6 +610,12 @@ function branchGround(dir) {
   if (refused) return { refusal: refused };
   const { config, layers, warnings } = readConfig(dir);
   const name = answeredReleaseBranch({ layers });
+  const unusable = unusableReleaseBranch({ layers });
+  if (unusable !== null) {
+    const why = unusable.why === 'protected' ? 'a protected branch (git.protected_branches)' : "one of Cadence's own branch names (cadence/sprint-* and cadence/fix-*)";
+    return { refusal: { reason: 'release-branch-unusable', detail: `git.release_branch_name is ${JSON.stringify(unusable.name)}, which is ${why}`,
+      hint: 'run /cad-agile, which asks for another name; nothing was written' } };
+  }
   if (name === null) {
     return { refusal: { reason: 'release-branch-unanswered', detail: 'git.release_branch_name is not answered',
       hint: 'run /cad-agile, which asks it once, then re-run; nothing was written' } };

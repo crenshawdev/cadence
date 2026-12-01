@@ -4,8 +4,9 @@
 'use strict';
 
 import { isBranchName } from './config-value.mjs';
-import { isAcceptedTestScope, isPlainObject } from './config-merge.mjs';
+import { deepMerge, isAcceptedTestScope, isPlainObject } from './config-merge.mjs';
 import { forgeRecordComplete } from './forge-decision.mjs';
+import { resolveProtectedBranches } from './protected-branches.mjs';
 import { answeredSurfaces } from './surface-scan.mjs';
 
 /** @typedef {'reviewers' | 'forge' | 'surfaces' | 'release_branch' | 'git_identity' | 'testing'} SetupQuestion */
@@ -15,15 +16,32 @@ function at(root, ...path) {
   return path.reduce((v, key) => (isPlainObject(v) ? v[key] : undefined), root);
 }
 
+// the sprint and fix branches Cadence makes carry these, so a release branch under one would be adopted or refused as theirs
+const OWN_PREFIXES = Object.freeze(['cadence/sprint-', 'cadence/fix-']);
+
 /**
- * The release branch's name: the repository layer's own value when it passes `isBranchName`, else null. The one reader
- * of it, so setup, the branch advice and the land all agree on what "answered" means.
- * @param {{layers: {repo: any}}} merged what `mergeLayers` answered
+ * The repository layer's release branch name when it passes `isBranchName` but can't be used: a protected branch, at any place in
+ * the merged list (merges into it are by script, where the commit hook's rail never sees them), or one of Cadence's own names.
+ * @param {{layers: {global?: any, repo: any}}} merged what `mergeLayers` answered
+ * @returns {{name: string, why: 'protected' | 'cadence'} | null}
+ */
+export function unusableReleaseBranch({ layers }) {
+  const name = at(layers.repo, 'git', 'release_branch_name');
+  if (!isBranchName(name)) return null;
+  const git = at(deepMerge(layers.global || {}, layers.repo || {}), 'git');
+  if (resolveProtectedBranches(git).includes(name)) return { name, why: 'protected' };
+  return OWN_PREFIXES.some((p) => name.startsWith(p)) ? { name, why: 'cadence' } : null;
+}
+
+/**
+ * The release branch's name: the repository layer's own value when it passes `isBranchName` and `unusableReleaseBranch` doesn't
+ * name it, else null. The one reader of it, so setup, the branch advice, the land and the branch calls all agree on what "answered" means.
+ * @param {{layers: {global?: any, repo: any}}} merged what `mergeLayers` answered
  * @returns {string | null}
  */
 export function answeredReleaseBranch({ layers }) {
   const name = at(layers.repo, 'git', 'release_branch_name');
-  return isBranchName(name) ? name : null;
+  return isBranchName(name) && unusableReleaseBranch({ layers }) === null ? name : null;
 }
 
 /**
