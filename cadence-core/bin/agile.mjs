@@ -8,6 +8,7 @@
 //        agile.mjs start [--dir <.planning>]
 //        agile.mjs stage-switch [--dir <.planning>]
 //        agile.mjs setup [--dir <.planning>]
+//        agile.mjs step [--dir <.planning>]
 //        agile.mjs epic add --payload <file> | epic show --id <epic ID> | epic close --id <epic ID>   [--dir <.planning>]
 //        agile.mjs story add --payload <file> | story edit --id <story ID> --payload <file> | story show --id <story ID>
 //        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]
@@ -23,6 +24,7 @@
 // a switch is judged, moved and marked under its own lock, so a second start waits its turn
 // setup names the setup questions still open, in the order they're asked, and writes nothing on any project, so a first
 // /cad-agile can run it before the switch
+// step names the next step /cad-next takes and writes nothing; while a setup question is open it refuses and points to /cad-agile
 // the epic, story, sprint and backlog calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
 // read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
 'use strict';
@@ -33,6 +35,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
+import { nextStep } from './lib/agile-step.mjs';
 import { openQuestions } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
@@ -568,6 +571,24 @@ function recordCall(key, dir, flags) {
   emit({ ok: true, record: done.record, ...('items' in done ? { items: done.items } : {}), ...('rev' in done ? { rev: done.rev, built_on_by: /** @type {any} */ (done).built_on_by } : {}), ...('before' in done ? { before: done.before, after: /** @type {any} */ (done.record).status } : {}) });
 }
 
+/**
+ * The next step, read-only (D-13): a project that keeps no records is refused as a record call is, and one with a setup question open is
+ * refused naming each, since no step after /cad-agile asks setup (D-23).
+ * @param {string} dir
+ */
+function stepCall(dir) {
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  const { open, warnings } = setupOpen(dir);
+  if (open.length) {
+    return refuse({ reason: 'setup-open', detail: `these setup questions are unanswered: ${open.join(', ')}`,
+      hint: 'run /cad-agile, which asks them once, then re-run; nothing was asked or written' });
+  }
+  const got = nextStep(agileDir(dir));
+  if (got.ok === false) return refuse({ reason: got.reason, detail: got.detail, hint: got.hint || RECORD_HINTS[got.reason] || 'fix what the detail names, then re-run; nothing was written' });
+  emit({ ...got, warnings });
+}
+
 const argv = process.argv.slice(2);
 const arg = rowReader(argv, CONTRACTS['agile.mjs']);
 const key = subcommandKey(argv, CONTRACTS['agile.mjs']);
@@ -577,10 +598,11 @@ try {
   else if (argv[0] === 'start') start(planningDir(arg('start', '--dir')), arg('start', '--expect'));
   else if (argv[0] === 'stage-switch') stageSwitch(planningDir(arg('stage-switch', '--dir')));
   else if (argv[0] === 'setup') emit({ ok: true, ...setupOpen(planningDir(arg('setup', '--dir'))) });
+  else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);

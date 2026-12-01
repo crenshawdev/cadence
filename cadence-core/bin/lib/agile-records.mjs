@@ -504,7 +504,7 @@ export function readSprint(agile, n) {
 }
 
 /** The sprint numbers that have a folder, ascending. @param {string} agile @returns {number[]} */
-function sprintNumbers(agile) {
+export function sprintNumbers(agile) {
   /** @type {string[]} */
   let names = [];
   try { names = readdirSync(sprintsDir(agile)); } catch { /* no sprints yet */ }
