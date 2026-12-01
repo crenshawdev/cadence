@@ -42,18 +42,18 @@ to the commit for what the run already wrote.
 </step>
 
 <step name="commit">
-Make no commit when `planning.commit_docs` is false, or `git check-ignore` names
-the epic file. The protected-branch guard applies
-(`references/git-guard.md` rail 1), and nothing is pushed. Otherwise stage and
-commit by path, leaving out any path git ignores:
+Make no commit when `planning.commit_docs` is false. The protected-branch guard
+applies (`references/git-guard.md` rail 1), and nothing is pushed. Otherwise
+list what is uncommitted: this run's writes and any an earlier run cut short
+left. Git leaves out what it ignores.
 
-- after an `ok:true`: `.planning/agile/epics/<epic ID>/epic.json` and
-  `.planning/agile/backlog.json`
-- `.planning/config.json` and `.github/cadence/coverage-policy.json`, when
-  setup wrote them this run
-- `.planning/agile/backlog.md`, when `git ls-files --deleted --
-  .planning/agile/backlog.md` prints it, so the old capture file's removal lands
-  with the backlog
+```
+git status --short --untracked-files=all -- .planning/agile/epics .planning/agile/backlog.json .planning/agile/backlog.md .planning/config.json .github/cadence/coverage-policy.json
+```
+
+Each line is a mark and a path. Commit every listed path, but
+`.planning/agile/backlog.md` only when its mark is a D: the old capture file's
+removal lands with the backlog.
 
 When no path is left, make no commit; the report says
 `Commit: none - nothing to commit`. Name the epic in the message only after an
