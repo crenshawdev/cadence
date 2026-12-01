@@ -55,6 +55,10 @@ commit by path, leaving out any path git ignores:
   .planning/agile/backlog.md` prints it, so the old capture file's removal lands
   with the backlog
 
+When no path is left, make no commit; the report says
+`Commit: none - nothing to commit`. Name the epic in the message only after an
+`ok:true`; after an `ok:false` it reads "docs: save the agile records".
+
 ```
 git add -- <each path>
 git commit -m "docs: add epic <epic ID>" -- <each path>
