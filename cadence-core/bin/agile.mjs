@@ -12,12 +12,14 @@
 //        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
 //        agile.mjs sprint move --id <sprint number> --to <state>
+//        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
+//        agile.mjs backlog cut --id <item ID> --payload <file> | story split --id <story ID> --payload <file>
 //
 // one JSON object on stdout; a refusal names the next step
 // a start does one of four things (action): `switch` an old-path project, `finish` a switch stopped partway, `mark` a
 // project that has nothing of the old path's, or `already` when the project is on this path and nothing is left to do
 // a switch is judged, moved and marked under its own lock, so a second start waits its turn
-// the epic, story and sprint calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
+// the epic, story, sprint and backlog calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
 // read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
 'use strict';
 
@@ -25,8 +27,8 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
-import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
-import { addStoryToSprint, closeEpic, editStory, makeEpic, makeSprint, makeStory, moveSprint, moveStory, readEpic, readSprint, readStory } from './lib/agile-records.mjs';
+import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { addBacklogItem, addStoryToSprint, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, showBacklog, showStory, splitBacklogStory } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
@@ -412,18 +414,41 @@ function planningDir(given) {
 /** Each record call and the flags it reads. */
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
   'epic add': ['--payload'], 'epic show': ['--id'], 'epic close': ['--id'],
-  'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'],
+  'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story split': ['--id', '--payload'],
   'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'],
+  'backlog show': [], 'backlog add': ['--payload'], 'backlog move': ['--id', '--to', '--before', '--after'],
+  'backlog cut': ['--id', '--payload'],
 });
 
 /** The spelling each ID flag must have, and how a refusal says it. */
 /** The flags a call may leave out. */
-const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'] });
+const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'backlog move': ['--to', '--before', '--after'] });
 
 
 const ID_RULES = /** @type {Record<string, [(v: string) => boolean, string]>} */ ({
   epic: [validEpicId, 'an epic ID like E-02'], story: [validStoryId, 'a story ID like ST-1'], sprint: [validSprintNumber, 'a sprint number like 1'],
+  backlog: [(v) => validItemId(v) || validStoryId(v), 'an item ID like BL-1 or a story ID like ST-1'],
+  // an item ID gets through to the split's own refusal, which names backlog cut
+  split: [(v) => validItemId(v) || validStoryId(v), 'a story ID like ST-1'],
 });
+
+/** Where a backlog move puts its entry: exactly one of --to (top or a 1-based position), --before and --after, or the refusal. @param {Record<string, string | undefined>} flags */
+function placementOf(flags) {
+  const given = ['--to', '--before', '--after'].filter((f) => flags[f] !== undefined);
+  if (given.length !== 1) {
+    return { refusal: { reason: 'placement', detail: `backlog move takes exactly one of --to, --before and --after, and the call gave ${given.length}`,
+      hint: 'give one of --to <top or position>, --before <entry> or --after <entry>, then re-run; nothing was written' } };
+  }
+  const value = /** @type {string} */ (flags[given[0]]);
+  if (given[0] === '--before') return { where: { before: value } };
+  if (given[0] === '--after') return { where: { after: value } };
+  if (value === 'top') return { where: { to: /** @type {'top'} */ ('top') } };
+  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    return { refusal: { reason: 'bad-id', detail: `${JSON.stringify(value)} is neither top nor a position like 3`,
+      hint: 'give --to top or a position from 1, then re-run; nothing was written' } };
+  }
+  return { where: { to: Number(value) } };
+}
 
 /** The most a payload file may hold; a record is a few lines, so anything past this is not one. */
 const PAYLOAD_MAX_BYTES = 1 << 20;
@@ -475,12 +500,15 @@ function recordCall(key, dir, flags) {
   const agile = agileDir(dir);
   const [kind, verb] = key.split(' ');
   for (const [flag, value] of Object.entries(flags)) {
-    const [rule, spelled] = ID_RULES[flag === '--story' ? 'story' : flag === '--sprint' ? 'sprint' : kind];
+    const [rule, spelled] = ID_RULES[key === 'story split' && flag === '--id' ? 'split' : flag === '--story' ? 'story' : flag === '--sprint' ? 'sprint' : kind];
     if (flag !== '--payload' && flag !== '--to' && value !== undefined && !rule(value)) {
       return refuse({ reason: 'bad-id', detail: `${JSON.stringify(value)} is not ${spelled}`,
         hint: `give ${flag} ${spelled}, then re-run; nothing was written` });
     }
   }
+  const placed = key === 'backlog move' ? placementOf(flags) : null;
+  if (placed && 'refusal' in placed) return refuse(placed.refusal);
+
   /** @type {unknown} */
   let body;
   if (flags['--payload'] !== undefined) {
@@ -489,20 +517,25 @@ function recordCall(key, dir, flags) {
     body = got.value;
   }
   const id = String(flags['--id']);
-  const done = key === 'epic add' ? makeEpic(agile, body)
+  const done = key === 'backlog show' ? showBacklog(agile)
+    : key === 'backlog add' ? addBacklogItem(agile, body)
+    : key === 'backlog move' ? moveBacklogEntry(agile, id, /** @type {any} */ (placed).where)
+    : key === 'backlog cut' ? cutBacklogItem(agile, id, body)
+    : key === 'epic add' ? makeEpic(agile, body)
     : key === 'epic show' ? readEpic(agile, id)
       : key === 'epic close' ? closeEpic(agile, id)
       : key === 'story add' ? makeStory(agile, body)
         : key === 'story edit' ? editStory(agile, id, body)
-          : key === 'story show' ? readStory(agile, id)
+          : key === 'story show' ? showStory(agile, id)
+            : key === 'story split' ? splitBacklogStory(agile, id, body)
             : key === 'story move' ? moveStory(agile, id, String(flags['--to']), flags['--sprint'])
             : key === 'sprint add' ? makeSprint(agile, body)
               : key === 'sprint add-story' ? addStoryToSprint(agile, id, String(flags['--story']))
                 : key === 'sprint move' ? moveSprint(agile, id, String(flags['--to'])) : readSprint(agile, id);
   if (done.ok === false) {
-    return refuse({ reason: done.reason, detail: done.detail, hint: RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
+    return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
   }
-  emit({ ok: true, record: done.record, ...('before' in done ? { before: done.before, after: done.record.status } : {}) });
+  emit({ ok: true, record: done.record, ...('rev' in done ? { rev: done.rev, built_on_by: /** @type {any} */ (done).built_on_by } : {}), ...('before' in done ? { before: done.before, after: /** @type {any} */ (done.record).status } : {}) });
 }
 
 const argv = process.argv.slice(2);
@@ -516,7 +549,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|show|close | story add|edit|show|move | sprint add|add-story|show|move' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|show|close | story add|edit|show|move|split | sprint add|add-story|show|move | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);

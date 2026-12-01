@@ -4,16 +4,20 @@
 // every write takes the agile folder's one lock, reads what it depends on inside it, and goes through the planning store
 'use strict';
 
-import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { addItem, appendEntry, backlogProblem, cutEntry, moveEntry, prependEntry, readBacklog, removeEntries, writeBacklog } from './agile-backlog.mjs';
 import {
-  agileLockFile, epicFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
-  storyRecord, validEpicId, validSprintNumber, validStoryId,
+  agileLockFile, backlogFile, epicFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
+  storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
-import { atomicWrite, makeDir, withPlanningFileLock } from './planning-store.mjs';
+import { CAPTURE_HEADINGS } from './capture-file.mjs';
+import { normalize, parseCaptureSnippets, sectionSpan } from './planning-files.mjs';
+import { atomicWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
 
 /** @typedef {Record<string, any>} AgileRecord */
-/** @typedef {{ok: false, reason: string, detail: string}} Refused */
+/** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
 
 export const STORY_STATUSES = Object.freeze(['backlog', 'ready', 'in-progress', 'review', 'done']);
 export const EPIC_STATUSES = Object.freeze(['open', 'done']);
@@ -26,8 +30,11 @@ export const SPRINT_REVIEWS = Object.freeze(['', 'accepted', 'sent-back']);
 /** @type {Record<string, Kind>} */
 const STORY_FIELDS = {
   id: 'story-id', delivers: 'text', acceptance: 'texts', files: 'paths', builds_on: 'story-ids', epic: 'epic-or-empty',
-  plan: 'text', result: 'text', status: STORY_STATUSES,
+  size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES,
 };
+
+/** A story file phase 2's code wrote has neither of these, and the read takes them as empty (D-22). */
+const STORY_FILL = { size: '', item: '' };
 
 /** @type {Record<string, Kind>} */
 const EPIC_FIELDS = { id: 'epic-id', name: 'text', outcome: 'text', status: EPIC_STATUSES };
@@ -36,7 +43,10 @@ const EPIC_FIELDS = { id: 'epic-id', name: 'text', outcome: 'text', status: EPIC
 const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories: 'unique-story-ids', status: SPRINT_STATUSES, review: SPRINT_REVIEWS };
 
 /** What a story's content is: the fields a make gives and an edit replaces. The rest are the script's. */
-const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'plan', 'result'];
+/** A backlog item's fields (D-11): no status, since an item is uncut while the backlog's order lists it. */
+const ITEM_FIELDS = { id: 'item-id', name: 'text', epic: 'epic-or-empty', done_when: 'texts' };
+
+const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'size', 'plan', 'result'];
 
 /** @param {unknown} v */
 const plain = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -58,9 +68,12 @@ function kindProblem(kind, v) {
     case 'story-ids': return list(validStoryId, 'story IDs like ST-1');
     case 'unique-story-ids': return list(validStoryId, 'story IDs like ST-1') || (new Set(/** @type {unknown[]} */ (v)).size === /** @type {unknown[]} */ (v).length ? null : 'lists a story twice');
     case 'sprint-number': return typeof v === 'number' && validSprintNumber(v) ? null : 'must be a positive whole number';
+    case 'item-id': return validItemId(v) ? null : 'must be an item ID like BL-1';
     case 'story-id': return validStoryId(v) ? null : 'must be a story ID like ST-1';
     case 'epic-id': return validEpicId(v) ? null : 'must be an epic ID like E-02';
     case 'epic-or-empty': return v === '' || validEpicId(v) ? null : 'must be an epic ID like E-02, or empty';
+    case 'size': return v === '' || v === 'S' || v === 'M' || v === 'L' ? null : 'must be S, M or L, or empty';
+    case 'item-or-empty': return v === '' || validItemId(v) ? null : 'must be an item ID like BL-1, or empty';
     default: return `has no rule (${String(kind)})`;
   }
 }
@@ -86,10 +99,11 @@ const no = (detail, reason = 'invalid') => ({ ok: false, reason, detail });
 
 /**
  * One record read back and validated: it is a plain file, parses, fits its fields and carries the ID its file name does.
- * @param {string} file @param {Record<string, Kind>} fields @param {string} idKey @param {string | number} id
+ * A field in `fill` that the file lacks reads as that value; any other missing field refuses.
+ * @param {string} file @param {Record<string, Kind>} fields @param {string} idKey @param {string | number} id @param {Record<string, unknown>} [fill]
  * @returns {{ok: true, record: AgileRecord} | Refused}
  */
-export function readRecord(file, fields, idKey, id) {
+export function readRecord(file, fields, idKey, id, fill = {}) {
   let st;
   try { st = lstatSync(file); } catch (e) {
     return /** @type {any} */ (e)?.code === 'ENOENT' ? no(`${file} is not there`, 'no-record') : no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
@@ -99,6 +113,7 @@ export function readRecord(file, fields, idKey, id) {
   try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
     return no(`${file} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
   }
+  if (plain(rec)) for (const [k, v] of Object.entries(fill)) if (!(k in rec)) rec[k] = v;
   const bad = recordProblem(rec, fields);
   if (bad) return no(`${file} ${bad}`, 'invalid-record');
   if (rec[idKey] !== id) return no(`${file} says its ${idKey} is ${JSON.stringify(rec[idKey])}, not ${id}`, 'invalid-record');
@@ -114,7 +129,7 @@ export function readEpic(agile, id) {
 /** @param {string} agile @param {string} id */
 export function readStory(agile, id) {
   if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
-  return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
+  return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id, STORY_FILL);
 }
 
 /** @param {string} file @param {AgileRecord} rec */
@@ -123,13 +138,138 @@ export function writeRecord(file, rec) {
   atomicWrite(file, `${JSON.stringify(rec, null, 2)}\n`);
 }
 
+/** A record's file text, as writeRecord writes it. @param {unknown} rec */
+const recordText = (rec) => `${JSON.stringify(rec, null, 2)}\n`;
+
 /**
- * `fn` under the agile folder's one lock, so a read and the write that depends on it are one step.
+ * What a redo journal holds wrong, or null: `{writes: [{path, text}]}`, each path inside the agile folder and relative to it, each text a string, and a text bound for backlog.json or a story file valid for that record.
+ * @param {string} agile @param {unknown} rec @returns {string | null}
+ */
+function journalProblem(agile, rec) {
+  if (!plain(rec)) return 'is not a JSON object';
+  const r = /** @type {AgileRecord} */ (rec);
+  for (const k of Object.keys(r)) if (k !== 'writes') return `has a field it shouldn't: ${k}`;
+  if (!Array.isArray(r.writes)) return 'lacks a writes list';
+  for (const w of r.writes) {
+    if (!plain(w) || Object.keys(w).length !== 2 || !Object.hasOwn(w, 'path') || !Object.hasOwn(w, 'text')) return 'holds a write that is not {path, text}';
+    if (typeof w.text !== 'string') return `holds a write to ${JSON.stringify(w.path)} whose text is not a string`;
+    const inside = repoRelative(w.path) && resolve(agile, w.path).startsWith(`${resolve(agile)}${sep}`);
+    if (!inside) return `holds a write to ${JSON.stringify(w.path)}, which is not a path inside the agile folder`;
+    const link = linkInside(agile, w.path);
+    if (link) return `holds a write to ${JSON.stringify(w.path)} through ${link}, which is a link, so the write could land outside the agile folder`;
+    const twin = caseVariantOf(agile, w.path);
+    if (twin) return `holds a write to ${JSON.stringify(w.path)}, which differs from ${twin} only in letter case, so on a case-insensitive volume it would replace that record unchecked`;
+    const wrong = textProblem(agile, w);
+    if (wrong) return `holds a write to ${JSON.stringify(w.path)} whose text ${wrong}`;
+  }
+  return null;
+}
+
+
+/** The backlog or story file a path matches when letter case is ignored but not when it's exact, else null. @param {string} agile @param {string} path @returns {string | null} */
+function caseVariantOf(agile, path) {
+  const at = resolve(agile, path);
+  const backlog = resolve(backlogFile(agile));
+  if (at !== backlog && at.toLowerCase() === backlog.toLowerCase()) return backlog;
+  const parts = relative(resolve(agile), at).split(sep);
+  if (parts.length !== 2 || parts[0].toLowerCase() !== 'stories') return null;
+  const id = storyIdOfFile(parts[1].toUpperCase().replace(/\.JSON$/, '.json'));
+  const story = id === null ? null : resolve(storyRecord(agile, id));
+  return story !== null && at !== story ? story : null;
+}
+
+/** What a write's text holds wrong for the record its path names, or null; any other path is not checked. @param {string} agile @param {{path: string, text: string}} w @returns {string | null} */
+function textProblem(agile, w) {
+  const at = resolve(agile, w.path);
+  const story = dirname(at) === resolve(storiesDir(agile)) ? storyIdOfFile(basename(at)) : null;
+  if (at !== resolve(backlogFile(agile)) && story === null) return null;
+  let rec;
+  try { rec = JSON.parse(w.text); } catch (e) { return `isn't JSON: ${/** @type {any} */ (e)?.message}`; }
+  if (story === null) {
+    const bad = backlogProblem(rec);
+    return bad ? `isn't a valid backlog: ${bad}` : null;
+  }
+  const bad = recordProblem(rec, STORY_FIELDS) ?? (rec.id === story ? null : `says its id is ${JSON.stringify(rec.id)}, not ${story}`);
+  return bad ? `isn't a valid story: ${bad}` : null;
+}
+
+/** The first folder on a journal path, below the agile folder, that is a link; null when none is, or the path stops at a folder not made yet. @param {string} agile @param {string} path @returns {string | null} */
+function linkInside(agile, path) {
+  let at = agile;
+  for (const seg of path.split(/[\\/]/).slice(0, -1)) {
+    at = join(at, seg);
+    try { if (lstatSync(at).isSymbolicLink()) return at; } catch (e) {
+      return /** @type {any} */ (e)?.code === 'ENOENT' ? null : at;
+    }
+  }
+  return null;
+}
+
+/** Where a write's parent folder really is when that isn't inside the agile folder, else null. The folder must exist. @param {string} agile @param {string} path */
+function realOutside(agile, path) {
+  const home = realpathSync(agile);
+  const parent = realpathSync(dirname(join(agile, path)));
+  return parent === home || parent.startsWith(`${home}${sep}`) ? null : parent;
+}
+
+/**
+ * Every write of a journal made again in order, then the journal removed; each is a file's whole text, so a replay is safe to repeat.
+ * The links are checked again right before each write, since a folder can become one after the journal was validated; a write that would land outside refuses and the journal stays.
+ * @param {string} agile @param {{path: string, text: string}[]} writes @returns {Refused | null}
+ */
+export function applyJournal(agile, writes) {
+  for (const w of writes) {
+    const swapped = linkInside(agile, w.path);
+    if (swapped) return no(`${pendingFile(agile)} holds a write to ${JSON.stringify(w.path)} through ${swapped}, which is a link, so it was not made`, 'invalid-journal');
+    makeDir(dirname(join(agile, w.path)));
+    const outside = realOutside(agile, w.path);
+    if (outside) return no(`${pendingFile(agile)} holds a write to ${JSON.stringify(w.path)} whose folder is really ${outside}, outside the agile folder, so it was not made`, 'invalid-journal');
+    atomicWrite(join(agile, w.path), w.text);
+  }
+  unlinkFile(pendingFile(agile));
+  return null;
+}
+
+/** A journal left by a write that was interrupted is finished before anything else; null when none is there, else the refusal. @param {string} agile @returns {Refused | null} */
+function replayPending(agile) {
+  const file = pendingFile(agile);
+  let st;
+  try { st = lstatSync(file); } catch (e) {
+    return /** @type {any} */ (e)?.code === 'ENOENT' ? null : no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-journal');
+  }
+  if (!st.isFile()) return no(`${file} is a link or folder, not a journal`, 'invalid-journal');
+  let rec;
+  try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
+    return no(`${file} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-journal');
+  }
+  const bad = journalProblem(agile, rec);
+  if (bad) return no(`${file} ${bad}`, 'invalid-journal');
+  return applyJournal(agile, rec.writes);
+}
+
+/**
+ * `fn` under the agile folder's one lock, so a read and the write that depends on it are one step. A journal an interrupted write left is
+ * finished first, and one that doesn't validate refuses the call before `fn` runs.
  * @template T @param {string} agile @param {() => T} fn @returns {T | Refused}
  */
 export function underAgileLock(agile, fn) {
-  const held = withPlanningFileLock(agileLockFile(agile), fn, 'agile-locked');
+  const held = withPlanningFileLock(agileLockFile(agile), () => replayPending(agile) ?? fn(), 'agile-locked');
   return held.ok === false ? no(held.detail, held.reason) : held.value;
+}
+
+/**
+ * A locked call's several files, written as one: the journal holding every write goes down first, then each write in order, then the journal
+ * goes, so an interruption leaves a journal the next locked call finishes. Runs inside the caller's lock and takes none.
+ * @param {string} agile @param {{path: string, text: string}[]} writes each path inside the agile folder, each text that file's whole new content
+ * @returns {{ok: true} | Refused}
+ */
+export function writeTogether(agile, writes) {
+  const journal = { writes: writes.map((w) => ({ path: relative(agile, w.path), text: w.text })) };
+  const bad = journalProblem(agile, journal);
+  if (bad) return no(`the writes ${bad}`, 'invalid-journal');
+  makeDir(agile);
+  atomicWrite(pendingFile(agile), `${JSON.stringify(journal, null, 2)}\n`);
+  return applyJournal(agile, journal.writes) ?? { ok: /** @type {const} */ (true) };
 }
 
 /** A record's epic reads valid, or the refusal naming it. @param {string} agile @param {string} epic @returns {Refused | null} */
@@ -250,6 +390,30 @@ function nextStoryId(agile) {
 }
 
 /**
+ * The backlog a locked call edits: its file, or when the project has none yet the stories already waiting, as a project phase 2's code
+ * wrote has them: every `backlog` story and every `ready` story no open sprint holds, in ID order, with no items. The first locked write
+ * saves that order. A story or sprint that doesn't read valid refuses, since what is waiting can't be told without it.
+ * @param {string} agile @returns {{ok: true, backlog: import('./agile-backlog.mjs').Backlog} | Refused}
+ */
+function readBacklogOrSeed(agile) {
+  const file = backlogFile(agile);
+  try { lstatSync(file); return readBacklog(file); } catch (e) {
+    if (/** @type {any} */ (e)?.code !== 'ENOENT') return readBacklog(file);
+  }
+  const { records, bad } = allStories(agile);
+  if (bad.length) return no(`there is no ${file}, and what is waiting can't be listed from the stories while ${bad[0].id} doesn't read valid: ${bad[0].detail}`, 'invalid-record');
+  const held = new Set();
+  for (const n of sprintNumbers(agile)) {
+    const got = readSprint(agile, n);
+    if (got.ok === false) return got;
+    if (got.record.status !== 'closed') for (const id of got.record.stories) held.add(id);
+  }
+  const waiting = [...records.values()].filter((r) => r.status === 'backlog' || (r.status === 'ready' && !held.has(r.id)));
+  waiting.sort((a, b) => (storyIdNumber(a.id) ?? 0) - (storyIdNumber(b.id) ?? 0));
+  return { ok: true, backlog: { order: waiting.map((r) => r.id), items: [] } };
+}
+
+/**
  * Make a story, backlog, with the next ID. A story that names an epic needs that epic's record to read valid.
  * @param {string} agile @param {unknown} input @returns {{ok: true, record: AgileRecord} | Refused}
  */
@@ -258,9 +422,9 @@ export function makeStory(agile, input) {
   if (bad) return no(bad);
   const given = /** @type {AgileRecord} */ (input);
   /** @type {AgileRecord} */
-  const content = { epic: '', plan: '', result: '' };
+  const content = { epic: '', size: '', plan: '', result: '' };
   for (const k of [...STORY_CONTENT, 'epic']) if (k in given) content[k] = given[k];
-  const wrong = recordProblem({ id: 'ST-1', status: 'backlog', ...content }, STORY_FIELDS);
+  const wrong = recordProblem({ id: 'ST-1', status: 'backlog', item: '', ...content }, STORY_FIELDS);
   if (wrong) return no(`the story ${wrong}`);
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, content.epic);
@@ -269,15 +433,35 @@ export function makeStory(agile, input) {
     if (unbuilt) return unbuilt;
     const id = nextStoryId(agile);
     const rec = { id, delivers: content.delivers, acceptance: content.acceptance, files: content.files, builds_on: content.builds_on,
-      epic: content.epic, plan: content.plan, result: content.result, status: 'backlog' };
-    writeRecord(storyRecord(agile, id), rec);
+      epic: content.epic, size: content.size, item: '', plan: content.plan, result: content.result, status: 'backlog' };
+    // a story just made is waiting, so it goes at the bottom of the backlog under the same lock (D-12)
+    const had = readBacklogOrSeed(agile);
+    if (had.ok === false) return had;
+    const wrote = writeTogether(agile, [{ path: storyRecord(agile, id), text: recordText(rec) }, { path: backlogFile(agile), text: recordText(appendEntry(had.backlog, id)) }]);
+    if (wrote.ok === false) return wrote;
     return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
   });
 }
 
 /**
- * Replace the fields of a story's content that the payload carries. Its ID, epic and status are not here: the epic is the
- * link a sprint was checked against, and a status moves only through the transition table.
+ * D-24's four conditions for a story that is ready or later: an acceptance line, a files list, a size of S or M, and builds-on links
+ * `buildsOnRefusal` passes. One refusal names every gap. A size of L is refused only here (D-25).
+ * @param {string} agile @param {AgileRecord} rec @returns {Refused | null}
+ */
+function refinedRefusal(agile, rec) {
+  const gaps = [];
+  if (!rec.acceptance.length) gaps.push('it has no acceptance line');
+  if (!rec.files.length) gaps.push('its files list is empty');
+  if (rec.size === '') gaps.push('it has no size');
+  else if (rec.size === 'L') gaps.push('its size is L, which is split before it is ready');
+  const unbuilt = buildsOnRefusal(agile, rec.id, rec.builds_on);
+  if (unbuilt) gaps.push(unbuilt.detail);
+  return gaps.length ? no(`${rec.id} isn't refined: ${gaps.join('; ')}`, 'not-refined') : null;
+}
+
+/**
+ * Replace the fields of a story's content that the payload carries. Its ID, epic, item and status are not here: the epic is the
+ * link a sprint was checked against, the item is set only by a cut, and a status moves only through the transition table.
  * @param {string} agile @param {string} id @param {unknown} input @returns {{ok: true, record: AgileRecord} | Refused}
  */
 export function editStory(agile, id, input) {
@@ -294,6 +478,9 @@ export function editStory(agile, id, input) {
     if (wrong) return no(`the story ${wrong}`);
     const unbuilt = 'builds_on' in given ? buildsOnRefusal(agile, id, rec.builds_on) : null;
     if (unbuilt) return unbuilt;
+    // a story past backlog stays refined, so an L never reaches ready by an edit either (D-25)
+    const unrefined = rec.status === 'backlog' ? null : refinedRefusal(agile, rec);
+    if (unrefined) return unrefined;
     writeRecord(storyRecord(agile, id), rec);
     return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
   });
@@ -367,7 +554,11 @@ export function makeSprint(agile, input) {
     if (refused) return refused;
     const numbers = sprintNumbers(agile);
     const number = (numbers.length ? numbers[numbers.length - 1] : 0) + 1;
-    writeRecord(sprintFile(agile, number), { number, epic, stories, status: 'planned', review: '' });
+    const had = readBacklogOrSeed(agile);
+    if (had.ok === false) return had;
+    const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ number, epic, stories, status: 'planned', review: '' }) },
+      { path: backlogFile(agile), text: recordText(removeEntries(had.backlog, stories)) }]);
+    if (wrote.ok === false) return wrote;
     return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', number);
   });
 }
@@ -391,7 +582,11 @@ export function addStoryToSprint(agile, number, story) {
     if (had.record.stories.includes(story)) return no(`sprint ${number} already lists ${story}`, 'story-listed');
     const refused = storiesRefusal(agile, had.record.epic, [story], Number(number));
     if (refused) return refused;
-    writeRecord(sprintFile(agile, number), { ...had.record, stories: [...had.record.stories, story] });
+    const listed = readBacklogOrSeed(agile);
+    if (listed.ok === false) return listed;
+    const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ ...had.record, stories: [...had.record.stories, story] }) },
+      { path: backlogFile(agile), text: recordText(removeEntries(listed.backlog, [story])) }]);
+    if (wrote.ok === false) return wrote;
     return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', Number(number));
   });
 }
@@ -419,6 +614,21 @@ function sendBackRefusal(agile, id, sprint) {
   return null;
 }
 
+/**
+ * A ready story starts only from a sprint that isn't closed: a build takes its sprint's stories and no others (D-07, D-08), and a
+ * story that no sprint holds is still waiting, so it stays in the backlog's order (D-12). Every sprint record is read, and one that
+ * can't be read can't be ruled out, so it refuses.
+ * @param {string} agile @param {string} id @returns {Refused | null}
+ */
+function startRefusal(agile, id) {
+  for (const n of sprintNumbers(agile)) {
+    const got = readSprint(agile, n);
+    if (got.ok === false) return got;
+    if (got.record.status !== 'closed' && got.record.stories.includes(id)) return null;
+  }
+  return no(`${id} isn't in a sprint that's still open, and only a sprint's build moves a story to in-progress`, 'no-sprint');
+}
+
 /** The stories in `ids` that don't read `done`, each with why. @param {string} agile @param {string[]} ids */
 export function notDone(agile, ids) {
   const out = [];
@@ -443,16 +653,33 @@ export function moveStory(agile, id, to, sprint) {
     if (!had.ok) return had;
     const from = had.record.status;
     if (from === to) return no(`${id} is already ${to}`, 'bad-move');
-    if (!STORY_MOVES[from].includes(to)) {
+    const sentBack = !STORY_MOVES[from].includes(to);
+    if (sentBack) {
       if (to !== 'ready') return no(`${id} can't go from ${from} to ${to}; from ${from} it can go to ${STORY_MOVES[from].join(', ') || 'nowhere'}`, 'bad-move');
       const refused = sendBackRefusal(agile, id, sprint);
       if (refused) return refused;
     }
+    if (from === 'backlog' && to === 'ready') {
+      const unrefined = refinedRefusal(agile, had.record);
+      if (unrefined) return unrefined;
+    }
     if (to === 'in-progress') {
+      if (from === 'ready') {
+        const unheld = startRefusal(agile, id);
+        if (unheld) return unheld;
+      }
       const waiting = notDone(agile, had.record.builds_on);
       if (waiting.length) return no(`${id} builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done`, 'waiting');
     }
-    writeRecord(storyRecord(agile, id), { ...had.record, status: to });
+    const moved = { ...had.record, status: to };
+    if (sentBack) {
+      // the story was committed from the top of the order, so it goes back there unless the order lists it already (D-12)
+      const listed = readBacklogOrSeed(agile);
+      if (listed.ok === false) return listed;
+      const back = listed.backlog.order.includes(id) ? listed.backlog : prependEntry(listed.backlog, id);
+      const wrote = writeTogether(agile, [{ path: storyRecord(agile, id), text: recordText(moved) }, { path: backlogFile(agile), text: recordText(back) }]);
+      if (wrote.ok === false) return wrote;
+    } else writeRecord(storyRecord(agile, id), moved);
     const now = readStory(agile, id);
     return now.ok ? { ...now, before: from } : now;
   });
@@ -515,7 +742,7 @@ export function moveSprint(agile, number, to) {
 
 
 /**
- * The user's close of an epic, the one way an epic moves from open to done (D-20). Refused while any story of the epic doesn't read
+ * The user's close of an epic, the one way an epic moves from open to done (D-20). Refused while the backlog lists any of its items (D-17), while any story of the epic doesn't read
  * done, and while any story record doesn't read valid, since it can't be shown done. Read and written inside the agile lock.
  * @param {string} agile @param {string} id
  */
@@ -527,10 +754,323 @@ export function closeEpic(agile, id) {
     if (had.record.status === 'done') return no(`${id} is already done`, 'bad-move');
     const { records, bad } = allStories(agile);
     if (bad.length) return no(`${id} can't close while ${bad.map((b) => b.id).join(', ')} doesn't read valid: ${bad[0].detail}`, 'invalid-record');
+    // an item the order still lists is uncut, and a cut one has handed its place to stories the check below waits on (D-17)
+    const listed = readBacklogOrSeed(agile);
+    if (listed.ok === false) return listed;
+    const uncut = listed.backlog.items.filter((it) => it.epic === id && listed.backlog.order.includes(it.id)).map((it) => it.id);
+    if (uncut.length) return no(`${id} can't close while the backlog still lists ${uncut.join(', ')}, which ${uncut.length === 1 ? "isn't" : "aren't"} cut into stories`, 'not-done');
     const open = [...records.values()].filter((r) => r.epic === id && r.status !== 'done').map((r) => `${r.id} (${r.status})`);
     if (open.length) return no(`${id} can't close while ${open.join(', ')} ${open.length === 1 ? "isn't" : "aren't"} done`, 'not-done');
     writeRecord(epicFile(agile, id), { ...had.record, status: 'done' });
     const now = readEpic(agile, id);
     return now.ok ? { ...now, before: 'open' } : now;
   });
+}
+
+/**
+ * What the old capture file's bullets say, in file order: the walk's three sections read as recall read them (checkbox and phase tag
+ * stripped), a note's date dropped, the `- None.` placeholders skipped. A section's heading may come in any order, so the order is the file's.
+ * @param {string} text @returns {string[]}
+ */
+function oldCaptureNames(text) {
+  const lines = normalize(text).split('\n');
+  const spans = Object.values(CAPTURE_HEADINGS).map((heading) => ({ heading, ...sectionSpan(lines, heading) })).filter((s) => s.start >= 0);
+  spans.sort((a, b) => a.start - b.start);
+  const names = [];
+  for (const { heading, start, end } of spans) {
+    for (const { text: raw } of parseCaptureSnippets(lines.slice(start, end).join('\n'))) {
+      const name = heading === CAPTURE_HEADINGS.note ? raw.replace(/^\d{4}-\d{2}-\d{2}\s+/, '') : raw;
+      if (name !== '' && name !== 'None.') names.push(name);
+    }
+  }
+  return names;
+}
+
+/**
+ * Captures Cadence 4.5.0 and 4.5.1 kept in the agile folder's old capture file move into the backlog as rough items at the bottom, in file
+ * order, through addItem so the IDs keep counting. The backlog is written and read back valid before the old file goes, so a crash
+ * leaves a duplicate and never a loss. Runs inside the agile lock; a refusal writes nothing and removes nothing.
+ * @param {string} agile @returns {Refused | null}
+ */
+function moveOldCaptures(agile) {
+  const old = oldCaptureFile(agile);
+  let st;
+  try { st = lstatSync(old); } catch (e) {
+    if (/** @type {any} */ (e)?.code === 'ENOENT') return null;
+    return no(`${old} can't be read, so its captures weren't moved into the backlog: ${/** @type {any} */ (e)?.message}`);
+  }
+  if (!st.isFile()) return no(`${old} is a link or folder, not a capture file, so its captures weren't moved into the backlog`);
+  let text;
+  try { text = readFileSync(old, 'utf8'); } catch (e) {
+    return no(`${old} can't be read, so its captures weren't moved into the backlog: ${/** @type {any} */ (e)?.message}`);
+  }
+  const names = oldCaptureNames(text);
+  for (const name of names) {
+    const wrong = recordProblem({ id: 'BL-1', name, epic: '', done_when: [] }, ITEM_FIELDS);
+    if (wrong) return no(`${old} holds a capture that can't be an item (the item ${wrong}): ${name}`);
+  }
+  if (names.length) {
+    const file = backlogFile(agile);
+    const had = readBacklogOrSeed(agile);
+    if (had.ok === false) return had;
+    let backlog = had.backlog;
+    for (const name of names) {
+      const made = addItem(backlog, { name, epic: '', done_when: [] });
+      if ('reason' in made) return made;
+      backlog = made.backlog;
+    }
+    writeBacklog(file, backlog);
+    const now = readBacklog(file);
+    if (now.ok === false) return now;
+  }
+  try { unlinkFile(old); } catch (e) {
+    return no(`${old} can't be removed after its captures moved into the backlog: ${/** @type {any} */ (e)?.message}`);
+  }
+  return null;
+}
+
+/**
+ * Add a rough item at the bottom of the backlog (D-11). The payload's `name` is required; `epic` defaults to none and `done_when` to no lines.
+ * @param {string} agile @param {unknown} input
+ */
+export function addBacklogItem(agile, input) {
+  const bad = inputProblem(input, ['name', 'epic', 'done_when'], ['name']);
+  if (bad) return no(bad);
+  const given = /** @type {AgileRecord} */ (input);
+  const fields = { name: given.name, epic: 'epic' in given ? given.epic : '', done_when: 'done_when' in given ? given.done_when : [] };
+  const wrong = recordProblem({ id: 'BL-1', ...fields }, ITEM_FIELDS);
+  if (wrong) return no(`the item ${wrong}`);
+  return underAgileLock(agile, () => {
+    const gone = epicRefusal(agile, fields.epic);
+    if (gone) return gone;
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
+    const file = backlogFile(agile);
+    const had = readBacklogOrSeed(agile);
+    if (had.ok === false) return had;
+    const made = addItem(had.backlog, fields);
+    if ('reason' in made) return made;
+    const { backlog, item } = made;
+    writeBacklog(file, backlog);
+    const now = readBacklog(file);
+    return now.ok === false ? now : { ok: /** @type {const} */ (true), record: item };
+  });
+}
+
+/**
+ * Move one listed entry: to the top, to a 1-based position, or before or after another entry. The answer's record is the new order.
+ * @param {string} agile @param {string} entry @param {import('./agile-backlog.mjs').Placement} where
+ */
+export function moveBacklogEntry(agile, entry, where) {
+  if (!validItemId(entry) && !validStoryId(entry)) return no(`${JSON.stringify(entry)} is not an item ID like BL-1 or a story ID like ST-1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
+    const file = backlogFile(agile);
+    const had = readBacklogOrSeed(agile);
+    if (had.ok === false) return had;
+    const moved = moveEntry(had.backlog, entry, where);
+    if (moved.ok === false) return moved;
+    writeBacklog(file, moved.backlog);
+    const now = readBacklog(file);
+    return now.ok === false ? now : { ok: /** @type {const} */ (true), record: now.backlog.order };
+  });
+}
+
+/**
+ * What is wrong with a cut payload's stories, or null; checked before the lock since none of it reads the project. A builds-on entry is
+ * a story ID, or a whole number naming an earlier place in the list. `extra` names the other fields the payload must carry (a split's `rev`).
+ * @param {unknown} input @param {string[]} [extra] @returns {string | null}
+ */
+function cutProblem(input, extra = []) {
+  const bad = inputProblem(input, ['stories', ...extra], ['stories', ...extra]);
+  if (bad) return bad;
+  const { stories } = /** @type {AgileRecord} */ (input);
+  if (!Array.isArray(stories) || stories.length === 0) return 'the payload lists no story';
+  for (const [i, entry] of stories.entries()) {
+    const place = i + 1;
+    const wrong = inputProblem(entry, STORY_CONTENT, ['delivers', 'acceptance', 'files', 'builds_on']);
+    if (wrong) return `story ${place}: ${wrong}`;
+    const given = /** @type {AgileRecord} */ (entry);
+    if (!Array.isArray(given.builds_on)) return `story ${place}: field builds_on must be a list of story IDs like ST-1 or earlier places`;
+    for (const b of given.builds_on) {
+      if (typeof b === 'number' && !(Number.isInteger(b) && b >= 1 && b < place)) return `story ${place}: builds_on names place ${b}, which is not an earlier place in the list`;
+    }
+    // a place number stands in as a valid ID, so the same content rules that story add applies read the rest
+    const shaped = { size: '', plan: '', result: '', ...given, builds_on: given.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? 'ST-1' : b)) };
+    const invalid = recordProblem({ id: 'ST-1', status: 'backlog', epic: '', item: '', ...shaped }, STORY_FIELDS);
+    if (invalid) return `story ${place}: the story ${invalid}`;
+  }
+  return null;
+}
+
+/**
+ * Cut one backlog item into stories in its place (D-11, D-12). Every check runs before the first write: the item is listed, its epic reads
+ * valid, the stories' content and links are valid. The new stories and the backlog then go down as one journaled write, the backlog last,
+ * so an interrupted cut is finished by the next locked call and a retry finds the item already cut. The item's own record is not written.
+ * @param {string} agile @param {string} id @param {unknown} input {stories: [...]}, each entry story add's content fields but epic
+ */
+export function cutBacklogItem(agile, id, input) {
+  if (validStoryId(id)) return no(`${id} is a story, and only a backlog item is cut`, 'bad-id');
+  if (!validItemId(id)) return no(`${JSON.stringify(id)} is not an item ID like BL-1`, 'bad-id');
+  const bad = cutProblem(input);
+  if (bad) return no(bad);
+  const entries = /** @type {AgileRecord[]} */ (/** @type {AgileRecord} */ (input).stories);
+  return underAgileLock(agile, () => {
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
+    const file = backlogFile(agile);
+    const had = readBacklogOrSeed(agile);
+    if (had.ok === false) return had;
+    const item = had.backlog.items.find((it) => it.id === id);
+    if (!item || !had.backlog.order.includes(id)) return no(`${id} is not in the backlog's order, so it is already cut or unknown`, 'not-listed');
+    const gone = epicRefusal(agile, item.epic);
+    if (gone) return gone;
+    const existing = entries.flatMap((e) => e.builds_on.filter((/** @type {unknown} */ b) => typeof b === 'string'));
+    const unbuilt = buildsOnRefusal(agile, null, existing);
+    if (unbuilt) return unbuilt;
+    const first = storyIdNumber(nextStoryId(agile)) ?? 1;
+    const ids = entries.map((_, i) => storyId(first + i));
+    const records = entries.map((e, i) => ({ id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files,
+      builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
+      epic: item.epic, size: e.size ?? '', item: id, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog' }));
+    const cut = cutEntry(had.backlog, id, ids);
+    if (cut.ok === false) return cut;
+    const wrote = writeTogether(agile, [...records.map((r) => ({ path: storyRecord(agile, r.id), text: recordText(r) })), { path: file, text: recordText(cut.backlog) }]);
+    if (wrote.ok === false) return wrote;
+    const out = [];
+    for (const r of records) {
+      const now = readStory(agile, r.id);
+      if (now.ok === false) return now;
+      out.push(now.record);
+    }
+    return { ok: /** @type {const} */ (true), record: out };
+  });
+}
+
+/**
+ * What a revision covers besides a story's own file: which stories build on each story. Read once under the lock, so every story handed a
+ * rev in one call gets it from the same view. The backlog's order stays out, or a run's own cut would turn its later splits stale.
+ * @param {string} agile
+ * @returns {{builtOnBy: Map<string, string[]>}}
+ */
+function revContext(agile) {
+  /** @type {Map<string, string[]>} */
+  const builtOnBy = new Map();
+  for (const r of allStories(agile).records.values()) {
+    for (const b of r.builds_on) builtOnBy.set(b, [...(builtOnBy.get(b) ?? []), r.id]);
+  }
+  for (const ids of builtOnBy.values()) ids.sort((a, b) => (storyIdNumber(a) ?? 0) - (storyIdNumber(b) ?? 0));
+  return { builtOnBy };
+}
+
+/**
+ * A story's revision: the first 16 hex characters of the sha256 of its file's bytes and the sorted IDs of the stories that build on it. A
+ * split always rewrites the file, and a link another story adds changes the list, so either turns an old rev stale. Every rev comes from here, under the lock.
+ * @param {string} agile @param {string} id @param {{builtOnBy: Map<string, string[]>}} ctx
+ */
+function revOf(agile, id, ctx) {
+  return createHash('sha256').update(readFileSync(storyRecord(agile, id))).update('\0')
+    .update(JSON.stringify(ctx.builtOnBy.get(id) ?? [])).digest('hex').slice(0, 16);
+}
+
+/** A refusal that carries its own hint, for agile.mjs to print in place of the generic one. @param {string} detail @param {string} reason @param {string} hint @returns {Refused} */
+const noHint = (detail, reason, hint) => ({ ...no(detail, reason), hint });
+
+/**
+ * Split one backlog story in place (BACKLOG-05, D-25). The first entry of the payload's `stories` rewrites the story's content fields, so its ID,
+ * status, item and epic stay and a story that builds on it still names it; the rest are new stories after it in the backlog, each with its item
+ * and epic. Every check runs before the first write, and the three writes go down as one journaled write, the backlog last. `rev` is the story's
+ * revision as a show gave it: a story that changed since, or one already split from that read, is refused as stale. A first part that leaves
+ * the story's file as it is would only add stories, and a replay could add them twice, so it's refused. No size is checked here.
+ * @param {string} agile @param {string} id @param {unknown} input {rev, stories: [...]}, the stories as a cut's are
+ */
+export function splitBacklogStory(agile, id, input) {
+  if (validItemId(id)) return noHint(`${id} is a backlog item, and only a story is split`, 'bad-id', 'cut an item with backlog cut, then re-run; nothing was written');
+  if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
+  const bad = cutProblem(input, ['rev']);
+  if (bad) return no(bad);
+  const { rev, stories } = /** @type {AgileRecord} */ (input);
+  if (typeof rev !== 'string') return no('field rev must be text, the revision a show gave');
+  if (stories.length < 2) return noHint(`the payload lists ${stories.length} story, and a split makes at least two`, 'one-story', 'change a story that only changes with story edit, then re-run; nothing was written');
+  const entries = /** @type {AgileRecord[]} */ (stories);
+  return underAgileLock(agile, () => {
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
+    const had = readStory(agile, id);
+    if (had.ok === false) return had;
+    const story = had.record;
+    if (story.status !== 'backlog') return no(`${id} is ${story.status}, and only a story in backlog is split`, 'not-backlog');
+    const listed = readBacklogOrSeed(agile);
+    if (listed.ok === false) return listed;
+    if (!listed.backlog.order.includes(id)) return no(`${id} is not in the backlog's order`, 'not-listed');
+    if (rev !== revOf(agile, id, revContext(agile))) {
+      return noHint(`${id} changed since it was shown, so the rev ${rev} is no longer its revision`, 'stale', 'show the story again, propose the split again, then re-run; nothing was written');
+    }
+    const named = (/** @type {AgileRecord} */ e) => e.builds_on.filter((/** @type {unknown} */ b) => typeof b === 'string');
+    const unbuilt = buildsOnRefusal(agile, id, named(entries[0])) ?? buildsOnRefusal(agile, null, entries.slice(1).flatMap(named));
+    if (unbuilt) return unbuilt;
+    const first = storyIdNumber(nextStoryId(agile)) ?? 1;
+    const ids = [id, ...entries.slice(1).map((_, i) => storyId(first + i))];
+    const records = entries.map((e, i) => ({ id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files,
+      builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
+      epic: story.epic, size: e.size ?? '', item: story.item, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog' }));
+    if (recordText(records[0]) === readFileSync(storyRecord(agile, id), 'utf8')) {
+      return noHint(`the first part leaves ${id} as it is, so the split would only add stories`, 'no-change', "make the first part the story's own smaller share, then re-run; nothing was written");
+    }
+    const cut = cutEntry(listed.backlog, id, ids);
+    if (cut.ok === false) return cut;
+    const wrote = writeTogether(agile, [...records.map((r) => ({ path: storyRecord(agile, r.id), text: recordText(r) })), { path: backlogFile(agile), text: recordText(cut.backlog) }]);
+    if (wrote.ok === false) return wrote;
+    const out = [];
+    for (const r of records) {
+      const now = readStory(agile, r.id);
+      if (now.ok === false) return now;
+      out.push(now.record);
+    }
+    return { ok: /** @type {const} */ (true), record: out };
+  });
+}
+
+/**
+ * One story with its revision and the stories that build on it, so a split shows what it may cut off (plan review finding 2).
+ * @param {string} agile @param {string} id
+ */
+export function showStory(agile, id) {
+  return underAgileLock(agile, () => {
+    const got = readStory(agile, id);
+    if (got.ok === false) return got;
+    const ctx = revContext(agile);
+    return { ok: /** @type {const} */ (true), record: got.record, rev: revOf(agile, id, ctx), built_on_by: ctx.builtOnBy.get(id) ?? [] };
+  });
+}
+
+/**
+ * The backlog in order, each entry with its record: an item's own, and a story's read through readStory. A story whose record
+ * doesn't read valid refuses the show, since every read validates. The first show moves the old capture file's captures in, under the
+ * lock, so refinement sees them; a refusal from that refuses the show and writes nothing.
+ * @param {string} agile
+ */
+export function showBacklog(agile) {
+  return underAgileLock(agile, () => {
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
+    return listBacklog(agile);
+  });
+}
+
+/** @param {string} agile */
+function listBacklog(agile) {
+  const had = readBacklogOrSeed(agile);
+  if (had.ok === false) return had;
+  const items = new Map(had.backlog.items.map((it) => [it.id, it]));
+  const ctx = revContext(agile);
+  const entries = [];
+  for (const id of had.backlog.order) {
+    if (validItemId(id)) { entries.push({ id, kind: 'item', record: items.get(id) }); continue; }
+    const got = readStory(agile, id);
+    if (got.ok === false) return no(`${id} is in the backlog but doesn't read valid: ${got.detail}`, got.reason);
+    entries.push({ id, kind: 'story', record: got.record, rev: revOf(agile, id, ctx) });
+  }
+  return { ok: /** @type {const} */ (true), record: entries };
 }

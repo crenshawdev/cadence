@@ -1,0 +1,152 @@
+// @ts-check
+// agile-backlog.mjs - the one ordered backlog's shape, its validated read, its counter and its order edits (D-11, D-15, D-26)
+// takes no lock: every write, and every read a write depends on, runs inside the agile folder's one lock, which the caller holds
+// the record library builds on this one to edit the order inside its own locked writes, so nothing here may reach back to it
+'use strict';
+
+import { lstatSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { itemId, itemIdNumber, validEpicId, validItemId, validStoryId } from './agile-paths.mjs';
+import { atomicWrite, makeDir } from './planning-store.mjs';
+
+/**
+ * order: what's waiting, top first, each an item ID or a story ID. items: every item record, cut ones too, so a number is never used twice.
+ * @typedef {{id: string, name: string, epic: string, done_when: string[]}} Item
+ * @typedef {{order: string[], items: Item[]}} Backlog
+ * @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused
+ * @typedef {{to: 'top' | number} | {before: string} | {after: string}} Placement
+ */
+
+const TOP_FIELDS = ['order', 'items'];
+const ITEM_FIELDS = ['id', 'name', 'epic', 'done_when'];
+
+/** @param {string} detail @param {string} [reason] @returns {Refused} */
+const no = (detail, reason = 'invalid-record') => ({ ok: false, reason, detail });
+
+/** @param {unknown} v */
+const plain = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** What a backlog read as `rec` holds wrong, or null. @param {unknown} rec @returns {string | null} */
+export function backlogProblem(rec) {
+  if (!plain(rec)) return 'is not a JSON object';
+  const top = /** @type {Record<string, unknown>} */ (rec);
+  for (const k of Object.keys(top)) if (!TOP_FIELDS.includes(k)) return `has a field it shouldn't: ${k}`;
+  for (const k of TOP_FIELDS) if (!(k in top)) return `lacks the field ${k}`;
+  const { order, items } = top;
+  if (!Array.isArray(items)) return 'field items must be a list';
+  if (!Array.isArray(order)) return 'field order must be a list';
+  const held = new Set();
+  for (const it of items) {
+    if (!plain(it)) return 'field items holds something that is not a JSON object';
+    const r = /** @type {Record<string, unknown>} */ (it);
+    for (const k of Object.keys(r)) if (!ITEM_FIELDS.includes(k)) return `an item has a field it shouldn't: ${k}`;
+    for (const k of ITEM_FIELDS) if (!(k in r)) return `an item lacks the field ${k}`;
+    if (!validItemId(r.id)) return `an item's id ${JSON.stringify(r.id)} is not an item ID like BL-1`;
+    if (typeof r.name !== 'string') return `${r.id} field name must be text`;
+    if (r.epic !== '' && !validEpicId(r.epic)) return `${r.id} field epic must be an epic ID like E-02, or empty`;
+    if (!Array.isArray(r.done_when) || !r.done_when.every((x) => typeof x === 'string')) return `${r.id} field done_when must be a list of text`;
+    if (held.has(r.id)) return `lists ${r.id} twice in items`;
+    held.add(r.id);
+  }
+  const seen = new Set();
+  for (const e of order) {
+    if (!validItemId(e) && !validStoryId(e)) return `order holds ${JSON.stringify(e)}, which is neither an item ID nor a story ID`;
+    if (seen.has(e)) return `order lists ${e} twice`;
+    seen.add(e);
+    if (validItemId(e) && !held.has(e)) return `order names ${e}, which no item record holds`;
+  }
+  return null;
+}
+
+/**
+ * The backlog at `file`: a missing file is an empty backlog, and anything that isn't a valid one is refused naming the file.
+ * @param {string} file @returns {{ok: true, backlog: Backlog} | Refused}
+ */
+export function readBacklog(file) {
+  let st;
+  try { st = lstatSync(file); } catch (e) {
+    if (/** @type {any} */ (e)?.code === 'ENOENT') return { ok: true, backlog: { order: [], items: [] } };
+    return no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`);
+  }
+  if (!st.isFile()) return no(`${file} is a link or folder, not a backlog`);
+  let rec;
+  try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
+    return no(`${file} isn't JSON: ${/** @type {any} */ (e)?.message}`);
+  }
+  const bad = backlogProblem(rec);
+  return bad ? no(`${file} ${bad}`) : { ok: true, backlog: /** @type {Backlog} */ (rec) };
+}
+
+/** @param {string} file @param {Backlog} backlog */
+export function writeBacklog(file, backlog) {
+  makeDir(dirname(file));
+  atomicWrite(file, `${JSON.stringify(backlog, null, 2)}\n`);
+}
+
+/** The next item's ID: one more than the highest number in items, cut items included; null when that number isn't a safe integer, so no ID is reused or spelled in exponent form. @param {Backlog} backlog @returns {string | null} */
+export function nextItemId(backlog) {
+  let top = 0;
+  for (const it of backlog.items) top = Math.max(top, itemIdNumber(it.id) ?? 0);
+  return Number.isSafeInteger(top + 1) ? itemId(top + 1) : null;
+}
+
+/**
+ * The backlog with a new item at the bottom, and the item; refused when the counter can't advance.
+ * @param {Backlog} backlog @param {{name: string, epic: string, done_when: string[]}} fields
+ * @returns {{backlog: Backlog, item: Item} | Refused}
+ */
+export function addItem(backlog, fields) {
+  const id = nextItemId(backlog);
+  if (id === null) return no('the backlog holds an item number too large to count past, so no new item can be numbered', 'counter-exhausted');
+  const item = { id, name: fields.name, epic: fields.epic, done_when: fields.done_when };
+  return { backlog: { order: [...backlog.order, item.id], items: [...backlog.items, item] }, item };
+}
+
+/** The backlog with a story at the bottom of the order (D-12). @param {Backlog} backlog @param {string} entry @returns {Backlog} */
+export function appendEntry(backlog, entry) {
+  return { order: [...backlog.order, entry], items: backlog.items };
+}
+
+/** The backlog with a story at the top of the order. @param {Backlog} backlog @param {string} entry @returns {Backlog} */
+export function prependEntry(backlog, entry) {
+  return { order: [entry, ...backlog.order], items: backlog.items };
+}
+
+/** The backlog without these entries, those it lists; the rest keep their order. @param {Backlog} backlog @param {string[]} entries @returns {Backlog} */
+export function removeEntries(backlog, entries) {
+  return { order: backlog.order.filter((e) => !entries.includes(e)), items: backlog.items };
+}
+
+/**
+ * The backlog with one listed entry, an item or a story, replaced in its place by the story IDs, in their order; a split lists the story's own ID first. `items` stays as it was, since a cut item's record stays (D-11).
+ * @param {Backlog} backlog @param {string} item @param {string[]} stories @returns {{ok: true, backlog: Backlog} | Refused}
+ */
+export function cutEntry(backlog, item, stories) {
+  const at = backlog.order.indexOf(item);
+  if (at < 0) return no(`${item} is not in the backlog's order, so it is already cut or unknown`, 'not-listed');
+  return { ok: true, backlog: { order: [...backlog.order.slice(0, at), ...stories, ...backlog.order.slice(at + 1)], items: backlog.items } };
+}
+
+/**
+ * The backlog with one listed entry moved: to the top, to a 1-based position, or just before or after another listed entry.
+ * @param {Backlog} backlog @param {string} entry @param {Placement} where @returns {{ok: true, backlog: Backlog} | Refused}
+ */
+export function moveEntry(backlog, entry, where) {
+  const { order } = backlog;
+  if (!order.includes(entry)) return no(`${entry} is not in the backlog's order`, 'unknown-entry');
+  const rest = order.filter((e) => e !== entry);
+  let at;
+  if ('to' in where) {
+    const n = where.to;
+    if (n === 'top') at = 0;
+    else if (!Number.isInteger(n) || n < 1 || n > order.length) return no(`position ${n} is not between 1 and ${order.length}, the length of the order`, 'bad-position');
+    else at = n - 1;
+  } else {
+    const target = 'before' in where ? where.before : where.after;
+    if (target === entry) return no(`${entry} can't be moved next to itself`, 'bad-target');
+    const i = rest.indexOf(target);
+    if (i < 0) return no(`${target} is not in the backlog's order`, 'unknown-target');
+    at = 'before' in where ? i : i + 1;
+  }
+  return { ok: true, backlog: { order: [...rest.slice(0, at), entry, ...rest.slice(at)], items: backlog.items } };
+}

@@ -993,6 +993,11 @@ export const CONTRACTS = {
       '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the split names the story as --id and holds its parts, and the rev its show gave, in the payload
+    'story split': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // a sprint's number is --id, and the story it takes is --story
     'sprint add': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -1007,6 +1012,22 @@ export const CONTRACTS = {
     'sprint move': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // the backlog: show takes nothing, add takes a payload, and a move names its entry as --id and one placement - --to (top or a position), --before or --after
+    'backlog show': {},
+    'backlog add': {
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'backlog move': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--before': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--after': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // the cut names the item as --id and holds its stories in the payload
+    'backlog cut': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
   },
   // why.mjs takes a query (<path>[:<line>]) as its positional argument, never a subcommand, so the bare row carries

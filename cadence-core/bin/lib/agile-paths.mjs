@@ -45,11 +45,6 @@ export function agileTasksDir(agile) {
   return join(agile, 'tasks');
 }
 
-/** The agile path's backlog of open todos, seeds and notes. @param {string} agile */
-export function agileBacklogFile(agile) {
-  return join(agile, 'backlog.md');
-}
-
 /** The findings this project's reviews filed as issues. @param {string} agile */
 export function agileFiledFile(agile) {
   return join(agile, 'filed.md');
@@ -103,12 +98,29 @@ export function closingVersion(name) {
 // --- the records: D-06's layout and D-11's ID rules, the one place either is spelled ---
 
 const STORY_ID = /^ST-([1-9]\d*)$/;
+const ITEM_ID = /^BL-([1-9]\d*)$/;
 const EPIC_ID = /^E-\d{2,}$/;
 const SPRINT_NUMBER = /^[1-9]\d*$/;
 
 /** @param {unknown} id a story ID is ST- and a positive integer with no leading zero */
 export function validStoryId(id) {
   return typeof id === 'string' && STORY_ID.test(id);
+}
+
+/** @param {unknown} id a backlog item's ID is BL- and a positive integer with no leading zero (D-11) */
+export function validItemId(id) {
+  return typeof id === 'string' && ITEM_ID.test(id);
+}
+
+/** The ID of the nth backlog item, the counter's one spelling. @param {number} n */
+export function itemId(n) {
+  return `BL-${n}`;
+}
+
+/** The number a backlog item's ID carries, or null when it isn't one. @param {string} id */
+export function itemIdNumber(id) {
+  const m = typeof id === 'string' ? ITEM_ID.exec(id) : null;
+  return m ? Number(m[1]) : null;
 }
 
 /** @param {unknown} id an epic ID is E- and two or more digits */
@@ -152,6 +164,21 @@ export function storiesDir(agile) {
 /** A story's record. @param {string} agile @param {string} story */
 export function storyRecord(agile, story) {
   return join(storiesDir(agile), `${story}${RECORD}`);
+}
+
+/** The one ordered backlog and its rough items, inside whichever agile folder is being read or built. @param {string} agile */
+export function backlogFile(agile) {
+  return join(agile, `backlog${RECORD}`);
+}
+
+/** The capture file Cadence 4.5.0 and 4.5.1 kept on the agile path; the first backlog show, add, move or cut moves what's in it and removes it. The only spelling of that name. @param {string} agile */
+export function oldCaptureFile(agile) {
+  return join(agile, 'backlog.md');
+}
+
+/** The redo journal a locked write that spans files leaves while it runs; the next locked call finishes it. @param {string} agile */
+export function pendingFile(agile) {
+  return join(agile, `pending${RECORD}`);
 }
 
 /** Where each epic's folder goes. @param {string} agile */

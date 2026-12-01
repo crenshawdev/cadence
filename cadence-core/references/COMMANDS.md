@@ -8,6 +8,8 @@ A project is on this path or on the phase path below, never on both.
 | Command | What it does |
 |---|---|
 | `/cad-agile` | Starts the agile path. On an old-path project it lists what it archives into .planning/_archive-old-path/ and what it leaves, asks first, moves the files and commits. In a folder with no old-path files it marks the project as on the agile path. Adding an epic isn't built yet, and it says so. |
+| `/cad-backlog [<entry> to top\|<position>\|before <entry>\|after <entry>]` | Shows the agile backlog in order, one numbered line per entry. With a move it makes that one move, commits the backlog file and shows the new order. |
+| `/cad-next` | Runs the agile path's next step; refinement is the only one so far. It says how many entries at the top of the backlog it will refine and why, and lets you change the number. It proposes each story with its acceptance lines, files, builds-on and size, asks you to approve the sizes, splits an L, then moves the stories to ready, commits and stops. |
 
 ## Build spine (the core loop)
 A phase travels new-project -> context -> plan -> execute -> verify.
@@ -49,7 +51,7 @@ These run on demand; the automatic reviews are under Capabilities.
 ## Support
 | Command | What it does |
 |---|---|
-| `/cad-capture [todo\|seed\|note] <text> [--cadence]` | Park a phase-linked todo, a backlog seed, or a note without derailing. `--cadence` sends it to Cadence's own queue instead, for friction with Cadence noticed on another project. |
+| `/cad-capture [todo\|seed\|note] <text> [--cadence]` | Park a phase-linked todo, a backlog seed, or a note without derailing. On an agile project it adds the text as an item at the bottom of the backlog instead. `--cadence` sends it to Cadence's own queue instead, for friction with Cadence noticed on another project. |
 | `/cad-config [--walk \| --review \| --surfaces \| --testing \| --roles [--global] \| key=value \| a sentence]` | Configure the config. The opt-in menu is off by default; `/cad-config workflow.config_menu=true` turns it on. With it on, no argument opens six groups with counts, and a sentence (`make reviews cheaper`) shows each matching setting's current value, new value and file and writes after a yes. With it off, no argument opens the walk. `--walk` walks the settings the walk carries. `--review` sets up review providers with model detection. `--surfaces` re-opens the risk-surface question. `--testing` accepts or reopens the testing policy, then asks whether verification may publish. `--roles` sets a model and a start rung per role, then the risk floor, writing repo diffs, or the user-global layer with `--global`. |
 | `/cad-help [command]` | This reference (a command name shows just that entry). |
 | `/cad-pause [note]` | Pause cleanly - WIP commit + cursor set to paused with a resume pointer. Resume via `/cad-progress`. |
