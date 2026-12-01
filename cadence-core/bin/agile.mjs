@@ -925,7 +925,15 @@ async function landingSuiteCall(dir, id) {
     return refuse({ reason: 'suite-failed', detail: `the test command ${ran.code === null ? `was stopped by ${ran.signal}` : `exited ${ran.code}`}`,
       hint: `run the command on ${branch} to see what failed; no pass was recorded` });
   }
-  const written = updateLanding(agile, sprint, (had) => had === null ? { ok: true } : { ok: true, record: { ...had, passed: had.picked_tip } });
+  // the suite ran outside every lock, so the landing may have been reset and picked again meanwhile: a pass is written only for the tip it ran on
+  const written = updateLanding(agile, sprint, (had) => {
+    if (had === null) return { ok: true };
+    if (had.picked_tip !== gate.was.picked_tip || had.passed !== '') {
+      return { ok: false, reason: 'stale-run', detail: `the landing moved while the suite ran on ${gate.was.picked_tip.slice(0, 10)}, so its pass is not recorded`,
+        hint: `run agile.mjs sprint landing-suite --id ${sprint} again on the landing's new tip; no pass was recorded` };
+    }
+    return { ok: true, record: { ...had, passed: had.picked_tip } };
+  });
   if (written.ok === false) return refuse({ reason: written.reason, detail: written.detail, hint: written.hint || RECORD_HINTS[written.reason] || 'the suite passed but its pass could not be recorded; re-run' });
   emit({ ok: true, ...landingAnswer(gate.was, warnings), commit: gate.was.picked_tip });
 }

@@ -156,10 +156,12 @@ function ignoredInTheWay(root, sha) {
 
 
 /**
- * Which of the paths a merge or a pick would write hold an ignored file, or a leading part of one does. See ignoredInTheWay for why.
- * @param {string} root @param {string[]} wanted @returns {{ok: true, paths: string[]} | GitRefusal}
+ * Which of the paths a merge or a pick would write hold an ignored file, or a leading part of one does. See ignoredInTheWay for why. A pick
+ * asks for `untracked` too: its commits run in one git call, and an earlier one that ignores a path makes git treat an untracked file there as
+ * expendable for the next, so the file is guarded from the start.
+ * @param {string} root @param {string[]} wanted @param {boolean} [untracked] @returns {{ok: true, paths: string[]} | GitRefusal}
  */
-function ignoredAmong(root, wanted) {
+function ignoredAmong(root, wanted, untracked = false) {
   const odd = wanted.find((p) => p.includes('\uFFFD'));
   if (odd !== undefined) {
     return /** @type {GitRefusal} */ ({ ok: false, reason: 'unreadable-path', detail: `the incoming commit tracks a path whose name isn't UTF-8 (${JSON.stringify(odd)}), so the merge can't check what it would overwrite`,
@@ -173,7 +175,8 @@ function ignoredAmong(root, wanted) {
     const seen = merging(root, ['--literal-pathspecs', 'status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all', '--', ...chunk]);
     if (!seen.ok) return mergeFailed('read which files the working tree ignores', seen.timedOut);
     const ignored = seen.stdout.split('\0').filter((entry) => entry.startsWith('!! ')).map((entry) => entry.slice(3));
-    for (const q of chunk) if (ignored.some((i) => i.replace(/\/$/, '') === q || (i.endsWith('/') && q.startsWith(i)))) found.push(q);
+    const loose = untracked ? seen.stdout.split('\0').filter((entry) => entry.startsWith('?? ')).map((entry) => entry.slice(3)) : [];
+    for (const q of chunk) if (ignored.some((i) => i.replace(/\/$/, '') === q || (i.endsWith('/') && q.startsWith(i))) || loose.includes(q)) found.push(q);
   }
   return { ok: true, paths: found };
 }
@@ -410,10 +413,10 @@ function pickLocked(root, { branch, base, done, picks }) {
     if (!names.ok) return mergeFailed('list what a pick would write', names.timedOut);
     added.push(...names.stdout.split('\0').filter((p) => p !== ''));
   }
-  const way = ignoredAmong(root, [...new Set(added)]);
+  const way = ignoredAmong(root, [...new Set(added)], true);
   if (way.ok === false) return way;
   if (way.paths.length) {
-    return { ok: false, reason: 'ignored-in-the-way', detail: `the picks would write over ${way.paths.join(', ')}, where this working tree holds an ignored file`,
+    return { ok: false, reason: 'ignored-in-the-way', detail: `the picks would write over ${way.paths.join(', ')}, where this working tree holds an ignored or an untracked file`,
       hint: 'move or keep that file somewhere else, then re-run; nothing was picked' };
   }
   if (!picks.length) return { ok: true, picked: 0, tip: start };
