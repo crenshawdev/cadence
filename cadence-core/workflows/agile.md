@@ -61,7 +61,7 @@ writes the identity the commit below uses.
 </step>
 
 <step name="commit">
-Run after every start that answered `ok:true`, even one that changed nothing.
+Run after every `ok:true` start, even one that changed nothing.
 
 ```
 git status --porcelain -- .planning/records/state.json .planning/records/.gitignore | grep -q . && echo UNCOMMITTED
@@ -69,7 +69,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" stage-switch
 ```
 
 Make no commit on `IGNORED` or with `planning.commit_docs` false. On
-`stage-switch`'s `ok:false`, go on to `report` with its `detail`, as a guard stop or a git refusal does with its reason. Commit when
+`stage-switch`'s `ok:false`, a guard stop or a git refusal, go to `report` with the reason and end the run: no epic is added. Commit when
 `stage-switch` named `paths`, or the step printed `UNCOMMITTED`, or the check
 printed `NO_COMMITS`; else the report says `Commit: none - nothing to commit`.
 
