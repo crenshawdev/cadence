@@ -15,6 +15,7 @@ import {
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
 import { CAPTURE_HEADINGS } from './capture-file.mjs';
+import { isBranchName } from './config-value.mjs';
 import { normalize, parseCaptureSnippets, sectionSpan } from './planning-files.mjs';
 import { atomicWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
 
@@ -47,7 +48,10 @@ export const EPIC_FIELDS = {
 const EPIC_FILL = { requirements: [], spine_decisions: [], source: '' };
 
 /** @type {Record<string, Kind>} */
-const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories: 'unique-story-ids', status: SPRINT_STATUSES, review: SPRINT_REVIEWS };
+const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories: 'unique-story-ids', status: SPRINT_STATUSES, review: SPRINT_REVIEWS, branch: 'branch-or-empty' };
+
+/** A sprint file written before the branch field has none, and the read takes it as empty: no branch has been made (D-15). */
+const SPRINT_FILL = { branch: '' };
 
 /** What a story's content is: the fields a make gives and an edit replaces. The rest are the script's. */
 /** A backlog item's fields (D-11): no status, since an item is uncut while the backlog's order lists it. */
@@ -83,6 +87,7 @@ function kindProblem(kind, v) {
     case 'story-id': return validStoryId(v) ? null : 'must be a story ID like ST-1';
     case 'epic-id': return validEpicId(v) ? null : 'must be an epic ID like E-02';
     case 'epic-or-empty': return v === '' || validEpicId(v) ? null : 'must be an epic ID like E-02, or empty';
+    case 'branch-or-empty': return v === '' || isBranchName(v) ? null : 'must be a branch name, or empty';
     case 'size': return v === '' || v === 'S' || v === 'M' || v === 'L' ? null : 'must be S, M or L, or empty';
     case 'item-or-empty': return v === '' || validItemId(v) ? null : 'must be an item ID like BL-1, or empty';
     default: return `has no rule (${String(kind)})`;
@@ -500,7 +505,7 @@ export function editStory(agile, id, input) {
 /** @param {string} agile @param {string | number} n */
 export function readSprint(agile, n) {
   if (!validSprintNumber(n)) return no(`${JSON.stringify(n)} is not a sprint number like 1`, 'bad-id');
-  return readRecord(sprintFile(agile, n), SPRINT_FIELDS, 'number', Number(n));
+  return readRecord(sprintFile(agile, n), SPRINT_FIELDS, 'number', Number(n), SPRINT_FILL);
 }
 
 /** The sprint numbers that have a folder, ascending. @param {string} agile @returns {number[]} */
@@ -556,7 +561,7 @@ export function makeSprint(agile, input) {
   const given = /** @type {AgileRecord} */ (input);
   const epic = 'epic' in given ? given.epic : '';
   const stories = 'stories' in given ? given.stories : [];
-  const wrong = recordProblem({ number: 1, epic, stories, status: 'planned', review: '' }, SPRINT_FIELDS);
+  const wrong = recordProblem({ number: 1, epic, stories, status: 'planned', review: '', branch: '' }, SPRINT_FIELDS);
   if (wrong) return no(`the sprint ${wrong}`);
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, epic);
@@ -567,10 +572,10 @@ export function makeSprint(agile, input) {
     const number = (numbers.length ? numbers[numbers.length - 1] : 0) + 1;
     const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
-    const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ number, epic, stories, status: 'planned', review: '' }) },
+    const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ number, epic, stories, status: 'planned', review: '', branch: '' }) },
       { path: backlogFile(agile), text: recordText(removeEntries(had.backlog, stories)) }]);
     if (wrote.ok === false) return wrote;
-    return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', number);
+    return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', number, SPRINT_FILL);
   });
 }
 
@@ -598,7 +603,7 @@ export function addStoryToSprint(agile, number, story) {
     const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ ...had.record, stories: [...had.record.stories, story] }) },
       { path: backlogFile(agile), text: recordText(removeEntries(listed.backlog, [story])) }]);
     if (wrote.ok === false) return wrote;
-    return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', Number(number));
+    return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', Number(number), SPRINT_FILL);
   });
 }
 
