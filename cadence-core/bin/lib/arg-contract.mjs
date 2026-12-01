@@ -970,6 +970,10 @@ export const CONTRACTS = {
     'epic add': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the epic intake: one epic and its rough items, from a payload of the epic's name, outcome and items; the new epic's ID is the script's pick
+    'epic intake': {
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     'epic show': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },

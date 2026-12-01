@@ -39,7 +39,7 @@ const STORY_FIELDS = {
 const STORY_FILL = { size: '', item: '' };
 
 /** @type {Record<string, Kind>} */
-const EPIC_FIELDS = {
+export const EPIC_FIELDS = {
   id: 'epic-id', name: 'text', outcome: 'text', status: EPIC_STATUSES, requirements: 'requirement-ids', spine_decisions: 'spine-decisions', source: 'text',
 };
 
@@ -406,7 +406,7 @@ function nextStoryId(agile) {
  * saves that order. A story or sprint that doesn't read valid refuses, since what is waiting can't be told without it.
  * @param {string} agile @returns {{ok: true, backlog: import('./agile-backlog.mjs').Backlog} | Refused}
  */
-function readBacklogOrSeed(agile) {
+export function readBacklogOrSeed(agile) {
   const file = backlogFile(agile);
   try { lstatSync(file); return readBacklog(file); } catch (e) {
     if (/** @type {any} */ (e)?.code !== 'ENOENT') return readBacklog(file);
@@ -803,7 +803,7 @@ function oldCaptureNames(text) {
  * leaves a duplicate and never a loss. Runs inside the agile lock; a refusal writes nothing and removes nothing.
  * @param {string} agile @returns {Refused | null}
  */
-function moveOldCaptures(agile) {
+export function moveOldCaptures(agile) {
   const old = oldCaptureFile(agile);
   let st;
   try { st = lstatSync(old); } catch (e) {
