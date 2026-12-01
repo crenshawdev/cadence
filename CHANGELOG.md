@@ -7,6 +7,18 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](./docs/his
 
 ## [Unreleased]
 
+## [4.5.2] - 2026-12-01
+
+### Added
+
+- **Cadence's agents script their tool calls in a Code Mode session.** Every
+  agent file now lists `REPL` in its tools, which is what Claude Code asks for
+  before a subagent uses Code Mode. Code Mode is Claude Code's experimental
+  opt-in: you turn it on with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`, and
+  Cadence adds no setting of its own. With Code Mode off, the agents run as
+  they did. Checked on Claude Code 2.1.333. Tests:
+  `tests/rung-agent.test.mjs`.
+
 ## [4.5.1] - 2026-11-27
 
 ### Fixed
