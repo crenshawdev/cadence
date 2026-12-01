@@ -1,6 +1,6 @@
 <purpose>
 The agile path's next step: one read-only call names it, and the run acts on
-that answer. Only refinement is built so far.
+that answer. Only refinement is built so far, and it runs on the release branch.
 </purpose>
 
 <process>
@@ -19,8 +19,19 @@ nothing.
 <step name="act">
 Act on the answer's `step`, never on your own reading of the records:
 
-- `refinement`: Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/refine.md`
-  and follow it.
+- `refinement`: first make sure of the release branch, which this call makes
+  from main the first time and reuses after:
+
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
+  ```
+
+  On `ok:false`, print `detail` and `hint`, one line each, and end, having
+  asked and written nothing. On `ok:true`, switch only when the answer's
+  `on_branch` is false: run `git switch '<branch>'` with the answer's
+  `branch` single-quoted, and if git refuses, print what git said and end.
+  Then Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/refine.md` and follow
+  it; its commit lands on the release branch.
 - `sprint-planning`, `build`, `review` or `retrospective`: name the step, with
   the answer's `sprint` number for the last three, say it isn't built yet, and
   end with nothing written.
