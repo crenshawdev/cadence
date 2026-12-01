@@ -14,7 +14,7 @@
 //        agile.mjs sprint move --id <sprint number> --to <state>
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
 //        agile.mjs backlog cut --id <item ID> --payload <file> | story split --id <story ID> --payload <file>
-//        agile.mjs epic intake --payload <file>
+//        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one)
 //
 // one JSON object on stdout; a refusal names the next step
 // a start does one of four things (action): `switch` an old-path project, `finish` a switch stopped partway, `mark` a
@@ -29,7 +29,8 @@ import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
-import { addEpic } from './lib/agile-intake.mjs';
+import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
+import { readDesignFolder } from './planning/design-read.mjs';
 import { addBacklogItem, addStoryToSprint, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, showBacklog, showStory, splitBacklogStory } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
@@ -415,7 +416,7 @@ function planningDir(given) {
 
 /** Each record call and the flags it reads. */
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
-  'epic add': ['--payload'], 'epic intake': ['--payload'], 'epic show': ['--id'], 'epic close': ['--id'],
+  'epic add': ['--payload'], 'epic intake': ['--payload', '--brief'], 'epic show': ['--id'], 'epic close': ['--id'],
   'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story split': ['--id', '--payload'],
   'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'],
   'backlog show': [], 'backlog add': ['--payload'], 'backlog move': ['--id', '--to', '--before', '--after'],
@@ -424,7 +425,7 @@ const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
 
 /** The spelling each ID flag must have, and how a refusal says it. */
 /** The flags a call may leave out. */
-const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'backlog move': ['--to', '--before', '--after'] });
+const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'backlog move': ['--to', '--before', '--after'], 'epic intake': ['--payload', '--brief'] });
 
 
 const ID_RULES = /** @type {Record<string, [(v: string) => boolean, string]>} */ ({
@@ -499,11 +500,15 @@ function recordCall(key, dir, flags) {
   if (lacking) return refuse({ reason: 'missing-flag', detail: `${key} needs ${lacking}`, hint: `add ${lacking} with its value, then re-run; nothing was written` });
   const refused = recordRefusal(dir);
   if (refused) return refuse(refused);
+  if (key === 'epic intake' && (flags['--payload'] === undefined) === (flags['--brief'] === undefined)) {
+    return refuse({ reason: 'intake-source', detail: `epic intake takes exactly one of --payload and --brief, and the call gave ${flags['--payload'] === undefined ? 'neither' : 'both'}`,
+      hint: 'give --payload <file> for Cadence\'s own questions or --brief <folder> for a Seldon design, then re-run; nothing was written' });
+  }
   const agile = agileDir(dir);
   const [kind, verb] = key.split(' ');
   for (const [flag, value] of Object.entries(flags)) {
     const [rule, spelled] = ID_RULES[key === 'story split' && flag === '--id' ? 'split' : flag === '--story' ? 'story' : flag === '--sprint' ? 'sprint' : kind];
-    if (flag !== '--payload' && flag !== '--to' && value !== undefined && !rule(value)) {
+    if (flag !== '--payload' && flag !== '--brief' && flag !== '--to' && value !== undefined && !rule(value)) {
       return refuse({ reason: 'bad-id', detail: `${JSON.stringify(value)} is not ${spelled}`,
         hint: `give ${flag} ${spelled}, then re-run; nothing was written` });
     }
@@ -518,13 +523,22 @@ function recordCall(key, dir, flags) {
     if (got.ok === false) return refuse(got.refusal);
     body = got.value;
   }
+  let folder;
+  if (flags['--brief'] !== undefined) {
+    const where = resolve(String(flags['--brief']));
+    if (lstatOf(where)?.isDirectory() !== true) {
+      return refuse({ reason: 'no-design-dir', detail: `${where} is not a readable folder`,
+        hint: 'point --brief at the folder Seldon wrote the design into, then re-run; nothing was written' });
+    }
+    folder = readDesignFolder(where);
+  }
   const id = String(flags['--id']);
   const done = key === 'backlog show' ? showBacklog(agile)
     : key === 'backlog add' ? addBacklogItem(agile, body)
     : key === 'backlog move' ? moveBacklogEntry(agile, id, /** @type {any} */ (placed).where)
     : key === 'backlog cut' ? cutBacklogItem(agile, id, body)
     : key === 'epic add' ? makeEpic(agile, body)
-    : key === 'epic intake' ? addEpic(agile, body)
+    : key === 'epic intake' ? (folder ? addEpicFromDesign(agile, folder) : addEpic(agile, body))
     : key === 'epic show' ? readEpic(agile, id)
       : key === 'epic close' ? closeEpic(agile, id)
       : key === 'story add' ? makeStory(agile, body)
@@ -536,7 +550,7 @@ function recordCall(key, dir, flags) {
               : key === 'sprint add-story' ? addStoryToSprint(agile, id, String(flags['--story']))
                 : key === 'sprint move' ? moveSprint(agile, id, String(flags['--to'])) : readSprint(agile, id);
   if (done.ok === false) {
-    return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
+    return refuse({ reason: done.reason, detail: done.detail, ...('issues' in done ? { issues: /** @type {any} */ (done).issues } : {}), hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
   }
   emit({ ok: true, record: done.record, ...('items' in done ? { items: done.items } : {}), ...('rev' in done ? { rev: done.rev, built_on_by: /** @type {any} */ (done).built_on_by } : {}), ...('before' in done ? { before: done.before, after: /** @type {any} */ (done.record).status } : {}) });
 }
