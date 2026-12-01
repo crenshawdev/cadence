@@ -36,7 +36,8 @@ import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
-import { checkRepo, ensureReleaseBranch, headBranch, makeBranch, readBranch } from './lib/agile-git.mjs';
+import { checkRepo, ensureReleaseBranch, makeBranch, readBranch } from './lib/agile-git.mjs';
+import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
@@ -633,7 +634,7 @@ function releaseBranchCall(dir) {
   const [main] = resolveProtectedBranches(git);
   const got = ensureReleaseBranch(root, release, main);
   if (got.ok === false) return refuse(got);
-  emit({ ok: true, branch: release, from: got.from, created: got.created, on_branch: headBranch(root) === release, warnings });
+  emit({ ok: true, branch: release, from: got.from, created: got.created, on_branch: readCurrentBranch(root) === release, warnings });
 }
 
 // the sprint's branch at the release branch's commit, recorded in sprint.json; HEAD never moves (D-14, D-15)
@@ -667,7 +668,7 @@ function sprintBranchCall(dir, id) {
     return made.sha === base.sha ? { ok: true, branch: sprintBranch, created: made.created } : taken(made.sha);
   });
   if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
-  emit({ ok: true, sprint: Number(id), branch: done.record.branch, release_branch: release, created: done.created, on_branch: headBranch(root) === done.record.branch, warnings });
+  emit({ ok: true, sprint: Number(id), branch: done.record.branch, release_branch: release, created: done.created, on_branch: readCurrentBranch(root) === done.record.branch, warnings });
 }
 
 const argv = process.argv.slice(2);

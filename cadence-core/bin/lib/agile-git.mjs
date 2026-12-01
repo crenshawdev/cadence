@@ -5,6 +5,7 @@
 
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
+import { sleep } from './text-util.mjs';
 
 const CHILD_TIMEOUT_MS = 10000;
 
@@ -27,12 +28,6 @@ export function checkRepo(root) {
   if (got.ok && got.stdout.trim() === 'true') return { ok: true };
   return got.timedOut ? failed('answer in time')
     : { ok: false, reason: 'not-git', detail: `${root} is not inside a git repository`, hint: 'run it at the top of the project, inside its repository, then re-run; nothing was written' };
-}
-
-/** The branch HEAD is on, or null when HEAD is detached or git can't say. @param {string} root @returns {string | null} */
-export function headBranch(root) {
-  const got = git(root, ['symbolic-ref', '--short', '-q', 'HEAD']);
-  return got.ok && got.stdout.trim() !== '' ? got.stdout.trim() : null;
 }
 
 /**
@@ -59,7 +54,7 @@ export function makeBranch(root, name, at) {
     if (had.ok === false) return had;
     if (had.sha !== null) return { ok: true, created: false, sha: had.sha };
     if (git(root, ['branch', '--no-track', name, at]).ok) return { ok: true, created: true, sha: at };
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOOK_PAUSE_MS);
+    sleep(LOOK_PAUSE_MS);
   }
   return failed(`make the branch ${name}`);
 }
