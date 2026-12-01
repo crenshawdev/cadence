@@ -780,6 +780,34 @@ export function moveSprint(agile, number, to) {
 
 
 /**
+ * A planned or building sprint's branch (D-15), under the agile lock. `step` gets the branch name the record holds, '' when none, and
+ * answers the branch to hold or a refusal; the git work lives in `step`, so this file runs no git child. A record that already names
+ * that branch is left as it is, and any other is written with it.
+ * @param {string} agile @param {string | number} number
+ * @param {(recorded: string) => {ok: true, branch: string, created: boolean} | Refused} step
+ * @returns {{ok: true, record: AgileRecord, created?: boolean} | Refused}
+ */
+export function recordSprintBranch(agile, number, step) {
+  if (!validSprintNumber(number)) return no(`${JSON.stringify(number)} is not a sprint number like 1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const had = readSprint(agile, number);
+    if (!had.ok) return had;
+    const rec = had.record;
+    if (rec.status !== 'planned' && rec.status !== 'building') {
+      return { ...no(`sprint ${number} is ${rec.status}, and only a planned or building sprint gets a branch`, 'sprint-status'),
+        hint: 'a sprint past its build has no first build ahead of it; nothing was written' };
+    }
+    const got = step(rec.branch);
+    if (got.ok === false) return got;
+    if (rec.branch === got.branch) return { ok: true, record: rec, created: false };
+    writeRecord(sprintFile(agile, number), { ...rec, branch: got.branch });
+    const now = readSprint(agile, number);
+    return now.ok ? { ...now, created: got.created } : now;
+  });
+}
+
+
+/**
  * The user's close of an epic, the one way an epic moves from open to done (D-20). Refused while the backlog lists any of its items (D-17), while any story of the epic doesn't read
  * done, and while any story record doesn't read valid, since it can't be shown done. Read and written inside the agile lock.
  * @param {string} agile @param {string} id

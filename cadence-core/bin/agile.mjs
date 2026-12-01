@@ -36,11 +36,11 @@ import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
-import { checkRepo, ensureReleaseBranch, headBranch } from './lib/agile-git.mjs';
+import { checkRepo, ensureReleaseBranch, headBranch, makeBranch, readBranch } from './lib/agile-git.mjs';
 import { answeredReleaseBranch, openQuestions } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, showBacklog, showStory, splitBacklogStory } from './lib/agile-records.mjs';
+import { addBacklogItem, addStoryToSprint, recordSprintBranch, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, showBacklog, showStory, splitBacklogStory } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -604,23 +604,64 @@ function stepCall(dir) {
 }
 
 
-// the release-branch call: refuses off the agile path, on an unanswered name and off a repository; never reads integration_branch or auto_branch (D-12)
-function releaseBranchCall(dir) {
+// what both branch calls start from: the agile-path refusal, the answered release branch name and the repository; never reads integration_branch or auto_branch (D-12)
+function branchGround(dir) {
   const refused = recordRefusal(dir);
-  if (refused) return refuse(refused);
+  if (refused) return { refusal: refused };
   const { config, layers, warnings } = readConfig(dir);
   const name = answeredReleaseBranch({ layers });
   if (name === null) {
-    return refuse({ reason: 'release-branch-unanswered', detail: 'git.release_branch_name is not answered',
-      hint: 'run /cad-agile, which asks it once, then re-run; nothing was written' });
+    return { refusal: { reason: 'release-branch-unanswered', detail: 'git.release_branch_name is not answered',
+      hint: 'run /cad-agile, which asks it once, then re-run; nothing was written' } };
   }
   const root = dirname(resolve(dir));
   const repo = checkRepo(root);
-  if (repo.ok === false) return refuse(repo);
-  const [main] = resolveProtectedBranches(config.git || {});
-  const got = ensureReleaseBranch(root, name, main);
+  if (repo.ok === false) return { refusal: repo };
+  return { release: name, root, git: config.git || {}, warnings };
+}
+
+function releaseBranchCall(dir) {
+  const ground = branchGround(dir);
+  if ('refusal' in ground) return refuse(ground.refusal);
+  const { release, root, git, warnings } = ground;
+  const [main] = resolveProtectedBranches(git);
+  const got = ensureReleaseBranch(root, release, main);
   if (got.ok === false) return refuse(got);
-  emit({ ok: true, branch: name, from: got.from, created: got.created, on_branch: headBranch(root) === name, warnings });
+  emit({ ok: true, branch: release, from: got.from, created: got.created, on_branch: headBranch(root) === release, warnings });
+}
+
+// the sprint's branch at the release branch's commit, recorded in sprint.json; HEAD never moves (D-14, D-15)
+function sprintBranchCall(dir, id) {
+  if (id === undefined) return refuse({ reason: 'missing-flag', detail: 'sprint branch needs --id', hint: 'add --id with a sprint number, then re-run; nothing was written' });
+  if (!validSprintNumber(id)) return refuse({ reason: 'bad-id', detail: `${JSON.stringify(id)} is not a sprint number like 1`, hint: 'give --id a sprint number like 1, then re-run; nothing was written' });
+  const ground = branchGround(dir);
+  if ('refusal' in ground) return refuse(ground.refusal);
+  const { release, root, warnings } = ground;
+  const base = readBranch(root, release);
+  if (base.ok === false) return refuse(base);
+  if (base.sha === null) {
+    return refuse({ reason: 'no-release-branch', detail: `the release branch ${release} doesn't exist yet, and this call doesn't make it`,
+      hint: 'run agile.mjs release-branch, which /cad-next does before refinement, then re-run; nothing was written' });
+  }
+  const sprintBranch = `cadence/sprint-${Number(id)}`;
+  const taken = (sha) => ({ ok: /** @type {const} */ (false), reason: 'branch-taken',
+    detail: `${sprintBranch} exists at ${sha.slice(0, 10)} and the sprint's record doesn't name it, but ${release} is at ${String(base.sha).slice(0, 10)}`,
+    hint: `delete or rename the branch ${sprintBranch}, then re-run; nothing was written` });
+  const done = recordSprintBranch(agileDir(dir), id, (recorded) => {
+    const had = readBranch(root, recorded || sprintBranch);
+    if (had.ok === false) return had;
+    if (recorded !== '') {
+      return had.sha === null ? { ok: false, reason: 'branch-gone', detail: `sprint ${id}'s record names the branch ${recorded}, which no longer exists, so its commits are gone`,
+        hint: `restore ${recorded} from a backup or a reflog, or clear the sprint's branch field by hand, then re-run; nothing was written` }
+        : { ok: true, branch: recorded, created: false };
+    }
+    if (had.sha !== null) return had.sha === base.sha ? { ok: true, branch: sprintBranch, created: false } : taken(had.sha);
+    const made = makeBranch(root, sprintBranch, String(base.sha));
+    if (made.ok === false) return made;
+    return made.sha === base.sha ? { ok: true, branch: sprintBranch, created: made.created } : taken(made.sha);
+  });
+  if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
+  emit({ ok: true, sprint: Number(id), branch: done.record.branch, release_branch: release, created: done.created, on_branch: headBranch(root) === done.record.branch, warnings });
 }
 
 const argv = process.argv.slice(2);
@@ -634,10 +675,11 @@ try {
   else if (argv[0] === 'setup') emit({ ok: true, ...setupOpen(planningDir(arg('setup', '--dir'))) });
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
+  else if (key === 'sprint branch') sprintBranchCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|branch | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);

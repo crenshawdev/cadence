@@ -1025,6 +1025,10 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // makes the sprint's branch at the release branch's commit and records its name; the sprint's number is --id
+    'sprint branch': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the backlog: show takes nothing, add takes a payload, and a move names its entry as --id and one placement - --to (top or a position), --before or --after
     'backlog show': {},
     'backlog add': {
