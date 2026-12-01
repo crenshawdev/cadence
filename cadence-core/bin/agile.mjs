@@ -36,12 +36,14 @@ import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
-import { openQuestions } from './lib/agile-setup.mjs';
+import { checkRepo, ensureReleaseBranch, headBranch } from './lib/agile-git.mjs';
+import { answeredReleaseBranch, openQuestions } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
 import { addBacklogItem, addStoryToSprint, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, showBacklog, showStory, splitBacklogStory } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
+import { resolveProtectedBranches } from './lib/protected-branches.mjs';
 import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
 import { ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
 import { signingProblem } from './lib/git-signing.mjs';
@@ -356,12 +358,20 @@ function hasIdentity(root) {
 
 /** A short hash of what a start would do and the lists check showed, so a start can tell the project moved on since. @param {{action: string, archive?: string[], leave?: string[]}} got */
 /**
- * The setup questions the project hasn't answered, in the order they're asked, and the config layers' warnings. Reads only;
- * the one place this file merges the config layers.
+ * The merged config and its layers, with the layers' warnings: the one place this file merges them.
+ * @param {string} dir the planning folder
+ */
+function readConfig(dir) {
+  const { config, layers, warnings } = mergeLayers(join(dir, 'config.json'));
+  return { config, layers, warnings };
+}
+
+/**
+ * The setup questions the project hasn't answered, in the order they're asked, and the config layers' warnings. Reads only.
  * @param {string} dir the planning folder
  */
 function setupOpen(dir) {
-  const { config, layers, warnings } = mergeLayers(join(dir, 'config.json'));
+  const { config, layers, warnings } = readConfig(dir);
   return { open: openQuestions({ config, layers }, hasIdentity(dirname(resolve(dir)))), warnings };
 }
 
@@ -593,6 +603,26 @@ function stepCall(dir) {
   emit({ ...got, warnings });
 }
 
+
+// the release-branch call: refuses off the agile path, on an unanswered name and off a repository; never reads integration_branch or auto_branch (D-12)
+function releaseBranchCall(dir) {
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  const { config, layers, warnings } = readConfig(dir);
+  const name = answeredReleaseBranch({ layers });
+  if (name === null) {
+    return refuse({ reason: 'release-branch-unanswered', detail: 'git.release_branch_name is not answered',
+      hint: 'run /cad-agile, which asks it once, then re-run; nothing was written' });
+  }
+  const root = dirname(resolve(dir));
+  const repo = checkRepo(root);
+  if (repo.ok === false) return refuse(repo);
+  const [main] = resolveProtectedBranches(config.git || {});
+  const got = ensureReleaseBranch(root, name, main);
+  if (got.ok === false) return refuse(got);
+  emit({ ok: true, branch: name, from: got.from, created: got.created, on_branch: headBranch(root) === name, warnings });
+}
+
 const argv = process.argv.slice(2);
 const arg = rowReader(argv, CONTRACTS['agile.mjs']);
 const key = subcommandKey(argv, CONTRACTS['agile.mjs']);
@@ -603,10 +633,11 @@ try {
   else if (argv[0] === 'stage-switch') stageSwitch(planningDir(arg('stage-switch', '--dir')));
   else if (argv[0] === 'setup') emit({ ok: true, ...setupOpen(planningDir(arg('setup', '--dir'))) });
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
+  else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);
