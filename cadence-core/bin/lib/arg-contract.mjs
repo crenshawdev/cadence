@@ -1029,6 +1029,16 @@ export const CONTRACTS = {
     'sprint branch': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // merges an accepted sprint's branch into the release branch, HEAD on the release branch; the sprint's number is --id
+    'sprint merge-back': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // makes a fix's branch cadence/fix-<slug> at main's commit, without checking it out
+    'fix-branch': {
+      '--slug': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // merges main into the release branch, HEAD on the release branch; takes no branch
+    'pull-in': {},
     // the backlog: show takes nothing, add takes a payload, and a move names its entry as --id and one placement - --to (top or a position), --before or --after
     'backlog show': {},
     'backlog add': {

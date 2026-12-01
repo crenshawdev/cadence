@@ -36,10 +36,11 @@ import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
-import { checkRepo, ensureReleaseBranch, makeBranch, readBranch } from './lib/agile-git.mjs';
+import { checkRepo, ensureReleaseBranch, makeBranch, makeFixBranch, mergeInto, readBranch, readMain } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
+import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
 import { addBacklogItem, addStoryToSprint, recordSprintBranch, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, showBacklog, showStory, splitBacklogStory } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
@@ -53,7 +54,7 @@ import { convertingRefusal, fromRoot, missingRelease, onAgilePath } from './lib/
 import { REBUILDABLE, emptyState, markAgile, readState, recordsReady, statePath } from './lib/project-state.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 
-/** @typedef {{reason: string, detail: string, hint: string, issues?: unknown[]}} Refusal */
+/** @typedef {{reason: string, detail: string, hint: string, issues?: unknown[], files?: string[]}} Refusal */
 
 /** The identity and signing calls are local reads, so this only guards a wedged filesystem. */
 const CHILD_TIMEOUT_MS = 10000;
@@ -65,7 +66,7 @@ function lstatOf(path) {
 
 /** @param {Refusal} r */
 function refuse(r) {
-  emit({ ok: false, reason: r.reason, detail: r.detail, ...(r.issues ? { issues: r.issues } : {}), hint: r.hint });
+  emit({ ok: false, reason: r.reason, detail: r.detail, ...(r.issues ? { issues: r.issues } : {}), ...(r.files ? { files: r.files } : {}), hint: r.hint });
 }
 
 /** @param {string} dir @returns {Refusal} */
@@ -671,6 +672,83 @@ function sprintBranchCall(dir, id) {
   emit({ ok: true, sprint: Number(id), branch: done.record.branch, release_branch: release, created: done.created, on_branch: readCurrentBranch(root) === done.record.branch, warnings });
 }
 
+// what a merge into the release branch answered, as this call's answer: a collision reaches the caller as ok:false with its files
+function mergeAnswer(got, base, warnings) {
+  if (got.ok === false) return refuse(got);
+  emit({ ok: true, ...base, merged: got.merged, commit: got.commit, warnings });
+}
+
+// the release branch's commit, or the refusal that says the call doesn't make it
+function releaseTip(root, release) {
+  const at = readBranch(root, release);
+  if (at.ok === false) return at;
+  if (at.sha === null) {
+    return { ok: false, reason: 'no-release-branch', detail: `the release branch ${release} doesn't exist yet, and this call doesn't make it`,
+      hint: 'run agile.mjs release-branch, which /cad-next does before refinement, then re-run; nothing was written' };
+  }
+  return at;
+}
+
+function mergeBackCall(dir, id) {
+  if (id === undefined) return refuse({ reason: 'missing-flag', detail: 'sprint merge-back needs --id', hint: 'add --id with a sprint number, then re-run; nothing was merged' });
+  if (!validSprintNumber(id)) return refuse({ reason: 'bad-id', detail: `${JSON.stringify(id)} is not a sprint number like 1`, hint: 'give --id a sprint number like 1, then re-run; nothing was merged' });
+  const ground = branchGround(dir);
+  if ('refusal' in ground) return refuse(ground.refusal);
+  const { release, root, warnings } = ground;
+  const read = readSprint(agileDir(dir), id);
+  if (read.ok === false) return refuse({ reason: read.reason, detail: read.detail, hint: read.hint || RECORD_HINTS[read.reason] || 'fix what the detail names, then re-run; nothing was merged' });
+  const sprint = read.record;
+  if (sprint.status !== 'in-review' || sprint.review !== 'accepted') {
+    return refuse({ reason: 'not-accepted', detail: `sprint ${id} is ${sprint.status} with review ${sprint.review === '' ? 'none' : sprint.review}, and only a sprint in review that was accepted merges back`,
+      hint: 'merge back after the user accepts the sprint in its review; nothing was merged' });
+  }
+  if (sprint.branch === '') {
+    return refuse({ reason: 'no-sprint-branch', detail: `sprint ${id}'s record names no branch`,
+      hint: 'run agile.mjs sprint branch --id, then re-run; nothing was merged' });
+  }
+  const at = releaseTip(root, release);
+  if (at.ok === false) return refuse(at);
+  const from = readBranch(root, sprint.branch);
+  if (from.ok === false) return refuse(from);
+  if (from.sha === null) {
+    return refuse({ reason: 'branch-gone', detail: `sprint ${id}'s record names the branch ${sprint.branch}, which doesn't exist`,
+      hint: `restore ${sprint.branch} from a backup or a reflog, then re-run; nothing was merged` });
+  }
+  mergeAnswer(mergeInto(root, { into: release, sha: from.sha, name: sprint.branch }), { sprint: Number(id), branch: sprint.branch, release_branch: release }, warnings);
+}
+
+const FIX_SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+function fixBranchCall(dir, slug) {
+  if (slug === undefined) return refuse({ reason: 'missing-flag', detail: 'fix-branch needs --slug', hint: 'add --slug with the task\'s slug, then re-run; nothing was made' });
+  const name = `cadence/fix-${slug}`;
+  if (!FIX_SLUG.test(slug) || !isBranchName(name)) {
+    return refuse({ reason: 'bad-slug', detail: `${JSON.stringify(slug)} is not a slug of lowercase letters and digits with single dashes between them`,
+      hint: 'give --slug a slug like login-timeout, then re-run; nothing was made' });
+  }
+  const ground = branchGround(dir);
+  if ('refusal' in ground) return refuse(ground.refusal);
+  const { root, git, warnings } = ground;
+  const [main] = resolveProtectedBranches(git);
+  const base = readMain(root, main, `make ${name} from`);
+  if (base.ok === false) return refuse(base);
+  const made = makeFixBranch(root, name, base.sha);
+  if (made.ok === false) return refuse(made);
+  emit({ ok: true, branch: name, from: main, warnings });
+}
+
+function pullInCall(dir) {
+  const ground = branchGround(dir);
+  if ('refusal' in ground) return refuse(ground.refusal);
+  const { release, root, git, warnings } = ground;
+  const at = releaseTip(root, release);
+  if (at.ok === false) return refuse(at);
+  const [main] = resolveProtectedBranches(git);
+  const base = readMain(root, main, `merge into ${release}`);
+  if (base.ok === false) return refuse(base);
+  mergeAnswer(mergeInto(root, { into: release, sha: base.sha, name: main }), { branch: release, from: main }, warnings);
+}
+
 const argv = process.argv.slice(2);
 const arg = rowReader(argv, CONTRACTS['agile.mjs']);
 const key = subcommandKey(argv, CONTRACTS['agile.mjs']);
@@ -683,10 +761,13 @@ try {
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
   else if (key === 'sprint branch') sprintBranchCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
+  else if (key === 'sprint merge-back') mergeBackCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
+  else if (argv[0] === 'fix-branch') fixBranchCall(planningDir(arg('fix-branch', '--dir')), arg('fix-branch', '--slug'));
+  else if (argv[0] === 'pull-in') pullInCall(planningDir(arg('pull-in', '--dir')));
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|branch | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|branch|merge-back | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);
