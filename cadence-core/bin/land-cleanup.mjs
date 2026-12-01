@@ -91,8 +91,7 @@ function readFindings() {
 
 function cleanup(dir, branchArg, baseArg, mergedArg) {
   // warnings ride the envelope: a torn layer means this advice is the default cleanup, not the user's
-  const merged = mergeLayers(join(dir, '.planning', 'config.json'));
-  const { config, warnings } = merged;
+  const { config, layers, warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
   const git = config.git || {};
   const onLandCleanup = git.on_land_cleanup !== false; // default true
   // one coercion for all readers, so protected_branches: "release" also makes release the base, like git-guard
@@ -125,7 +124,7 @@ function cleanup(dir, branchArg, baseArg, mergedArg) {
   // an agile project reaps the answered release branch (D-07) or the `--branch` one, and only when git lists it merged:
   // no integration_branch_name and no `cadence/*` guess, since either could name a branch that isn't the release branch
   // and the value reaches `git branch -D`
-  const named = branchArg !== undefined ? branchArg : answeredReleaseBranch(merged);
+  const named = branchArg !== undefined ? branchArg : answeredReleaseBranch({ layers });
   const branch = agile !== null
     ? (named !== null && mergedList.includes(named) ? named : null)
     : resolveReapBranch(

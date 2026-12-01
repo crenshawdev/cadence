@@ -24,9 +24,8 @@ import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
 
 function decide(dir, branchOverride) {
   // warnings[] rides every result: a torn layer means the advice came from defaults, and the caller has to see that
-  const merged = mergeLayers(join(dir, '.planning', 'config.json'));
-  const { config, warnings } = merged;
-  emit({ ok: true, ...adviseBranch(dir, config.git || {}, { branch: branchOverride, releaseBranch: answeredReleaseBranch(merged) }), warnings });
+  const { config, layers, warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
+  emit({ ok: true, ...adviseBranch(dir, config.git || {}, { branch: branchOverride, releaseBranch: answeredReleaseBranch({ layers }) }), warnings });
 }
 
 /**
