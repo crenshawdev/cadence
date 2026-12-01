@@ -3,11 +3,18 @@
 // no call here checks out a branch: HEAD is where it was when the call came in (D-14)
 'use strict';
 
+import { lstatSync } from 'node:fs';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
+import { readCurrentBranch } from './git-head.mjs';
 import { sleep } from './text-util.mjs';
 
 const CHILD_TIMEOUT_MS = 10000;
+
+// a merge touches the working tree, and a child killed halfway leaves it half done, so it gets longer than a ref read does
+const MERGE_TIMEOUT_MS = 60000;
+// a path list can run past Node's 1 MiB default
+const LIST_BYTES = 64 * 1024 * 1024;
 
 // a loser of the create race reads the winner's branch on its next look, so a few looks is the whole retry
 const CREATE_LOOKS = 5;
@@ -68,12 +75,140 @@ export function ensureReleaseBranch(root, name, main) {
   const had = readBranch(root, name);
   if (had.ok === false) return had;
   if (had.sha !== null) return { ok: true, created: false, from: null };
+  const base = readMain(root, main, `make ${name} from`);
+  if (base.ok === false) return base;
+  const made = makeBranch(root, name, base.sha);
+  return made.ok === false ? made : { ok: true, created: made.created, from: main };
+}
+
+/**
+ * The commit of main, the first protected branch: the one resolution the release branch, a fix's branch and the pull-in share.
+ * @param {string} root @param {string | undefined} main the first protected branch, if any @param {string} use what the commit is wanted for, finishing "there is no main to ..."
+ * @returns {{ok: true, sha: string} | GitRefusal}
+ */
+export function readMain(root, main, use) {
   const noMain = (/** @type {string} */ detail) => /** @type {GitRefusal} */ ({ ok: false, reason: 'no-main', detail,
     hint: 'make main a local branch, or name the branch the release starts from first in git.protected_branches, then re-run; nothing was written' });
-  if (main === undefined) return noMain(`git.protected_branches is empty, so there is no main to make ${name} from`);
+  if (main === undefined) return noMain(`git.protected_branches is empty, so there is no main to ${use}`);
   const base = isBranchName(main) ? readBranch(root, main) : { ok: /** @type {const} */ (true), sha: null };
   if (base.ok === false) return base;
   if (base.sha === null) return noMain(`the first entry of git.protected_branches, ${JSON.stringify(main)}, is not a local branch`);
-  const made = makeBranch(root, name, base.sha);
-  return made.ok === false ? made : { ok: true, created: made.created, from: main };
+  return { ok: true, sha: base.sha };
+}
+
+/**
+ * A fix's branch at a commit, without checking it out. A fix's branch is new every time: one already there is refused, never reused or moved.
+ * @param {string} root @param {string} name @param {string} at @returns {{ok: true} | GitRefusal}
+ */
+export function makeFixBranch(root, name, at) {
+  const taken = (/** @type {string} */ sha) => /** @type {GitRefusal} */ ({ ok: false, reason: 'branch-taken', detail: `the branch ${name} is already there, at ${sha.slice(0, 10)}`,
+    hint: `finish that fix, or give the task another name, then re-run; nothing was made` });
+  const had = readBranch(root, name);
+  if (had.ok === false) return had;
+  if (had.sha !== null) return taken(had.sha);
+  if (git(root, ['branch', '--no-track', name, at]).ok) return { ok: true };
+  // a call that lost the race to make it reads the winner's branch and refuses it like any other
+  const now = readBranch(root, name);
+  if (now.ok === false) return now;
+  return now.sha === null ? failed(`make the branch ${name}`) : taken(now.sha);
+}
+
+/** @typedef {{ok: true, merged: boolean, commit: string | null} | GitRefusal | (GitRefusal & {files: string[]})} MergeAnswer */
+
+/** @param {string} root @param {string[]} args @returns {{ok: boolean, stdout: string, timedOut: boolean}} */
+const merging = (root, args) => boundedRun('git', args, { cwd: root, timeout: MERGE_TIMEOUT_MS, maxBuffer: LIST_BYTES });
+
+/** A git failure of a merge, said as one: the run could not be completed, which is never a collision. @param {string} what @param {boolean} timedOut */
+const mergeFailed = (what, timedOut) => /** @type {GitRefusal} */ ({ ok: false, reason: 'git-failed',
+  detail: `git couldn't ${what}${timedOut ? ' in time' : ''}`,
+  hint: 'look at the repository with git status; if a merge is in progress, git merge --abort puts it back; then re-run' });
+
+/** Is a merge in progress, by a commit MERGE_HEAD names? @param {string} root */
+const mergeOpen = (root) => git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).ok;
+
+/** Puts back a trial merge, and says so when it could not. @param {string} root @returns {boolean} */
+function abortMerge(root) {
+  return !mergeOpen(root) || merging(root, ['merge', '--abort']).ok;
+}
+
+/**
+ * Paths the incoming commit tracks, HEAD's commit doesn't, and an ignored file already occupies. Git treats an ignored file as expendable: a
+ * trial merge would overwrite it, and the abort would then remove the path with the bytes gone.
+ * @param {string} root @param {string} sha @returns {{ok: true, paths: string[]} | GitRefusal}
+ */
+function ignoredInTheWay(root, sha) {
+  const added = merging(root, ['diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', 'HEAD', sha]);
+  if (!added.ok) return mergeFailed('list what the merge would add', added.timedOut);
+  const there = added.stdout.split('\0').filter((p) => p !== '' && lstatOrNull(`${root}/${p}`) !== null);
+  const found = new Set();
+  for (let i = 0; i < there.length; i += 200) {
+    const chunk = there.slice(i, i + 200);
+    // status exits 0 whatever it finds, so a failure can't pass for "nothing ignored"; an ignored folder is listed as itself with a trailing slash
+    const seen = merging(root, ['--literal-pathspecs', 'status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all', '--', ...chunk]);
+    if (!seen.ok) return mergeFailed('read which files the working tree ignores', seen.timedOut);
+    const ignored = seen.stdout.split('\0').filter((entry) => entry.startsWith('!! ')).map((entry) => entry.slice(3));
+    for (const p of chunk) if (ignored.some((i) => i === p || (i.endsWith('/') && p.startsWith(i)))) found.add(p);
+  }
+  return { ok: true, paths: [...found] };
+}
+
+/** @param {string} path */
+function lstatOrNull(path) {
+  try { return lstatSync(path); } catch { return null; }
+}
+
+/**
+ * Merges one commit into the branch HEAD is on, as a merge commit and never a fast-forward, so each landing shows as one commit. The caller
+ * resolves a branch to its commit once and hands it here with the branch's name; the merge never reads the ref again. A collision aborts
+ * the trial and answers the conflicted files, with HEAD, the index and the working tree as they were. Nothing here checks out a branch (D-14).
+ * @param {string} root @param {{into: string, sha: string, name: string}} what the branch HEAD must be on, the commit to merge, that commit's branch name
+ * @returns {MergeAnswer}
+ */
+export function mergeInto(root, { into, sha, name }) {
+  if (!/^[0-9a-f]{40,64}$/.test(sha)) return mergeFailed(`merge ${JSON.stringify(sha)}, which is not a commit id`, false);
+  const on = readCurrentBranch(root);
+  if (on !== into) {
+    return { ok: false, reason: 'wrong-branch', detail: `HEAD is on ${on || 'no branch'}, and the merge goes into ${into}`,
+      hint: `run git switch ${into}, then re-run; nothing was merged` };
+  }
+  const unseen = merging(root, ['rev-list', '--max-count=1', sha, '^HEAD']);
+  if (!unseen.ok) return mergeFailed(`tell whether ${name} is already in ${into}`, unseen.timedOut);
+  if (unseen.stdout.trim() === '') return { ok: true, merged: false, commit: null };
+
+  if (mergeOpen(root)) {
+    return { ok: false, reason: 'merge-open', detail: 'a merge is already in progress in this repository', hint: 'finish it or run git merge --abort, then re-run; nothing was merged' };
+  }
+  const dirty = merging(root, ['status', '--porcelain', '--untracked-files=no']);
+  if (!dirty.ok) return mergeFailed('read the working tree', dirty.timedOut);
+  if (dirty.stdout.trim() !== '') {
+    return { ok: false, reason: 'dirty-tree', detail: `tracked files have uncommitted changes, and a merge that stops can't put them back:\n${dirty.stdout.trimEnd()}`,
+      hint: 'commit or stash them, then re-run; nothing was merged' };
+  }
+  const way = ignoredInTheWay(root, sha);
+  if (way.ok === false) return way;
+  if (way.paths.length) {
+    return { ok: false, reason: 'ignored-in-the-way', detail: `${name} tracks ${way.paths.join(', ')}, where this working tree holds an ignored file a merge would overwrite`,
+      hint: 'move or keep that file somewhere else, then re-run; nothing was merged' };
+  }
+
+  const trial = merging(root, ['merge', '--no-ff', '--no-commit', sha]);
+  if (!trial.ok) {
+    // a conflict leaves a merge open with unmerged paths; anything else - an untracked file in the way, a killed child - is not one
+    const open = mergeOpen(root);
+    const listed = open ? merging(root, ['diff', '--name-only', '--diff-filter=U', '-z']) : null;
+    const files = listed?.ok ? listed.stdout.split('\0').filter((p) => p !== '') : [];
+    const aborted = abortMerge(root);
+    if (!aborted) return mergeFailed(`abort the merge of ${name}`, trial.timedOut);
+    if (open && files.length) {
+      return { ok: false, reason: 'collision', files, detail: `${name} and ${into} changed the same lines: ${files.join(', ')}`,
+        hint: 'fix the collision on a branch of its own, or have an agent fix it and go through the diff review; nothing was merged' };
+    }
+    return mergeFailed(`merge ${name} into ${into}`, trial.timedOut);
+  }
+  const made = merging(root, ['commit', '--no-edit', '-m', `Merge ${name} into ${into}`]);
+  if (!made.ok) {
+    return abortMerge(root) ? mergeFailed(`commit the merge of ${name}`, made.timedOut) : mergeFailed(`commit the merge of ${name}, or abort it`, made.timedOut);
+  }
+  const at = git(root, ['rev-parse', 'HEAD']);
+  return { ok: true, merged: true, commit: at.ok ? at.stdout.trim() : null };
 }
