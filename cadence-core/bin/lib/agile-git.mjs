@@ -7,6 +7,7 @@ import { lstatSync } from 'node:fs';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
 import { readCurrentBranch } from './git-head.mjs';
+import { withPlanningFileLock } from './planning-store.mjs';
 import { sleep } from './text-util.mjs';
 
 const CHILD_TIMEOUT_MS = 10000;
@@ -123,33 +124,61 @@ const mergeFailed = (what, timedOut) => /** @type {GitRefusal} */ ({ ok: false, 
   detail: `git couldn't ${what}${timedOut ? ' in time' : ''}`,
   hint: 'look at the repository with git status; if a merge is in progress, git merge --abort puts it back; then re-run' });
 
-/** Is a merge in progress, by a commit MERGE_HEAD names? @param {string} root */
-const mergeOpen = (root) => git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).ok;
+/** The commit MERGE_HEAD names, or null when no merge is in progress. @param {string} root @returns {string | null} */
+function openMerge(root) {
+  const got = git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
+  return got.ok ? got.stdout.trim() : null;
+}
 
-/** Puts back a trial merge, and says so when it could not. @param {string} root @returns {boolean} */
-function abortMerge(root) {
-  return !mergeOpen(root) || merging(root, ['merge', '--abort']).ok;
+/** Puts back this call's own trial merge, and says so when it could not. A merge of another commit is someone else's, and is left alone. @param {string} root @param {string} sha @returns {boolean} */
+function abortMerge(root, sha) {
+  const open = openMerge(root);
+  return open === null || (open === sha && merging(root, ['merge', '--abort']).ok);
 }
 
 /**
- * Paths the incoming commit tracks, HEAD's commit doesn't, and an ignored file already occupies. Git treats an ignored file as expendable: a
- * trial merge would overwrite it, and the abort would then remove the path with the bytes gone.
+ * The paths an ignored file would be lost under: every path the incoming side added or changed since the merge base, and any leading part of one
+ * that an ignored file holds where the merge needs a folder. Git treats an ignored file as expendable: a trial merge would overwrite it, and the
+ * abort would then remove the path with the bytes gone. The trial runs with directory renames off (see mergeInto), so a file lands where the
+ * incoming side put it and these are all the places a merge writes. A name that isn't UTF-8 can't be read back from git's text, so it is refused.
  * @param {string} root @param {string} sha @returns {{ok: true, paths: string[]} | GitRefusal}
  */
 function ignoredInTheWay(root, sha) {
-  const added = merging(root, ['diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', 'HEAD', sha]);
-  if (!added.ok) return mergeFailed('list what the merge would add', added.timedOut);
-  const there = added.stdout.split('\0').filter((p) => p !== '' && lstatOrNull(`${root}/${p}`) !== null);
-  const found = new Set();
+  const base = merging(root, ['merge-base', 'HEAD', sha]);
+  if (!base.ok || base.stdout.trim() === '') return mergeFailed('find the commit HEAD and the incoming commit share', base.timedOut);
+  const added = merging(root, ['diff', '--name-only', '--no-renames', '--diff-filter=d', '-z', base.stdout.split('\n')[0], sha, '--']);
+  if (!added.ok) return mergeFailed('list what the merge would write', added.timedOut);
+  const wanted = added.stdout.split('\0').filter((p) => p !== '');
+  const odd = wanted.find((p) => p.includes('\uFFFD'));
+  if (odd !== undefined) {
+    return { ok: false, reason: 'unreadable-path', detail: `the incoming commit tracks a path whose name isn't UTF-8 (${JSON.stringify(odd)}), so the merge can't check what it would overwrite`,
+      hint: 'rename that file on its branch, then re-run; nothing was merged' };
+  }
+  const there = [...new Set(wanted.flatMap((p) => occupants(root, p)))];
+  const found = [];
   for (let i = 0; i < there.length; i += 200) {
     const chunk = there.slice(i, i + 200);
     // status exits 0 whatever it finds, so a failure can't pass for "nothing ignored"; an ignored folder is listed as itself with a trailing slash
     const seen = merging(root, ['--literal-pathspecs', 'status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all', '--', ...chunk]);
     if (!seen.ok) return mergeFailed('read which files the working tree ignores', seen.timedOut);
     const ignored = seen.stdout.split('\0').filter((entry) => entry.startsWith('!! ')).map((entry) => entry.slice(3));
-    for (const p of chunk) if (ignored.some((i) => i === p || (i.endsWith('/') && p.startsWith(i)))) found.add(p);
+    for (const q of chunk) if (ignored.some((i) => i.replace(/\/$/, '') === q || (i.endsWith('/') && q.startsWith(i)))) found.push(q);
   }
-  return { ok: true, paths: [...found] };
+  return { ok: true, paths: found };
+}
+
+/** What the working tree holds at `p` or at a leading part of it: the path itself, or the first part that isn't a folder, where the merge needs one. @param {string} root @param {string} p */
+function occupants(root, p) {
+  const parts = p.split('/');
+  /** @type {string[]} */ const held = [];
+  for (let n = 1; n <= parts.length; n++) {
+    const q = parts.slice(0, n).join('/');
+    const at = lstatOrNull(`${root}/${q}`);
+    if (at === null) break;
+    if (n === parts.length || !at.isDirectory()) held.push(q);
+    if (!at.isDirectory()) break;
+  }
+  return held;
 }
 
 /** @param {string} path */
@@ -158,24 +187,51 @@ function lstatOrNull(path) {
 }
 
 /**
+ * The merge commit HEAD is, when its parents are the tip the merge started from and the commit merged; else null. The one proof a merge landed
+ * on the branch the call checked, however its commit ended.
+ * @param {string} root @param {string} tip @param {string} sha @returns {string | null}
+ */
+function landed(root, tip, sha) {
+  const got = git(root, ['rev-list', '--parents', '--max-count=1', 'HEAD']);
+  const [head, first, second] = got.ok ? got.stdout.trim().split(' ') : [];
+  return head && first === tip && second === sha ? head : null;
+}
+
+/**
  * Merges one commit into the branch HEAD is on, as a merge commit and never a fast-forward, so each landing shows as one commit. The caller
  * resolves a branch to its commit once and hands it here with the branch's name; the merge never reads the ref again. A collision aborts
  * the trial and answers the conflicted files, with HEAD, the index and the working tree as they were. Nothing here checks out a branch (D-14).
+ * One merge runs at a time per repository: a second call waits, then refuses.
  * @param {string} root @param {{into: string, sha: string, name: string}} what the branch HEAD must be on, the commit to merge, that commit's branch name
  * @returns {MergeAnswer}
  */
-export function mergeInto(root, { into, sha, name }) {
+export function mergeInto(root, what) {
+  const dir = git(root, ['rev-parse', '--absolute-git-dir']);
+  if (!dir.ok || dir.stdout.trim() === '') return mergeFailed('find the repository', dir.timedOut);
+  const held = withPlanningFileLock(`${dir.stdout.trim()}/cadence-merge`, () => mergeLocked(root, what), 'merge-locked');
+  if (held.ok === false) {
+    return { ok: false, reason: held.reason, detail: held.detail,
+      hint: 'another merge into this repository is running; wait for it, or delete the lock file if its run died, then re-run; nothing was merged' };
+  }
+  return held.value;
+}
+
+/** @param {string} root @param {{into: string, sha: string, name: string}} what @returns {MergeAnswer} */
+function mergeLocked(root, { into, sha, name }) {
   if (!/^[0-9a-f]{40,64}$/.test(sha)) return mergeFailed(`merge ${JSON.stringify(sha)}, which is not a commit id`, false);
   const on = readCurrentBranch(root);
   if (on !== into) {
     return { ok: false, reason: 'wrong-branch', detail: `HEAD is on ${on || 'no branch'}, and the merge goes into ${into}`,
       hint: `run git switch ${into}, then re-run; nothing was merged` };
   }
+  const start = git(root, ['rev-parse', 'HEAD']);
+  if (!start.ok) return mergeFailed(`read where ${into} is`, start.timedOut);
+  const tip = start.stdout.trim();
   const unseen = merging(root, ['rev-list', '--max-count=1', sha, '^HEAD']);
   if (!unseen.ok) return mergeFailed(`tell whether ${name} is already in ${into}`, unseen.timedOut);
   if (unseen.stdout.trim() === '') return { ok: true, merged: false, commit: null };
 
-  if (mergeOpen(root)) {
+  if (openMerge(root) !== null) {
     return { ok: false, reason: 'merge-open', detail: 'a merge is already in progress in this repository', hint: 'finish it or run git merge --abort, then re-run; nothing was merged' };
   }
   const dirty = merging(root, ['status', '--porcelain', '--untracked-files=no']);
@@ -187,28 +243,29 @@ export function mergeInto(root, { into, sha, name }) {
   const way = ignoredInTheWay(root, sha);
   if (way.ok === false) return way;
   if (way.paths.length) {
-    return { ok: false, reason: 'ignored-in-the-way', detail: `${name} tracks ${way.paths.join(', ')}, where this working tree holds an ignored file a merge would overwrite`,
+    return { ok: false, reason: 'ignored-in-the-way', detail: `a merge of ${name} would write over ${way.paths.join(', ')}, where this working tree holds an ignored file`,
       hint: 'move or keep that file somewhere else, then re-run; nothing was merged' };
   }
 
-  const trial = merging(root, ['merge', '--no-ff', '--no-commit', sha]);
+  // the branch's own mergeOptions are emptied, so a -s or -X there can't change what merges; directory renames are off so a file lands where the guard looked
+  const trial = merging(root, ['-c', `branch.${into}.mergeOptions=`, '-c', 'merge.directoryRenames=false', 'merge', '--no-ff', '--no-commit', sha]);
   if (!trial.ok) {
-    // a conflict leaves a merge open with unmerged paths; anything else - an untracked file in the way, a killed child - is not one
-    const open = mergeOpen(root);
-    const listed = open ? merging(root, ['diff', '--name-only', '--diff-filter=U', '-z']) : null;
+    // a conflict leaves this commit's merge open with unmerged paths; anything else - an untracked file in the way, a killed child - is not one
+    const mine = openMerge(root) === sha;
+    const listed = mine ? merging(root, ['diff', '--name-only', '--diff-filter=U', '-z']) : null;
     const files = listed?.ok ? listed.stdout.split('\0').filter((p) => p !== '') : [];
-    const aborted = abortMerge(root);
+    const aborted = abortMerge(root, sha);
     if (!aborted) return mergeFailed(`abort the merge of ${name}`, trial.timedOut);
-    if (open && files.length) {
+    if (mine && files.length) {
       return { ok: false, reason: 'collision', files, detail: `${name} and ${into} changed the same lines: ${files.join(', ')}`,
         hint: 'fix the collision on a branch of its own, or have an agent fix it and go through the diff review; nothing was merged' };
     }
     return mergeFailed(`merge ${name} into ${into}`, trial.timedOut);
   }
   const made = merging(root, ['commit', '--no-edit', '-m', `Merge ${name} into ${into}`]);
-  if (!made.ok) {
-    return abortMerge(root) ? mergeFailed(`commit the merge of ${name}`, made.timedOut) : mergeFailed(`commit the merge of ${name}, or abort it`, made.timedOut);
-  }
-  const at = git(root, ['rev-parse', 'HEAD']);
-  return { ok: true, merged: true, commit: at.ok ? at.stdout.trim() : null };
+  // a commit killed after it moved the branch (a slow post-commit hook) still landed: HEAD's parents say so, whatever the child answered
+  const commit = landed(root, tip, sha);
+  if (commit !== null) return { ok: true, merged: true, commit };
+  if (made.ok) return mergeFailed(`confirm the merge of ${name} landed on ${into}, which HEAD is no longer on`, false);
+  return abortMerge(root, sha) ? mergeFailed(`commit the merge of ${name}`, made.timedOut) : mergeFailed(`commit the merge of ${name}, or abort it`, made.timedOut);
 }
