@@ -1,7 +1,7 @@
 ---
 name: cad-mapper-low
 description: The `low` rung of `cad-mapper` (code map reader); `bin/route.mjs` picks it, not the user.
-tools: Read, Bash, Grep, Glob, LSP
+tools: Read, Bash, Grep, Glob, LSP, REPL
 disallowedTools: Write, Edit, MultiEdit
 color: cyan
 effort: low

@@ -1,7 +1,7 @@
 ---
 name: cad-verifier-medium
 description: The `medium` rung of `cad-verifier` (goal-backward phase verification); `bin/route.mjs` picks it, not the user.
-tools: Read, Write, Bash, Grep, Glob, LSP
+tools: Read, Write, Bash, Grep, Glob, LSP, REPL
 disallowedTools: Edit, MultiEdit
 color: green
 effort: medium
