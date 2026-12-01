@@ -33,11 +33,19 @@ export const SPRINT_REVIEWS = Object.freeze(['', 'accepted', 'sent-back']);
 /** @type {Record<string, Kind>} */
 const STORY_FIELDS = {
   id: 'story-id', delivers: 'text', acceptance: 'texts', files: 'paths', builds_on: 'story-ids', epic: 'epic-or-empty',
-  size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES,
+  size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES, range: 'commit-range',
 };
 
+/**
+ * The commits a story built (D-11): `first` is the commit its work started from, which is not part of the story, and `last` is its last
+ * commit. Both empty means no build has recorded one. Read as the story's own commits, the first-parent line from `last` back to `first`
+ * less any merge commit on it, never as everything `git rev-list first..last` reaches. Whoever fills a range keeps `first` on `last`'s
+ * first-parent line, and the landing refuses one that doesn't.
+ */
+const noRange = () => ({ first: '', last: '' });
+
 /** A story file phase 2's code wrote has neither of these, and the read takes them as empty (D-22). */
-const STORY_FILL = { size: '', item: '' };
+const STORY_FILL = { size: '', item: '', range: Object.freeze(noRange()) };
 
 /** @type {Record<string, Kind>} */
 export const EPIC_FIELDS = {
@@ -69,6 +77,19 @@ function repoRelative(p) {
   return typeof p === 'string' && p !== '' && !/^([/\\]|[A-Za-z]:)/.test(p) && !/[\u0000-\u001f]/.test(p) && !p.split(/[/\\]/).includes('..');
 }
 
+/** A full git object ID: 40 hex characters, or 64 under sha256. */
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+/** What is wrong with a story's commit range, or null: exactly `first` and `last`, each empty or a full object ID, empty together or set together. @param {unknown} v */
+function rangeProblem(v) {
+  if (!plain(v) || Object.keys(/** @type {object} */ (v)).sort().join() !== 'first,last') return 'must be {first, last}, two commit IDs';
+  const { first, last } = /** @type {Record<string, unknown>} */ (v);
+  for (const id of [first, last]) {
+    if (id !== '' && !(typeof id === 'string' && OBJECT_ID.test(id))) return 'must hold full commit IDs (40 or 64 hex characters), or both be empty';
+  }
+  return (first === '') === (last === '') ? null : 'must hold both commit IDs or neither';
+}
+
 /** What is wrong with one value for its kind, or null. @param {Kind} kind @param {unknown} v */
 function kindProblem(kind, v) {
   if (Array.isArray(kind)) return typeof v === 'string' && kind.includes(v) ? null : `must be one of ${kind.join(', ')}`;
@@ -88,6 +109,7 @@ function kindProblem(kind, v) {
     case 'epic-id': return validEpicId(v) ? null : 'must be an epic ID like E-02';
     case 'epic-or-empty': return v === '' || validEpicId(v) ? null : 'must be an epic ID like E-02, or empty';
     case 'branch-or-empty': return v === '' || isBranchName(v) ? null : 'must be a branch name, or empty';
+    case 'commit-range': return rangeProblem(v);
     case 'size': return v === '' || v === 'S' || v === 'M' || v === 'L' ? null : 'must be S, M or L, or empty';
     case 'item-or-empty': return v === '' || validItemId(v) ? null : 'must be an item ID like BL-1, or empty';
     default: return `has no rule (${String(kind)})`;
@@ -440,7 +462,7 @@ export function makeStory(agile, input) {
   /** @type {AgileRecord} */
   const content = { epic: '', size: '', plan: '', result: '' };
   for (const k of [...STORY_CONTENT, 'epic']) if (k in given) content[k] = given[k];
-  const wrong = recordProblem({ id: 'ST-1', status: 'backlog', item: '', ...content }, STORY_FIELDS);
+  const wrong = recordProblem({ id: 'ST-1', status: 'backlog', item: '', range: noRange(), ...content }, STORY_FIELDS);
   if (wrong) return no(`the story ${wrong}`);
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, content.epic);
@@ -449,7 +471,7 @@ export function makeStory(agile, input) {
     if (unbuilt) return unbuilt;
     const id = nextStoryId(agile);
     const rec = { id, delivers: content.delivers, acceptance: content.acceptance, files: content.files, builds_on: content.builds_on,
-      epic: content.epic, size: content.size, item: '', plan: content.plan, result: content.result, status: 'backlog' };
+      epic: content.epic, size: content.size, item: '', plan: content.plan, result: content.result, status: 'backlog', range: noRange() };
     // a story just made is waiting, so it goes at the bottom of the backlog under the same lock (D-12)
     const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
@@ -914,7 +936,7 @@ function cutProblem(input, extra = []) {
     }
     // a place number stands in as a valid ID, so the same content rules that story add applies read the rest
     const shaped = { size: '', plan: '', result: '', ...given, builds_on: given.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? 'ST-1' : b)) };
-    const invalid = recordProblem({ id: 'ST-1', status: 'backlog', epic: '', item: '', ...shaped }, STORY_FIELDS);
+    const invalid = recordProblem({ id: 'ST-1', status: 'backlog', epic: '', item: '', range: noRange(), ...shaped }, STORY_FIELDS);
     if (invalid) return `story ${place}: the story ${invalid}`;
   }
   return null;
@@ -949,7 +971,7 @@ export function cutBacklogItem(agile, id, input) {
     const ids = entries.map((_, i) => storyId(first + i));
     const records = entries.map((e, i) => ({ id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files,
       builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
-      epic: item.epic, size: e.size ?? '', item: id, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog' }));
+      epic: item.epic, size: e.size ?? '', item: id, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog', range: noRange() }));
     const cut = cutEntry(had.backlog, id, ids);
     if (cut.ok === false) return cut;
     const wrote = writeTogether(agile, [...records.map((r) => ({ path: storyRecord(agile, r.id), text: recordText(r) })), { path: file, text: recordText(cut.backlog) }]);
@@ -1030,7 +1052,9 @@ export function splitBacklogStory(agile, id, input) {
     const ids = [id, ...entries.slice(1).map((_, i) => storyId(first + i))];
     const records = entries.map((e, i) => ({ id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files,
       builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
-      epic: story.epic, size: e.size ?? '', item: story.item, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog' }));
+      epic: story.epic, size: e.size ?? '', item: story.item, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog',
+      // the story being split keeps what it holds, and a part that is new starts with none
+      range: i === 0 ? story.range : noRange() }));
     if (recordText(records[0]) === readFileSync(storyRecord(agile, id), 'utf8')) {
       return noHint(`the first part leaves ${id} as it is, so the split would only add stories`, 'no-change', "make the first part the story's own smaller share, then re-run; nothing was written");
     }
