@@ -88,6 +88,7 @@
     "cadence-core/templates/config.json": 1423,
     "cadence-core/templates/coverage-report-check.mjs": 5805,
     "cadence-core/workflows/adopt.md": 20665,
+    "cadence-core/workflows/agile-setup.md": 6950,
     "cadence-core/workflows/agile.md": 3380,
     "cadence-core/workflows/audit.md": 11093,
     "cadence-core/workflows/config-menu.md": 13043,
