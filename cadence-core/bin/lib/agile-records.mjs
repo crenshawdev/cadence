@@ -7,7 +7,9 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { addItem, appendEntry, backlogProblem, cutEntry, moveEntry, prependEntry, readBacklog, removeEntries, writeBacklog } from './agile-backlog.mjs';
+import {
+  addItem, appendEntry, backlogProblem, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
+} from './agile-backlog.mjs';
 import {
   agileLockFile, backlogFile, epicFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
@@ -37,14 +39,21 @@ const STORY_FIELDS = {
 const STORY_FILL = { size: '', item: '' };
 
 /** @type {Record<string, Kind>} */
-const EPIC_FIELDS = { id: 'epic-id', name: 'text', outcome: 'text', status: EPIC_STATUSES };
+const EPIC_FIELDS = {
+  id: 'epic-id', name: 'text', outcome: 'text', status: EPIC_STATUSES, requirements: 'requirement-ids', spine_decisions: 'spine-decisions', source: 'text',
+};
+
+/** An epic file written before epic intake has none of the design fields, and the read takes them as empty (D-08, D-09). */
+const EPIC_FILL = { requirements: [], spine_decisions: [], source: '' };
 
 /** @type {Record<string, Kind>} */
 const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories: 'unique-story-ids', status: SPRINT_STATUSES, review: SPRINT_REVIEWS };
 
 /** What a story's content is: the fields a make gives and an edit replaces. The rest are the script's. */
 /** A backlog item's fields (D-11): no status, since an item is uncut while the backlog's order lists it. */
-const ITEM_FIELDS = { id: 'item-id', name: 'text', epic: 'epic-or-empty', done_when: 'texts' };
+const ITEM_FIELDS = {
+  id: 'item-id', name: 'text', epic: 'epic-or-empty', done_when: 'texts', outcome: 'text', requirements: 'requirement-ids', spine_decisions: 'spine-decisions',
+};
 
 const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'size', 'plan', 'result'];
 
@@ -68,6 +77,8 @@ function kindProblem(kind, v) {
     case 'story-ids': return list(validStoryId, 'story IDs like ST-1');
     case 'unique-story-ids': return list(validStoryId, 'story IDs like ST-1') || (new Set(/** @type {unknown[]} */ (v)).size === /** @type {unknown[]} */ (v).length ? null : 'lists a story twice');
     case 'sprint-number': return typeof v === 'number' && validSprintNumber(v) ? null : 'must be a positive whole number';
+    case 'requirement-ids': return requirementsProblem(v);
+    case 'spine-decisions': return decisionsProblem(v);
     case 'item-id': return validItemId(v) ? null : 'must be an item ID like BL-1';
     case 'story-id': return validStoryId(v) ? null : 'must be a story ID like ST-1';
     case 'epic-id': return validEpicId(v) ? null : 'must be an epic ID like E-02';
@@ -123,7 +134,7 @@ export function readRecord(file, fields, idKey, id, fill = {}) {
 /** @param {string} agile @param {string} id */
 export function readEpic(agile, id) {
   if (!validEpicId(id)) return no(`${JSON.stringify(id)} is not an epic ID like E-02`, 'bad-id');
-  return readRecord(epicFile(agile, id), EPIC_FIELDS, 'id', id);
+  return readRecord(epicFile(agile, id), EPIC_FIELDS, 'id', id, EPIC_FILL);
 }
 
 /** @param {string} agile @param {string} id */
@@ -186,7 +197,7 @@ function textProblem(agile, w) {
   let rec;
   try { rec = JSON.parse(w.text); } catch (e) { return `isn't JSON: ${/** @type {any} */ (e)?.message}`; }
   if (story === null) {
-    const bad = backlogProblem(rec);
+    const bad = backlogProblem(fillItems(rec));
     return bad ? `isn't a valid backlog: ${bad}` : null;
   }
   const bad = recordProblem(rec, STORY_FIELDS) ?? (rec.id === story ? null : `says its id is ${JSON.stringify(rec.id)}, not ${story}`);
@@ -294,14 +305,14 @@ export function makeEpic(agile, input) {
   const { id, name, outcome } = /** @type {AgileRecord} */ (input);
   if (!validEpicId(id)) return no(`${JSON.stringify(id)} is not an epic ID like E-02`, 'bad-id');
   /** @type {AgileRecord} */
-  const rec = { id, name, outcome, status: 'open' };
+  const rec = { id, name, outcome, status: 'open', requirements: [], spine_decisions: [], source: '' };
   const wrong = recordProblem(rec, EPIC_FIELDS);
   if (wrong) return no(`the epic ${wrong}`);
   return underAgileLock(agile, () => {
     const file = epicFile(agile, id);
     try { lstatSync(file); return no(`${file} is already there`, 'exists'); } catch { /* nothing by that ID yet */ }
     writeRecord(file, rec);
-    return readRecord(file, EPIC_FIELDS, 'id', id);
+    return readRecord(file, EPIC_FIELDS, 'id', id, EPIC_FILL);
   });
 }
 
@@ -806,7 +817,7 @@ function moveOldCaptures(agile) {
   }
   const names = oldCaptureNames(text);
   for (const name of names) {
-    const wrong = recordProblem({ id: 'BL-1', name, epic: '', done_when: [] }, ITEM_FIELDS);
+    const wrong = recordProblem({ id: 'BL-1', name, epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] }, ITEM_FIELDS);
     if (wrong) return no(`${old} holds a capture that can't be an item (the item ${wrong}): ${name}`);
   }
   if (names.length) {
@@ -838,7 +849,7 @@ export function addBacklogItem(agile, input) {
   if (bad) return no(bad);
   const given = /** @type {AgileRecord} */ (input);
   const fields = { name: given.name, epic: 'epic' in given ? given.epic : '', done_when: 'done_when' in given ? given.done_when : [] };
-  const wrong = recordProblem({ id: 'BL-1', ...fields }, ITEM_FIELDS);
+  const wrong = recordProblem({ id: 'BL-1', ...fields, outcome: '', requirements: [], spine_decisions: [] }, ITEM_FIELDS);
   if (wrong) return no(`the item ${wrong}`);
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, fields.epic);
