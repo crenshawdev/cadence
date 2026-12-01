@@ -7,6 +7,7 @@
 // Usage: agile.mjs check [--dir <.planning>]
 //        agile.mjs start [--dir <.planning>]
 //        agile.mjs stage-switch [--dir <.planning>]
+//        agile.mjs setup [--dir <.planning>]
 //        agile.mjs epic add --payload <file> | epic show --id <epic ID> | epic close --id <epic ID>   [--dir <.planning>]
 //        agile.mjs story add --payload <file> | story edit --id <story ID> --payload <file> | story show --id <story ID>
 //        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]
@@ -20,6 +21,8 @@
 // a start does one of four things (action): `switch` an old-path project, `finish` a switch stopped partway, `mark` a
 // project that has nothing of the old path's, or `already` when the project is on this path and nothing is left to do
 // a switch is judged, moved and marked under its own lock, so a second start waits its turn
+// setup names the setup questions still open, in the order they're asked, and writes nothing on any project, so a first
+// /cad-agile can run it before the switch
 // the epic, story, sprint and backlog calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
 // read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
 'use strict';
@@ -30,6 +33,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
+import { openQuestions } from './lib/agile-setup.mjs';
+import { mergeLayers } from './lib/config-merge.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
 import { addBacklogItem, addStoryToSprint, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, showBacklog, showStory, splitBacklogStory } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
@@ -343,6 +348,17 @@ function hasIdentity(root) {
 }
 
 /** A short hash of what a start would do and the lists check showed, so a start can tell the project moved on since. @param {{action: string, archive?: string[], leave?: string[]}} got */
+/**
+ * The setup questions the project hasn't answered, in the order they're asked, and the config layers' warnings. Reads only;
+ * the one place this file merges the config layers.
+ * @param {string} dir the planning folder
+ */
+function setupOpen(dir) {
+  const { config, layers, warnings } = mergeLayers(join(dir, 'config.json'));
+  return { open: openQuestions({ config, layers }, hasIdentity(dirname(resolve(dir)))), warnings };
+}
+
+
 function digestOf(got) {
   return createHash('sha256').update(JSON.stringify([got.action, got.archive ?? [], got.leave ?? []])).digest('hex').slice(0, 16);
 }
@@ -353,11 +369,8 @@ function check(dir) {
   const got = judge(dir);
   if ('refusal' in got) return refuse(got.refusal);
   const root = dirname(resolve(dir));
-  if (!hasIdentity(root)) {
-    return refuse({ reason: 'no-git-identity', detail: 'git has no name and email to commit with here',
-      hint: 'set them with git config --global user.name and git config --global user.email, then re-run; nothing was written' });
-  }
-  const unsigned = signingProblem(root);
+  // no name and email is a setup question, not a refusal; `commit-tree -S` fails without one, so signing is judged once /cad-agile has written it
+  const unsigned = hasIdentity(root) ? signingProblem(root) : null;
   if (unsigned !== null) {
     return refuse({ reason: 'signing-failed', detail: `git can't make a signed commit here: ${unsigned}`,
       hint: 'fix the key, or the commit.gpgsign, user.signingkey and gpg.format settings behind it, then re-run; in a folder git doesn\'t know yet, making it a repository first lets its own settings apply; the check wrote nothing' });
@@ -563,10 +576,11 @@ try {
   if (argv[0] === 'check') check(planningDir(arg('check', '--dir')));
   else if (argv[0] === 'start') start(planningDir(arg('start', '--dir')), arg('start', '--expect'));
   else if (argv[0] === 'stage-switch') stageSwitch(planningDir(arg('stage-switch', '--dir')));
+  else if (argv[0] === 'setup') emit({ ok: true, ...setupOpen(planningDir(arg('setup', '--dir'))) });
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup [--dir <.planning>] | stage-switch [--dir <.planning>] | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);
