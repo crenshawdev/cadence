@@ -3,12 +3,14 @@
 // no call here checks out a branch: HEAD is where it was when the call came in (D-14)
 'use strict';
 
+import { spawn } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
 import { readCurrentBranch } from './git-head.mjs';
 import { appendFile, makeDir, withPlanningFileLock } from './planning-store.mjs';
+import { suiteBounds } from './test-seam.mjs';
 import { sleep } from './text-util.mjs';
 
 const CHILD_TIMEOUT_MS = 10000;
@@ -432,4 +434,47 @@ function pickLocked(root, { branch, base, done, picks }) {
       hint: 'fix the collision on a branch of its own, or have an agent fix it and go through the diff review; nothing was picked' };
   }
   return pickFailed(`cherry-pick onto ${branch}`, run.timedOut);
+}
+
+/** The suite's own bound: nine minutes, under the host's ten-minute hold on one Bash step. */
+const SUITE_TIMEOUT_MS = 540000;
+/** What a suite gets between the first signal and the SIGKILL. */
+const SUITE_GRACE_MS = 5000;
+
+/**
+ * Runs the project's test command through the platform's shell at the top of the repository, in a process group of its own. At the bound the whole
+ * group gets SIGTERM, and after the grace the whole group gets SIGKILL, so a runner or a worker that ignores the first can't hold the call or go on
+ * writing once it answered. Its output goes nowhere, so no buffer limit can kill a loud suite and nothing reaches this call's stdout.
+ * @param {string} root @param {string} command
+ * @returns {Promise<{ran: false, detail: string} | {ran: true, killed: boolean, code: number | null, signal: string | null, bound: number}>}
+ */
+export function runSuite(root, command) {
+  const { bound, grace } = suiteBounds(SUITE_TIMEOUT_MS, SUITE_GRACE_MS);
+  return new Promise((done) => {
+    let child;
+    try { child = spawn(command, { cwd: root, shell: true, detached: true, stdio: 'ignore' }); } catch (e) {
+      return done({ ran: false, detail: e instanceof Error ? e.message : String(e) });
+    }
+    let killed = false;
+    let over = false;
+    /** @type {ReturnType<typeof setTimeout>[]} */
+    const timers = [];
+    const group = (/** @type {NodeJS.Signals} */ sig) => {
+      try { process.kill(process.platform === 'win32' ? Number(child.pid) : -Number(child.pid), sig); } catch { /* the group is gone */ }
+    };
+    const end = (/** @type {number | null} */ code, /** @type {string | null} */ signal) => {
+      if (over) return;
+      over = true;
+      for (const t of timers) clearTimeout(t);
+      done({ ran: true, killed, code, signal, bound });
+    };
+    child.once('error', (e) => { if (!over) { over = true; for (const t of timers) clearTimeout(t); done({ ran: false, detail: e.message }); } });
+    child.once('exit', (code, signal) => { if (!killed) end(code, signal); });
+    timers.push(setTimeout(() => {
+      killed = true;
+      group('SIGTERM');
+      // the leader may have gone on the first signal while a worker kept it, so the group gets the kill whatever has exited
+      timers.push(setTimeout(() => { group('SIGKILL'); timers.push(setTimeout(() => end(null, 'SIGKILL'), 500)); }, grace));
+    }, bound));
+  });
 }

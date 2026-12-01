@@ -36,7 +36,7 @@ import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
-import { checkRepo, ensureReleaseBranch, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, pickOnto, readBranch, readMain, readRange } from './lib/agile-git.mjs';
+import { checkRepo, dirtyTracked, ensureReleaseBranch, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, readBranch, readMain, readRange, runSuite } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
@@ -880,6 +880,56 @@ function landingPickCall(dir, id) {
   emit({ ok: true, ...landingAnswer(done.was, warnings), picked: done.picked, tip: done.tip });
 }
 
+/** @param {string} dir @param {string | undefined} id */
+async function landingSuiteCall(dir, id) {
+  const bad = landingId(id, 'sprint landing-suite');
+  if (bad) return refuse(bad);
+  const ground = landingGround(dir);
+  if ('refusal' in ground) return refuse(ground.refusal);
+  const { root, config, warnings } = ground;
+  const agile = agileDir(dir);
+  const sprint = /** @type {string} */ (id);
+  const gate = updateLanding(agile, sprint, (had) => {
+    if (had === null) return noLanding(sprint);
+    if (had.landing_branch === '') return { ok: true, was: had, command: null };
+    const stop = (/** @type {string} */ reason, /** @type {string} */ detail, /** @type {string} */ hint) => ({ ok: false, reason, detail, hint: `${hint}; nothing was run` });
+    if (had.picked_tip === '') return stop('pick-not-done', `no pick has finished on ${had.landing_branch}, and the suite proves only what the pick made`, `run agile.mjs sprint landing-pick --id ${sprint} with HEAD on ${had.landing_branch}, then re-run`);
+    const wrong = onLandingBranch(root, had.landing_branch, 'suite', 'run');
+    if (wrong.ok === false) return wrong;
+    const head = headCommit(root);
+    if (head.ok === false) return head;
+    if (head.sha !== had.picked_tip) {
+      return stop('pick-not-done', `HEAD is at ${head.sha.slice(0, 10)}, and the pick left ${had.landing_branch} at ${had.picked_tip.slice(0, 10)}`, `run agile.mjs sprint landing-pick --id ${sprint}, which says where ${had.landing_branch} should be, then re-run`);
+    }
+    const dirty = dirtyTracked(root, 'run');
+    if (dirty.ok === false) return dirty;
+    const command = config.workflow?.test_command;
+    if (typeof command !== 'string' || command.trim() === '') {
+      return stop('no-command', 'workflow.test_command is not set in the user-global config, and the landing runs only that', 'set it with config.mjs set --global workflow.test_command="<the command that runs your tests>", then re-run');
+    }
+    // a pass from an earlier run is gone before this one starts, so the last run is the one that counts
+    return { ok: true, was: had, command, record: had.passed === '' ? undefined : { ...had, passed: '' } };
+  });
+  if (gate.ok === false) return refuse({ reason: gate.reason, detail: gate.detail, hint: gate.hint || RECORD_HINTS[gate.reason] || 'fix what the detail names, then re-run; nothing was run' });
+  if (gate.command === null) return emit({ ok: true, ...landingAnswer(gate.was, warnings), commit: null });
+  const branch = gate.was.landing_branch;
+  const ran = await runSuite(root, gate.command);
+  if (ran.ran === false) {
+    return refuse({ reason: 'suite-not-run', detail: `the test command couldn't be started: ${ran.detail}`, hint: `check workflow.test_command, then run it on ${branch}; no pass was recorded` });
+  }
+  if (ran.killed) {
+    return refuse({ reason: 'suite-killed', detail: `the test command ran past its ${ran.bound / 1000} s bound and was stopped`,
+      hint: `run the command on ${branch} to see why it runs so long; no pass was recorded` });
+  }
+  if (ran.code !== 0) {
+    return refuse({ reason: 'suite-failed', detail: `the test command ${ran.code === null ? `was stopped by ${ran.signal}` : `exited ${ran.code}`}`,
+      hint: `run the command on ${branch} to see what failed; no pass was recorded` });
+  }
+  const written = updateLanding(agile, sprint, (had) => had === null ? { ok: true } : { ok: true, record: { ...had, passed: had.picked_tip } });
+  if (written.ok === false) return refuse({ reason: written.reason, detail: written.detail, hint: written.hint || RECORD_HINTS[written.reason] || 'the suite passed but its pass could not be recorded; re-run' });
+  emit({ ok: true, ...landingAnswer(gate.was, warnings), commit: gate.was.picked_tip });
+}
+
 const FIX_SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 function fixBranchCall(dir, slug) {
@@ -927,12 +977,13 @@ try {
   else if (key === 'sprint merge-back') mergeBackCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint landing-start') landingStartCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--back'));
   else if (key === 'sprint landing-pick') landingPickCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
+  else if (key === 'sprint landing-suite') await landingSuiteCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (argv[0] === 'fix-branch') fixBranchCall(planningDir(arg('fix-branch', '--dir')), arg('fix-branch', '--slug'));
   else if (argv[0] === 'pull-in') pullInCall(planningDir(arg('pull-in', '--dir')));
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|branch|merge-back|landing-start|landing-pick | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|branch|merge-back|landing-start|landing-pick|landing-suite | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);

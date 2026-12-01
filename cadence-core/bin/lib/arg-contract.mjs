@@ -1042,6 +1042,9 @@ export const CONTRACTS = {
     'sprint landing-pick': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    'sprint landing-suite': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // makes a fix's branch cadence/fix-<slug> at main's commit, without checking it out
     'fix-branch': {
       '--slug': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
