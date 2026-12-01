@@ -36,7 +36,7 @@ import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
-import { checkRepo, dirtyTracked, ensureReleaseBranch, deleteBranchAt, headCommit, headHolds, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, readBranch, readMain, readRange, runSuite } from './lib/agile-git.mjs';
+import { checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, readBranch, readMain, readRange, runSuite } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
@@ -978,20 +978,23 @@ function landingFinishCall(dir, id) {
   let commit = null;
   if (gate.sha !== null) {
     // the commit the suite passed on is merged by its ID, so a ref that moves after the check can't change what merges
-    let held = headHolds(root, gate.sha);
+    let held = branchHolds(root, release, gate.sha);
     if (held.ok === false) return refuse(held);
     // a re-run after the merge doesn't run the merge again: it refuses a tracked change, and the finish leaves record changes in the tree
     if (!held.held) {
       const got = mergeInto(root, { into: release, sha: gate.sha, name: gate.was.landing_branch });
       if (got.ok === false) return refuse(got);
       ({ merged, commit } = got);
-      held = headHolds(root, gate.sha);
+      held = branchHolds(root, release, gate.sha);
       if (held.ok === false) return refuse(held);
     }
     if (!held.held) {
       return refuse({ reason: 'git-failed', detail: `${release} doesn't hold ${gate.sha.slice(0, 10)} after the merge`, hint: 'look at the repository with git status, then re-run' });
     }
   }
+  // the release branch is proved by its own ref, so HEAD is read again here: the records change on the branch the merge went into
+  const onRelease = onLandingBranch(root, release, 'finish', 'moved');
+  if (onRelease.ok === false) return refuse(onRelease);
   // the only writes to tracked records the landing makes: after the merge, with HEAD on the release branch, in the order the sprint lists the stories; the caller commits them
   /** @type {string[]} */
   const moved = [];
@@ -1006,6 +1009,8 @@ function landingFinishCall(dir, id) {
     }
     moved.push(story);
   }
+  const stillOn = onLandingBranch(root, release, 'finish', 'deleted');
+  if (stillOn.ok === false) return refuse(stillOn);
   // last: the sprint's branch holds the commits of the stories that went back, and they leave with it (D-06)
   const gone = deleteBranchAt(root, gate.was.sprint_branch, gate.was.sprint_tip);
   if (gone.ok === false) return refuse(gone);

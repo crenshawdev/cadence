@@ -359,10 +359,10 @@ export function dirtyTracked(root, did) {
 }
 
 /** HEAD's commit, or the refusal. @param {string} root */
-/** Whether HEAD already holds the commit: `held`, or the refusal. @param {string} root @param {string} sha */
-export function headHolds(root, sha) {
-  const unseen = merging(root, ['rev-list', '--max-count=1', sha, '^HEAD', '--']);
-  return unseen.ok ? { ok: /** @type {const} */ (true), held: unseen.stdout.trim() === '' } : mergeFailed(`tell whether ${sha.slice(0, 10)} is already in HEAD`, unseen.timedOut);
+/** Whether the local branch holds the commit, read from the branch's own ref and not from HEAD: `held`, or the refusal. @param {string} root @param {string} branch @param {string} sha */
+export function branchHolds(root, branch, sha) {
+  const unseen = merging(root, ['rev-list', '--max-count=1', sha, `^refs/heads/${branch}`, '--']);
+  return unseen.ok ? { ok: /** @type {const} */ (true), held: unseen.stdout.trim() === '' } : mergeFailed(`tell whether ${sha.slice(0, 10)} is already in ${branch}`, unseen.timedOut);
 }
 
 
@@ -379,7 +379,18 @@ export function deleteBranchAt(root, name, at) {
     return { ok: /** @type {const} */ (false), reason: 'sprint-branch-moved', detail: `${name} is at ${had.sha.slice(0, 10)}, and the landing read it at ${at.slice(0, 10)}`,
       hint: `the merge is made and the stories are back; ${name} isn't the branch this landing read, so it was kept: look at what it holds, delete it with git branch -D ${name} if it can go, then re-run` };
   }
-  return git(root, ['branch', '-D', name]).ok ? { ok: /** @type {const} */ (true), deleted: true } : failed(`delete the branch ${name}`);
+  // update-ref skips the refusal git branch makes for a branch checked out in a worktree, so that is read here
+  const trees = git(root, ['worktree', 'list', '--porcelain']);
+  if (!trees.ok) return failed('list the worktrees');
+  if (trees.stdout.split('\n').includes(`branch refs/heads/${name}`)) {
+    return { ok: /** @type {const} */ (false), reason: 'sprint-branch-checked-out', detail: `${name} is checked out in a worktree of this repository`,
+      hint: `switch that worktree to another branch, then re-run; ${name} was kept` };
+  }
+  // the old value makes the delete atomic: a ref that moved since the read is not deleted
+  const gone = git(root, ['update-ref', '-d', `refs/heads/${name}`, at]);
+  if (!gone.ok) return failed(`delete the branch ${name}, which may have moved since the landing read it`);
+  git(root, ['config', '--remove-section', `branch.${name}`]);
+  return { ok: /** @type {const} */ (true), deleted: true };
 }
 
 
@@ -388,7 +399,7 @@ export function headCommit(root) {
   return got.ok ? { ok: true, sha: got.stdout.trim() } : mergeFailed('read HEAD', got.timedOut);
 }
 
-/** HEAD is on `branch`, or the refusal naming the switch. @param {string} root @param {string} branch @param {string} call the landing call that needs it @param {string} did what it did not do */
+/** HEAD is on `branch`, or the refusal naming the switch. @param {string} root @param {string} branch @param {string} call the landing call that needs it @param {string} did what it did not do @returns {{ok: true} | GitRefusal} */
 export function onLandingBranch(root, branch, call, did) {
   const on = readCurrentBranch(root);
   if (on === branch) return { ok: true };
