@@ -15,7 +15,8 @@ import { DESIGN_FILES } from './seldon-design.mjs';
 const EPIC_KEYS = ['name', 'outcome', 'items'];
 const ITEM_KEYS = ['name', 'done_when', 'outcome', 'requirements', 'spine_decisions'];
 const ITEM_REQUIRED = ['name', 'done_when'];
-const EPIC_FOLDER = /^E-(\d{2,})$/;
+// case-blind: on a case-insensitive volume a folder spelled e-01 is E-01's folder, so numbering has to count it
+const EPIC_FOLDER = /^E-(\d{2,})$/i;
 
 /** @param {string} detail @returns {Refused} */
 const no = (detail) => ({ ok: false, reason: 'invalid', detail });
@@ -52,7 +53,7 @@ function payloadProblem(input) {
   return null;
 }
 
-/** The E-NN folders under the epics folder, none when it isn't there. @param {string} agile @returns {{ok: true, ids: string[]} | Refused} */
+/** The E-NN folders under the epics folder, any letter case, none when it isn't there. @param {string} agile @returns {{ok: true, ids: string[]} | Refused} */
 function epicFolders(agile) {
   try {
     return { ok: true, ids: readdirSync(epicsDir(agile)).filter((name) => EPIC_FOLDER.test(name)) };
@@ -85,7 +86,7 @@ export function addEpic(agile, input, source = '') {
     if (held.ok === false) return held;
     if (source !== '') {
       // an epic that doesn't read valid refuses too, since the check can't be made without it
-      for (const id of held.ids) {
+      for (const id of held.ids.filter((name) => name === name.toUpperCase())) {
         const had = readEpic(agile, id);
         if (had.ok === false) return { ok: /** @type {const} */ (false), reason: 'invalid-record', detail: `${id} doesn't read valid, so whether this design is already added can't be told: ${had.detail}` };
         if (had.record.source === source) return { ok: /** @type {const} */ (false), reason: 'already-added', detail: `this design is already added as ${id} (${had.record.name})`, hint: 'nothing to add; change the design and re-run if it has moved on; nothing was written' };
