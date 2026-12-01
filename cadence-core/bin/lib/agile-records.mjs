@@ -151,7 +151,7 @@ function journalProblem(agile, rec) {
   for (const k of Object.keys(r)) if (k !== 'writes') return `has a field it shouldn't: ${k}`;
   if (!Array.isArray(r.writes)) return 'lacks a writes list';
   for (const w of r.writes) {
-    if (!plain(w) || Object.keys(w).sort().join() !== 'path,text') return 'holds a write that is not {path, text}';
+    if (!plain(w) || Object.keys(w).length !== 2 || !Object.hasOwn(w, 'path') || !Object.hasOwn(w, 'text')) return 'holds a write that is not {path, text}';
     if (typeof w.text !== 'string') return `holds a write to ${JSON.stringify(w.path)} whose text is not a string`;
     const inside = repoRelative(w.path) && resolve(agile, w.path).startsWith(`${resolve(agile)}${sep}`);
     if (!inside) return `holds a write to ${JSON.stringify(w.path)}, which is not a path inside the agile folder`;
