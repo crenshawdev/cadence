@@ -359,6 +359,13 @@ export function dirtyTracked(root, did) {
 }
 
 /** HEAD's commit, or the refusal. @param {string} root */
+/** Whether HEAD already holds the commit: `held`, or the refusal. @param {string} root @param {string} sha */
+export function headHolds(root, sha) {
+  const unseen = merging(root, ['rev-list', '--max-count=1', sha, '^HEAD', '--']);
+  return unseen.ok ? { ok: /** @type {const} */ (true), held: unseen.stdout.trim() === '' } : mergeFailed(`tell whether ${sha.slice(0, 10)} is already in HEAD`, unseen.timedOut);
+}
+
+
 export function headCommit(root) {
   const got = git(root, ['rev-parse', 'HEAD']);
   return got.ok ? { ok: true, sha: got.stdout.trim() } : mergeFailed('read HEAD', got.timedOut);

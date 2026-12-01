@@ -1033,8 +1033,8 @@ export const CONTRACTS = {
     'sprint merge-back': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // a sent-back sprint's landing, in three calls with the caller switching branches between them: the start settles what lands (--back names the stories
-    // going back, comma separated) and makes cadence/sprint-<n>-landing; the pick cherry-picks onto it; the suite call runs the user-global test command on its tip
+    // a sent-back sprint's landing, in four calls with the caller switching branches between them: the start settles what lands (--back names the stories
+    // going back, comma separated) and makes cadence/sprint-<n>-landing; the pick cherry-picks onto it; the suite call runs the user-global test command on its tip; the finish merges it
     'sprint landing-start': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--back': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -1043,6 +1043,10 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'sprint landing-suite': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // the landing's finish, HEAD on the release branch: merges the commit the suite passed on, sends the stories back and deletes the sprint's branch; it takes the sprint's number and nothing else
+    'sprint landing-finish': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // makes a fix's branch cadence/fix-<slug> at main's commit, without checking it out

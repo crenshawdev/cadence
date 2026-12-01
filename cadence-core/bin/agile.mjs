@@ -36,7 +36,7 @@ import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
-import { checkRepo, dirtyTracked, ensureReleaseBranch, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, readBranch, readMain, readRange, runSuite } from './lib/agile-git.mjs';
+import { checkRepo, dirtyTracked, ensureReleaseBranch, headCommit, headHolds, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, readBranch, readMain, readRange, runSuite } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
@@ -718,7 +718,7 @@ function mergeBackCall(dir, id) {
 }
 
 
-// --- the landing of a sent-back sprint's accepted stories (D-06): a start, a pick and a suite call here, the finish in Plan 5 ---
+// --- the landing of a sent-back sprint's accepted stories (D-06): a start, a pick, a suite call and a finish ---
 // no call checks out a branch, so the caller switches between them; the working state is one file git ignores, and no tracked file changes
 
 /** The sprint number a landing call takes, or the refusal. @param {string | undefined} id @param {string} call */
@@ -938,6 +938,60 @@ async function landingSuiteCall(dir, id) {
   emit({ ok: true, ...landingAnswer(gate.was, warnings), commit: gate.was.picked_tip });
 }
 
+/** @param {string} dir @param {string | undefined} id */
+function landingFinishCall(dir, id) {
+  const bad = landingId(id, 'sprint landing-finish');
+  if (bad) return refuse(bad);
+  const ground = branchGround(dir);
+  if ('refusal' in ground) return refuse(ground.refusal);
+  const { release, root, warnings } = ground;
+  const agile = agileDir(dir);
+  const sprint = /** @type {string} */ (id);
+  // everything the call checks is what the start, the pick and the suite call wrote to the working file: no commit and no story is passed in
+  const gate = updateLanding(agile, sprint, (had) => {
+    if (had === null) return noLanding(sprint);
+    const stop = (/** @type {string} */ reason, /** @type {string} */ detail, /** @type {string} */ hint) => ({ ok: false, reason, detail, hint: `${hint}; nothing was merged` });
+    const on = readCurrentBranch(root);
+    if (on !== release) return stop('wrong-branch', `HEAD is on ${on || 'no branch'}, and the landing's finish runs on ${release}`, `run git switch ${release}, then re-run`);
+    // the stories move back through a call that makes this check, so a landing whose stories it couldn't move is never merged
+    for (const story of had.going_back) {
+      const refused = sendBackRefusal(agile, story, sprint);
+      if (refused) return { ...refused, hint: refused.hint || 'a sprint in review with the outcome sent-back is what a landing finishes, so put the sprint back, then re-run; nothing was merged' };
+    }
+    if (had.landing_branch === '') return { ok: true, was: had, sha: null };
+    const at = readBranch(root, had.landing_branch);
+    if (at.ok === false) return at;
+    if (at.sha === null) return stop('landing-gone', `the start made ${had.landing_branch}, which doesn't exist`, `restore ${had.landing_branch} from a backup or a reflog, or start the landing again`);
+    const redo = `run agile.mjs sprint landing-pick --id ${sprint} and landing-suite --id ${sprint} with HEAD on ${had.landing_branch}, then switch to ${release} and re-run`;
+    if (had.picked_tip === '') return stop('pick-not-done', `no pick has finished on ${had.landing_branch}, and the finish merges only what a pick made and the suite passed`, redo);
+    if (had.passed === '') return stop('no-pass', `the suite has not passed on ${had.landing_branch}`, redo);
+    if (had.passed !== had.picked_tip || at.sha !== had.passed) {
+      return stop('pass-stale', `${had.landing_branch} is at ${at.sha.slice(0, 10)}, the pick left it at ${had.picked_tip.slice(0, 10)} and the suite passed on ${had.passed.slice(0, 10)}`, redo);
+    }
+    return { ok: true, was: had, sha: had.passed };
+  });
+  if (gate.ok === false) return refuse({ reason: gate.reason, detail: gate.detail, hint: gate.hint || RECORD_HINTS[gate.reason] || 'fix what the detail names, then re-run; nothing was merged' });
+  let merged = false;
+  let commit = null;
+  if (gate.sha !== null) {
+    // the commit the suite passed on is merged by its ID, so a ref that moves after the check can't change what merges
+    let held = headHolds(root, gate.sha);
+    if (held.ok === false) return refuse(held);
+    // a re-run after the merge doesn't run the merge again: it refuses a tracked change, and the finish leaves record changes in the tree
+    if (!held.held) {
+      const got = mergeInto(root, { into: release, sha: gate.sha, name: gate.was.landing_branch });
+      if (got.ok === false) return refuse(got);
+      ({ merged, commit } = got);
+      held = headHolds(root, gate.sha);
+      if (held.ok === false) return refuse(held);
+    }
+    if (!held.held) {
+      return refuse({ reason: 'git-failed', detail: `${release} doesn't hold ${gate.sha.slice(0, 10)} after the merge`, hint: 'look at the repository with git status, then re-run' });
+    }
+  }
+  emit({ ok: true, ...landingAnswer(gate.was, warnings), merged, commit });
+}
+
 const FIX_SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 function fixBranchCall(dir, slug) {
@@ -986,12 +1040,13 @@ try {
   else if (key === 'sprint landing-start') landingStartCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--back'));
   else if (key === 'sprint landing-pick') landingPickCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint landing-suite') await landingSuiteCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
+  else if (key === 'sprint landing-finish') landingFinishCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (argv[0] === 'fix-branch') fixBranchCall(planningDir(arg('fix-branch', '--dir')), arg('fix-branch', '--slug'));
   else if (argv[0] === 'pull-in') pullInCall(planningDir(arg('pull-in', '--dir')));
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|branch|merge-back|landing-start|landing-pick|landing-suite | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);
