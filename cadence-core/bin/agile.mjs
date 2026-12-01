@@ -36,7 +36,7 @@ import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
-import { checkRepo, dirtyTracked, ensureReleaseBranch, headCommit, headHolds, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, readBranch, readMain, readRange, runSuite } from './lib/agile-git.mjs';
+import { checkRepo, dirtyTracked, ensureReleaseBranch, deleteBranchAt, headCommit, headHolds, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, readBranch, readMain, readRange, runSuite } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
@@ -953,12 +953,15 @@ function landingFinishCall(dir, id) {
     const stop = (/** @type {string} */ reason, /** @type {string} */ detail, /** @type {string} */ hint) => ({ ok: false, reason, detail, hint: `${hint}; nothing was merged` });
     const on = readCurrentBranch(root);
     if (on !== release) return stop('wrong-branch', `HEAD is on ${on || 'no branch'}, and the landing's finish runs on ${release}`, `run git switch ${release}, then re-run`);
+    const listed = readSprint(agile, sprint);
+    if (listed.ok === false) return listed;
     // the stories move back through a call that makes this check, so a landing whose stories it couldn't move is never merged
     for (const story of had.going_back) {
       const refused = sendBackRefusal(agile, story, sprint);
       if (refused) return { ...refused, hint: refused.hint || 'a sprint in review with the outcome sent-back is what a landing finishes, so put the sprint back, then re-run; nothing was merged' };
     }
-    if (had.landing_branch === '') return { ok: true, was: had, sha: null };
+    const stories = listed.record.stories;
+    if (had.landing_branch === '') return { ok: true, was: had, sha: null, stories };
     const at = readBranch(root, had.landing_branch);
     if (at.ok === false) return at;
     if (at.sha === null) return stop('landing-gone', `the start made ${had.landing_branch}, which doesn't exist`, `restore ${had.landing_branch} from a backup or a reflog, or start the landing again`);
@@ -968,7 +971,7 @@ function landingFinishCall(dir, id) {
     if (had.passed !== had.picked_tip || at.sha !== had.passed) {
       return stop('pass-stale', `${had.landing_branch} is at ${at.sha.slice(0, 10)}, the pick left it at ${had.picked_tip.slice(0, 10)} and the suite passed on ${had.passed.slice(0, 10)}`, redo);
     }
-    return { ok: true, was: had, sha: had.passed };
+    return { ok: true, was: had, sha: had.passed, stories };
   });
   if (gate.ok === false) return refuse({ reason: gate.reason, detail: gate.detail, hint: gate.hint || RECORD_HINTS[gate.reason] || 'fix what the detail names, then re-run; nothing was merged' });
   let merged = false;
@@ -989,7 +992,24 @@ function landingFinishCall(dir, id) {
       return refuse({ reason: 'git-failed', detail: `${release} doesn't hold ${gate.sha.slice(0, 10)} after the merge`, hint: 'look at the repository with git status, then re-run' });
     }
   }
-  emit({ ok: true, ...landingAnswer(gate.was, warnings), merged, commit });
+  // the only writes to tracked records the landing makes: after the merge, with HEAD on the release branch, in the order the sprint lists the stories; the caller commits them
+  /** @type {string[]} */
+  const moved = [];
+  for (const story of gate.stories.filter((/** @type {string} */ s) => gate.was.going_back.includes(s))) {
+    const had = readStory(agile, story);
+    // a story already ready counts as moved
+    if (!(had.ok && had.record.status === 'ready')) {
+      const done = moveStory(agile, story, 'ready', sprint);
+      if (done.ok === false) {
+        return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || `the merge is made and ${moved.length ? moved.join(', ') : 'no story'} went back; fix what the detail names, then re-run, which finishes the rest` });
+      }
+    }
+    moved.push(story);
+  }
+  // last: the sprint's branch holds the commits of the stories that went back, and they leave with it (D-06)
+  const gone = deleteBranchAt(root, gate.was.sprint_branch, gate.was.sprint_tip);
+  if (gone.ok === false) return refuse(gone);
+  emit({ ok: true, ...landingAnswer(gate.was, warnings), merged, commit, moved, sprint_branch: gate.was.sprint_branch, sprint_branch_deleted: gone.deleted });
 }
 
 const FIX_SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
