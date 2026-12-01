@@ -146,6 +146,7 @@ purpose test runs against the reach the author just replaced.
 | `git.integration_branch` | universal | `bin/lib/branch-advice.mjs` - milestone branch or trunk |
 | `git.auto_branch` | universal | `bin/lib/branch-advice.mjs` - how that branch is created |
 | `git.integration_branch_name` | universal | `bin/lib/branch-advice.mjs`, for `bin/git-branch.mjs` `decide` and `bin/agile.mjs` `check` - the whole name of the integration branch in place of `cadence/<version>`, or of `cadence/` and the release's name on an agile project; a value failing the `branch_name` grammar on read is not used |
+| `git.release_branch_name` | universal | none yet - this phase only records the agile path's release branch name, so no script reads it for a branch yet, and `/cad-agile` asks it once with the other setup questions; a value failing the `branch_name` grammar on read is not used |
 | `git.base_branch` | universal | `bin/land-cleanup.mjs` - the base a land returns to |
 | `git.create_tag` | universal | `skills/cad-land/SKILL.md` - the release tag cut in its cleanup step, on the pulled base after the merge confirms (tag-after-merge); no other site reads it |
 | `git.on_land_cleanup` | universal | `bin/land-cleanup.mjs` - return, pull, reap after a merge |
