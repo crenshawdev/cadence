@@ -158,7 +158,7 @@ function ignoredInTheWay(root, sha) {
 /**
  * Which of the paths a merge or a pick would write hold an ignored file, or a leading part of one does. See ignoredInTheWay for why. A pick
  * asks for `untracked` too: its commits run in one git call, and an earlier one that ignores a path makes git treat an untracked file there as
- * expendable for the next, so the file is guarded from the start.
+ * expendable for the next, so the file is guarded from the start, and so is one inside a folder where a pick writes a file.
  * @param {string} root @param {string[]} wanted @param {boolean} [untracked] @returns {{ok: true, paths: string[]} | GitRefusal}
  */
 function ignoredAmong(root, wanted, untracked = false) {
@@ -176,7 +176,7 @@ function ignoredAmong(root, wanted, untracked = false) {
     if (!seen.ok) return mergeFailed('read which files the working tree ignores', seen.timedOut);
     const ignored = seen.stdout.split('\0').filter((entry) => entry.startsWith('!! ')).map((entry) => entry.slice(3));
     const loose = untracked ? seen.stdout.split('\0').filter((entry) => entry.startsWith('?? ')).map((entry) => entry.slice(3)) : [];
-    for (const q of chunk) if (ignored.some((i) => i.replace(/\/$/, '') === q || (i.endsWith('/') && q.startsWith(i))) || loose.includes(q)) found.push(q);
+    for (const q of chunk) if (ignored.some((i) => i.replace(/\/$/, '') === q || (i.endsWith('/') && q.startsWith(i))) || loose.some((u) => u === q || u.startsWith(`${q}/`))) found.push(q);
   }
   return { ok: true, paths: found };
 }
