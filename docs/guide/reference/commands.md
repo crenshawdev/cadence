@@ -10,7 +10,7 @@ A project is on this path or on the old path, whose milestones and phases the co
 
 | Command | Arguments | What it does |
 |---|---|---|
-| `/cadence:cad-agile` | none | Start the agile path. On an old-path project it lists what it moves into `.planning/_archive-old-path/` and what it leaves, asks first, moves the files with their names and layout unchanged, and commits. `config.json`, `records/codemap`, `seldon/` and any file Cadence didn't write stay where they are. It refuses a project with a cycle open until `/cadence:cad-milestone` closes it. In a folder with no old-path files it marks the project as on the agile path. After either, the old path's commands refuse the project, and only `/cadence:cad-why` reads the archive. Adding an epic isn't built yet, and the command says so. |
+| `/cadence:cad-agile` | `[--brief <design folder>]` | Adds an epic from a Seldon design, or from its own questions, while other work is open, and refuses a design already added. The first run asks the setup questions once. On an old-path project it first lists what it moves into `.planning/_archive-old-path/` and what it leaves, asks first, moves the files with their names and layout unchanged, and commits. `config.json`, `records/codemap`, `seldon/` and any file Cadence didn't write stay where they are. It refuses a project with a cycle open until `/cadence:cad-milestone` closes it. In a folder with no old-path files it marks the project as on the agile path. After either, the old path's commands refuse the project, and only `/cadence:cad-why` reads the archive. |
 
 ## Start and build
 

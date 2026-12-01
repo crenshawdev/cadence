@@ -29,7 +29,7 @@ Then, in a new or existing repository:
 /cadence:cad-agile
 ```
 
-That starts the agile path. In a folder with no `.planning/`, or one that holds none of the old path's files, it marks the project as on the agile path. In a project the old path started, it lists what it will move, asks, and moves those files into `.planning/_archive-old-path/`. Adding an epic isn't built yet, and the command says so when it's done.
+That starts the agile path. In a folder with no `.planning/`, or one that holds none of the old path's files, it marks the project as on the agile path. In a project the old path started, it lists what it will move, asks, and moves those files into `.planning/_archive-old-path/`. It then adds an epic, from a Seldon design with `--brief <design folder>` or from its own questions, and the first run asks the setup questions once. It adds an epic while other work is open, and refuses a design already added.
 
 A project on the old path, started with `/cadence:cad-new-project` or `/cadence:cad-adopt` and worked a phase at a time, keeps working as it did until you run `/cadence:cad-agile` on it, and the [guide](https://crenshawdev.github.io/cadence/) covers it.
 
