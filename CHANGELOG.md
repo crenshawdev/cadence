@@ -7,7 +7,7 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](./docs/his
 
 ## [Unreleased]
 
-## [4.6.0] - 2026-12-01
+## [4.5.2] - 2026-12-01
 
 ### Added
 
