@@ -43,7 +43,7 @@ It refuses while the old path has a cycle open: close it with `/cadence:cad-mile
 
 Once a project is on the agile path, the old path's commands refuse it, and only `/cadence:cad-why` reads the archive. A project that Cadence 4.5.1's agile path made is refused too, until it's converted, and conversion isn't built yet.
 
-Adding epics comes in a later release.
+`/cadence:cad-next` takes the next step once setup is answered. When refinement is next, it cuts the top of the backlog into stories, each with its acceptance lines and size, asks you to approve the sizes, moves them to ready and commits. Sprint planning, building a story, the sprint review and the retrospective aren't built yet, and it says so when one of them is next.
 
 ### Testing policy
 
