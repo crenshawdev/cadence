@@ -36,7 +36,7 @@ import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
-import { checkRepo, ensureReleaseBranch, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, readBranch, readMain, readRange } from './lib/agile-git.mjs';
+import { checkRepo, ensureReleaseBranch, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, pickOnto, readBranch, readMain, readRange } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
@@ -728,6 +728,17 @@ function landingId(id, call) {
   return null;
 }
 
+/** What the pick and the suite call need: the project's records, its repository and its merged config. @param {string} dir */
+function landingGround(dir) {
+  const refused = recordRefusal(dir);
+  if (refused) return { refusal: refused };
+  const { config, warnings } = readConfig(dir);
+  const root = dirname(resolve(dir));
+  const repo = checkRepo(root);
+  if (repo.ok === false) return { refusal: repo };
+  return { root, config, warnings };
+}
+
 /** @param {string | number} id */
 const noLanding = (id) => ({ ok: false, reason: 'no-landing', detail: `no landing was started for sprint ${id}`,
   hint: `run agile.mjs sprint landing-start --id ${id} --back <the stories going back>, then re-run; nothing was written` });
@@ -850,6 +861,25 @@ function landingStartCall(dir, id, back) {
   emit({ ok: true, ...landingAnswer(done.was, warnings) });
 }
 
+/** @param {string} dir @param {string | undefined} id */
+function landingPickCall(dir, id) {
+  const bad = landingId(id, 'sprint landing-pick');
+  if (bad) return refuse(bad);
+  const ground = landingGround(dir);
+  if ('refusal' in ground) return refuse(ground.refusal);
+  const { root, warnings } = ground;
+  const done = updateLanding(agileDir(dir), /** @type {string} */ (id), (had) => {
+    if (had === null) return noLanding(/** @type {string} */ (id));
+    if (had.landing_branch === '') return { ok: true, picked: 0, tip: null, was: had };
+    const got = pickOnto(root, { branch: had.landing_branch, base: had.landing_base, done: had.picked_tip,
+      picks: had.accepted.flatMap((/** @type {{picks: string[]}} */ a) => a.picks) });
+    if (got.ok === false) return got;
+    return { ok: true, picked: got.picked, tip: got.tip, was: had, record: had.picked_tip === '' ? { ...had, picked_tip: got.tip } : undefined };
+  });
+  if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, ...(done.files ? { files: done.files } : {}), hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was picked' });
+  emit({ ok: true, ...landingAnswer(done.was, warnings), picked: done.picked, tip: done.tip });
+}
+
 const FIX_SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 function fixBranchCall(dir, slug) {
@@ -896,12 +926,13 @@ try {
   else if (key === 'sprint branch') sprintBranchCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint merge-back') mergeBackCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint landing-start') landingStartCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--back'));
+  else if (key === 'sprint landing-pick') landingPickCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (argv[0] === 'fix-branch') fixBranchCall(planningDir(arg('fix-branch', '--dir')), arg('fix-branch', '--slug'));
   else if (argv[0] === 'pull-in') pullInCall(planningDir(arg('pull-in', '--dir')));
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|branch|merge-back|landing-start | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|branch|merge-back|landing-start|landing-pick | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);

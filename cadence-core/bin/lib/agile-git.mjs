@@ -149,11 +149,19 @@ function ignoredInTheWay(root, sha) {
   if (!base.ok || base.stdout.trim() === '') return mergeFailed('find the commit HEAD and the incoming commit share', base.timedOut);
   const added = merging(root, ['diff', '--name-only', '--no-renames', '--diff-filter=d', '-z', base.stdout.split('\n')[0], sha, '--']);
   if (!added.ok) return mergeFailed('list what the merge would write', added.timedOut);
-  const wanted = added.stdout.split('\0').filter((p) => p !== '');
+  return ignoredAmong(root, added.stdout.split('\0').filter((p) => p !== ''));
+}
+
+
+/**
+ * Which of the paths a merge or a pick would write hold an ignored file, or a leading part of one does. See ignoredInTheWay for why.
+ * @param {string} root @param {string[]} wanted @returns {{ok: true, paths: string[]} | GitRefusal}
+ */
+function ignoredAmong(root, wanted) {
   const odd = wanted.find((p) => p.includes('\uFFFD'));
   if (odd !== undefined) {
-    return { ok: false, reason: 'unreadable-path', detail: `the incoming commit tracks a path whose name isn't UTF-8 (${JSON.stringify(odd)}), so the merge can't check what it would overwrite`,
-      hint: 'rename that file on its branch, then re-run; nothing was merged' };
+    return /** @type {GitRefusal} */ ({ ok: false, reason: 'unreadable-path', detail: `the incoming commit tracks a path whose name isn't UTF-8 (${JSON.stringify(odd)}), so the merge can't check what it would overwrite`,
+      hint: 'rename that file on its branch, then re-run; nothing was merged' });
   }
   const there = [...new Set(wanted.flatMap((p) => occupants(root, p)))];
   const found = [];
@@ -207,12 +215,17 @@ function landed(root, tip, sha) {
  * @returns {MergeAnswer}
  */
 export function mergeInto(root, what) {
+  return underMergeLock(root, () => mergeLocked(root, what), 'merged');
+}
+
+
+function underMergeLock(root, fn, did) {
   const dir = git(root, ['rev-parse', '--absolute-git-dir']);
   if (!dir.ok || dir.stdout.trim() === '') return mergeFailed('find the repository', dir.timedOut);
-  const held = withPlanningFileLock(`${dir.stdout.trim()}/cadence-merge`, () => mergeLocked(root, what), 'merge-locked');
+  const held = withPlanningFileLock(`${dir.stdout.trim()}/cadence-merge`, fn, 'merge-locked');
   if (held.ok === false) {
     return { ok: false, reason: held.reason, detail: held.detail,
-      hint: 'another merge into this repository is running; wait for it, or delete the lock file if its run died, then re-run; nothing was merged' };
+      hint: `another merge or pick in this repository is running; wait for it, or delete the lock file if its run died, then re-run; nothing was ${did}` };
   }
   return held.value;
 }
@@ -271,6 +284,7 @@ function mergeLocked(root, { into, sha, name }) {
   return abortMerge(root, sha) ? mergeFailed(`commit the merge of ${name}`, made.timedOut) : mergeFailed(`commit the merge of ${name}, or abort it`, made.timedOut);
 }
 
+
 // --- the landing of a sent-back sprint (D-06): a start settles what lands, a pick cherry-picks it, a suite call proves the tip ---
 
 const lines = (/** @type {string} */ out) => out.split('\n').filter((l) => l !== '');
@@ -328,4 +342,94 @@ export function ignoreLandingFiles(root, glob) {
   makeDir(dirname(file));
   appendFile(file, `${had === '' || had.endsWith('\n') ? '' : '\n'}${line}\n`);
   return { ok: true, added: true };
+}
+
+/** Git's own word on the tracked files: a refusal when one has an uncommitted change. @param {string} root @param {string} did what the call would have done */
+export function dirtyTracked(root, did) {
+  const dirty = merging(root, ['status', '--porcelain', '--untracked-files=no']);
+  if (!dirty.ok) return mergeFailed('read the working tree', dirty.timedOut);
+  if (dirty.stdout.trim() === '') return { ok: true };
+  return { ok: false, reason: 'dirty-tree', detail: `tracked files have uncommitted changes:\n${dirty.stdout.trimEnd()}`,
+    hint: `commit or stash them, then re-run; nothing was ${did}` };
+}
+
+/** HEAD's commit, or the refusal. @param {string} root */
+export function headCommit(root) {
+  const got = git(root, ['rev-parse', 'HEAD']);
+  return got.ok ? { ok: true, sha: got.stdout.trim() } : mergeFailed('read HEAD', got.timedOut);
+}
+
+/** HEAD is on `branch`, or the refusal naming the switch. @param {string} root @param {string} branch @param {string} call the landing call that needs it @param {string} did what it did not do */
+export function onLandingBranch(root, branch, call, did) {
+  const on = readCurrentBranch(root);
+  if (on === branch) return { ok: true };
+  return { ok: false, reason: 'wrong-branch', detail: `HEAD is on ${on || 'no branch'}, and the landing's ${call} runs on ${branch}`,
+    hint: `run git switch ${branch}, then re-run; nothing was ${did}` };
+}
+
+function openPick(root) {
+  const got = git(root, ['rev-parse', '-q', '--verify', 'CHERRY_PICK_HEAD']);
+  return got.ok ? got.stdout.trim() : null;
+}
+
+const pickFailed = (what, timedOut) => ({ ok: false, reason: 'git-failed', detail: `git couldn't ${what}${timedOut ? ' in time' : ''}`,
+  hint: 'look at the repository with git status; if a cherry-pick is in progress, git cherry-pick --abort puts it back; then re-run' });
+
+/**
+ * Cherry-picks `picks` in order onto the landing branch HEAD is on, one merge or pick at a time in this repository. `base` is the commit the start
+ * made the branch at and `done` the tip a finished pick recorded, or ''. A conflict aborts the whole pick, so the branch is back where it was, and
+ * answers the files. Nothing is recorded here.
+ * @param {string} root @param {{branch: string, base: string, done: string, picks: string[]}} what
+ */
+export function pickOnto(root, what) {
+  return underMergeLock(root, () => pickLocked(root, what), 'picked');
+}
+
+function pickLocked(root, { branch, base, done, picks }) {
+  const wrong = onLandingBranch(root, branch, 'pick', 'picked');
+  if (wrong.ok === false) return wrong;
+  const dirty = dirtyTracked(root, 'picked');
+  if (dirty.ok === false) return dirty;
+  const at = headCommit(root);
+  if (at.ok === false) return at;
+  const start = at.sha;
+  const expected = done || base;
+  if (start !== expected) {
+    return { ok: false, reason: 'landing-moved', detail: `${branch} is at ${start.slice(0, 10)}, and the landing left it at ${expected.slice(0, 10)}`,
+      hint: `something else moved it, or an earlier pick stopped partway: with HEAD on ${branch}, run git reset --hard ${expected} if its commits can go, then re-run; nothing was picked` };
+  }
+  if (done) return { ok: true, picked: 0, tip: start };
+  if (openPick(root) !== null) {
+    return { ok: false, reason: 'pick-open', detail: 'a cherry-pick is already in progress in this repository', hint: 'finish it or run git cherry-pick --abort, then re-run; nothing was picked' };
+  }
+  const added = [];
+  for (const sha of picks) {
+    const names = merging(root, ['diff-tree', '--root', '-r', '--no-commit-id', '--name-only', '--no-renames', '--diff-filter=d', '-z', sha]);
+    if (!names.ok) return mergeFailed('list what a pick would write', names.timedOut);
+    added.push(...names.stdout.split('\0').filter((p) => p !== ''));
+  }
+  const way = ignoredAmong(root, [...new Set(added)]);
+  if (way.ok === false) return way;
+  if (way.paths.length) {
+    return { ok: false, reason: 'ignored-in-the-way', detail: `the picks would write over ${way.paths.join(', ')}, where this working tree holds an ignored file`,
+      hint: 'move or keep that file somewhere else, then re-run; nothing was picked' };
+  }
+  if (!picks.length) return { ok: true, picked: 0, tip: start };
+
+  const run = merging(root, ['-c', 'merge.directoryRenames=false', 'cherry-pick', ...picks]);
+  if (run.ok) {
+    const now = headCommit(root);
+    return now.ok === false ? now : { ok: true, picked: picks.length, tip: now.sha };
+  }
+  const mine = openPick(root) !== null;
+  const listed = mine ? merging(root, ['diff', '--name-only', '--diff-filter=U', '-z']) : null;
+  const files = listed?.ok ? listed.stdout.split('\0').filter((p) => p !== '') : [];
+  if (mine && !merging(root, ['cherry-pick', '--abort']).ok) return pickFailed(`abort the pick onto ${branch}`, run.timedOut);
+  const back = headCommit(root);
+  if (back.ok === false || back.sha !== start || openPick(root) !== null) return pickFailed(`put ${branch} back where it was`, run.timedOut);
+  if (files.length) {
+    return { ok: false, reason: 'collision', files, detail: `the picks and ${branch} changed the same lines: ${files.join(', ')}`,
+      hint: 'fix the collision on a branch of its own, or have an agent fix it and go through the diff review; nothing was picked' };
+  }
+  return pickFailed(`cherry-pick onto ${branch}`, run.timedOut);
 }
