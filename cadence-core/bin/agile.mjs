@@ -146,7 +146,11 @@ function heldList(dir) {
   const st = lstatOf(file);
   if (st === null) return { missing: true };
   if (!st.isFile()) return bad('is not a plain file');
-  const lines = readFileSync(file, 'utf8').split('\n').filter((l) => l !== '');
+  /** @type {string} */
+  let text;
+  // a start finishing the move can drop the list between that lstat and this read
+  try { text = readFileSync(file, 'utf8'); } catch (e) { if (/** @type {any} */ (e).code === 'ENOENT') return { missing: true }; throw e; }
+  const lines = text.split('\n').filter((l) => l !== '');
   const own = [basename(oldPathArchive(dir)), basename(switchListFile(dir))];
   const named = (/** @type {string} */ rel) => {
     const parts = rel.split('/');
