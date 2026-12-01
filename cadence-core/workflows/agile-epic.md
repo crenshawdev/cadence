@@ -52,8 +52,9 @@ git status --short --untracked-files=all -- .planning/agile/epics .planning/agil
 ```
 
 Each line is a mark and a path. Commit every listed path, but
-`.planning/agile/backlog.md` only when its mark is a D: the old capture file's
-removal lands with the backlog.
+`.planning/agile/backlog.md` only when its mark is a D and
+`.planning/agile/backlog.json` is listed too: the old capture file's removal
+never lands without the backlog that took its items.
 
 When no path is left, make no commit; the report says
 `Commit: none - nothing to commit`. Name the epic in the message only after an
