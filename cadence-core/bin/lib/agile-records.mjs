@@ -56,10 +56,10 @@ export const EPIC_FIELDS = {
 const EPIC_FILL = { requirements: [], spine_decisions: [], source: '' };
 
 /** @type {Record<string, Kind>} */
-const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories: 'unique-story-ids', status: SPRINT_STATUSES, review: SPRINT_REVIEWS, branch: 'branch-or-empty' };
+const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories: 'unique-story-ids', status: SPRINT_STATUSES, review: SPRINT_REVIEWS, branch: 'branch-or-empty', done_when: 'done-when' };
 
-/** A sprint file written before the branch field has none, and the read takes it as empty: no branch has been made (D-15). */
-const SPRINT_FILL = { branch: '' };
+/** A sprint file written before the branch field has none, and the read takes it as empty: no branch has been made (D-15). One before `done_when` reads it empty too (D-14). */
+const SPRINT_FILL = { branch: '', done_when: [] };
 
 /**
  * A sent-back sprint's landing working file (Phase 5, D-06). It is the script's alone and git ignores it, so a landing that runs while the project's
@@ -100,6 +100,14 @@ function rangeProblem(v) {
   return (first === '') === (last === '') ? null : 'must hold both commit IDs or neither';
 }
 
+/** A sprint's `done_when` (D-07): one `{item, lines}` entry per backlog item, no item twice, each item's lines kept as text. */
+function doneWhenProblem(v) {
+  const ok = (/** @type {unknown} */ e) => plain(e) && Object.keys(/** @type {object} */ (e)).sort().join() === 'item,lines' && validItemId(/** @type {any} */ (e).item)
+    && Array.isArray(/** @type {any} */ (e).lines) && /** @type {any} */ (e).lines.every((/** @type {unknown} */ l) => typeof l === 'string');
+  if (!Array.isArray(v) || !v.every(ok)) return 'must be a list of {item, lines}, an item ID like BL-1 and its lines as text';
+  return new Set(v.map((e) => e.item)).size === v.length ? null : 'names an item twice';
+}
+
 /** What is wrong with one value for its kind, or null. @param {Kind} kind @param {unknown} v */
 function kindProblem(kind, v) {
   if (Array.isArray(kind)) return typeof v === 'string' && kind.includes(v) ? null : `must be one of ${kind.join(', ')}`;
@@ -119,6 +127,7 @@ function kindProblem(kind, v) {
     case 'epic-id': return validEpicId(v) ? null : 'must be an epic ID like E-02';
     case 'epic-or-empty': return v === '' || validEpicId(v) ? null : 'must be an epic ID like E-02, or empty';
     case 'branch-or-empty': return v === '' || isBranchName(v) ? null : 'must be a branch name, or empty';
+    case 'done-when': return doneWhenProblem(v);
     case 'commit-range': return rangeProblem(v);
     case 'commit': return typeof v === 'string' && OBJECT_ID.test(v) ? null : 'must be a full commit ID';
     case 'commit-or-empty': return v === '' || (typeof v === 'string' && OBJECT_ID.test(v)) ? null : 'must be a full commit ID, or empty';
@@ -616,7 +625,7 @@ export function makeSprint(agile, input) {
   const given = /** @type {AgileRecord} */ (input);
   const epic = 'epic' in given ? given.epic : '';
   const stories = 'stories' in given ? given.stories : [];
-  const wrong = recordProblem({ number: 1, epic, stories, status: 'planned', review: '', branch: '' }, SPRINT_FIELDS);
+  const wrong = recordProblem({ number: 1, epic, stories, status: 'planned', review: '', branch: '', done_when: [] }, SPRINT_FIELDS);
   if (wrong) return no(`the sprint ${wrong}`);
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, epic);
@@ -627,7 +636,16 @@ export function makeSprint(agile, input) {
     const number = (numbers.length ? numbers[numbers.length - 1] : 0) + 1;
     const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
-    const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ number, epic, stories, status: 'planned', review: '', branch: '' }) },
+    // the lines are worked out here and nowhere else (D-06); a story read above is valid, and a standalone one has no item
+    /** @type {{item: string, lines: string[]}[]} */
+    const done_when = [];
+    for (const id of stories) {
+      const read = readStory(agile, id);
+      const item = read.ok === false ? '' : read.record.item;
+      const lines = had.backlog.items.find((it) => it.id === item)?.done_when ?? [];
+      if (item !== '' && lines.length && !done_when.some((e) => e.item === item)) done_when.push({ item, lines: [...lines] });
+    }
+    const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ number, epic, stories, status: 'planned', review: '', branch: '', done_when }) },
       { path: backlogFile(agile), text: recordText(removeEntries(had.backlog, stories)) }]);
     if (wrote.ok === false) return wrote;
     return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', number, SPRINT_FILL);
