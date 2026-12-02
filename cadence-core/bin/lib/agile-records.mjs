@@ -656,7 +656,7 @@ export function makeSprint(agile, input) {
 const ADDS_OPEN = ['planned', 'building'];
 
 /**
- * Add one story to a sprint: the same checks a make runs, and a story the sprint already lists is refused. A sprint in review
+ * Add one story to a sprint: the same checks a make runs, and a story the sprint already lists is refused. A story cut from a backlog item is refused too. A sprint in review
  * or closed takes none, so no story joins after the done check. Only the sprint record is written, since the sprint owns the link.
  * @param {string} agile @param {string | number} number @param {string} story @returns {{ok: true, record: AgileRecord} | Refused}
  */
@@ -671,6 +671,11 @@ export function addStoryToSprint(agile, number, story) {
     if (had.record.stories.includes(story)) return no(`sprint ${number} already lists ${story}`, 'story-listed');
     const refused = storiesRefusal(agile, had.record.epic, [story], Number(number));
     if (refused) return refused;
+    // a cut story would bring its item's lines, and the sprint's done_when is fixed at planning (D-08)
+    const cut = readStory(agile, story);
+    if (cut.ok && cut.record.item !== '') {
+      return { ok: false, reason: 'story-cut', detail: `${story} was cut from ${cut.record.item}, and a planned sprint's done-when lines are fixed at planning`, hint: `${story} waits for the next sprint's planning; only a standalone story joins this sprint` };
+    }
     const listed = readBacklogOrSeed(agile);
     if (listed.ok === false) return listed;
     const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ ...had.record, stories: [...had.record.stories, story] }) },
