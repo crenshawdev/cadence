@@ -66,5 +66,5 @@ These run on demand; the automatic reviews are under Capabilities.
   offered by cad-debug, cad-execute (structural stop), cad-plan (phase too big).
 
 ## Help and bug reports
-Questions: #cadence on the jcrenshaw.dev Discord, https://jcrenshaw.dev/discord.
+Questions: #tools-help on the Foundation Discord, https://jcrenshaw.dev/discord.
 Bugs: https://github.com/crenshawdev/cadence/issues.
