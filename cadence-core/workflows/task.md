@@ -74,9 +74,11 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" fix-branch --slug '{slug
 On `ok:false` from either, print `detail` and `hint`, one line each, and end,
 having written nothing. Keep the branch the run started on
 (`git branch --show-current`), the release branch's `branch` and the fix's, and
-`from`, which is main. Run `git switch '<the fix's branch>'`, and if git refuses,
-print what git said and end. The guard then passes, since that branch isn't
-protected.
+`from`, which is main. Every `git switch` in this arm carries
+`--no-overwrite-ignore`, since git's default writes over an ignored local file
+the target branch tracks. Run `git switch --no-overwrite-ignore '<the fix's branch>'`,
+and if git refuses, print what git said and end. The guard then passes, since
+that branch isn't protected.
 </step>
 
 <step name="git_guard">
@@ -291,8 +293,11 @@ that stays /cad-land's.)
 
 1. Merge into main only when the run is reporting done and commits landed; a
    surviving blocking finding, or no commit, merges nothing, and the run says so.
-   Run `git switch '<main>'`, then merge as this session's own Bash step, so the
-   commit hook's rail on a protected branch sees it:
+   Run `git switch --no-overwrite-ignore '<main>'`. If git refuses, print what
+   git said, merge nothing, say the fix is on its branch, unmerged, and go on to
+   step 2, since the merge would otherwise run on the fix's branch. Otherwise
+   merge as this session's own Bash step, so the commit hook's rail on a
+   protected branch sees it:
 
    ```
    git merge --no-ff -m '<a conventional message naming the fix>' '<the fix's branch>'
@@ -306,8 +311,8 @@ that stays /cad-land's.)
    there are none. Every one of these goes on to step 2.
 2. Pull main into the release branch whether or not step 1 merged, since what
    main holds still comes in, and with `git.on_protected` set to `refuse` the
-   hook refuses every merge in step 1. Run `git switch '<the release branch>'`,
-   then:
+   hook refuses every merge in step 1. Run
+   `git switch --no-overwrite-ignore '<the release branch>'`, then:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" pull-in
@@ -324,12 +329,15 @@ that stays /cad-land's.)
 
    An agent: note `git rev-parse --short HEAD`, dispatch one through the
    spawn-agent seam, bracketed like any executor, with the two branch names and
-   the files, and run the `risk_check` step's own sequence over the range from
-   that tip to HEAD, so the fix is reviewed like any other change. The user:
-   print `git switch '<the release branch>'` and `git merge '<main>'`.
+   the files. When it returns, run `git rev-parse -q --verify MERGE_HEAD`: a
+   sha means its merge is still open, so run `git merge --abort`, say the
+   collision is unresolved, print the two commands below and skip the review,
+   since nothing landed. Otherwise run the `risk_check` step's own sequence over
+   the range from that tip to HEAD, so the fix is reviewed like any other
+   change. The user: print `git switch '<the release branch>'` and `git merge '<main>'`.
 
    On any other `ok:false`, print `detail` and `hint`.
-3. Run `git switch '<the start branch>'`, and if git refuses, print what git
+3. Run `git switch --no-overwrite-ignore '<the start branch>'`, and if git refuses, print what git
    said. Give `done` the fix's branch and whether
    `git merge-base --is-ancestor '<the fix's branch>' '<main>'` and the same
    against the release branch say it is in each.
