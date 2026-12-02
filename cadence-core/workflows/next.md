@@ -1,6 +1,7 @@
 <purpose>
 The agile path's next step: one read-only call names it, and the run acts on
-that answer. Only refinement is built so far, and it runs on the release branch.
+that answer. Refinement and sprint planning are built, and both run on the
+release branch.
 </purpose>
 
 <process>
@@ -35,9 +36,16 @@ Act on the answer's `step`, never on your own reading of the records:
   there, with no second release-branch call. Then Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/refine.md` and follow it; its
   commit lands on the release branch.
-- `sprint-planning`, `build`, `review` or `retrospective`: name the step, with
-  the answer's `sprint` number for the last three, say it isn't built yet, and
-  end with nothing written.
+- `sprint-planning`: make the release-branch call as the `refinement` arm does,
+  and switch only when the answer's `on_branch` is false. On `ok:false`, print
+  `detail` and `hint`, one line each, and end, having asked and written nothing.
+  If git refuses the switch, print what git said and end. After a switch, run
+  the `step` call again, and when its `step` isn't `sprint-planning`, act on that
+  step's arm and stop there, with no second release-branch call. Then Read
+  `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/sprint-planning.md` and follow
+  it; its commit lands on the release branch.
+- `build`, `review` or `retrospective`: name the step, with the answer's
+  `sprint` number, say it isn't built yet, and end with nothing written.
 - `nothing`: say nothing is waiting, name `/cad-agile` and `/cad-capture`, and end.
 
 The run ends after the one step it took and starts no other.

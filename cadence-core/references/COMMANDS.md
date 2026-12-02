@@ -9,7 +9,7 @@ A project is on this path or on the phase path below, never on both.
 |---|---|
 | `/cad-agile [--brief <design folder>]` | Adds an epic from a Seldon design or its own questions, while other work is open, and refuses a design already added. The first run asks the setup questions once. An old-path project is first listed, asked and archived, and a new one is marked as on the agile path. |
 | `/cad-backlog [<entry> to top\|<position>\|before <entry>\|after <entry>]` | Shows the agile backlog in order, one numbered line per entry. With a move it makes that one move, commits the backlog file and shows the new order. |
-| `/cad-next` | The agile path's next step. Refinement runs on the release branch, made from main on the first run; later steps aren't built. Needs setup (`/cad-agile`). Proposes stories with acceptance lines, files, builds-on and size, asks you to approve sizes, splits an L, moves them to ready, commits. |
+| `/cad-next` | The agile path's next step, on the release branch (made from main on the first run). Needs setup (`/cad-agile`). Refinement proposes stories with acceptance lines, files, builds-on and size, asks you to approve sizes, splits an L, moves them to ready, commits. Sprint planning lists the ready stories with their sizes, marks a suggested set with its reason, and your pick becomes a planned sprint. Building, the review and the retrospective aren't built yet. |
 
 ## Build spine (the core loop)
 A phase travels new-project -> context -> plan -> execute -> verify.
