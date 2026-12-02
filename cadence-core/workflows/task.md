@@ -327,14 +327,18 @@ that stays /cad-land's.)
      - "An agent - it brings main into the release branch, settles those files and commits"
      - "I will - you get the two git commands to redo the merge by hand"
 
-   An agent: note `git rev-parse --short HEAD`, dispatch one through the
-   spawn-agent seam, bracketed like any executor, with the two branch names and
-   the files. When it returns, run `git rev-parse -q --verify MERGE_HEAD`: a
+   An agent: note `git rev-parse --short HEAD` and write
+   `.planning/tasks/{slug}/PLAN-2.md`, beside any PLAN.md this run wrote, with
+   one task: merge '<main>' into '<the release branch>', settle the listed
+   files and commit, with those files as its `files:`. Dispatch `cad-executor`
+   with that plan through the spawn-agent seam, resolved with
+   `--role cad-executor` and bracketed under worker key `2`. When it returns, run `git rev-parse -q --verify MERGE_HEAD`: a
    sha means its merge is still open, so run `git merge --abort`, say the
    collision is unresolved, print the two commands below and skip the review,
    since nothing landed. Otherwise run the `risk_check` step's own sequence over
    the range from that tip to HEAD, so the fix is reviewed like any other
-   change. The user: print `git switch '<the release branch>'` and `git merge '<main>'`.
+   change; a FAIL there goes to a continuation `cad-executor` with `PLAN-2.md`,
+   under the same key. The user: print `git switch '<the release branch>'` and `git merge '<main>'`.
 
    On any other `ok:false`, print `detail` and `hint`.
 3. Run `git switch --no-overwrite-ignore '<the start branch>'`, and if git refuses, print what git
