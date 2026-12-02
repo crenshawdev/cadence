@@ -3,7 +3,7 @@
 All notable changes to Cadence are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Cadence follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](./docs/history/CHANGELOG-v1-v2.md).
+Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://github.com/crenshawdev/cadence-docs/blob/main/history/CHANGELOG-v1-v2.md).
 
 ## [Unreleased]
 
@@ -13,6 +13,23 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](./docs/his
   the captures 4.5.0 and 4.5.1 kept in `.planning/agile/backlog.md` move into
   the backlog as rough items on the first `backlog show`, `backlog add`,
   `backlog move` or `backlog cut`, and the old file is removed. Tests: `tests/agile-backlog.test.mjs`.
+
+## [4.5.3] - 2026-12-02
+
+### Changed
+
+- **The docs live in their own repository.** The guide, `INTERNALS.md` and the
+  release history moved, with their git history, to
+  [crenshawdev/cadence-docs](https://github.com/crenshawdev/cadence-docs). The
+  plugin you install no longer carries a `docs/` folder, and the repository is
+  down to 435 entries, under the Claude plugin directory's limit of 512. The
+  book is still at <https://crenshawdev.github.io/cadence/>, built from the docs
+  at the commit `.github/docs-pin` names. No command, agent or setting changes.
+- **Working on Cadence itself needs the docs clone.** `.github/CONTRIBUTING.md`
+  gives the two lines that clone the docs at `.github/docs-pin`, beside the two
+  for the suite. Without that clone, `cadence-core/bin/self-verify.mjs` stops
+  with one problem that names the repository and the pin. Tests:
+  `tests/self-verify.test.mjs`.
 
 ## [4.5.2] - 2026-12-01
 
