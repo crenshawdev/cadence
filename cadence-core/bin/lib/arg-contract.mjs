@@ -1025,8 +1025,10 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the ready stories in backlog order with their sizes, epics and builds-on, read-only; sprint planning shows them
-    'sprint ready': {},
+    // the ready stories in backlog order with their sizes, epics and builds-on, read-only; sprint planning shows them. --set is story IDs, comma separated: the call then checks that set against the pick rules and writes nothing
+    'sprint ready': {
+      '--set': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // makes the sprint's branch at the release branch's commit and records its name; the sprint's number is --id
     'sprint branch': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

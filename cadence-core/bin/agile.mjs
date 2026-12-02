@@ -14,7 +14,7 @@
 //        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
 //        agile.mjs sprint move --id <sprint number> --to <state>
-//        agile.mjs sprint ready   (the ready stories in backlog order, read-only)
+//        agile.mjs sprint ready [--set <story IDs, comma separated>]   (the ready stories in backlog order; with --set, the set's check; read-only)
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
 //        agile.mjs backlog cut --id <item ID> --payload <file> | story split --id <story ID> --payload <file>
 //        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one)
@@ -26,7 +26,7 @@
 // setup names the setup questions still open, in the order they're asked, and writes nothing on any project, so a first
 // /cad-agile can run it before the switch
 // step names the next step /cad-next takes and writes nothing; while a setup question is open it refuses and points to /cad-agile
-// sprint ready lists the ready stories sprint planning shows, in backlog order, and writes nothing
+// sprint ready lists the ready stories sprint planning shows, in backlog order, and writes nothing; given --set it checks that set against the two pick rules instead
 // the epic, story, sprint and backlog calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
 // read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
 'use strict';
@@ -38,7 +38,7 @@ import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
-import { readyListing } from './lib/agile-ready.mjs';
+import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
 import { checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, readBranch, readMain, readRange, runSuite } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
@@ -608,11 +608,20 @@ function stepCall(dir) {
   emit({ ...got, warnings });
 }
 
-/** The ready stories sprint planning shows, read-only; a project that keeps no records is refused as a record call is. @param {string} dir */
-function readyCall(dir) {
+/**
+ * The ready stories sprint planning shows, or with a set the check of that set; read-only. A project that keeps no records is refused as a record call is.
+ * @param {string} dir @param {string | undefined} set
+ */
+function readyCall(dir, set) {
   const refused = recordRefusal(dir);
   if (refused) return refuse(refused);
-  const got = readyListing(agileDir(dir));
+  let got;
+  if (set === undefined) got = readyListing(agileDir(dir));
+  else {
+    const parsed = parseSet(set);
+    if (parsed.ok === false) return refuse(parsed);
+    got = checkSet(agileDir(dir), parsed.ids);
+  }
   if (got.ok === false) return refuse({ reason: got.reason, detail: got.detail, hint: got.hint || RECORD_HINTS[got.reason] || 'fix what the detail names, then re-run; nothing was written' });
   emit(got);
 }
@@ -1071,7 +1080,7 @@ try {
   else if (argv[0] === 'setup') emit({ ok: true, ...setupOpen(planningDir(arg('setup', '--dir'))) });
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
-  else if (key === 'sprint ready') readyCall(planningDir(arg(key, '--dir')));
+  else if (key === 'sprint ready') readyCall(planningDir(arg(key, '--dir')), arg(key, '--set'));
   else if (key === 'sprint branch') sprintBranchCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint merge-back') mergeBackCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint landing-start') landingStartCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--back'));

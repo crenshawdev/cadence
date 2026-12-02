@@ -566,7 +566,7 @@ export function sprintNumbers(agile) {
  * that can't be read can't be ruled out, so it refuses. `self` is the sprint the stories join, or null when it is being made.
  * @param {string} agile @param {string} epic the sprint's epic, or '' @param {string[]} ids @param {number | null} self @returns {Refused | null}
  */
-function storiesRefusal(agile, epic, ids, self) {
+export function storiesRefusal(agile, epic, ids, self) {
   /** @type {AgileRecord[]} */
   const others = [];
   for (const n of sprintNumbers(agile)) {
@@ -590,6 +590,23 @@ function storiesRefusal(agile, epic, ids, self) {
 }
 
 /**
+ * D-09's builds-on rule for a set of stories: none builds on a story that is neither done nor in the set. `makeSprint` runs it inside its
+ * lock and the check of a suggested set runs this same function, so the check and the write can't disagree. Each story must read valid.
+ * @param {string} agile @param {string[]} ids @returns {Refused | null}
+ */
+export function setBuildsOnRefusal(agile, ids) {
+  const inSet = new Set(ids);
+  const lines = [];
+  for (const id of ids) {
+    const got = readStory(agile, id);
+    if (got.ok === false) return got;
+    const waiting = notDone(agile, got.record.builds_on.filter((/** @type {string} */ b) => !inSet.has(b)));
+    if (waiting.length) lines.push(`${id} builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done or in the set`);
+  }
+  return lines.length ? no(lines.join('; '), 'waiting') : null;
+}
+
+/**
  * Make a sprint, planned, with the next number on the project's one counter. Its epic is set here and never changes.
  * @param {string} agile @param {unknown} input {epic?, stories?} @returns {{ok: true, record: AgileRecord} | Refused}
  */
@@ -604,7 +621,7 @@ export function makeSprint(agile, input) {
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, epic);
     if (gone) return gone;
-    const refused = storiesRefusal(agile, epic, stories, null);
+    const refused = storiesRefusal(agile, epic, stories, null) ?? setBuildsOnRefusal(agile, stories);
     if (refused) return refused;
     const numbers = sprintNumbers(agile);
     const number = (numbers.length ? numbers[numbers.length - 1] : 0) + 1;
