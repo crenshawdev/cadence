@@ -27,7 +27,9 @@ jobs:
       # and fails 23 arms on a depth-1 checkout. tests/ is a plain clone of cadence-tests at the
       # .github/tests-pin commit, not a submodule: the plugin dir refuses one set to `update = none`,
       # and without that setting a plugin install pulls the suite into the user's cache.
-      # Only this job and coverage need it; the others keep the shallow default.
+      # docs/ is the same kind of clone, of cadence-docs at the .github/docs-pin commit, because the suite reads it.
+      # Only this job and coverage clone the suite, and only they and self-verify clone the docs (self-verify
+      # clones nothing else); sonar, typecheck and plugin-validate read neither and keep the shallow default.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -41,6 +43,16 @@ jobs:
           fi
           git clone --quiet https://github.com/crenshawdev/cadence-tests tests
           git -C tests checkout --quiet --detach "$PIN"
+      - name: Clone the docs at the pinned commit
+        run: |
+          set -euo pipefail
+          PIN="$(cat .github/docs-pin)"
+          if ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::.github/docs-pin must hold one full 40-character commit SHA"
+            exit 1
+          fi
+          git clone --quiet https://github.com/crenshawdev/cadence-docs docs
+          git -C docs checkout --quiet --detach "$PIN"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
@@ -69,6 +81,16 @@ jobs:
           fi
           git clone --quiet https://github.com/crenshawdev/cadence-tests tests
           git -C tests checkout --quiet --detach "$PIN"
+      - name: Clone the docs at the pinned commit
+        run: |
+          set -euo pipefail
+          PIN="$(cat .github/docs-pin)"
+          if ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::.github/docs-pin must hold one full 40-character commit SHA"
+            exit 1
+          fi
+          git clone --quiet https://github.com/crenshawdev/cadence-docs docs
+          git -C docs checkout --quiet --detach "$PIN"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26'
@@ -150,9 +172,20 @@ jobs:
 
   self-verify:
     # Prose/code drift: every config key, script call and plugin-root path named in prose has to exist.
+    # It reads the docs, so it clones them at the pin and nothing else.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Clone the docs at the pinned commit
+        run: |
+          set -euo pipefail
+          PIN="$(cat .github/docs-pin)"
+          if ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::.github/docs-pin must hold one full 40-character commit SHA"
+            exit 1
+          fi
+          git clone --quiet https://github.com/crenshawdev/cadence-docs docs
+          git -C docs checkout --quiet --detach "$PIN"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
