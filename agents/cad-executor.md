@@ -1,7 +1,7 @@
 ---
 name: cad-executor
 description: The `high` rung of `cad-executor` (plan task execution); `bin/route.mjs` picks it, not the user.
-tools: Read, Write, Edit, Bash, Grep, Glob, LSP
+tools: Read, Write, Edit, Bash, Grep, Glob, LSP, REPL
 color: yellow
 effort: high
 maxTurns: 200
