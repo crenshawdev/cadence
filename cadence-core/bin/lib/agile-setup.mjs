@@ -16,12 +16,13 @@ function at(root, ...path) {
   return path.reduce((v, key) => (isPlainObject(v) ? v[key] : undefined), root);
 }
 
-// the sprint and fix branches Cadence makes carry these, so a release branch under one would be adopted or refused as theirs
+// the sprint and fix branches Cadence makes carry these, so a release branch under one would be adopted or refused as theirs,
+// and the bare `cadence` would hold the ref those names sit under, so git could make none of them
 const OWN_PREFIXES = Object.freeze(['cadence/sprint-', 'cadence/fix-']);
 
 /**
  * The repository layer's release branch name when it passes `isBranchName` but can't be used: a protected branch, at any place in
- * the merged list (merges into it are by script, where the commit hook's rail never sees them), or one of Cadence's own names.
+ * the merged list (merges into it are by script, where the commit hook's rail never sees them), or one of Cadence's own names, or the folder they sit in.
  * @param {{layers: {global?: any, repo: any}}} merged what `mergeLayers` answered
  * @returns {{name: string, why: 'protected' | 'cadence'} | null}
  */
@@ -30,7 +31,7 @@ export function unusableReleaseBranch({ layers }) {
   if (!isBranchName(name)) return null;
   const git = at(deepMerge(layers.global || {}, layers.repo || {}), 'git');
   if (resolveProtectedBranches(git).includes(name)) return { name, why: 'protected' };
-  return OWN_PREFIXES.some((p) => name.startsWith(p)) ? { name, why: 'cadence' } : null;
+  return OWN_PREFIXES.some((p) => name.startsWith(p) || p.startsWith(`${name}/`)) ? { name, why: 'cadence' } : null;
 }
 
 /**

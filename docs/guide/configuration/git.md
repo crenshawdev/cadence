@@ -62,7 +62,7 @@ The whole name of the integration branch, such as `seldon/hardin`. `null` keeps 
 
 **Format:** letters, digits, `.`, `_`, `-` and `/`, starting with a letter or digit. No `..`, no trailing `/` or `.`, no `.lock` ending and no path part starting with a dot. `null` means unanswered.
 
-The name of the agile path's release branch, such as `release/5.0`. `/cad-agile` asks it once, with the other setup questions, and records it here. The first step that needs the branch makes it, from the first protected branch: `/cad-next`'s refinement, `/cad-task` or the commit guard's question. A name that is a protected branch, or starts with `cadence/sprint-` or `cadence/fix-`, doesn't count as an answer. It is a different setting from `git.integration_branch_name`, which names the cycle's shared branch. User-global config cannot set it, because that value would name every repository's release branch.
+The name of the agile path's release branch, such as `release/5.0`. `/cad-agile` asks it once, with the other setup questions, and records it here. The first step that needs the branch makes it, from the first protected branch: `/cad-next`'s refinement, `/cad-task` or the commit guard's question. A name that is a protected branch, starts with `cadence/sprint-` or `cadence/fix-`, or is `cadence` itself (git can't hold it and those names together), doesn't count as an answer. A new branch is refused while the agile records are tracked on the current branch and not on the first protected branch, so merge the setup there first. It is a different setting from `git.integration_branch_name`, which names the cycle's shared branch. User-global config cannot set it, because that value would name every repository's release branch.
 
 ### `git.base_branch`
 

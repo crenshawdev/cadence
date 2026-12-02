@@ -72,15 +72,25 @@ export function makeBranch(root, name, at) {
 
 /**
  * The release branch: reused as it is when it exists, else made at the commit of `main` (the first protected branch) and never checked out.
- * @param {string} root @param {string} name the release branch @param {string | undefined} main the first protected branch, if any
+ * A new one is refused when HEAD tracks one of `records` (paths from `root`: the agile folder and the project's state file) and main doesn't: the
+ * switch onto it would take that path away, and the step call after it would say the project isn't on the agile path.
+ * @param {string} root @param {string} name the release branch @param {string | undefined} main the first protected branch, if any @param {string[]} [records]
  * @returns {{ok: true, created: boolean, from: string | null} | GitRefusal}
  */
-export function ensureReleaseBranch(root, name, main) {
+export function ensureReleaseBranch(root, name, main, records) {
   const had = readBranch(root, name);
   if (had.ok === false) return had;
   if (had.sha !== null) return { ok: true, created: false, from: null };
   const base = readMain(root, main, `make ${name} from`);
   if (base.ok === false) return base;
+  for (const path of records || []) {
+    const [here, there] = ['HEAD', base.sha].map((rev) => git(root, ['cat-file', '-e', `${rev}:./${path}`]));
+    if (here.timedOut || there.timedOut) return failed('answer in time');
+    if (here.ok && !there.ok) {
+      return { ok: false, reason: 'setup-not-on-main', detail: `${path} is tracked here but not on ${main}, so ${name} made from ${main} would have no agile records`,
+        hint: `merge the agile setup into ${main}, then re-run; nothing was made` };
+    }
+  }
   const made = makeBranch(root, name, base.sha);
   return made.ok === false ? made : { ok: true, created: made.created, from: main };
 }

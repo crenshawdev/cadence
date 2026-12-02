@@ -614,7 +614,7 @@ function branchGround(dir) {
   const name = answeredReleaseBranch({ layers });
   const unusable = unusableReleaseBranch({ layers });
   if (unusable !== null) {
-    const why = unusable.why === 'protected' ? 'a protected branch (git.protected_branches)' : "one of Cadence's own branch names (cadence/sprint-* and cadence/fix-*)";
+    const why = unusable.why === 'protected' ? 'a protected branch (git.protected_branches)' : "one of Cadence's own branch names, or the folder they sit in (cadence/sprint-* and cadence/fix-*)";
     return { refusal: { reason: 'release-branch-unusable', detail: `git.release_branch_name is ${JSON.stringify(unusable.name)}, which is ${why}`,
       hint: 'run /cad-agile, which asks for another name; nothing was written' } };
   }
@@ -633,7 +633,7 @@ function releaseBranchCall(dir) {
   if ('refusal' in ground) return refuse(ground.refusal);
   const { release, root, git, warnings } = ground;
   const [main] = resolveProtectedBranches(git);
-  const got = ensureReleaseBranch(root, release, main);
+  const got = ensureReleaseBranch(root, release, main, [agileDir(dir), statePath(dir)].map((f) => fromRoot(root, resolve(f))));
   if (got.ok === false) return refuse(got);
   emit({ ok: true, branch: release, from: got.from, created: got.created, on_branch: readCurrentBranch(root) === release, warnings });
 }
