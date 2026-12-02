@@ -1,6 +1,6 @@
 # Contributing to Cadence
 
-Read the [MANIFESTO](../docs/MANIFESTO.md) first. Cadence is one person's tool, built to say no, and that shapes what a contribution here looks like. This is not the usual open invitation to grow the thing. The whole point is that it stays small.
+Read the [MANIFESTO](https://github.com/crenshawdev/cadence-docs/blob/main/MANIFESTO.md) first. Cadence is one person's tool, built to say no, and that shapes what a contribution here looks like. This is not the usual open invitation to grow the thing. The whole point is that it stays small.
 
 Here is the honest version. Bug reports are welcome and I want them. If a script throws, a hook misfires, a command does the wrong thing, or a doc claims something the code doesn't do, open an issue with the receipts and I will chase it. Doc fixes too, a typo, a broken link, a stale path the CI didn't catch, send the pull request and those land fast.
 
@@ -15,6 +15,8 @@ Cadence has no build step and no runtime dependencies. The scripts inside are ze
 ```
 git clone https://github.com/crenshawdev/cadence-tests tests  # once, on a fresh clone
 git -C tests checkout "$(cat .github/tests-pin)"              # the pinned suite; fetch first when the pin moves
+git clone https://github.com/crenshawdev/cadence-docs docs    # once, on a fresh clone
+git -C docs checkout "$(cat .github/docs-pin)"                # the pinned docs; fetch first when the pin moves
 node --test tests/*.test.mjs                                  # unit tests for the seam cores (~25s)
 node tests/test.mjs routing                                   # just one group (~6s)
 node tests/test.mjs --list                                    # the groups and what each owns
@@ -99,4 +101,4 @@ The failing command, what you expected, what happened instead, and enough of the
 
 ## Attribution
 
-Cadence is a derivative work of [GSD](https://github.com/open-gsd/gsd-core), used under the MIT License, and the lineage is spelled out in [`NOTICE.md`](../NOTICE.md) and [`LINEAGE.md`](../docs/LINEAGE.md). Contributions land under the same MIT License the rest of the repo carries.
+Cadence is a derivative work of [GSD](https://github.com/open-gsd/gsd-core), used under the MIT License, and the lineage is spelled out in [`NOTICE.md`](../NOTICE.md) and [`LINEAGE.md`](https://github.com/crenshawdev/cadence-docs/blob/main/LINEAGE.md). Contributions land under the same MIT License the rest of the repo carries.
