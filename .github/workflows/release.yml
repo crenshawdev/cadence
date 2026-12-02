@@ -20,6 +20,7 @@ jobs:
       # fetch-depth: 0 because the reachability test walks history, and why-record.test.mjs reads
       # this repo's own log and fails 23 arms on a depth-1 checkout.
       # tests/ is a plain clone of cadence-tests at the .github/tests-pin commit, not a submodule.
+      # docs/ is the same, a clone of cadence-docs at the .github/docs-pin commit, and the same rule holds.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -33,6 +34,16 @@ jobs:
           fi
           git clone --quiet https://github.com/crenshawdev/cadence-tests tests
           git -C tests checkout --quiet --detach "$PIN"
+      - name: Clone the docs at the pinned commit
+        run: |
+          set -euo pipefail
+          PIN="$(cat .github/docs-pin)"
+          if ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::.github/docs-pin must hold one full 40-character commit SHA"
+            exit 1
+          fi
+          git clone --quiet https://github.com/crenshawdev/cadence-docs docs
+          git -C docs checkout --quiet --detach "$PIN"
 
       - name: The tagged commit is reachable from main
         run: |
@@ -57,6 +68,17 @@ jobs:
             exit 1
           fi
           echo "${PIN} is on cadence-tests main"
+
+      - name: The pinned docs commit is reachable from cadence-docs main
+        run: |
+          set -euo pipefail
+          PIN="$(git show "${GITHUB_SHA}:.github/docs-pin")"
+          git -C docs fetch --no-tags --quiet origin +refs/heads/main:refs/remotes/origin/main
+          if ! git -C docs merge-base --is-ancestor "$PIN" refs/remotes/origin/main; then
+            echo "::error::docs is pinned to ${PIN}, which is not reachable from cadence-docs main - a release must read docs that landed on main"
+            exit 1
+          fi
+          echo "${PIN} is on cadence-docs main"
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

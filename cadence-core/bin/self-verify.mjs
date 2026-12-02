@@ -2,8 +2,9 @@
 // @ts-check
 // self-verify.mjs - the prose kept naming flags, keys and paths the code didn't have, so CI checks all
 // three across the live prose surfaces (workflows, references, skills, agents, templates, docs, README)
-// and the registers behind the prose rules. docs/history/ and CHANGELOG aren't read, they name cut keys
-// on purpose. Each check keeps its reason at its own code.
+// and the registers behind the prose rules. docs/ is a clone of crenshawdev/cadence-docs at the commit
+// .github/docs-pin names; a full tree without it fails with one missing-input. docs/history/ and CHANGELOG
+// aren't read, they name cut keys on purpose. Each check keeps its reason at its own code.
 // Seam convention: one JSON line on stdout, exit 0 clean / 1 problems found.
 // Usage: self-verify.mjs [--root <repo root>]
 'use strict';
@@ -141,7 +142,7 @@ function* mdFiles(root) {
     join(root, 'cadence-core', 'templates'),
     join(root, 'skills'),
     join(root, 'agents'),
-    // docs/ holds the published pages; left off the walk, a claim stops being enforced the moment it moves there
+    // docs/ is the cadence-docs clone; left off the walk, a claim stops being enforced the moment it moves there
     join(root, 'docs'),
   ];
   // docs/history/ stays out: the historical docs name cut keys on purpose
@@ -513,7 +514,8 @@ function checkInternalsPaths(root, isFullTree, problems) {
         problems.push({ kind: 'missing-internals-path', file: 'docs/INTERNALS.md', detail: tok });
       }
     }
-  } else if (isFullTree) {
+  } else if (isFullTree && existsSync(join(root, 'docs'))) {
+    // no docs/ at all is reported once, by run()
     problems.push({ kind: 'missing-input', file: 'docs/INTERNALS.md', detail: 'always-expected input absent' });
   }
 }
@@ -1048,11 +1050,16 @@ function run(root) {
   const problems = [];
   const v = readVocabulary(root);
   checkCoreDirs(root, v.isFullTree, problems);
+  const docsMissing = v.isFullTree && !existsSync(join(root, 'docs'));
+  if (docsMissing) {
+    problems.push({ kind: 'missing-input', file: 'docs', detail: 'the docs are a clone of crenshawdev/cadence-docs at the commit .github/docs-pin names; clone it to docs/ (see .github/CONTRIBUTING.md)' });
+  }
   const lintProse = makeLintProse(root, problems, v);
   walkProse(root, problems, v, lintProse);
   checkInternalsPaths(root, v.isFullTree, problems);
   checkSchemaProse(v.schema, v.schemaKeys, problems, lintProse);
-  checkInertKeys(v.schemaKeys, v.seenTokens, problems);
+  // the docs are the only prose reader of some keys, so with no clone check 1b would send a maintainer to the schema
+  if (!docsMissing) checkInertKeys(v.schemaKeys, v.seenTokens, problems);
   checkBudgets(root, v.isFullTree, problems);
   const { agentFiles, agentBodies } = walkAgents(root, problems);
   checkRungBodies(agentBodies, problems);
