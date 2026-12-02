@@ -10,8 +10,9 @@ node_modules/
 npm-debug.log*
 *.tgz
 
-# Rendered documentation
-/docs/book/
+# The docs: a clone of the cadence-docs repository at the commit
+# .github/docs-pin names (.github/CONTRIBUTING.md); the book builds inside it
+/docs/
 
 # Local scratch / test projects
 /tmp/
