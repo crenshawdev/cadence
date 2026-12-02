@@ -3,12 +3,12 @@ name: documentation
 on:
   pull_request:
     paths:
-      - 'docs/**'
+      - '.github/docs-pin'
       - '.github/workflows/docs.yml'
   push:
     branches: [main]
     paths:
-      - 'docs/**'
+      - '.github/docs-pin'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -27,6 +27,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Clone the docs at the pinned commit
+        run: |
+          set -euo pipefail
+          PIN="$(cat .github/docs-pin)"
+          if ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::.github/docs-pin must hold one full 40-character commit SHA"
+            exit 1
+          fi
+          git clone --quiet https://github.com/crenshawdev/cadence-docs docs
+          git -C docs checkout --quiet --detach "$PIN"
       - name: Install mdBook
         env:
           MDBOOK_VERSION: '0.5.4'
