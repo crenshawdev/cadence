@@ -2,8 +2,9 @@
 The agile path's build, the body of `/cad-next`'s `build` arm. It is handed the
 sprint number the `step` call answered, written N below. The run switches to the
 sprint's branch, asks the script for the wave, moves a planned sprint to
-building, then plans, builds and checks each story of the wave. Every call runs in the main tree on the sprint's branch, and a script
-makes every write.
+building, then plans, builds and checks each story of the wave, commits the
+records and ends: one wave a run. Every call runs in the main tree on the sprint's
+branch, and a script makes every write.
 </purpose>
 
 <process>
@@ -76,11 +77,12 @@ Then the settings, in one call:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes testing.scope
 ```
 
-Steps 6 to 10 run for one story of the answer's `stories` at a time, in the
+Steps 6 to 11 run for one story of the answer's `stories` at a time, in the
 answer's order, each story planned just before it is built and never the whole
 sprint up front. A story already `in-progress` has its plan and goes on at the
 build; one in `review` is left alone and named in the report. A story that isn't
-built keeps its status, and the report names it.
+built keeps its status, and the report names it. After the last story, or where a
+step sends the run to step 12, the run commits its records there and reports.
 </step>
 
 <step name="plan">
@@ -382,12 +384,54 @@ goes to step 12 naming the story.
   goes to step 12.
 </step>
 
+<step name="records">
+Step 12. The run's records go in one commit before the report, and every arm that
+ends the run after a script wrote something comes here first. The one arm that
+doesn't is step 1's refused `git switch`: HEAD is still on the release branch, so
+it makes no records commit and ends with the sprint's record left uncommitted for
+the next run.
+
+**Open ranges first.** Before anything is staged, each story this run made a
+start for with no close after it gets the close, with HEAD as `last`, which drops
+the range when no commit followed the start:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story> --last HEAD
+```
+
+A start whose dispatch never happened, or whose close was refused, would stay open
+under the records commit, and the story's next close would take that commit as its
+work. If this close is refused too, print `detail` and `hint`, make no records
+commit, and end naming the story.
+
+**Commit.** Unless `planning.commit_docs` is false, stage and commit the sprint's
+folder and the stories folder, by path, on the sprint's branch. The message is
+`docs: build sprint <N>`, and the protected-branch guard applies
+(`references/git-guard.md` rail 1). It is the run's last commit, made after every
+story commit and every `story range` call, so no recorded range holds it:
+
+```
+git add -- .planning/agile/sprints/<N>/ .planning/agile/stories/
+git commit -m "docs: build sprint <N>" -- .planning/agile/sprints/<N>/ .planning/agile/stories/
+```
+</step>
+
 <step name="report">
-Step 12. At the run's end, name each story the wave listed: those `done`, each
-left `in-progress` with its failing lines, those still in `review` and each that
-isn't built, with its ID, its status and why. A held story
-is named as held, with the sprint's review as where it goes back to be split. The
-run ends here and starts no other step.
+Step 13. Report, in this order:
+
+- The sprint's number and branch.
+- Each story of the wave: `done`, or failed with its failing lines, or not built
+  with why, including one still in `review`.
+- The stories the wave left out, each with its reason. A held story is named as
+  held, with why, and the sprint's review is where it goes back to be split.
+- The commit.
+- What is next: `/cad-next` again while a story that isn't held is still to be
+  built, and the sprint's review once every story is done. When the only stories
+  left are held or build on a held one, say nothing more builds in this sprint
+  before its review, and that `/cad-next` keeps answering the build step for this
+  sprint until the sprint's review is built.
+
+The run ends here. It builds one wave and starts no second wave and no review.
 </step>
 
 </process>
