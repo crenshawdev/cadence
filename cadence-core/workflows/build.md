@@ -76,7 +76,7 @@ Then the settings, in one call:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes testing.scope
 ```
 
-Steps 6 to 8 run for one story of the answer's `stories` at a time, in the
+Steps 6 to 9 run for one story of the answer's `stories` at a time, in the
 answer's order, each story planned just before it is built and never the whole
 sprint up front. A story already `in-progress` has its plan and goes on at the
 build; one in `review` is left alone and named in the report. A story that isn't
@@ -178,11 +178,10 @@ split it. Over the byte ceiling, say the figure and go on.
 </step>
 
 <step name="plan-brief">
-Step 8. Compose the executor's brief into the scratch directory, and keep the path
-the answer names:
+Step 8. Check the executor's brief, which composes nothing:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story> --sprint <N> --role executor --out-dir <the scratch directory>
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story> --sprint <N> --role executor
 ```
 
 On `ok:false`, say what it names and dispatch the planner once more as step 6
@@ -191,10 +190,94 @@ does, with `--attempt 2`, `Mode: revision` and the refusal verbatim in a
 this call again. A second refusal means the story isn't built.
 </step>
 
+<step name="build">
+Step 9. Build the story in the main tree on the sprint's branch, one story at a
+time. Then the next story of the answer goes on from step 6, unless the user
+stopped this one: a stopped story stays `in-progress` and the run goes to step 10
+naming it.
+
+**The range rule.** Every `cad-executor` dispatch made for a story, the build's
+first and each one after it, has this start before it:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story> --start
+```
+
+and this close once the executor is back, whatever it returned:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story> --last HEAD
+```
+
+The script keeps the start a stopped build left, extends the story's last range or
+adds one, and drops a start no commit followed, so the run never notes a commit
+itself and no commit made for a story is left out of its record. A start refused
+with the reason `range-open` names in `detail` the story that holds the open
+range: close that story at HEAD with the close above, then make this start again.
+Any other `ok:false` prints `detail` and `hint`, and the dispatch isn't made.
+
+Then, for the story:
+
+1. Unless it is already `in-progress`, move it, and on `ok:false` print `detail`
+   and `hint` and leave it unbuilt:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to in-progress
+   ```
+
+2. Make the range rule's start.
+3. Compose the executor's brief into the scratch directory, and keep the path the
+   answer names:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story> --sprint <N> --role executor --out-dir <the scratch directory>
+   ```
+
+4. Resolve and bracket the executor, relay each `warnings[]` entry once for the
+   run, and dispatch the `agent_type` it returns:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-executor \
+     --sprint <the sprint file> --story <the story's file> \
+     --bracket-read "CLAUDE.md,<the brief path>"
+   ```
+
+   The prompt is `execute.md`'s `execute_sequential` prompt, with the sprint where
+   it names the phase and the story where it names the plan, in this order: the
+   sprint number, the story's ID and what it delivers; project `CLAUDE.md` if
+   present; the `surfaces` the resolve answered, verbatim; with `testing.scope` set,
+   the line "A testing policy is active."; the brief by its absolute path; the
+   sprint file and the story's file, which the executor's lease check takes as
+   `--sprint` and `--story`; the report path `<the scratch directory>/<story>-report.md`;
+   the commit scope `{sprint}-{story ID}` spelled whole, as in `feat(2-ST-4): ...`;
+   and the mode line "Sequential executor on the normal working tree."
+5. Close the bracket, then the range rule's close:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint <the sprint file> --story <the story's file> --role cad-executor --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return> --detail-file <path>
+   ```
+
+   `--detail-file` rides only a checkpoint return, and `--replay` only when the
+   digest's `Commits:` read `none (already applied)`.
+6. On `PLAN COMPLETE`, move the story, and on `ok:false` print `detail` and `hint`
+   and leave it `in-progress`:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to review
+   ```
+
+   On a checkpoint, a `PLAN PARTIAL`, a turn cap or an unusable return, take the
+   arm `execute.md` states in `execute_sequential` and `handle_checkpoint`, with
+   the story where they name the plan and its report at the path the dispatch
+   named. A continuation is a fresh dispatch in the main tree, under the story's
+   key, and the range rule holds for it.
+</step>
+
 <step name="report">
-Step 9. At the run's end, name each story the wave listed that isn't built: its
-ID, its status, and why. A held story is named as held, with the sprint's review as
-where it goes back to be split. The run ends here and starts no other step.
+Step 10. At the run's end, name each story the wave listed: those moved to
+`review`, and each that isn't built, with its ID, its status and why. A held story
+is named as held, with the sprint's review as where it goes back to be split. The
+run ends here and starts no other step.
 </step>
 
 </process>
