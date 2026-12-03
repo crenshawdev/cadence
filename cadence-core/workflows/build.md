@@ -61,6 +61,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint move --id <N> --t
 
 On `ok:false`, print `detail` and `hint`, one line each, and end. A `building`
 sprint makes no move.
+
+An answer whose `kind` is `unfinished` goes to step 5f from here, and steps 5 to 11
+are not made for it.
 </step>
 
 <step name="scratch">
@@ -83,13 +86,11 @@ changes nothing else here: a story's diff review is per story whatever it holds.
 
 Unless step 5a puts the wave side by side, steps 6 to 11 run for one story of the
 answer's `stories` at a time, in the answer's order, each story planned just before
-it is built and never the whole sprint up front. A story already `in-progress` has its plan and goes on at the
-build, unless its branch `cadence/sprint-<N>-<story ID>` still exists: a wave's merge
-stopped there, and step 5d's resumed merge takes it first; one in `review` goes straight to step 10 with no plan and no build, its
-`built` read from its recorded range as step 10 reads it, and step 10's answer
-and step 11 apply to it as to any checked story. A story that isn't built keeps
-its status, and the report names it. After the last story, or where a
-step sends the run to step 12, the run commits its records there and reports.
+it is built and never the whole sprint up front. This answer is of `kind` `wave`, so
+every story is `ready`: a story an earlier run left `in-progress` or in `review` is in
+an `unfinished` answer, which step 5f takes. A story that isn't built keeps its status,
+and the report names it. After the last story, or where a step sends the run to step
+12, the run commits its records there and reports.
 </step>
 
 <step name="wave-mode">
@@ -323,7 +324,7 @@ takes the pair step 5d's resumed merge found. A story rebuilt in the main tree a
 a `blocked` halt never merged and has no such pair: its range is the one step 9a's
 "Its range" states for a build, read with `story show --id <story>` after its close.
 A merged story whose range write or move refused is in none of these: it stays
-`in-progress`, and the next run goes on at step 9.
+`in-progress`, and the next run's step 5f takes it.
 
 1. **The suite** runs once after the wave's merges. Read the command here:
    `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.test_command`,
@@ -370,6 +371,82 @@ step, since its risk status waits on its wave-mates' records.
 
 The run then goes to its end as step 12 and step 13 state: one wave, and no second
 wave starts.
+</step>
+
+<step name="unfinished">
+Step 5f. An answer of `kind` `unfinished` holds the stories an earlier run left
+`in-progress` or in `review`, and no `ready` story beside them: those were its wave
+(D-10, D-20), so none is planned or built here. The stories are worked one at a
+time, in the answer's order, in the main tree on the sprint's branch and never
+through `execute-wave`. Every `agile.mjs` call here runs in the main tree (D-16).
+
+This arm skips step 5, so it makes first what step 5 makes: the run's scratch
+directory, with step 5's `mktemp` line and the printed path kept as a literal, and
+step 5's settings call. Then one more setting, the `diff` gate:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.triggers.diff.gate
+```
+
+**The gate comes first for every unfinished story** (D-13). The session that built
+a story is gone, so no start form names a base for what it left: the ranges in its
+record do (D-30). `agile.mjs story show --id <story>` for the story, then
+`risk-check status` for each closed range of its `range`, with the entry's `first`
+as the base and its `last` as the head, as step 9a states the call:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check status --sprint <the sprint file> --story <the story's file> --base <first> --head <last>
+```
+
+A story with no closed range has nothing to pass. A `status` answer is read by its
+rows: a refusal lists every story the call counted, each with its state, and a range
+passes when the asked story's own row reads `recorded` or `skipped`, whatever a
+wave-mate's row reads. A refusal that names only other stories doesn't send this
+range to the risk step.
+
+**A range that doesn't pass** gets step 9a's skip or `risk-check run` over that
+range, its `first` as the base and its `last` as the head, and its fire is blocking
+whatever the setting holds (D-13). Its `diff` review follows, below.
+
+**A range that passes still owes its `diff` review when that review never settled**
+(D-18, D-35), and so does one that didn't pass. `off` owes nothing. `advisory` leaves
+no record to test, so the review fires again over the range and the run goes on. At
+`deferred`, `blocking` or `adjudicated` the review is step 9b's fire over the range,
+with the range's `first` and `last` as its refs, unless its settled record is there.
+The run tests that the file is there and reads nothing in it, in the story's records
+folder (`<the story's file>.records/`), each short sha as `git rev-parse --short`
+prints it:
+
+- `blocking` and `adjudicated`: `ADJUDICATION-diff-<short first>-<short last>.json`.
+- `deferred`: the fire's queue member, `DEFERRED-diff-<short first>-<short last>.json`.
+
+That record is written only after the fixes the user picked have closed (step 9b), so
+its presence means the picks are settled too. The story isn't checked until the
+review settles.
+
+**One order, for one unfinished story or several.** First the `status` over every
+closed range of every unfinished story, each read by its own row. Then the skip or
+`risk-check run` for every range whose own row didn't pass, with the one-time ask for
+`surfaces-unanswered` made once. Then the fires those runs called for and the `diff`
+reviews owed, a fix as step 9 states. Then `status` again for each range that didn't
+pass. `risk-check status` counts every story whose executor returned, so no story's
+second `status` comes before every run is made.
+
+A range a fix extended is reviewed again over the whole range: its receipts name the
+two halves and `status` matches a range by its two ends, so the merged pair reads as
+stale. A resumed story that had a fix round, a review fix or a risk continuation gets
+its risk step and `diff` review once more.
+
+**While a range refuses**, or a `diff` review owed hasn't settled, nothing more is
+done for its story: it keeps its status, the report names it and the run goes on to
+the next story.
+
+**Then the story.** A story in `review` whose every range passes goes to step 10's
+check, and to step 11's one fix round on a failing line. Where steps 10 and 11 send the
+run to the next story of the answer, this step's next story is taken instead, and the
+run goes to step 12 after the last one. A story that still fails after its fix round
+doesn't stop the others. A story the answer gives as `in-progress` has its gate here
+and is then named in the report and left as it is.
 </step>
 
 <step name="plan">
