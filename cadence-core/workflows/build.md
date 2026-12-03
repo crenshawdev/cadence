@@ -24,7 +24,7 @@ refuses, print what git said and end.
 A run started from the release branch after the sprint's first build gets the
 sprint's own branch from this call like any other, with `on_branch` false, so the
 switch follows and the run goes on from that branch's records. Nothing else tells
-the cases apart, and this file never deletes or renames a branch.
+the cases apart, and this step never deletes or renames a branch.
 </step>
 
 <step name="wave">
@@ -192,6 +192,95 @@ Print one line, and build the wave one at a time in the main tree. These stories
 already planned and already `in-progress`, so steps 6 to 8b and step 9's move aren't
 made again: each starts at step 9's item 2, the range rule's start form, and goes on
 from there, with step 10's check before the next story starts.
+</step>
+
+<step name="notice">
+Step 5c. The wave's notice resumes the run here, with nothing remembered but the
+literals step 5b kept. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/execute-workflow.md`
+and follow its section 2 for the run file and the call, with the sprint where it
+names the phase. The notice cuts a long result short, so the seam reads the run
+file whole:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" workflow-run --sprint <the sprint file> --run-file <the run file> --out-dir <the scratch directory> --payload-ref <the scratch directory> --plans <the wave's story keys, comma-separated> [--notice-tokens <n> --notice-turns <n> --notice-duration-ms <n>]
+```
+
+`--plans` names each story by its file's path from the planning root, the key its
+dispatch was recorded under. Relay each story's outcome with its ID, and name the
+agent of each `restarted` entry as restarted by the host. A story whose digest reads
+`PLAN COMPLETE` settled and goes on to step 5d. Any other outcome, a checkpoint, a
+`PLAN PARTIAL`, a null digest or one that does not parse, did not settle, and step 5d
+says what it takes.
+</step>
+
+<step name="merge">
+Step 5d. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/execute-parallel.md`
+and follow its steps 3 and 4 for the stories that settled, with the sprint where
+they name the phase and the story where they name the plan. Every call here runs in
+the main tree on the sprint's branch.
+
+**The merges.** Each story's branch `cadence/sprint-<N>-<story ID>` merges into the
+sprint's branch one at a time, in the wave's order. For each, print
+`git rev-parse HEAD`, run `git merge '<branch>'`, print `git rev-parse HEAD` again,
+and keep the two as the story's HEAD before the merge and the HEAD it produced.
+
+**Two things in those steps aren't a story's.** Step 4's cursor rewrite isn't made:
+the cursor is the old path's, and `planning.mjs` refuses that call on an agile
+project. And no report is committed or moved: a story's report stays in the scratch
+directory, so a merge carries no report commit, whatever step 3 and
+`execute-workflow.md` section 2 say of a plan's.
+
+**A merge conflict** takes `execute-workflow.md` section 3's stop. The merge is left
+in place, the story and the conflicting paths (`git diff --name-only --diff-filter=U`)
+are named, and the user is asked through the ask-user seam. Nothing further is
+merged, reviewed or checked, and the run never aborts or resolves the merge. Step 12
+makes no records commit there, since a commit would conclude the conflicted merge.
+
+**The range.** After a story's merge, and before its branch is deleted, read the
+branch's tip:
+
+```
+git rev-parse 'cadence/sprint-<N>-<story ID>'
+```
+
+then record the story's range, the pre-wave HEAD as `first` and that tip as `last`:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story> --first <the pre-wave HEAD> --last <that tip>
+```
+
+This is the story's first range, made with the pair and no open range, since a
+worktree story uses none. On `ok:false`, print `detail` and `hint`; the story stays
+`in-progress` and the report names it. On `ok:true`, move it, and on `ok:false` print
+`detail` and `hint` and leave it `in-progress`:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to review
+```
+
+A settled story with no branch landed nothing, so it gets no pair. Record that its
+build made no commit with the start form and then the close at the same HEAD, and
+move it to `review` as above. The landing skips it once it is done:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story> --start
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story> --last HEAD
+```
+
+A fix an executor commits for the story afterwards in the main tree, for a review or
+in its fix round, is recorded by step 9's range rule, which adds a range for it.
+
+**Cleanup.** Remove a worktree only if the host kept it: look for the branch in
+`git worktree list --porcelain`, and run `git worktree remove '<path>'` for it. Then
+delete each merged branch with `git branch -d '<branch>'`.
+
+**A story that didn't settle** takes `execute-workflow.md` section 3 with the story
+where it names the plan: the stories that settled merge first as above, and its
+report stays in the scratch directory. A `blocked` halt on the worktree's HEAD, the
+base check of `references/worktree-executor.md`, is built once in the main tree after
+the settled stories have merged. Record an `escalation` event for it, the call step 5b
+makes for a refused launch, and it starts at step 9's item 2, already planned and
+already `in-progress`.
 </step>
 
 <step name="plan">
@@ -715,10 +804,11 @@ goes to step 12 naming the story.
 
 <step name="records">
 Step 12. The run's records go in one commit before the report, and every arm that
-ends the run after a script wrote something comes here first. The one arm that
-doesn't is step 1's refused `git switch`: HEAD is still on the release branch, so
+ends the run after a script wrote something comes here first. The arms that
+don't are step 1's refused `git switch`: HEAD is still on the release branch, so
 it makes no records commit and ends with the sprint's record left uncommitted for
-the next run.
+the next run, and step 5d's merge conflict, where a commit would conclude the
+conflicted merge.
 
 **Open ranges first.** Before anything is staged, each story this run made a
 start for with no close after it gets the close, with HEAD as `last`, which drops
