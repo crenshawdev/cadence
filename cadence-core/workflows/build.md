@@ -84,7 +84,8 @@ changes nothing else here: a story's diff review is per story whatever it holds.
 Unless step 5a puts the wave side by side, steps 6 to 11 run for one story of the
 answer's `stories` at a time, in the answer's order, each story planned just before
 it is built and never the whole sprint up front. A story already `in-progress` has its plan and goes on at the
-build; one in `review` goes straight to step 10 with no plan and no build, its
+build, unless its branch `cadence/sprint-<N>-<story ID>` still exists: a wave's merge
+stopped there, and step 5d's resumed merge takes it first; one in `review` goes straight to step 10 with no plan and no build, its
 `built` read from its recorded range as step 10 reads it, and step 10's answer
 and step 11 apply to it as to any checked story. A story that isn't built keeps
 its status, and the report names it. After the last story, or where a
@@ -222,7 +223,8 @@ the main tree on the sprint's branch.
 **The merges.** Each story's branch `cadence/sprint-<N>-<story ID>` merges into the
 sprint's branch one at a time, in the wave's order. For each, print
 `git rev-parse HEAD`, run `git merge '<branch>'`, print `git rev-parse HEAD` again,
-and keep the two as the story's HEAD before the merge and the HEAD it produced.
+and keep the two as the story's HEAD before the merge and the HEAD it produced. Read
+the merge's exit status before anything else is recorded.
 
 **Two things in those steps aren't a story's.** Step 4's cursor rewrite isn't made:
 the cursor is the old path's, and `planning.mjs` refuses that call on an agile
@@ -235,6 +237,32 @@ in place, the story and the conflicting paths (`git diff --name-only --diff-filt
 are named, and the user is asked through the ask-user seam. Nothing further is
 merged, reviewed or checked, and the run never aborts or resolves the merge. Step 12
 makes no records commit there, since a commit would conclude the conflicted merge.
+
+**A merge git refuses.** A merge that exits non-zero with no unmerged paths
+(`git diff --name-only --diff-filter=U` prints nothing), as `merge.ff=only` or a
+refusing hook gives, is a stop of its own: the story and git's output are named and
+the user is asked. The story gets no range and no move, and nothing further is
+merged, reviewed or checked. Its branch stays, and the next run reads it as a merge
+the user didn't finish, below.
+
+**A merge the user finished.** A conflict leaves its story `in-progress` with its
+branch and no range. When a run's answer holds an `in-progress` story whose branch
+`cadence/sprint-<N>-<story ID>` exists, check whether the merge landed:
+
+```
+git merge-base --is-ancestor '<branch>' HEAD
+```
+
+When it holds, the merge's commit is the first line of
+`git rev-list --first-parent --ancestry-path --reverse '<branch>..HEAD'`. Its first
+parent and itself are the story's HEAD before the merge and the HEAD it produced,
+and the pre-wave HEAD is `git merge-base '<branch>' '<that first parent>'`. Record
+the range as below from that pre-wave HEAD to the branch's tip, delete the branch,
+and take the story through step 5e by that pair before any other story of the answer
+is planned or built. When it doesn't hold and `git rev-parse -q --verify MERGE_HEAD`
+answers, the user hasn't finished the merge: stop and say so. Otherwise nothing
+landed, and the story goes on at step 9 as an `in-progress` story does, with the
+report naming the branch left behind.
 
 **The range.** After a story's merge, and before its branch is deleted, read the
 branch's tip:
@@ -251,16 +279,14 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story>
 
 This is the story's first range, made with the pair and no open range, since a
 worktree story uses none. On `ok:false`, print `detail` and `hint`; the story stays
-`in-progress` and the report names it. On `ok:true`, move it, and on `ok:false` print
-`detail` and `hint` and leave it `in-progress`:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to review
-```
+`in-progress`, the report names it, and step 5e leaves it out. On `ok:true` it stays
+`in-progress` too: step 5e moves it to `review` once its risk status passes and its
+diff review has settled, as step 9 orders them, so a story reaches `review` only with
+both cleared.
 
 A settled story with no branch landed nothing, so it gets no pair. Record that its
 build made no commit with the start form and then the close at the same HEAD, and
-move it to `review` as above. The landing skips it once it is done:
+step 5e moves it as above. The landing skips it once it is done:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story> --start
@@ -280,7 +306,9 @@ report stays in the scratch directory. A `blocked` halt on the worktree's HEAD, 
 base check of `references/worktree-executor.md`, is built once in the main tree after
 the settled stories have merged. Record an `escalation` event for it, the call step 5b
 makes for a refused launch, and it starts at step 9's item 2, already planned and
-already `in-progress`.
+already `in-progress`. Its build is step 9's items 2 to 5, and item 5's close ends it
+here: the risk step, the diff review and the move to `review` that item 5 and item 6
+give it are step 5e's, which takes the story by the pair step 5e states for a rebuild.
 </step>
 
 <step name="after-merge">
@@ -290,14 +318,19 @@ their check, in the main tree on the sprint's branch, as step 5 of
 state it for a wave wider than 1, with the story where they name the plan. Every
 `agile.mjs` call here runs in the main tree. A story's own range in this step is the
 HEAD before its merge and the HEAD its merge produced, the pair step 5d kept, and a
-story with no branch has one commit for both.
+story with no branch has one commit for both. A story whose merge the user finished
+takes the pair step 5d's resumed merge found. A story rebuilt in the main tree after
+a `blocked` halt never merged and has no such pair: its range is the one step 9a's
+"Its range" states for a build, read with `story show --id <story>` after its close.
+A merged story whose range write or move refused is in none of these: it stays
+`in-progress`, and the next run goes on at step 9.
 
 1. **The suite** runs once after the wave's merges. Read the command here:
    `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.test_command`,
    and run it once if set. With `testing.scope` set and the key null, run the suite the
    project's manifest names and say which. With `testing.scope` unset, a null key runs
    nothing.
-2. **The runs come first.** For every merged story, in the wave's order, step 9a's skip
+2. **The runs come first.** For every story of this step, in the wave's order, step 9a's skip
    or `risk-check run` over its pair: the skip when the two ends are one commit, with
    the HEAD before its merge as `--sha`, and otherwise the run with that HEAD as
    `--base` and the HEAD its merge produced as `--head`. The one-time ask for
@@ -309,12 +342,20 @@ story with no branch has one commit for both.
 4. **Then each story's `risk-check status`** over its pair, as step 9a states it. The
    call counts every story whose executor returned, so one story's waits on its
    wave-mates' records, which is why every run comes first. A story whose `status`
-   refuses is not checked: the report names it, it stays in `review`, and the others
-   go on.
-5. **Then the check**, one story at a time in the wave's order: step 10 for the
-   story, and step 11's one fix round on a failing line. Where steps 10 and 11 send
-   the run to the next story of the answer or to step 12, this step's next merged
-   story is checked instead, and the run goes to step 12 after the last one.
+   passes is moved to `review`, and on `ok:false` print `detail` and `hint`: it stays
+   `in-progress` and is not checked.
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to review
+   ```
+
+   A story whose `status` refuses is not moved and not checked: the report names it,
+   it stays `in-progress`, and the others go on.
+5. **Then the check**, one story at a time in the wave's order, for each story item 4
+   moved to `review`: step 10 for the story, and step 11's one fix round on a failing
+   line. Where steps 10 and 11 send the run to the next story of the answer or to
+   step 12, this step's next story is checked instead, and the run goes to step 12
+   after the last one.
 
 **A fix made here** is a `cad-executor` dispatch in the main tree, so it follows
 step 9's range rule and step 9a's risk rule: the start before it, the close after it,
