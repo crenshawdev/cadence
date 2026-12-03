@@ -1013,6 +1013,11 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the hold (D-31): --id is a ready story of an open sprint and --why the reason it is held for the sprint's review, as text; the story stays ready
+    'story hold': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--why': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the split names the story as --id and holds its parts, and the rev its show gave, in the payload
     'story split': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

@@ -33,7 +33,7 @@ export const SPRINT_REVIEWS = Object.freeze(['', 'accepted', 'sent-back']);
 /** @type {Record<string, Kind>} */
 const STORY_FIELDS = {
   id: 'story-id', delivers: 'text', acceptance: 'texts', files: 'paths', builds_on: 'story-ids', epic: 'epic-or-empty',
-  size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES, range: 'commit-ranges', no_commit: 'flag',
+  size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES, range: 'commit-ranges', no_commit: 'flag', held: 'text',
 };
 
 /**
@@ -46,14 +46,17 @@ const STORY_FIELDS = {
  */
 const noRanges = () => [];
 
-/** What a story made new holds of its build: no range and no mark. The mark says the story's build came back with no commit (D-33). */
-const freshBuild = () => ({ range: noRanges(), no_commit: false });
+/**
+ * What a story made new holds of its build: no range, no mark and no hold. The mark says the story's build came back with no commit (D-33). `held` is why the story
+ * is held for its sprint's review, empty when it isn't (D-31); only `holdStory` writes it.
+ */
+const freshBuild = () => ({ range: noRanges(), no_commit: false, held: '' });
 
 /**
  * A story file phase 2's code wrote has neither of these, and the read takes them as empty (D-22); one before the mark has it unset (D-33).
  * A file that phase 5's code wrote holds one pair in `range`: `legacyRange` reads it as the list it stands for.
  */
-const STORY_FILL = { size: '', item: '', range: Object.freeze(noRanges()), no_commit: false };
+const STORY_FILL = { size: '', item: '', range: Object.freeze(noRanges()), no_commit: false, held: '' };
 
 /**
  * A story's `range` as phase 5's code wrote it, one `{first, last}` pair: an empty pair reads as the empty list and a filled one as a list of that
@@ -771,6 +774,27 @@ function startRefusal(agile, id) {
   return no(`${id} isn't in a sprint that's still open, and only a sprint's build moves a story to in-progress`, 'no-sprint');
 }
 
+/**
+ * Hold a story for its sprint's review (D-31): `why` is written into the record's `held` field and nothing else changes, so the story stays `ready`. Only a
+ * `ready` story an open sprint lists can be held, judged as a start judges it; no other story has a build to be held from. Every check and the write run inside
+ * the agile lock. Nothing here lifts a hold: sending a held story back is the sprint review's (E-08).
+ * @param {string} agile @param {string} id @param {unknown} why
+ * @returns {{ok: true, record: AgileRecord} | Refused}
+ */
+export function holdStory(agile, id, why) {
+  if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
+  if (typeof why !== 'string' || why.trim() === '') return no('the reason a story is held is empty', 'bad-reason');
+  return underAgileLock(agile, () => {
+    const had = readStory(agile, id);
+    if (!had.ok) return had;
+    if (had.record.status !== 'ready') return no(`${id} is ${had.record.status}, and only a ready story is held`, 'bad-move');
+    const unheld = startRefusal(agile, id);
+    if (unheld) return unheld;
+    writeRecord(storyRecord(agile, id), { ...had.record, held: why });
+    return readStory(agile, id);
+  });
+}
+
 /** The stories in `ids` that don't read `done`, each with why. @param {string} agile @param {string[]} ids */
 export function notDone(agile, ids) {
   const out = [];
@@ -1458,7 +1482,7 @@ export function splitBacklogStory(agile, id, input) {
       builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
       epic: story.epic, size: e.size ?? '', item: story.item, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog',
       // the story being split keeps what it holds, and a part that is new starts with none
-      ...(i === 0 ? { range: story.range, no_commit: story.no_commit } : freshBuild()) }));
+      ...(i === 0 ? { ...freshBuild(), range: story.range, no_commit: story.no_commit } : freshBuild()) }));
     if (recordText(records[0]) === readFileSync(storyRecord(agile, id), 'utf8')) {
       return noHint(`the first part leaves ${id} as it is, so the split would only add stories`, 'no-change', "make the first part the story's own smaller share, then re-run; nothing was written");
     }
