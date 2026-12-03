@@ -828,6 +828,44 @@ export function moveStory(agile, id, to, sprint) {
 }
 
 
+/**
+ * A verifier's result for a story in review (D-11, D-27): the one writer of `result`, and with `moveStory` unable to reach `done` (D-27) the only call that
+ * moves a story there. `input` is `{lines: [{line, ruling, showed}]}`, one entry for each acceptance line in the record's order. Every check and the one write run
+ * inside the agile lock, so two calls for one story can't both land. The story goes to `done` when every ruling is pass and back to `in-progress` when any is fail.
+ * @param {string} agile @param {string} id @param {unknown} input
+ * @returns {{ok: true, record: AgileRecord, before?: string, failed?: number[]} | Refused}
+ */
+export function recordStoryResult(agile, id, input) {
+  if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
+  const bad = (/** @type {string} */ detail) => no(detail, 'bad-result');
+  return underAgileLock(agile, () => {
+    const had = readStory(agile, id);
+    if (!had.ok) return had;
+    const rec = had.record;
+    if (rec.status !== 'review') return no(`${id} is ${rec.status}, and only a story in review takes a verifier's result`, 'bad-move');
+    const last = rec.range[rec.range.length - 1];
+    if (last && last.last === '') return no(`${id}'s last commit range is still open, so a build dispatched for it hasn't come back`, 'range-open');
+    const given = /** @type {AgileRecord} */ (input);
+    if (!plain(given) || Object.keys(given).join() !== 'lines' || !Array.isArray(given.lines)) return bad('the result is not one JSON object holding a lines list');
+    const lines = /** @type {AgileRecord[]} */ (given.lines);
+    const entries = lines.filter((e) => plain(e) && Object.keys(e).sort().join() === 'line,ruling,showed' && typeof e.line === 'string' && typeof e.showed === 'string' && e.showed.trim() !== '');
+    if (entries.length !== lines.length) return bad('an entry is not {line, ruling, showed} with the line and what the check showed as text, the second not empty');
+    if (!rec.acceptance.length) return bad(`${id} has no acceptance line to rule on`);
+    if (lines.length !== rec.acceptance.length) return bad(`the result holds ${lines.length} entries and ${id} has ${rec.acceptance.length} acceptance lines`);
+    const got = /** @type {{line: string, ruling: unknown, showed: string}[]} */ (entries);
+    const moved = got.findIndex((e, i) => e.line !== rec.acceptance[i]);
+    if (moved >= 0) return bad(`entry ${moved + 1} does not carry acceptance line ${moved + 1} as the record has it now, so the ruling is not on this line`);
+    const odd = got.findIndex((e) => e.ruling !== 'pass' && e.ruling !== 'fail');
+    if (odd >= 0) return bad(`entry ${odd + 1} rules ${JSON.stringify(got[odd].ruling)}, and a ruling is pass or fail`);
+    const flat = (/** @type {string} */ s) => s.replace(/\s+/g, ' ').trim();
+    const failed = got.flatMap((e, i) => (e.ruling === 'fail' ? [i + 1] : []));
+    const result = got.map((e, i) => `${i + 1}. ${e.ruling}: ${flat(e.line)} - ${flat(e.showed)}`).join('\n');
+    writeRecord(storyRecord(agile, id), { ...rec, result, status: failed.length ? 'in-progress' : 'done' });
+    const now = readStory(agile, id);
+    return now.ok ? { ...now, before: 'review', failed } : now;
+  });
+}
+
 /** The sprint moves the table allows: planned, building and in review, and a sprint in review can go back to building (D-08). */
 export const SPRINT_MOVES = Object.freeze({
   planned: ['building'], building: ['in-review'], 'in-review': ['building', 'closed'], closed: [],
