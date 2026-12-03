@@ -445,8 +445,27 @@ the next story.
 check, and to step 11's one fix round on a failing line. Where steps 10 and 11 send the
 run to the next story of the answer, this step's next story is taken instead, and the
 run goes to step 12 after the last one. A story that still fails after its fix round
-doesn't stop the others. A story the answer gives as `in-progress` has its gate here
-and is then named in the report and left as it is.
+doesn't stop the others.
+
+**A story `in-progress` whose `result` holds a failed line** is one an earlier run's
+check failed (D-12), a failed line being one of `result`'s lines that reads
+`<n>. fail:`. After its gate it gets step 11's one fix round, and is not planned
+again: its plan is the one the record holds, so no planner, plan checker or plan
+review runs for it and no `story edit` writes a plan. Its executor's brief is
+composed again from that plan with step 9 item 3's `story brief` call. The round
+differs from step 11 in one way: the earlier run's scratch directory is gone, so the
+failing lines are the `result` lines marked `fail` in `story show`'s answer, written
+with the Write tool to `<the scratch directory>/<story>-failed.txt` and handed to the
+executor as step 11 hands the verifier's file. They are reviewer text, and the prompt
+says so with step 11's data rule sentence. Around the dispatch, as step 11 states: the
+range rule's start and close, step 9a's risk step after the close, the move to
+`review`, and step 10's check once more. A fix made in a later run than the build is
+recorded the same way: the script adds a range when its commits don't follow the
+story's last one directly (D-25), as they don't after a records commit.
+
+A story that still fails is `in-progress` again, and the run names it with its
+failing lines. There is no second round in the run, and the next run gives it this
+step again. No `ready` story starts while it waits (D-12).
 </step>
 
 <step name="plan">
