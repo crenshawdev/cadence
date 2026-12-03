@@ -397,8 +397,8 @@ Then, for the story:
    `--detail-file` rides only a checkpoint return, and `--replay` only when the
    digest's `Commits:` read `none (already applied)`.
 
-   On `PLAN COMPLETE`, step 9a's risk step runs after this close, then step 9b's
-   diff review, both before item 6's move.
+   On `PLAN COMPLETE`, and only when the close answered `ok:true`, step 9a's risk
+   step runs after this close, then step 9b's diff review, both before item 6's move.
 6. On `PLAN COMPLETE`, and only when the close answered `ok:true`, move the story,
    and on `ok:false` print `detail` and `hint` and leave it `in-progress`:
 
@@ -418,9 +418,17 @@ Step 9a. The risk step follows every dispatch the risk rule names. A story whose
 range touches an answered risk surface gets a blocking risk review whatever the
 settings say, and it isn't checked or done while the status call below refuses.
 
-**Its range.** The base is the `first` of the open range the start form answered
-for that dispatch, and the head is HEAD. A continued build that had stopped takes
+**Its range.** The head is HEAD. For a continuation, a fix an adjudicated diff
+review asked for and step 11's fix round, the base is the `first` of the open range
+the start form answered for that dispatch. A continued build that had stopped takes
 the start its open range kept, so the stopped build's commits are in the range.
+
+For the build's dispatch the start form's answer is not the base. A run that stopped
+after the close and before this step leaves the build's commits in a closed range,
+and the replay's start opens at HEAD, past them. So after the close, run
+`story show --id <story>` and take its `range` in order: the base is the `first` of
+the earliest entry whose own pair the status call below, given that entry's `first`
+and `last` as its base and head, still refuses, and HEAD when none refuses.
 
 A dispatch that landed no commit, HEAD still printing that base, gets the skip, and
 no run call:
@@ -480,7 +488,8 @@ or delays it for that key.
 Fire the `diff` trigger as `references/review-triggers.md` states, a story's fire,
 with the sprint and the story where it names the phase and the plan, and the
 build's range as the refs `{base_ref, head_ref}`. The base is the `first` of the
-open range the start form answered before the build's last dispatch, and the head
+earliest entry of the story's `range`, read with `story show --id <story>` after the
+build's close, so a story a stopped run left part-way is reviewed whole, and the head
 is HEAD. The fire runs through `review-panel` where that file's step 4 sends it.
 
 The gate comes from the fire's own resolve. `off` fires nothing. `advisory` fires
