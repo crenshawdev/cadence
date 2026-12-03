@@ -734,9 +734,9 @@ export function addStoryToSprint(agile, number, story) {
 }
 
 
-/** The story moves the table allows, each state to the states it may go to (D-16). The send-back arm is `moveStory`'s own rule. */
+/** The story moves the table allows, each state to the states it may go to (D-16). `done` is no entry's: only `recordStoryResult` writes it (D-27). The send-back arm is `moveStory`'s own rule. */
 export const STORY_MOVES = Object.freeze({
-  backlog: ['ready'], ready: ['in-progress'], 'in-progress': ['review'], review: ['done', 'in-progress'], done: [],
+  backlog: ['ready'], ready: ['in-progress'], 'in-progress': ['review'], review: ['in-progress'], done: [],
 });
 
 /**
@@ -790,6 +790,10 @@ export function notDone(agile, ids) {
 export function moveStory(agile, id, to, sprint) {
   if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
   if (!STORY_STATUSES.includes(to)) return no(`${JSON.stringify(to)} is not a story status: ${STORY_STATUSES.join(', ')}`, 'bad-move');
+  if (to === 'done') {
+    return { ...no(`${id} can't be moved to done: no story move reaches it`, 'bad-move'),
+      hint: 'a story is done when the verifier\'s result has every acceptance line passed, so run agile.mjs story result --id and --payload with that file; nothing was written' };
+  }
   return underAgileLock(agile, () => {
     const had = readStory(agile, id);
     if (!had.ok) return had;
