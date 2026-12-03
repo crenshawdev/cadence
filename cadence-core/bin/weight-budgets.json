@@ -75,7 +75,7 @@
     "cadence-core/references/triage-gate-deferred.md": 3986,
     "cadence-core/references/triage-gate-unfixed.md": 6067,
     "cadence-core/references/triage-gate.md": 9647,
-    "cadence-core/references/worktree-executor.md": 4151,
+    "cadence-core/references/worktree-executor.md": 5523,
     "cadence-core/templates/CONTEXT.md": 1684,
     "cadence-core/templates/design.md": 2106,
     "cadence-core/templates/PLAN.md": 1834,
