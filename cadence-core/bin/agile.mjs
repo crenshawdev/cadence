@@ -37,17 +37,17 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
-import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, sprintFile, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readMain, readRange, runSuite } from './lib/agile-git.mjs';
+import { checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, buildOrder, recordSprintBranch, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { addBacklogItem, addStoryToSprint, buildOrder, copyBranchOf, recordSprintBranch, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -686,7 +686,13 @@ function sprintBranchCall(dir, id) {
         hint: `restore ${recorded} from a backup or a reflog, or clear the sprint's branch field by hand, then re-run; nothing was written` }
         : { ok: true, branch: recorded, created: false };
     }
-    if (had.sha !== null) return had.sha === base.sha ? { ok: true, branch: sprintBranch, created: false } : taken(had.sha);
+    if (had.sha !== null) {
+      // D-26: the branch's own copy of the record names it, so it is the sprint's wherever the release branch's tip is, and nothing is written
+      const copy = readFileAt(root, had.sha, fromRoot(root, resolve(sprintFile(agileDir(dir), id))));
+      if (copy.ok === false) return copy;
+      if (copy.text !== null && copyBranchOf(copy.text, id) === sprintBranch) return { ok: true, branch: sprintBranch, created: false, keep: true };
+      return had.sha === base.sha ? { ok: true, branch: sprintBranch, created: false } : taken(had.sha);
+    }
     const made = makeBranch(root, sprintBranch, String(base.sha));
     if (made.ok === false) return made;
     return made.sha === base.sha ? { ok: true, branch: sprintBranch, created: made.created } : taken(made.sha);

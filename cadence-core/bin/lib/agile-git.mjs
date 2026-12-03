@@ -55,6 +55,16 @@ export function readBranch(root, name) {
 }
 
 /**
+ * A file's text as a commit holds it, read through git with nothing checked out; null when the commit has no file at that path.
+ * @param {string} root @param {string} sha @param {string} rel the path from the repository's top @returns {{ok: true, text: string | null} | GitRefusal}
+ */
+export function readFileAt(root, sha, rel) {
+  const got = git(root, ['cat-file', 'blob', `${sha}:${rel}`]);
+  if (got.timedOut) return failed('answer in time');
+  return { ok: true, text: got.ok ? got.stdout : null };
+}
+
+/**
  * Makes a local branch at a commit without checking it out, and says whether this call made it. A call that loses the race to create reads
  * the winner's branch as there; `sha` is the commit the branch holds afterward.
  * @param {string} root @param {string} name @param {string} at @returns {{ok: true, created: boolean, sha: string} | GitRefusal}

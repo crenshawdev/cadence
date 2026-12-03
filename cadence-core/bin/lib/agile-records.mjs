@@ -928,9 +928,10 @@ export function moveSprint(agile, number, to) {
 /**
  * A planned or building sprint's branch (D-15), under the agile lock. `step` gets the branch name the record holds, '' when none, and
  * answers the branch to hold or a refusal; the git work lives in `step`, so this file runs no git child. A record that already names
- * that branch is left as it is, and any other is written with it.
+ * that branch is left as it is, and any other is written with it, except when `step` answers `keep`: the branch is the sprint's own (D-26),
+ * the answer names it and nothing is written, because the build's switch to it brings the record that names it.
  * @param {string} agile @param {string | number} number
- * @param {(recorded: string) => {ok: true, branch: string, created: boolean} | Refused} step
+ * @param {(recorded: string) => {ok: true, branch: string, created: boolean, keep?: boolean} | Refused} step
  * @returns {{ok: true, record: AgileRecord, created?: boolean} | Refused}
  */
 export function recordSprintBranch(agile, number, step) {
@@ -946,12 +947,26 @@ export function recordSprintBranch(agile, number, step) {
     const got = step(rec.branch);
     if (got.ok === false) return got;
     if (rec.branch === got.branch) return { ok: true, record: rec, created: false };
+    if (got.keep) return { ok: true, record: { ...rec, branch: got.branch }, created: false };
     writeRecord(sprintFile(agile, number), { ...rec, branch: got.branch });
     const now = readSprint(agile, number);
     return now.ok ? { ...now, created: got.created } : now;
   });
 }
 
+
+/**
+ * The branch a committed copy of sprint `number`'s record names, or null when the text is not a valid record of that sprint (D-26). It reads text only:
+ * the caller reads the copy through git, since this file runs no git child.
+ * @param {string} text @param {string | number} number @returns {string | null}
+ */
+export function copyBranchOf(text, number) {
+  let rec;
+  try { rec = JSON.parse(text); } catch { return null; }
+  if (!plain(rec)) return null;
+  const whole = { ...SPRINT_FILL, ...rec };
+  return recordProblem(whole, SPRINT_FIELDS) === null && whole.number === Number(number) ? whole.branch : null;
+}
 
 /**
  * The git reads a story's range call needs, handed in so this file runs no git child. `tip` answers `{ok, sha}` for a branch (`sha` null when there is none),
