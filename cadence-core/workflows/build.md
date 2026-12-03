@@ -391,24 +391,30 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.triggers.dif
 **What a stopped run left half-recorded comes ahead of the gate**, read from each
 unfinished story's `story show --id <story>` answer, the open range's ask first.
 
-- **An open range** (D-34). For every story whose `range` ends in an entry with an
-  empty `last`, before anything is done for any story, the run says an earlier build
-  of that story never came back and asks, through the ask-user seam
-  (`references/seam-ask-user.md`), whether another session is still building it. On
-  the answer that one is, the run ends with nothing changed. Otherwise a story in
-  `review` gets its open range closed at HEAD with step 9's close form, so the commits
-  a stopped review fix made join its ranges and meet the gate, and a story
-  `in-progress` keeps its open range for the dispatch below.
+- **An open range, or a build that may still be running** (D-34). For every story whose
+  `range` ends in an entry with an empty `last`, and every `in-progress` story whose
+  `range` is empty and whose `result` holds no failed line (a worktree story records no
+  range until its merge, so a wave still running leaves exactly this), before anything
+  is done for any story, the run says an earlier build of that story never came back
+  and asks, through the ask-user seam (`references/seam-ask-user.md`), whether another
+  session is still building it. On the answer that one is, the run ends with nothing
+  changed. Otherwise a story in `review` gets its open range closed at HEAD with step
+  9's close form, so the commits a stopped review fix made join its ranges and meet
+  the gate, and a story `in-progress` keeps its open range for the dispatch below.
 - **A merged branch with no range** (D-23). When the story's branch
-  `cadence/sprint-<N>-<story ID>` is still there, its record holds no range and
-  `git merge-base --is-ancestor '<branch>' HEAD` holds, the earlier run stopped between
-  that merge and its `story range` call. It is step 5d's merge the user finished: the
+  `cadence/sprint-<N>-<story ID>` is still there, its record holds no range,
+  `git merge-base --is-ancestor '<branch>' HEAD` holds, and the first line of
+  `git rev-list --first-parent --ancestry-path --reverse '<branch>..HEAD'` is a merge
+  commit whose second parent, `git rev-parse '<that commit>^2'`, is the branch's tip,
+  the earlier run stopped between that merge and its `story range` call. A branch cut
+  from the sprint's line that never got a commit is an ancestor of HEAD too, so the
+  ancestor test alone doesn't show a merge. It is step 5d's merge the user finished: the
   two-commit form records the branch's base, the commit it left the sprint's line at,
   and its tip, as 5d states them, then the branch is deleted, and the story goes through
   step 5e by that pair, which moves it to `review` once its risk status and `diff`
-  review have cleared. No executor is dispatched for it. A branch that hasn't landed
-  is a build that stopped, continued below, and the report names the branch left
-  behind.
+  review have cleared. No executor is dispatched for it. A branch no merge of the
+  sprint's line took is a build that stopped, continued below, and the report names
+  the branch left behind.
 
 **The gate comes first for every unfinished story** (D-13). The session that built
 a story is gone, so no start form names a base for what it left: the ranges in its
@@ -489,8 +495,9 @@ A story that still fails is `in-progress` again, and the run names it with its
 failing lines. There is no second round in the run, and the next run gives it this
 step again. No `ready` story starts while it waits (D-12).
 
-**A story `in-progress` whose `result` is empty** is a build that stopped (D-30). It is
-not planned again: its executor's brief is composed again from the plan the record
+**A story `in-progress` whose `result` holds no failed line** is a build that stopped
+(D-30): an empty `result`, or the passing lines a story kept when a sprint review sent it
+back to `ready`. It is not planned again: its executor's brief is composed again from the plan the record
 holds, with step 9 item 3's `story brief` call. Its executor is dispatched again in
 the main tree under the story's key, as step 9's items 2 to 5 state it, with the prompt
 step 9 item 4 gives and one sentence added: any commit already in the story's commit
