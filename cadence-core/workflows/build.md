@@ -74,21 +74,124 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]
 Then the settings, in one call:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes workflow.inline_plan_threshold workflow.plan_check review.triggers.diff.when testing.scope
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes workflow.inline_plan_threshold workflow.plan_check review.triggers.diff.when testing.scope parallelization.enabled parallelization.use_worktrees parallelization.max_concurrent_agents
 ```
 
 With `review.triggers.diff.when` at `phase_end`, print one line, once for the run:
 the diff review runs per story until the sprint's review is built. The key
 changes nothing else here: a story's diff review is per story whatever it holds.
 
-Steps 6 to 11 run for one story of the answer's `stories` at a time, in the
-answer's order, each story planned just before it is built and never the whole
-sprint up front. A story already `in-progress` has its plan and goes on at the
+Unless step 5a puts the wave side by side, steps 6 to 11 run for one story of the
+answer's `stories` at a time, in the answer's order, each story planned just before
+it is built and never the whole sprint up front. A story already `in-progress` has its plan and goes on at the
 build; one in `review` goes straight to step 10 with no plan and no build, its
 `built` read from its recorded range as step 10 reads it, and step 10's answer
 and step 11 apply to it as to any checked story. A story that isn't built keeps
 its status, and the report names it. After the last story, or where a
 step sends the run to step 12, the run commits its records there and reports.
+</step>
+
+<step name="wave-mode">
+Step 5a. Before any story is planned, decide how the wave is built. It is built
+side by side, each story in its own worktree off the sprint branch's HEAD, only
+when ALL of these hold:
+
+- the answer holds two or more stories and every one is `ready`. A story already
+  `in-progress` or in `review` is resuming, and a wave of one always builds in the
+  main tree.
+- `parallelization.enabled` and `parallelization.use_worktrees` are both true.
+- the `Workflow` tool is in this session's tool list.
+- the host forks a worktree from HEAD, which is this call answering `parallelSafe: true`:
+
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/worktree-base.mjs" resolve
+  ```
+
+Make that call last, and only when the other three hold. When a condition is
+missing, print one line naming it, and the wave builds one at a time in the main
+tree, steps 6 to 11 as written. Nothing is asked about the host's setting: a
+`parallelSafe: false` or an `ok:false` is a missing condition, and the line says so.
+
+**Side by side.** Plan every story of the wave first, steps 6 to 8b for each in the
+answer's order, building none of them in between. A story that isn't built, held or
+not, leaves the wave and the report names it. When fewer than two stories are left,
+the ones left build one at a time in the main tree from step 9, and a story planned
+here is never planned again. Otherwise move each story that is left, in the main
+tree, and on `ok:false` print `detail` and `hint`; that story leaves the wave as
+above:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to in-progress
+```
+
+Then step 5b launches the wave.
+</step>
+
+<step name="launch">
+Step 5b. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/execute-workflow.md`
+once, and follow its section 1 for this wave with the sprint's file where it takes
+the phase and each story's file where it takes a plan. Its `plan-overlap` call and
+its pick of a wave aren't made: the wave call already answered this wave. Record the
+pre-wave HEAD once with `git rev-parse HEAD`, and print it.
+
+For each story of the wave:
+
+- Compose its executor brief with the main tree's root, which makes the paths the
+  brief names absolute there:
+
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story> --sprint <N> --role executor --out-dir <the scratch directory> --main-root <the main tree's root>
+  ```
+
+  On `ok:false`, print `detail` and `hint`; the story leaves the wave, stays
+  `in-progress` and is named in the report as not built.
+- Its own resolve, since the risk floor differs by story, with its own bracket:
+
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-executor --attempt 1 \
+    --sprint <the sprint file> --story <the story's file> \
+    --bracket-read "CLAUDE.md,<the brief path>"
+  ```
+
+  Keep its `agent_type` and `model` (null when it answered none), and relay each
+  `warnings[]` entry once for the run.
+- Its prompt is step 9 item 4's, with these added: the pre-wave HEAD as the commit
+  its worktree must start at; that section's restart sentence; the story's mode line
+  from `references/worktree-executor.md`, with N and the story's ID filled in, in place
+  of "Sequential executor on the normal working tree."; and the report path `<the scratch directory>/<story>-report.md`. Every `.planning/` path the
+  prompt names, the sprint file, the story's file and the brief, is the main tree's
+  absolute path. No range call is made for it: a worktree story's range is made after
+  its merge.
+
+When fewer than two stories are left, the ones left build one at a time in the main
+tree as a refused launch does below.
+
+**`args`**, with each story keyed by its file's path from the planning root, and
+`batch_size` the value of `parallelization.max_concurrent_agents`:
+
+```
+{"plans": [{"plan": "<the story's file's path from the planning root>", "prompt": "<that story's prompt>", "agent_type": "<its resolve's>", "model": "<its resolve's, or null>"}], "batch_size": <parallelization.max_concurrent_agents>}
+```
+
+**Launch** with the `Workflow` tool by its named entry `cadence:execute-wave` and
+`args`. If the name does not resolve, launch it with `scriptPath` set to
+`${CLAUDE_PLUGIN_ROOT}/workflows/execute-wave.js`. The result prints `Transcript dir`
+and `Run ID`: keep both, and end the turn. Keep as literals, since the next turn starts
+with nothing remembered: the scratch directory, `Transcript dir`, `Run ID`, the
+pre-wave HEAD, and for each story its brief path and its resolve's `agent_type` and
+`model`.
+
+**A launch the host refuses** closes each story's opened bracket as an `escalation`,
+one call per story, since no notice will come:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --sprint <the sprint file> --story <the story's file> --family lifecycle --event escalation --role cad-executor
+```
+
+Print one line, and build the wave one at a time in the main tree. These stories are
+already planned and already `in-progress`, so steps 6 to 8b and step 9's move aren't
+made again: each starts at step 9's item 2, the range rule's start form, and goes on
+from there, with step 10's check before the next story starts.
 </step>
 
 <step name="plan">
