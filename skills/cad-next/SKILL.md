@@ -1,6 +1,6 @@
 ---
 name: cad-next
-description: "Takes the agile path's next step: runs refinement or sprint planning when one is next, and names the build, the review or the retrospective as not built yet"
+description: "Takes the agile path's next step: runs refinement, sprint planning or a build when one is next, and names the review or the retrospective as not built yet"
 argument-hint: ""
 allowed-tools:
   - Read
@@ -9,11 +9,15 @@ allowed-tools:
   - Glob
   - AskUserQuestion
   - PushNotification
+  - Task
+  - Workflow
+  - Workflow(cadence:execute-wave)
+  - Workflow(cadence:review-panel)
 ---
 
 <objective>
-Take the agile path's next step. It runs refinement or sprint planning when one
-is next, and names the build, the review or the retrospective, saying it isn't
+Take the agile path's next step. It runs refinement, sprint planning or a build
+when one is next, and names the review or the retrospective, saying it isn't
 built yet. No other step starts.
 </objective>
 

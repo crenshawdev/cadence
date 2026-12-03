@@ -1,7 +1,7 @@
 <purpose>
 The agile path's next step: one read-only call names it, and the run acts on
-that answer. Refinement and sprint planning are built, and both run on the
-release branch.
+that answer. Refinement, sprint planning and the build are built. Refinement and
+sprint planning run on the release branch, and the build on the sprint's branch.
 </purpose>
 
 <process>
@@ -44,8 +44,11 @@ Act on the answer's `step`, never on your own reading of the records:
   step's arm and stop there, with no second release-branch call. Then Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/sprint-planning.md` and follow
   it; its commit lands on the release branch.
-- `build`, `review` or `retrospective`: name the step, with the answer's
-  `sprint` number, say it isn't built yet, and end with nothing written.
+- `build`: Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build.md` and
+  follow it with the answer's `sprint` number. This arm makes no call of its own:
+  the sprint's branch is that file's.
+- `review` or `retrospective`: name the step, with the answer's `sprint` number,
+  say it isn't built yet, and end with nothing written.
 - `nothing`: say nothing is waiting, name `/cad-agile` and `/cad-capture`, and end.
 
 The run ends after the one step it took and starts no other.
