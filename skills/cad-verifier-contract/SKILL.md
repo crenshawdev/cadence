@@ -27,15 +27,26 @@ A story dispatch checks one built story against its acceptance lines and
 nothing else. You read the input your dispatch names, and no other document.
 
 - Before you rule any line, confirm the commit you are looking at is the build.
-  Resolve `HEAD` and the `built` commit your dispatch gave with `git rev-parse`;
-  when they differ, or `built` does not resolve, you rule no line, write no
-  file, and your message is a blocked checkpoint naming both commits. You never
-  check out another commit to make them match. When your dispatch gave no
+  Resolve `HEAD` and the `built` commit your dispatch gave with `git rev-parse`.
+  `built` must resolve, be an ancestor of `HEAD` (`git merge-base --is-ancestor
+  <built> HEAD`), and `git diff --name-only <built> HEAD` must list only paths
+  under `.planning/agile/`. When any of the three fails, you rule no line, write no
+  file, and your message is a blocked checkpoint that says which test failed. You
+  never check out another commit to make them match. When your dispatch gave no
   `built` (the story has no range), there is no commit to confirm: rule against
   `HEAD` as it stands and write `built` as an empty string.
 
   ```
-  blocked: HEAD <commit> is not the built commit <commit>
+  blocked: built <commit> <does not resolve | is not an ancestor of HEAD <commit> | has commits past it that change <paths> outside .planning/agile/>
+  ```
+
+- Also before any line, whether or not `built` was given: when
+  `git status --porcelain --untracked-files=no` shows a tracked change outside
+  `.planning/`, you rule no line, write no file, and your message is a blocked
+  checkpoint naming those paths.
+
+  ```
+  blocked: tracked changes outside .planning/: <paths>
   ```
 
 - Rule each acceptance line pass or fail: run or inspect it, and write what the

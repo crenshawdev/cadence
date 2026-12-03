@@ -80,8 +80,10 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_t
 Steps 6 to 11 run for one story of the answer's `stories` at a time, in the
 answer's order, each story planned just before it is built and never the whole
 sprint up front. A story already `in-progress` has its plan and goes on at the
-build; one in `review` is left alone and named in the report. A story that isn't
-built keeps its status, and the report names it. After the last story, or where a
+build; one in `review` goes straight to step 10 with no plan and no build, its
+`built` read from its recorded range as step 10 reads it, and step 10's answer
+and step 11 apply to it as to any checked story. A story that isn't built keeps
+its status, and the report names it. After the last story, or where a
 step sends the run to step 12, the run commits its records there and reports.
 </step>
 
@@ -314,9 +316,11 @@ The prompt carries the sprint number, the story's ID, `built`, the input by its
 absolute path and the one file it writes, `<the scratch directory>/<story>-result.json`,
 which is never under `.planning/`. With `testing.scope` set it adds "A testing
 policy is active." and the suite command: `config.mjs get workflow.test_command`,
-or where that is null the project's manifest runner, saying which. The verifier
-confirms HEAD is `built` before it rules a line, which holds because no later
-story's commit has landed yet.
+or where that is null the project's manifest runner, saying which. Before it rules
+a line the verifier confirms `built` is an ancestor of HEAD with only
+`.planning/agile/` changed since, and that no tracked file outside `.planning/` is
+modified. The first holds because only an earlier run's records commit can sit past
+`built`, and it touches only `.planning/agile/`.
 
 Close the bracket before anything else. An empty or unusable return goes to a
 scratch file and rides `--detail-file`:
@@ -341,8 +345,9 @@ result call is the only way there. Read the answer's `record.status`:
   lines. The story goes to step 11 for its one fix round, with the verifier's file
   as the failing lines.
 - **An unusable check.** An empty or unusable return, a `blocked:` return from the
-  verifier (HEAD is not `built`), a missing file, or a result call that answers
-  `ok:false` reads as no pass: print `detail` and `hint` or what came back, the
+  verifier (`built` is not an ancestor of HEAD, a commit past it changes more than
+  `.planning/agile/`, or a tracked file outside `.planning/` is modified), a missing
+  file, or a result call that answers `ok:false` reads as no pass: print `detail` and `hint` or what came back, the
   story stays in `review`, the run names it and goes to step 12, and the next
   run's wave call answers it first.
 </step>
@@ -421,7 +426,7 @@ Step 13. Report, in this order:
 
 - The sprint's number and branch.
 - Each story of the wave: `done`, or failed with its failing lines, or not built
-  with why, including one still in `review`.
+  with why, including one still in `review` after an unusable check.
 - The stories the wave left out, each with its reason. A held story is named as
   held, with why, and the sprint's review is where it goes back to be split.
 - The commit.
