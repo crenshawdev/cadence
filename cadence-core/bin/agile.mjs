@@ -13,7 +13,7 @@
 //        agile.mjs story add --payload <file> | story edit --id <story ID> --payload <file> | story show --id <story ID>
 //        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]   (never --to done: only story result reaches done)
 //        agile.mjs story result --id <story ID> --payload <file>   (the verifier's result for a story in review: the one call that moves a story to done)
-//        agile.mjs story hold --id <story ID> --why <reason>   (records on a ready story of an open sprint that it is held for the sprint's review; it stays ready)
+//        agile.mjs story hold --id <story ID> --why <reason> | story hold --id <story ID> --why-file <file>   (the file carries a reason drawn from agent output; records on a ready story of an open sprint that it is held for the sprint's review; it stays ready)
 //        agile.mjs story brief --id <story ID> --sprint <sprint number> --role <story|executor|verifier> [--out-dir <folder>] [--main-root <folder>]   (what that role reads for the story; written to --out-dir, which is outside the agile folder, or checked and not written)
 //        agile.mjs story size --id <story ID> [--max-tasks <whole number>] [--max-bytes <whole number>]   (the story's plan tasks and declared bytes against the ceilings given; read-only)
 //        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit>
@@ -51,6 +51,7 @@ import { sprintWave } from './lib/agile-wave.mjs';
 import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
+import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
 import { checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
@@ -465,7 +466,7 @@ function planningDir(given) {
 /** Each record call and the flags it reads. */
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
   'epic add': ['--payload'], 'epic intake': ['--payload', '--brief'], 'epic show': ['--id'], 'epic close': ['--id'],
-  'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why'], 'story split': ['--id', '--payload'],
+  'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story split': ['--id', '--payload'],
   'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'],
   'backlog show': [], 'backlog add': ['--payload'], 'backlog move': ['--id', '--to', '--before', '--after'],
   'backlog cut': ['--id', '--payload'],
@@ -473,7 +474,7 @@ const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
 
 /** The spelling each ID flag must have, and how a refusal says it. */
 /** The flags a call may leave out. */
-const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'backlog move': ['--to', '--before', '--after'], 'epic intake': ['--payload', '--brief'] });
+const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'story hold': ['--why', '--why-file'], 'backlog move': ['--to', '--before', '--after'], 'epic intake': ['--payload', '--brief'] });
 
 
 const ID_RULES = /** @type {Record<string, [(v: string) => boolean, string]>} */ ({
@@ -556,7 +557,7 @@ function recordCall(key, dir, flags) {
   const [kind, verb] = key.split(' ');
   for (const [flag, value] of Object.entries(flags)) {
     const [rule, spelled] = ID_RULES[key === 'story split' && flag === '--id' ? 'split' : flag === '--story' ? 'story' : flag === '--sprint' ? 'sprint' : kind];
-    if (flag !== '--payload' && flag !== '--brief' && flag !== '--to' && flag !== '--why' && value !== undefined && !rule(value)) {
+    if (flag !== '--payload' && flag !== '--brief' && flag !== '--to' && flag !== '--why' && flag !== '--why-file' && value !== undefined && !rule(value)) {
       return refuse({ reason: 'bad-id', detail: `${JSON.stringify(value)} is not ${spelled}`,
         hint: `give ${flag} ${spelled}, then re-run; nothing was written` });
     }
@@ -570,6 +571,14 @@ function recordCall(key, dir, flags) {
     const got = readPayload(flags['--payload']);
     if (got.ok === false) return refuse(got.refusal);
     body = got.value;
+  }
+  // a hold's reason rides --why, or a file when it came from agent output, where $(...) in a shell word would run first
+  let why = flags['--why'];
+  if (key === 'story hold') {
+    const asked = Object.fromEntries([['why', flags['--why']], ['why-file', flags['--why-file']]].filter(([, v]) => v !== undefined));
+    const read = resolveTextFlag(asked, 'why', key);
+    if (!read.ok) return refuse({ reason: 'bad-reason', detail: read.detail, hint: 'give one of --why <reason> or --why-file <file holding the reason>, then re-run; nothing was written' });
+    if (read.value !== undefined) why = read.value;
   }
   let folder;
   if (flags['--brief'] !== undefined) {
@@ -595,7 +604,7 @@ function recordCall(key, dir, flags) {
             : key === 'story split' ? splitBacklogStory(agile, id, body)
             : key === 'story move' ? moveStory(agile, id, String(flags['--to']), flags['--sprint'])
             : key === 'story result' ? recordStoryResult(agile, id, body)
-            : key === 'story hold' ? holdStory(agile, id, flags['--why'])
+            : key === 'story hold' ? holdStory(agile, id, why)
             : key === 'sprint add' ? makeSprint(agile, body)
               : key === 'sprint add-story' ? addStoryToSprint(agile, id, String(flags['--story']))
                 : key === 'sprint move' ? moveSprint(agile, id, String(flags['--to'])) : readSprint(agile, id);

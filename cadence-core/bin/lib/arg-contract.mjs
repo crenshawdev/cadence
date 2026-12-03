@@ -1017,6 +1017,8 @@ export const CONTRACTS = {
     'story hold': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--why': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // --why's path transport: a reason drawn from agent output rides a file, since $(...) inside a double-quoted shell word runs before Node starts
+      '--why-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // what one role reads for a story (D-19): --id the story, --sprint the sprint that lists it, --role story, executor or verifier; --out-dir is where the file is written
     // (outside the agile folder, none means compose and check only) and --main-root the main tree's root, which makes the paths it names absolute there

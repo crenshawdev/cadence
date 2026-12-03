@@ -27,7 +27,7 @@ export const CODES = Object.freeze({
  */
 export const TEXT_FLAGS = Object.freeze([
   'detail', 'read', 'text', 'label', 'next',
-  'reason', 'reported', 'cause', 'fix', 'evidence',
+  'reason', 'reported', 'cause', 'fix', 'evidence', 'why',
 ]);
 
 /**
@@ -154,6 +154,13 @@ export const TEXT_TRANSPORT = Object.freeze([
   row({
     surface: 'cadence-core/workflows/verify.md', flag: '--next', value: "<next phase's /cad-context, or /cad-milestone if this was the last - the audit gate precedes any ship>", derived: false,
     reason: 'a literal slash command this workflow authors, chosen by whether a next phase exists (D-02)',
+  }),
+
+  // --- a story's hold: the reason is the workflow's figures or the planner's words ------
+  // build.md's PHASE TOO BIG arm passes the planner's reason as --why-file, which no row is needed for; this one inline site is the over-ceiling hold
+  row({
+    surface: 'cadence-core/workflows/build.md', flag: '--why', value: "<the plan's tasks against the ceiling>", derived: false,
+    reason: "the workflow composes this from two whole numbers the story size call answered, the plan's task count and the ceiling, so nothing the planner or the repository wrote reaches the shell word",
   }),
 
   // --- the two sites that name `--text` in order to FORBID it ---------------

@@ -145,8 +145,13 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint 
 ```
 
 - `## PLANNING COMPLETE`: step 7.
-- `## PHASE TOO BIG`: hold the story with what the planner said as why (step 7's
-  hold call), and it isn't built.
+- `## PHASE TOO BIG`: hold the story with what the planner said as why, and it
+  isn't built. That reason is agent output, so it rides a file: write it with the
+  Write tool to `<the scratch directory>/<story>-why.txt` and run
+
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story hold --id <story> --why-file <that file>
+  ```
 - An empty or unmarked return: the story isn't built and isn't held. Name it with
   what came back.
 </step>
@@ -209,6 +214,9 @@ and this close once the executor is back, whatever it returned:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story> --last HEAD
 ```
 
+A close that answers `ok:false` prints `detail` and `hint`, and the story stays
+`in-progress` with its range open: it is never moved to `review` on an open range.
+
 The script keeps the start a stopped build left, extends the story's last range or
 adds one, and drops a start no commit followed, so the run never notes a commit
 itself and no commit made for a story is left out of its record. A start refused
@@ -259,8 +267,8 @@ Then, for the story:
 
    `--detail-file` rides only a checkpoint return, and `--replay` only when the
    digest's `Commits:` read `none (already applied)`.
-6. On `PLAN COMPLETE`, move the story, and on `ok:false` print `detail` and `hint`
-   and leave it `in-progress`:
+6. On `PLAN COMPLETE`, and only when the close answered `ok:true`, move the story,
+   and on `ok:false` print `detail` and `hint` and leave it `in-progress`:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to review
