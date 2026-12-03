@@ -15,6 +15,7 @@
 //        agile.mjs story result --id <story ID> --payload <file>   (the verifier's result for a story in review: the one call that moves a story to done)
 //        agile.mjs story hold --id <story ID> --why <reason>   (records on a ready story of an open sprint that it is held for the sprint's review; it stays ready)
 //        agile.mjs story brief --id <story ID> --sprint <sprint number> --role <story|executor|verifier> [--out-dir <folder>] [--main-root <folder>]   (what that role reads for the story; written to --out-dir, which is outside the agile folder, or checked and not written)
+//        agile.mjs story size --id <story ID> [--max-tasks <whole number>] [--max-bytes <whole number>]   (the story's plan tasks and declared bytes against the ceilings given; read-only)
 //        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit>
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
 //        agile.mjs sprint move --id <sprint number> --to <state>
@@ -32,6 +33,7 @@
 // /cad-agile can run it before the switch
 // step names the next step /cad-next takes and writes nothing; while a setup question is open it refuses and points to /cad-agile
 // story brief is the story form of planning.mjs brief (D-19): it composes what the planner, the executor or the verifier reads for a story from the records alone, and its answer names the file and its size, never the text
+// story size is the story form of planning.mjs plan-size (D-19): it counts a story's plan tasks and its declared bytes, compares each with a ceiling only when one is passed, and reads no config
 // sprint wave is D-20's wave and plan-overlap's story form in one call: the ready stories that build on nothing unfinished, are not held and share no file, or the unfinished ones; it writes nothing and reads no config
 // sprint ready lists the ready stories sprint planning shows, in backlog order, and writes nothing; given --set it checks that set against the two pick rules instead
 // the epic, story, sprint and backlog calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
@@ -47,6 +49,8 @@ import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
 import { sprintWave } from './lib/agile-wave.mjs';
 import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
+import { storyPlanSize } from './lib/agile-plan-size.mjs';
+import { requireInt } from './lib/require-int.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
 import { checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
@@ -690,6 +694,27 @@ function storyBriefCall(dir, f) {
   emit({ ok: true, story: id, sprint: Number(f['--sprint']), role, bytes: got.bytes, ...(path !== undefined ? { path } : {}) });
 }
 
+/**
+ * A story's plan size, read-only (D-19). A ceiling is the caller's own number, never read from config here.
+ * @param {string} dir @param {string | undefined} id @param {string | undefined} maxTasks @param {string | undefined} maxBytes
+ */
+function storySizeCall(dir, id, maxTasks, maxBytes) {
+  if (id === undefined) return refuse({ reason: 'missing-flag', detail: 'story size needs --id', hint: 'add --id with the story ID, then re-run; nothing was written' });
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  /** @type {Record<string, number | null>} */
+  const ceilings = { '--max-tasks': null, '--max-bytes': null };
+  for (const [flag, raw] of [['--max-tasks', maxTasks], ['--max-bytes', maxBytes]]) {
+    if (raw === undefined) continue;
+    const parsed = requireInt(raw);
+    if (parsed.ok === false) return refuse({ reason: 'bad-args', detail: `${flag} must be a whole number, not ${JSON.stringify(raw)}`, hint: `give ${flag} a whole number, or leave it out to size without that ceiling; nothing was read` });
+    ceilings[/** @type {string} */ (flag)] = parsed.value;
+  }
+  const got = storyPlanSize(agileDir(dir), id, ceilings['--max-tasks'], ceilings['--max-bytes']);
+  if (got.ok === false) return refuse({ reason: got.reason, detail: got.detail, hint: got.hint || RECORD_HINTS[got.reason] || 'fix what the detail names, then re-run; nothing was written' });
+  emit(got);
+}
+
 // what both branch calls start from: the agile-path refusal, the answered release branch name and the repository; never reads integration_branch or auto_branch (D-12)
 function branchGround(dir) {
   const refused = recordRefusal(dir);
@@ -1188,6 +1213,7 @@ try {
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
   else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start') });
   else if (key === 'sprint ready') readyCall(planningDir(arg(key, '--dir')), arg(key, '--set'));
+  else if (key === 'story size') storySizeCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--max-tasks'), arg(key, '--max-bytes'));
   else if (key === 'story brief') {
     storyBriefCall(planningDir(arg(key, '--dir')), Object.fromEntries(['--id', '--sprint', '--role', '--out-dir', '--main-root'].map((flag) => [flag, arg(key, flag)])));
   } else if (key === 'sprint wave') waveCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
@@ -1202,7 +1228,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|split|range | sprint add|add-story|show|move|ready|wave|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|show|move|ready|wave|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);

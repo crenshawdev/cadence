@@ -1027,6 +1027,12 @@ export const CONTRACTS = {
       '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--main-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the story's plan size (D-19): --max-tasks and --max-bytes are the ceilings the caller already resolved, whole numbers; a ceiling left out is not compared
+    'story size': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--max-tasks': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--max-bytes': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the split names the story as --id and holds its parts, and the rev its show gave, in the payload
     'story split': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
