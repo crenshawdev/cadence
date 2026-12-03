@@ -283,6 +283,54 @@ makes for a refused launch, and it starts at step 9's item 2, already planned an
 already `in-progress`.
 </step>
 
+<step name="after-merge">
+Step 5e. After the merges, the stories that merged get their suite, their reviews and
+their check, in the main tree on the sprint's branch, as step 5 of
+`references/execute-parallel.md` and section 2 of `references/execute-workflow.md`
+state it for a wave wider than 1, with the story where they name the plan. Every
+`agile.mjs` call here runs in the main tree. A story's own range in this step is the
+HEAD before its merge and the HEAD its merge produced, the pair step 5d kept, and a
+story with no branch has one commit for both.
+
+1. **The suite** runs once after the wave's merges. Read the command here:
+   `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.test_command`,
+   and run it once if set. With `testing.scope` set and the key null, run the suite the
+   project's manifest names and say which. With `testing.scope` unset, a null key runs
+   nothing.
+2. **The runs come first.** For every merged story, in the wave's order, step 9a's skip
+   or `risk-check run` over its pair: the skip when the two ends are one commit, with
+   the HEAD before its merge as `--sha`, and otherwise the run with that HEAD as
+   `--base` and the HEAD its merge produced as `--head`. The one-time ask for
+   `surfaces-unanswered` is made once.
+3. **Then the fires.** Each `risk_surface` fire a run called for is blocking whatever
+   the setting holds, as step 9a states it (D-13), and each story's `diff` review is
+   step 9b's, per story whatever `review.triggers.diff.when` holds, with its pair as
+   the refs. A fix a fire calls for is made as step 9 states.
+4. **Then each story's `risk-check status`** over its pair, as step 9a states it. The
+   call counts every story whose executor returned, so one story's waits on its
+   wave-mates' records, which is why every run comes first. A story whose `status`
+   refuses is not checked: the report names it, it stays in `review`, and the others
+   go on.
+5. **Then the check**, one story at a time in the wave's order: step 10 for the
+   story, and step 11's one fix round on a failing line. Where steps 10 and 11 send
+   the run to the next story of the answer or to step 12, this step's next merged
+   story is checked instead, and the run goes to step 12 after the last one.
+
+**A fix made here** is a `cad-executor` dispatch in the main tree, so it follows
+step 9's range rule and step 9a's risk rule: the start before it, the close after it,
+and the risk step over what it added before the story's next check.
+
+A story that still fails after its fix round doesn't stop the reviews and checks of
+the wave's other merged stories. They are already built, and each ends `done` or
+failed in this run (D-32). The run names the failed story and plans and builds no new
+story, which is what "the run ends" means for a wave. A story the wave left out stays
+`ready`, and a story rebuilt in the main tree after a `blocked` halt waits for this
+step, since its risk status waits on its wave-mates' records.
+
+The run then goes to its end as step 12 and step 13 state: one wave, and no second
+wave starts.
+</step>
+
 <step name="plan">
 Step 6. Compose the story's input into the scratch directory, and keep the path
 the answer names:
