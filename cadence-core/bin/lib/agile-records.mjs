@@ -1005,6 +1005,11 @@ export function recordStoryRange(agile, id, form, git) {
     };
     const refused = judged(pair);
     if (refused) return refused;
+    /** The commits a range holds past its first, on its first-parent line. @param {{first: string, last: string}} range */
+    const claimed = (range) => {
+      const got = git.line(range);
+      return got.ok === false ? got : { ok: /** @type {const} */ (true), ids: new Set(got.ids.slice(0, -1)) };
+    };
     // a call whose pair is one of the ranges, or inside one, adds nothing, wherever in the list that range sits
     let inside = closed.some((r) => r.first === pair.first && r.last === pair.last);
     for (const r of inside ? [] : closed) {
@@ -1014,6 +1019,25 @@ export function recordStoryRange(agile, id, form, git) {
       if (at >= 0 && from > at) { inside = true; break; }
     }
     if (inside) return open ? write(closed, rec.no_commit) : same;
+    // a commit lives in one range of one story: the pair may not take in any commit the story's earlier ranges or another story of the sprint already hold
+    const mine = claimed(pair);
+    if (mine.ok === false) return mine;
+    /** @type {[string, {first: string, last: string}][]} */
+    const held = closed.map((r) => [id, r]);
+    for (const other of sprint.record.stories) {
+      if (other === id) continue;
+      const theirs = readStory(agile, other);
+      if (theirs.ok === false) return no(`sprint ${number} lists ${other}, which doesn't read valid: ${theirs.detail}`, 'invalid-record');
+      for (const r of theirs.record.range) if (r.last !== '') held.push([other, r]);
+    }
+    for (const [owner, r] of held) {
+      const theirs = claimed(r);
+      if (theirs.ok === false) return theirs;
+      const shared = [...mine.ids].find((c) => theirs.ids.has(c));
+      if (shared !== undefined) {
+        return no(`${id}: the range ${pair.first.slice(0, 10)}..${pair.last.slice(0, 10)} holds ${shared.slice(0, 10)}, which ${owner === id ? 'its own earlier range' : `${owner}'s range`} ${r.first.slice(0, 10)}..${r.last.slice(0, 10)} already holds`, 'range-overlap');
+      }
+    }
     const before = closed[closed.length - 1];
     if (before !== undefined && before.last === pair.first) {
       const stored = { first: before.first, last: pair.last };
