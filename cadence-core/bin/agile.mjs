@@ -34,7 +34,7 @@
 // step names the next step /cad-next takes and writes nothing; while a setup question is open it refuses and points to /cad-agile
 // story brief is the story form of planning.mjs brief (D-19): it composes what the planner, the executor or the verifier reads for a story from the records alone, and its answer names the file and its size, never the text
 // story size is the story form of planning.mjs plan-size (D-19): it counts a story's plan tasks and its declared bytes, compares each with a ceiling only when one is passed, and reads no config
-// sprint wave is D-20's wave and plan-overlap's story form in one call: the ready stories that build on nothing unfinished, are not held and share no file, or the unfinished ones; it writes nothing and reads no config
+// sprint wave is D-20's wave and plan-overlap's story form in one call: the ready stories that build on nothing unfinished, are not held and share no file, or the unfinished ones; it writes nothing and reads no config; either answer names each held story and each other story left out
 // sprint ready lists the ready stories sprint planning shows, in backlog order, and writes nothing; given --set it checks that set against the two pick rules instead
 // the epic, story, sprint and backlog calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
 // read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
