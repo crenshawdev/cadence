@@ -810,8 +810,10 @@ function landingStart(c, had) {
   const picks = {};
   /** @type {Record<string, number>} */
   const rank = {};
-  if (accepted.length) {
-    const gone = accepted.filter((/** @type {string} */ s) => byId[s].range.first === '');
+  // a story whose build made no commit has nothing to pick, and the record says so (D-33)
+  const landable = accepted.filter((/** @type {string} */ s) => !(byId[s].no_commit && byId[s].range.length === 0));
+  if (landable.length) {
+    const gone = landable.filter((/** @type {string} */ s) => byId[s].range.length === 0);
     if (gone.length) {
       return { ok: false, reason: 'no-range', detail: `${gone.join(', ')} ${gone.length === 1 ? 'has' : 'have'} no recorded commit range, so what to cherry-pick isn't known`,
         hint: 'a story\'s build records its range; fill it in or send the story back, then re-run; nothing was written' };
@@ -820,12 +822,19 @@ function landingStart(c, had) {
     if (hist.ok === false) return hist;
     /** @type {string[]} */
     const bad = [];
-    for (const story of accepted) {
-      const got = readRange(root, from.sha, byId[story].range);
-      if ('why' in got) bad.push(`${story}: ${got.why}`);
-      else if (got.ok === false) return got;
-      else picks[story] = got.picks;
-      rank[story] = hist.rank.get(byId[story].range.last.toLowerCase()) ?? 0;
+    for (const story of landable) {
+      /** @type {{first: string, last: string}[]} */
+      const ranges = byId[story].range;
+      picks[story] = [];
+      for (const [i, range] of ranges.entries()) {
+        const at = ranges.length > 1 ? `${story} (range ${i + 1})` : story;
+        if (range.last === '') { bad.push(`${at}: its build hasn't come back, so the range is still open`); break; }
+        const got = readRange(root, from.sha, range);
+        if ('why' in got) { bad.push(`${at}: ${got.why}`); break; }
+        if (got.ok === false) return got;
+        picks[story].push(...got.picks);
+      }
+      rank[story] = hist.rank.get(ranges[0].last.toLowerCase()) ?? 0;
     }
     if (bad.length) {
       return { ok: false, reason: 'bad-range', detail: `a story's recorded range can't be cherry-picked: ${bad.join('; ')}`,
@@ -837,7 +846,7 @@ function landingStart(c, had) {
   // the ignore line goes in before the file is made, so the file is never there unignored
   const ignored = ignoreLandingFiles(root, fromRoot(root, landingGlob(resolve(agile))));
   if (ignored.ok === false) return ignored;
-  if (accepted.length) {
+  if (landable.length) {
     const taken = (/** @type {string} */ sha) => ({ ok: false, reason: 'branch-taken', detail: `${name} exists at ${sha.slice(0, 10)}, and ${release} is at ${relTip.slice(0, 10)}`,
       hint: `delete or rename the branch ${name}, then re-run; nothing was written` });
     const there = readBranch(root, name);
@@ -854,7 +863,7 @@ function landingStart(c, had) {
     }
     made.landing_branch = name;
     made.landing_base = base;
-    made.accepted = buildOrder(accepted, byId, rank).map((story) => ({ story, picks: picks[story] }));
+    made.accepted = buildOrder(landable, byId, rank).map((story) => ({ story, picks: picks[story] }));
   }
   return { ok: true, record: made, was: made };
 }
