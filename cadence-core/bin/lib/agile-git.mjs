@@ -329,6 +329,30 @@ export function readRange(root, sprintSha, { first, last }) {
   return { ok: true, picks: commits.slice(0, at).filter((c) => c.length <= 2).map((c) => c[0]).reverse() };
 }
 
+/**
+ * The full ID of the commit a value names, or why it names none. A value that starts with a dash or holds a control character is never handed to git.
+ * @param {string} root @param {string} value
+ */
+export function readCommit(root, value) {
+  if (typeof value !== 'string' || value === '' || value.startsWith('-') || /[\u0000-\u001f]/.test(value)) return noRange(`${JSON.stringify(value)} names no commit`);
+  const got = git(root, ['rev-parse', '--verify', '--quiet', `${value}^{commit}`]);
+  if (got.timedOut) return failed('answer in time');
+  const sha = got.stdout.trim();
+  return got.ok && sha !== '' ? { ok: true, sha } : noRange(`${JSON.stringify(value)} names no commit`);
+}
+
+/**
+ * The commits on a range's first-parent line, from its `last` back to its `first` and both included, newest first; empty when `first` isn't on that line.
+ * @param {string} root @param {{first: string, last: string}} range
+ */
+export function rangeLine(root, { first, last }) {
+  const got = merging(root, ['rev-list', '--first-parent', last]);
+  if (!got.ok) return mergeFailed('walk the first-parent line of a range', got.timedOut);
+  const ids = lines(got.stdout);
+  const at = ids.indexOf(first.toLowerCase());
+  return { ok: true, ids: at < 0 ? [] : ids.slice(0, at + 1) };
+}
+
 /** Where each commit of `sha`'s history sits, oldest first, so two ranges' last commits can be put in order. @param {string} root @param {string} sha */
 export function historyRanks(root, sha) {
   const got = merging(root, ['rev-list', '--topo-order', '--reverse', sha]);

@@ -911,6 +911,120 @@ export function recordSprintBranch(agile, number, step) {
 }
 
 
+/**
+ * The git reads a story's range call needs, handed in so this file runs no git child. `tip` answers `{ok, sha}` for a branch (`sha` null when there is none),
+ * `commit` the full ID a value names, `read` the landing's own read of a range against the branch's tip, and `line` the commits a range's first-parent line holds.
+ * A read that can't be made answers `{ok: false, why}` for the caller's value, or a refusal for git itself.
+ * @typedef {{tip: (branch: string) => any, commit: (value: string) => any, read: (tip: string, range: {first: string, last: string}) => any, line: (range: {first: string, last: string}) => any}} StoryGit
+ */
+
+/** The sprint that isn't closed and lists the story, or the refusal. @param {string} agile @param {string} id */
+function openSprintOf(agile, id) {
+  for (const n of sprintNumbers(agile)) {
+    const got = readSprint(agile, n);
+    if (got.ok === false) return got;
+    if (got.record.status !== 'closed' && got.record.stories.includes(id)) return got;
+  }
+  return no(`${id} isn't in a sprint that's still open, so there is no branch its commits are read against`, 'no-sprint');
+}
+
+/**
+ * Record the commits made for a story (D-23, D-25, D-30, D-33), under the agile lock. The form is one of three:
+ * `{start: true}` opens a range at the tip of the story's sprint branch, `{last}` closes the open range at that commit, and `{first, last}` records a pair.
+ * A pair extends the story's last range when its `first` is that range's `last`, and joins the list otherwise. A range the landing couldn't read is refused,
+ * judged against the sprint branch's tip as passed and as stored, and a call that adds nothing new writes nothing. The answer is the record.
+ * @param {string} agile @param {string} id @param {{start?: boolean, first?: string, last?: string}} form @param {StoryGit} git
+ * @returns {{ok: true, record: AgileRecord} | Refused}
+ */
+export function recordStoryRange(agile, id, form, git) {
+  if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const had = readStory(agile, id);
+    if (had.ok === false) return had.reason === 'no-record' ? no(`${id} has no record`, 'unknown-story') : had;
+    const rec = had.record;
+    const sprint = openSprintOf(agile, id);
+    if (sprint.ok === false) return sprint;
+    const { number, branch } = sprint.record;
+    if (branch === '') return { ...no(`sprint ${number} names no branch`, 'no-sprint-branch'), hint: 'run agile.mjs sprint branch --id, then re-run; nothing was written' };
+    const tip = git.tip(branch);
+    if (tip.ok === false) return tip;
+    if (tip.sha === null) return no(`sprint ${number}'s record names the branch ${branch}, which doesn't exist`, 'branch-gone');
+    /** @type {{first: string, last: string}[]} */
+    const list = rec.range;
+    const open = list.length && list[list.length - 1].last === '' ? list[list.length - 1] : null;
+    const closed = open ? list.slice(0, -1) : list;
+    const same = { ok: /** @type {const} */ (true), record: rec };
+    /** @param {{first: string, last: string}[]} range @param {boolean} mark */
+    const write = (range, mark) => {
+      writeRecord(storyRecord(agile, id), { ...rec, range, no_commit: mark });
+      const now = readStory(agile, id);
+      return now.ok ? { ok: /** @type {const} */ (true), record: now.record } : now;
+    };
+    /** @param {string} value */
+    const named = (value) => {
+      const got = git.commit(value);
+      return 'why' in got ? no(`${id}: ${got.why}`, 'bad-commit') : got;
+    };
+
+    if (form.start) {
+      if (open) return same;
+      for (const other of sprint.record.stories) {
+        if (other === id) continue;
+        const theirs = readStory(agile, other);
+        if (theirs.ok === false) return no(`sprint ${number} lists ${other}, which doesn't read valid: ${theirs.detail}`, 'invalid-record');
+        const r = theirs.record.range;
+        if (r.length && r[r.length - 1].last === '') {
+          return { ...no(`${other} holds an open range in sprint ${number}, and only one story's build is open at a time`, 'range-open'),
+            hint: `close ${other}'s range with story range --id ${other} --last <the tip>, then re-run; nothing was written` };
+        }
+      }
+      return write([...list, { first: tip.sha, last: '' }], rec.no_commit);
+    }
+
+    const last = named(/** @type {string} */ (form.last));
+    if (last.ok === false) return last;
+    /** @type {{first: string, last: string}} */
+    let pair;
+    if (form.first === undefined) {
+      if (!open) return same;
+      // no commit was made: the open range goes, and a story left with no range says its build made none
+      if (last.sha === open.first) return write(closed, closed.length === 0 ? true : rec.no_commit);
+      pair = { first: open.first, last: last.sha };
+    } else {
+      if (open) return no(`${id} holds an open range, so a pair of commits isn't recorded until it is closed`, 'range-open');
+      const first = named(form.first);
+      if (first.ok === false) return first;
+      pair = { first: first.sha, last: last.sha };
+    }
+
+    /** @param {{first: string, last: string}} range */
+    const judged = (range) => {
+      const got = git.read(tip.sha, range);
+      if ('why' in got) return no(`${id}: ${got.why}`, 'bad-range');
+      return got.ok === false ? got : null;
+    };
+    const refused = judged(pair);
+    if (refused) return refused;
+    // a call whose pair is one of the ranges, or inside one, adds nothing, wherever in the list that range sits
+    let inside = closed.some((r) => r.first === pair.first && r.last === pair.last);
+    for (const r of inside ? [] : closed) {
+      const line = git.line(r);
+      if (line.ok === false) return line;
+      const [at, from] = [line.ids.indexOf(pair.last), line.ids.indexOf(pair.first)];
+      if (at >= 0 && from > at) { inside = true; break; }
+    }
+    if (inside) return open ? write(closed, rec.no_commit) : same;
+    const before = closed[closed.length - 1];
+    if (before !== undefined && before.last === pair.first) {
+      const stored = { first: before.first, last: pair.last };
+      const wrong = judged(stored);
+      if (wrong) return wrong;
+      return write([...closed.slice(0, -1), stored], false);
+    }
+    return write([...closed, pair], false);
+  });
+}
+
 /** What is wrong with a landing file across its fields, or null: a branch and its base come together, a pick's tip and a pass need a branch, and a pass is the pick's tip. @param {AgileRecord} r */
 function landingProblem(r) {
   if ((r.landing_branch === '') !== (r.landing_base === '')) return 'must hold a landing branch and the commit it was made at together, or neither';

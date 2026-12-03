@@ -12,6 +12,7 @@
 //        agile.mjs epic add --payload <file> | epic show --id <epic ID> | epic close --id <epic ID>   [--dir <.planning>]
 //        agile.mjs story add --payload <file> | story edit --id <story ID> --payload <file> | story show --id <story ID>
 //        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]
+//        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit>
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
 //        agile.mjs sprint move --id <sprint number> --to <state>
 //        agile.mjs sprint ready [--set <story IDs, comma separated>]   (the ready stories in backlog order; with --set, the set's check; read-only)
@@ -39,13 +40,13 @@ import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, switchListFil
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, readBranch, readMain, readRange, runSuite } from './lib/agile-git.mjs';
+import { checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readMain, readRange, runSuite } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, buildOrder, recordSprintBranch, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { addBacklogItem, addStoryToSprint, buildOrder, recordSprintBranch, closeEpic, cutBacklogItem, editStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -868,6 +869,33 @@ function landingStart(c, had) {
   return { ok: true, record: made, was: made };
 }
 
+/**
+ * A story's commit range (D-23, D-25, D-30): the pair of commits a build made, or the start or close of a main-tree build's open range. It reads no
+ * config and needs no release branch name, only the records and the repository. The call's form is judged before anything is read.
+ * @param {string} dir @param {{id: string | undefined, first: string | undefined, last: string | undefined, start: boolean}} f
+ */
+function storyRangeCall(dir, f) {
+  const nothing = 'then re-run; nothing was written';
+  if (f.id === undefined) return refuse({ reason: 'missing-flag', detail: 'story range needs --id', hint: `add --id with a story ID, ${nothing}` });
+  if (!validStoryId(f.id)) return refuse({ reason: 'bad-id', detail: `${JSON.stringify(f.id)} is not a story ID like ST-1`, hint: `give --id a story ID like ST-1, ${nothing}` });
+  const form = f.start ? 'start' : f.first !== undefined && f.last !== undefined ? 'pair' : f.last !== undefined ? 'close' : '';
+  if (form === '' || (f.start && (f.first !== undefined || f.last !== undefined)) || (f.first !== undefined && f.last === undefined)) {
+    return refuse({ reason: 'range-form', detail: 'story range takes --start, or --last alone, or --first with --last',
+      hint: `give one of those, ${nothing}` });
+  }
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  const root = dirname(resolve(dir));
+  const repo = checkRepo(root);
+  if (repo.ok === false) return refuse(repo);
+  const done = recordStoryRange(agileDir(dir), f.id, { start: f.start, first: f.first, last: f.last }, {
+    tip: (branch) => readBranch(root, branch), commit: (value) => readCommit(root, value),
+    read: (tip, range) => readRange(root, tip, range), line: (range) => rangeLine(root, range),
+  });
+  if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || `fix what the detail names, ${nothing}` });
+  emit({ ok: true, record: done.record });
+}
+
 /** @param {string} dir @param {string | undefined} id @param {string | undefined} back */
 function landingStartCall(dir, id, back) {
   const bad = landingId(id, 'sprint landing-start');
@@ -1089,6 +1117,7 @@ try {
   else if (argv[0] === 'setup') emit({ ok: true, ...setupOpen(planningDir(arg('setup', '--dir'))) });
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
+  else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start') });
   else if (key === 'sprint ready') readyCall(planningDir(arg(key, '--dir')), arg(key, '--set'));
   else if (key === 'sprint branch') sprintBranchCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint merge-back') mergeBackCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
@@ -1101,7 +1130,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|split | sprint add|add-story|show|move|ready|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|split|range | sprint add|add-story|show|move|ready|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);
