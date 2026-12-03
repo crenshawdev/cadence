@@ -1018,6 +1018,15 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--why': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // what one role reads for a story (D-19): --id the story, --sprint the sprint that lists it, --role story, executor or verifier; --out-dir is where the file is written
+    // (outside the agile folder, none means compose and check only) and --main-root the main tree's root, which makes the paths it names absolute there
+    'story brief': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--role': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--main-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the split names the story as --id and holds its parts, and the rev its show gave, in the payload
     'story split': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
