@@ -74,7 +74,7 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]
 Then the settings, in one call:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes workflow.inline_plan_threshold testing.scope
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes workflow.inline_plan_threshold workflow.plan_check testing.scope
 ```
 
 Steps 6 to 11 run for one story of the answer's `stories` at a time, in the
@@ -222,6 +222,70 @@ wrote it, dispatch the planner once more as step 6 does, with `--attempt 2`,
 session wrote it, revise it here from the refusal. Write that plan as step 7
 does, size it again and make this call again. A second refusal means the story
 isn't built.
+</step>
+
+<step name="plan-check">
+Step 8a. The plan checker runs for every story when `workflow.plan_check` is true,
+and for none when it is false. It reads no field of the story. When it is false,
+this step is skipped.
+
+Resolve and bracket the checker, with the sprint file and the story's file, and
+relay each `warnings[]` entry once for the run:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-plan-checker \
+  --sprint <the sprint file> --story <the story's file> \
+  --bracket-read "<the story's file>,<the story input path>"
+```
+
+Dispatch the `agent_type` it returns as `references/seam-spawn-agent.md` states,
+the way `plan.md`'s `check_gate` does, with the sprint where it names the phase and
+the story where it names the plan. The prompt:
+
+```markdown
+<verification_context>
+Sprint: {N}, story {story ID}
+Goal: {what the story delivers}
+Task ceiling: {workflow.max_plan_tasks} - the resolved value, for dimension 6.
+Rung: {the `effort` the resolve above returned} - that value, never a rung named here.
+{testing.scope set: Testing policy: active. Read ${CLAUDE_PLUGIN_ROOT}/cadence-core/references/test-policy.md once.}
+
+Read:
+- {the story's file, by its absolute path}: its `plan` field is the plan under review
+- {the story input, by its absolute path}
+</verification_context>
+```
+
+Close its bracket before reading a single severity. An empty or unmarked return
+goes to a scratch file and rides `--detail-file <path>`:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint <the sprint file> --story <the story's file> --role cad-plan-checker --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
+```
+
+Handle the return as `check_gate` does:
+
+- `## VERIFICATION PASSED`: go on to step 8b.
+- `## ISSUES FOUND` with only WARNINGs: fold the worthwhile ones into the plan, or
+  note why not, and go on. No revision and no re-check for warnings alone.
+- **Any BLOCKER:** one revision, and no more. Read
+  `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/plan-revision.md` and follow it
+  with the story where it names the plan, the sprint file and the story's file on
+  each resolve and each `trace close` where it names the phase and the plan, and
+  `<the story's file>,<the story input path>` as the planner revision's
+  `--bracket-read`. The narrowed re-check's artifact is the plan's text before and
+  after the revision, with the blocker list, and its bracket reads the story's
+  file alone. Where the planner wrote the plan, the revision is the planner once
+  more in `Mode: revision` as step 8 dispatches it. Where this session wrote it,
+  apply the fixes here. If the user stops at that reference's last ask, the story
+  isn't built.
+- An empty or unmarked return: say so, and ask whether to go on without the check
+  or stop. On stop, the story isn't built.
+
+**Every change to the plan** the checker causes, a warning's fold and a
+revision's fixes alike, is written through step 7's `story edit` call as a whole
+plan, and followed by step 7's size call again with its hold for a plan over the
+task ceiling. A held story isn't built.
 </step>
 
 <step name="build">
