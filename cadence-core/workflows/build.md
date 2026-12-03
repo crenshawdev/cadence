@@ -74,7 +74,7 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]
 Then the settings, in one call:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes testing.scope
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes workflow.inline_plan_threshold testing.scope
 ```
 
 Steps 6 to 11 run for one story of the answer's `stories` at a time, in the
@@ -89,7 +89,7 @@ step sends the run to step 12, the run commits its records there and reports.
 
 <step name="plan">
 Step 6. Compose the story's input into the scratch directory, and keep the path
-the answer names. This session never opens it:
+the answer names:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story> --sprint <N> --role story --out-dir <the scratch directory>
@@ -101,6 +101,28 @@ line of the prompt below is `delivers` from this call:
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story show --id <story>
 ```
+
+**Who plans it** is one rule for every story. Read the story input once and
+estimate how many tasks the story's plan will hold, from what the input holds:
+its goal, its acceptance lines and its files. The story's `size` is only an
+estimate of the work, and nothing in this file reads it to decide a step.
+
+- **At or under `workflow.inline_plan_threshold`:** this session plans the story,
+  under the planner's rules as `plan.md`'s `inline_plan` step states them:
+  goal-backward truths, the files the tasks touch read first, the task anatomy
+  (files, action, a falsifiable verify), the shape of
+  `${CLAUDE_PLUGIN_ROOT}/cadence-core/templates/PLAN.md`, and the task fields of
+  `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/plan-graph.md`, read once. With
+  `testing.scope` set, read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/test-policy.md`
+  once and put the testing scope in each task's `Verify:`. The plan is text for
+  step 7, written to no file here, and a plan that passes the task ceiling is
+  written as it comes and held by step 7's size call. No planner is resolved or
+  dispatched, and the rest of this step is skipped.
+- **Over it:** the planner agent plans the story, as the rest of this step states.
+- **A threshold of 0** sends every story to the agent, since no estimate is under 1.
+
+Both arms meet at step 7's write, its size call and its hold, and step 8's brief
+check, and everything after them is the same.
 
 Resolve and bracket the planner, with the answer's `sprint_file` and the story's
 `file` from the answer:
@@ -161,8 +183,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint 
 </step>
 
 <step name="plan-write">
-Step 7. Write the plan as returned, without its marker lines, to a scratch file
-with the Write tool as the `plan` field of one JSON object, and run:
+Step 7. Write the plan as the planner returned it, without its marker lines, or as
+this session wrote it, to a scratch file with the Write tool as the `plan` field
+of one JSON object, and run:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story edit --id <story> --payload <file>
@@ -193,10 +216,12 @@ Step 8. Check the executor's brief, which composes nothing:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story> --sprint <N> --role executor
 ```
 
-On `ok:false`, say what it names and dispatch the planner once more as step 6
-does, with `--attempt 2`, `Mode: revision` and the refusal verbatim in a
-`<checker_issues>` block. Write that plan as step 7 does, size it again and make
-this call again. A second refusal means the story isn't built.
+On `ok:false`, say what it names, and have the plan fixed once. When the planner
+wrote it, dispatch the planner once more as step 6 does, with `--attempt 2`,
+`Mode: revision` and the refusal verbatim in a `<checker_issues>` block. When this
+session wrote it, revise it here from the refusal. Write that plan as step 7
+does, size it again and make this call again. A second refusal means the story
+isn't built.
 </step>
 
 <step name="build">
