@@ -388,6 +388,28 @@ step 5's settings call. Then one more setting, the `diff` gate:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.triggers.diff.gate
 ```
 
+**What a stopped run left half-recorded comes ahead of the gate**, read from each
+unfinished story's `story show --id <story>` answer, the open range's ask first.
+
+- **An open range** (D-34). For every story whose `range` ends in an entry with an
+  empty `last`, before anything is done for any story, the run says an earlier build
+  of that story never came back and asks, through the ask-user seam
+  (`references/seam-ask-user.md`), whether another session is still building it. On
+  the answer that one is, the run ends with nothing changed. Otherwise a story in
+  `review` gets its open range closed at HEAD with step 9's close form, so the commits
+  a stopped review fix made join its ranges and meet the gate, and a story
+  `in-progress` keeps its open range for the dispatch below.
+- **A merged branch with no range** (D-23). When the story's branch
+  `cadence/sprint-<N>-<story ID>` is still there, its record holds no range and
+  `git merge-base --is-ancestor '<branch>' HEAD` holds, the earlier run stopped between
+  that merge and its `story range` call. It is step 5d's merge the user finished: the
+  two-commit form records the branch's base, the commit it left the sprint's line at,
+  and its tip, as 5d states them, then the branch is deleted, and the story goes through
+  step 5e by that pair, which moves it to `review` once its risk status and `diff`
+  review have cleared. No executor is dispatched for it. A branch that hasn't landed
+  is a build that stopped, continued below, and the report names the branch left
+  behind.
+
 **The gate comes first for every unfinished story** (D-13). The session that built
 a story is gone, so no start form names a base for what it left: the ranges in its
 record do (D-30). `agile.mjs story show --id <story>` for the story, then
@@ -466,6 +488,22 @@ story's last one directly (D-25), as they don't after a records commit.
 A story that still fails is `in-progress` again, and the run names it with its
 failing lines. There is no second round in the run, and the next run gives it this
 step again. No `ready` story starts while it waits (D-12).
+
+**A story `in-progress` whose `result` is empty** is a build that stopped (D-30). It is
+not planned again: its executor's brief is composed again from the plan the record
+holds, with step 9 item 3's `story brief` call. Its executor is dispatched again in
+the main tree under the story's key, as step 9's items 2 to 5 state it, with the prompt
+step 9 item 4 gives and one sentence added: any commit already in the story's commit
+scope is its own earlier work, to continue from and never redo. The range rule holds
+as for any dispatch. The start form comes before it and keeps the open range the stopped
+build left, so the close records the stopped build's commits with the continuation's;
+when the stopped build left no open range, the start opens one at the tip. The risk
+step's base is the `first` in the start form's answer, as step 9a states it for a
+continuation, so for a kept open range it is the stopped build's start and those
+commits are in the range the risk step and the `diff` review read (D-13). A range the
+stopped run had already closed is the gate's: it passed, or got its risk step, before
+this dispatch. Then it goes on as a built story does: the move to `review`, step 10's
+check, and step 11's fix round on a failing line.
 </step>
 
 <step name="plan">
