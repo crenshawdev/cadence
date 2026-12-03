@@ -1005,8 +1005,9 @@ export const CONTRACTS = {
       '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the verifier's result for a story in review (D-27): --payload is one JSON object {"lines": [{"line", "ruling", "showed"}]}, one entry for each
-    // acceptance line in the record's order. "line" is the acceptance line's text as the verifier was given it, "ruling" is "pass" or "fail", "showed" is
+    // the verifier's result for a story in review (D-27): --payload is one JSON object {"built", "lines": [{"line", "ruling", "showed"}]}. "built" is the story's last
+    // commit as the dispatch gave it (the last of its last range, "" when it has none), so a result written for an earlier build is refused. "lines" holds one entry
+    // for each acceptance line in the record's order. "line" is the acceptance line's text as the verifier was given it, "ruling" is "pass" or "fail", "showed" is
     // what the check showed. The call writes the story's result and moves it: to done when every ruling is pass, back to in-progress when one is fail
     'story result': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

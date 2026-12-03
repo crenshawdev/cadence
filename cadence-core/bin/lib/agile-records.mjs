@@ -850,7 +850,9 @@ export function recordStoryResult(agile, id, input) {
     const last = rec.range[rec.range.length - 1];
     if (last && last.last === '') return no(`${id}'s last commit range is still open, so a build dispatched for it hasn't come back`, 'range-open');
     const given = /** @type {AgileRecord} */ (input);
-    if (!plain(given) || Object.keys(given).join() !== 'lines' || !Array.isArray(given.lines)) return bad('the result is not one JSON object holding a lines list');
+    if (!plain(given) || Object.keys(given).sort().join() !== 'built,lines' || typeof given.built !== 'string' || !Array.isArray(given.lines)) return bad('the result is not one JSON object holding built, the commit the story was built to, and a lines list');
+    const built = last ? last.last : '';
+    if (given.built !== built) return bad(`the result was written for ${given.built === '' ? 'no commit' : `the build ending at ${given.built.slice(0, 10)}`}, and ${id}'s last build ends at ${built === '' ? 'no commit' : built.slice(0, 10)}, so it is not this build's result`);
     const lines = /** @type {AgileRecord[]} */ (given.lines);
     const entries = lines.filter((e) => plain(e) && Object.keys(e).sort().join() === 'line,ruling,showed' && typeof e.line === 'string' && typeof e.showed === 'string' && e.showed.trim() !== '');
     if (entries.length !== lines.length) return bad('an entry is not {line, ruling, showed} with the line and what the check showed as text, the second not empty');
