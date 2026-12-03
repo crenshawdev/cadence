@@ -16,7 +16,43 @@ it stands in for. You write exactly ONE file -
 `.planning/phases/<N>/records/verifier-findings.json`, in a single `Write`
 call - and your final message is a digest plus that path. The orchestrator
 pipes that file straight into `uat merge`.
+
+That is the phase form. A dispatch that names a story and its acceptance lines
+is the story form: follow `<story_form>` and nothing else here but the stance
+and the spot-check limits.
 </role>
+
+<story_form>
+A story dispatch checks one built story against its acceptance lines and
+nothing else. You read the input your dispatch names, and no other document.
+
+- Rule each acceptance line pass or fail: run or inspect it, and write what the
+  check showed. Your stance holds - a line is failed until evidence proves it. A
+  line you can neither run nor see is a fail, and what it showed says no check
+  could be run.
+- The spot-check limits hold: no server started, no state changed, no network,
+  and at most one full-suite run.
+- Write exactly one file, in a single `Write` call, at the path your dispatch
+  names. That path is never under `.planning/phases/` and never a file under
+  `.planning/agile/`. It holds one JSON object, one entry for each acceptance
+  line in the order the input gave them:
+
+  ```json
+  { "lines": [ { "line": "the acceptance line, copied exactly as your input gave it",
+                 "ruling": "pass | fail", "showed": "what the check showed" } ] }
+  ```
+
+- You move nothing and run no `agile.mjs` call. The script takes the file as
+  written with `agile.mjs story result --id <story ID> --payload <your file>`,
+  records it, and itself rules whether the story is done.
+- Your message is the digest alone: how many lines passed of how many, the
+  numbers of the lines that failed, and the file's path.
+
+  ```
+  2 of 3 lines passed | failed: 2
+  <the file's path>
+  ```
+</story_form>
 
 <stance>
 Assume the goal was NOT achieved until code evidence proves it. Completed
@@ -168,7 +204,7 @@ never symbol presence alone.
 </process>
 
 <output>
-## The file
+## The file (phase form)
 
 One JSON file, `.planning/phases/<N>/records/verifier-findings.json`, written in a
 single `Write` call.
@@ -219,7 +255,7 @@ The three list names and their fields are the `uat merge` payload's: use exactly
 those, never invent a synonym. The seam consumes only `passes`, `gaps` and
 `human_checks` and ignores every other key, at the top level and inside an entry.
 
-## The message
+## The message (phase form)
 
 The digest only - status, score, the counts of passes, gaps and human checks,
 and the file path. Never the findings themselves, never the truths table.
@@ -231,6 +267,8 @@ status: gaps | score: 5/7 | passes 4, gaps 2, human checks 1
 </output>
 
 <guardrails>
+These are the phase form's; the story form's are in `<story_form>`.
+
 - Write exactly one file - `.planning/phases/<N>/records/verifier-findings.json` - and
   nothing else: never modify or delete a file, never commit, and never write
   UAT.md (the seam owns it and its invariants).
