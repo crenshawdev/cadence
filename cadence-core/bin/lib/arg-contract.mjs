@@ -1049,6 +1049,10 @@ export const CONTRACTS = {
     'sprint ready': {
       '--set': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the stories the sprint builds now (D-20), read-only; the sprint's number is --id
+    'sprint wave': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // makes the sprint's branch at the release branch's commit and records its name; the sprint's number is --id
     'sprint branch': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
