@@ -1,8 +1,8 @@
 <purpose>
 The agile path's build, the body of `/cad-next`'s `build` arm. It is handed the
 sprint number the `step` call answered, written N below. The run switches to the
-sprint's branch, asks the script for the wave and moves a planned sprint to
-building. Every call runs in the main tree on the sprint's branch, and a script
+sprint's branch, asks the script for the wave, moves a planned sprint to
+building, then plans, builds and checks each story of the wave. Every call runs in the main tree on the sprint's branch, and a script
 makes every write.
 </purpose>
 
@@ -76,7 +76,7 @@ Then the settings, in one call:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes testing.scope
 ```
 
-Steps 6 to 9 run for one story of the answer's `stories` at a time, in the
+Steps 6 to 10 run for one story of the answer's `stories` at a time, in the
 answer's order, each story planned just before it is built and never the whole
 sprint up front. A story already `in-progress` has its plan and goes on at the
 build; one in `review` is left alone and named in the report. A story that isn't
@@ -197,9 +197,9 @@ this call again. A second refusal means the story isn't built.
 
 <step name="build">
 Step 9. Build the story in the main tree on the sprint's branch, one story at a
-time. Then the next story of the answer goes on from step 6, unless the user
-stopped this one: a stopped story stays `in-progress` and the run goes to step 10
-naming it.
+time. Then step 10 checks it, and the next story of the answer goes on from step 6
+only after that, unless the user stopped this one: a stopped story stays
+`in-progress` and the run goes to step 11 naming it.
 
 **The range rule.** Every `cad-executor` dispatch made for a story, the build's
 first and each one after it, has this start before it:
@@ -281,9 +281,74 @@ Then, for the story:
    key, and the range rule holds for it.
 </step>
 
+<step name="check">
+Step 10. A story in `review` is checked before the next story of the wave is
+planned, so nothing is built on a story that failed. Every story is checked: the
+resolve's `verify` answer and `workflow.verifier` belong to the old path's deep
+pass and are not read here.
+
+Compose the verifier's input into the scratch directory and keep the path the
+answer names. This session never opens it:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story> --sprint <N> --role verifier --out-dir <the scratch directory>
+```
+
+Then `story show --id <story>`: `built` is the `last` of the final entry of its
+`range`, or an empty string when `range` holds none. On `ok:false` from either
+call, print `detail` and `hint`; nothing reads as a pass, so go to the arm for an
+unusable check below.
+
+Resolve and bracket the verifier, relay each `warnings[]` entry once for the run,
+and dispatch the `agent_type` it returns:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-verifier \
+  --sprint <the sprint file> --story <the story's file> \
+  --bracket-read "<the verifier input path>"
+```
+
+The prompt carries the sprint number, the story's ID, `built`, the input by its
+absolute path and the one file it writes, `<the scratch directory>/<story>-result.json`,
+which is never under `.planning/`. With `testing.scope` set it adds "A testing
+policy is active." and the suite command: `config.mjs get workflow.test_command`,
+or where that is null the project's manifest runner, saying which. The verifier
+confirms HEAD is `built` before it rules a line, which holds because no later
+story's commit has landed yet.
+
+Close the bracket before anything else. An empty or unusable return goes to a
+scratch file and rides `--detail-file`:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint <the sprint file> --story <the story's file> --role cad-verifier --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return> --detail-file <path>
+```
+
+When the digest names a result file, hand that file to the result call as it was
+written, nothing retyped. The script records `result` and moves the story itself:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story result --id <story> --payload <the verifier's file>
+```
+
+The run makes no move after a check, and this file holds no move to `done`: the
+result call is the only way there. Read the answer's `record.status`:
+
+- `done`: the story is finished, and the next story of the answer goes on from
+  step 6.
+- `in-progress`: a line failed, and the answer's `failed` holds the numbers of the
+  lines. The story stops there, and the run goes to step 11 naming it and those
+  lines.
+- **An unusable check.** An empty or unusable return, a `blocked:` return from the
+  verifier (HEAD is not `built`), a missing file, or a result call that answers
+  `ok:false` reads as no pass: print `detail` and `hint` or what came back, the
+  story stays in `review`, the run names it and goes to step 11, and the next
+  run's wave call answers it first.
+</step>
+
 <step name="report">
-Step 10. At the run's end, name each story the wave listed: those moved to
-`review`, and each that isn't built, with its ID, its status and why. A held story
+Step 11. At the run's end, name each story the wave listed: those `done`, each
+left `in-progress` with its failing lines, those still in `review` and each that
+isn't built, with its ID, its status and why. A held story
 is named as held, with the sprint's review as where it goes back to be split. The
 run ends here and starts no other step.
 </step>
