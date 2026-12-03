@@ -74,8 +74,12 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]
 Then the settings, in one call:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes workflow.inline_plan_threshold workflow.plan_check testing.scope
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes workflow.inline_plan_threshold workflow.plan_check review.triggers.diff.when testing.scope
 ```
+
+With `review.triggers.diff.when` at `phase_end`, print one line, once for the run:
+the diff review runs per story until the sprint's review is built. The key
+changes nothing else here: a story's diff review is per story whatever it holds.
 
 Steps 6 to 11 run for one story of the answer's `stories` at a time, in the
 answer's order, each story planned just before it is built and never the whole
@@ -288,6 +292,31 @@ plan, and followed by step 7's size call again with its hold for a plan over the
 task ceiling. A held story isn't built.
 </step>
 
+<step name="plan-review">
+Step 8b. The plan review fires for every story as its gate resolves, after the
+checker and before the story is built, and it reads no field of the story. Fire
+the `plan` trigger as `references/review-triggers.md` states, a story's fire, with
+the sprint and the story where it names the phase and the plan. Its artifact paths
+are the story's file, whose `plan` field is the plan under review, and the story
+input, and both ride the fire's `--read` bracket list
+(`references/review-inline.md`).
+
+The gate comes from the fire's own resolve, and a gate resolved `off` fires
+nothing: say so in one line and go on to step 9. The others act as `plan.md`'s
+`review` step states them, with the story in place of the plan file:
+
+- **advisory:** fire, and the run goes on without waiting.
+- **blocking:** fire and wait. On FAIL the story isn't built until the findings
+  are fixed or the user overrides.
+- **adjudicated:** fire and wait, then triage the survivors as
+  `references/triage-gate.md` states, and apply only what the user picked.
+
+What the user picks, and what a blocking FAIL has fixed, is applied to the plan
+through step 7's `story edit` call as a whole plan before the story is built, and
+followed by step 7's size call again with its hold for a plan over the task
+ceiling. A held story isn't built. Do not run the checker again afterward.
+</step>
+
 <step name="build">
 Step 9. Build the story in the main tree on the sprint's branch, one story at a
 time. Then step 10 checks it, and the next story of the answer goes on from step 6
@@ -360,6 +389,9 @@ Then, for the story:
 
    `--detail-file` rides only a checkpoint return, and `--replay` only when the
    digest's `Commits:` read `none (already applied)`.
+
+   On `PLAN COMPLETE`, step 9b's diff review fires after this close and before
+   item 6's move.
 6. On `PLAN COMPLETE`, and only when the close answered `ok:true`, move the story,
    and on `ok:false` print `detail` and `hint` and leave it `in-progress`:
 
@@ -372,6 +404,31 @@ Then, for the story:
    the story where they name the plan and its report at the path the dispatch
    named. A continuation is a fresh dispatch in the main tree, under the story's
    key, and the range rule holds for it.
+</step>
+
+<step name="diff-review">
+Step 9b. The diff review fires for every story, after the story's build and before
+its check, as its gate resolves, and it reads no field of the story. It is per
+story whatever `review.triggers.diff.when` holds: no sentence of this file skips
+or delays it for that key.
+
+Fire the `diff` trigger as `references/review-triggers.md` states, a story's fire,
+with the sprint and the story where it names the phase and the plan, and the
+build's range as the refs `{base_ref, head_ref}`. The base is the `first` of the
+open range the start form answered before the build's last dispatch, and the head
+is HEAD. The fire runs through `review-panel` where that file's step 4 sends it.
+
+The gate comes from the fire's own resolve. `off` fires nothing. `advisory` fires
+and the run goes on to the check. The other gates act as `references/triage-gate.md`
+routes them.
+
+A fix a gate calls for, a blocking FAIL's or the findings the user picked under
+`adjudicated`, is made by a continuation `cad-executor` in the main tree under the
+story's key, with the commit scope `{sprint}-{story ID}` and under step 9's range
+rule, before the story is checked. When the user picks findings to fix, the fire's
+adjudication record and its receipt are written after that continuation's close,
+never before it, at every severity. A run that stops between the pick and the fix
+leaves no record, and a later run fires the review again.
 </step>
 
 <step name="check">
