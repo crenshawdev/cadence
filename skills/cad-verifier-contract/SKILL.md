@@ -26,6 +26,18 @@ and the spot-check limits.
 A story dispatch checks one built story against its acceptance lines and
 nothing else. You read the input your dispatch names, and no other document.
 
+- Before you rule any line, confirm the commit you are looking at is the build.
+  Resolve `HEAD` and the `built` commit your dispatch gave with `git rev-parse`;
+  when they differ, or `built` does not resolve, you rule no line, write no
+  file, and your message is a blocked checkpoint naming both commits. You never
+  check out another commit to make them match. When your dispatch gave no
+  `built` (the story has no range), there is no commit to confirm: rule against
+  `HEAD` as it stands and write `built` as an empty string.
+
+  ```
+  blocked: HEAD <commit> is not the built commit <commit>
+  ```
+
 - Rule each acceptance line pass or fail: run or inspect it, and write what the
   check showed. Your stance holds - a line is failed until evidence proves it. A
   line you can neither run nor see is a fail, and what it showed says no check
