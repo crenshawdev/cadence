@@ -599,6 +599,21 @@ export function storiesRefusal(agile, epic, ids, self) {
 }
 
 /**
+ * Only a ready story goes into a sprint: one still in the backlog has no approved size, and one past ready is already being built or done.
+ * `makeSprint` and the set check both run it, so the listing's prose isn't the only thing keeping an unrefined story out. Each must read valid.
+ * @param {string} agile @param {string[]} ids @returns {Refused | null}
+ */
+export function notReadyRefusal(agile, ids) {
+  const lines = [];
+  for (const id of ids) {
+    const got = readStory(agile, id);
+    if (got.ok === false) return got;
+    if (got.record.status !== 'ready') lines.push(`${id} is ${got.record.status}`);
+  }
+  return lines.length ? no(`${lines.join('; ')}, and a sprint takes only ready stories`, 'not-ready') : null;
+}
+
+/**
  * D-09's builds-on rule for a set of stories: none builds on a story that is neither done nor in the set. `makeSprint` runs it inside its
  * lock and the check of a suggested set runs this same function, so the check and the write can't disagree. Each story must read valid.
  * @param {string} agile @param {string[]} ids @returns {Refused | null}
@@ -630,7 +645,7 @@ export function makeSprint(agile, input) {
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, epic);
     if (gone) return gone;
-    const refused = storiesRefusal(agile, epic, stories, null) ?? setBuildsOnRefusal(agile, stories);
+    const refused = storiesRefusal(agile, epic, stories, null) ?? notReadyRefusal(agile, stories) ?? setBuildsOnRefusal(agile, stories);
     if (refused) return refused;
     const numbers = sprintNumbers(agile);
     const number = (numbers.length ? numbers[numbers.length - 1] : 0) + 1;
