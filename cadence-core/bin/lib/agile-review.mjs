@@ -75,10 +75,10 @@ const rangeOf = (r) => ({ base: String(r.base_id ?? r.base ?? ''), head: String(
  * listed from the record, and a queue member with no record beside it as deferred. A folder that is a link or doesn't read, a file that isn't a plain one, one that
  * doesn't parse and one whose own fields don't spell its name are listed as unreadable, never as no findings. A folder that isn't there holds no fire.
  * An advisory fire writes no record, so it has nothing to list.
- * @param {string} agile @param {string} home a story's or the sprint's records folder
+ * @param {string} agile @param {string} home a story's or the sprint's records folder @param {boolean} storyHome whether `home` is a story's, shared by every sprint it passes through
  * @returns {{fires: Record<string, any>[], unreadable: Unreadable[]}}
  */
-function readFires(agile, home) {
+function readFires(agile, home, storyHome) {
   const at = (/** @type {string} */ file) => relative(dirname(agile), file);
   /** @type {Record<string, any>[]} */
   const fires = [];
@@ -105,8 +105,8 @@ function readFires(agile, home) {
       return null;
     }
   };
-  // the record names that were read as a fire: only a regular file that reads supersedes a queue member, as `readQueue` has it
-  const filed = new Set();
+  // the record names that were read as a fire, each with the phase it names: only a regular file that reads supersedes a queue member, as `readQueue` has it
+  const filed = new Map();
   for (const name of names) {
     if (!name.endsWith('.json') || isQueueName(name)) continue;
     const got = parse(name);
@@ -117,7 +117,7 @@ function readFires(agile, home) {
       unreadable.push({ path: at(join(home, name)), detail: spelled === '' ? 'not a review record' : spelled === name ? 'the record\'s entries are not a list of ruled findings' : `a record filed as ${name} whose own fields spell ${spelled}` });
       continue;
     }
-    filed.add(name);
+    filed.set(name, r.phase);
     fires.push({ trigger: r.trigger, discriminator: r.discriminator, round: r.round, range: rangeOf(r), raised: deriveCounts(r.entries).raised, source: 'record', findings: r.entries.map(ruledFinding) });
   }
   for (const name of names) {
@@ -126,7 +126,9 @@ function readFires(agile, home) {
     if (!got) continue;
     const id = queueIdentity(name, got.value);
     if (!id.ok) { unreadable.push({ path: at(join(home, name)), detail: id.detail }); continue; }
-    if (filed.has(recordName(id.trigger, id.discriminator, id.round))) continue;
+    const record = recordName(id.trigger, id.discriminator, id.round);
+    // a story's folder is shared by every sprint it passes through, so only its own sprint's ruling clears the member
+    if (filed.has(record) && (!storyHome || filed.get(record) === id.phase)) continue;
     fires.push({ trigger: id.trigger, discriminator: id.discriminator, round: id.round, range: rangeOf(got.value), raised: deriveCounts(got.value.findings).raised, source: 'queue', findings: got.value.findings.map(queuedFinding) });
   }
   return { fires, unreadable };
@@ -150,11 +152,11 @@ export function sprintReview(agile, sprint) {
       const got = readStory(agile, id);
       if (got.ok === false) return got;
       const r = got.record;
-      const found = readFires(agile, storyRecordsDir(storyRecord(agile, id)));
+      const found = readFires(agile, storyRecordsDir(storyRecord(agile, id)), true);
       unreadable.push(...found.unreadable.map((u) => ({ story: id, ...u })));
       stories.push({ id, delivers: r.delivers, status: r.status, held: r.held, no_commit: r.no_commit, acceptance: checks(r.acceptance, r.result), fires: found.fires });
     }
-    const own = readFires(agile, storyRecordsDir(sprintFile(agile, number)));
+    const own = readFires(agile, storyRecordsDir(sprintFile(agile, number)), false);
     unreadable.push(...own.unreadable.map((u) => ({ story: '', ...u })));
     return { ok: /** @type {const} */ (true), sprint: number, status, review, done_when, stories, not_done: stories.filter((s) => s.status !== 'done').map((s) => s.id), sprint_fires: own.fires, unreadable };
   });
