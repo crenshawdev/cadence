@@ -5,18 +5,20 @@
 //   clear-point.mjs '<next command>'   the old path: the done-report's one suggestion, as "/cadence:cad-execute 3"
 //   clear-point.mjs --agile            the agile path: marks /cadence:cad-agile while the release has a next step
 // It writes only where the session asked, through HEADROOM_CLEAR_POINT; unset, it's a no-op that says so.
-// It won't mark again with nothing moved since the last mark: on the old path the tree's content, on the agile path
+// It won't mark again with nothing moved since the last mark: on the old path the working tree, on the agile path
 // the release's next step. So a step that keeps stopping gets one retry at most, never a clear-and-retry loop.
 'use strict';
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
+import { planningRoot } from './lib/git-segments.mjs';
+import { ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
+import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE_NEXT = '/cadence:cad-agile';
@@ -25,6 +27,10 @@ const TIMEOUT_MS = 10000;
 // the same shape Headroom accepts: one slash command, a plugin namespace at most, arguments on the same line.
 // The name is matched alone: one pattern over the name and its arguments is the slow kind Sonar flags.
 const NAME = /^\/[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)?$/;
+// Cadence's own hooks append these on every tool call, so counting them would make every run look like progress.
+// The prefix match takes their claim and rotation temps too.
+const LOGS = [TRACE_FILE, ROTATED_TRACE_FILE, READS_FILE, ROTATED_READS_FILE];
+const isLog = (/** @type {string} */ name) => LOGS.some((log) => name === log || name.startsWith(`${log}.`));
 
 /** @param {string} next @returns {boolean} */
 function isCommand(next) {
@@ -64,24 +70,55 @@ function agileNext() {
   return { next: AGILE_NEXT, step: [got.next.step, got.next.story?.id ?? got.next.id ?? ''].join(' ').trim() };
 }
 
+/** A file's size and modification time, or that it's gone; nothing is read or hashed. @param {string} path */
+function stamp(path) {
+  try {
+    const s = statSync(path, { bigint: true });
+    return `${s.size}:${s.mtimeNs}`;
+  } catch {
+    return 'gone';
+  }
+}
+
 /**
- * The working tree's content as one tree id: tracked, untracked and an ignored .planning alike. It goes through a
- * throwaway copy of the index, so the real index never changes; git status names paths, not what's in them.
+ * Every file under `dir`, links left alone and Cadence's logs and transient risk carry left out.
+ * @param {string} dir @param {string[]} out @returns {string[]}
+ */
+function walk(dir, out) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (isLog(entry.name) || entry.name === 'risk-carry') continue;
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) walk(path, out);
+    else if (entry.isFile()) out.push(path);
+  }
+  return out;
+}
+
+/**
+ * Where the work stands, cheaply: HEAD, each path git status lists with its size and time, and every file in the
+ * project's .planning, which may be gitignored and may sit in a subfolder. It reads no content and writes nothing:
+ * a big untracked file or an LFS filter costs a stat, not a copy into .git.
  * @returns {string}
  */
-function treeId() {
+function treeState() {
   const top = run('git', ['rev-parse', '--show-toplevel']).trim();
-  const index = gitPath('index');
-  const scratch = mkdtempSync(join(tmpdir(), 'cad-clear-point-'));
-  const env = { GIT_INDEX_FILE: join(scratch, 'index') };
-  try {
-    if (existsSync(index)) copyFileSync(index, env.GIT_INDEX_FILE);
-    run('git', ['-C', top, 'add', '-A'], env);
-    if (existsSync(join(top, '.planning'))) run('git', ['-C', top, 'add', '-A', '-f', '--', '.planning'], env);
-    return run('git', ['-C', top, 'write-tree'], env).trim();
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+  const head = (() => { try { return run('git', ['rev-parse', 'HEAD']).trim(); } catch { return 'no-commit'; } })();
+  const lines = [head];
+  const listed = run('git', ['-C', top, 'status', '--porcelain=v1', '-z', '--untracked-files=all']).split('\0');
+  for (let i = 0; i < listed.length; i++) {
+    const entry = listed[i];
+    if (!entry) continue;
+    const path = entry.slice(3);
+    // a rename or copy carries its old path as the next entry, with no status of its own
+    if (entry[0] === 'R' || entry[0] === 'C') i++;
+    if (!isLog(basename(path))) lines.push(`${entry.slice(0, 2)} ${path} ${stamp(join(top, path))}`);
   }
+  const root = planningRoot(process.cwd(), (dir, name) => existsSync(join(dir, name)));
+  if (root) {
+    const planning = join(root, '.planning');
+    for (const file of walk(planning, [])) lines.push(`P ${relative(top, file)} ${stamp(file)}`);
+  }
+  return lines.join('\n');
 }
 
 /** @param {string} next @param {string} [step] the agile step this mark is for, which progress has to move */
@@ -103,7 +140,7 @@ function mark(next, step) {
   } catch {
     return emit({ ok: true, marked: false, reason: 'no-git', detail: 'not in a git repository, so no-progress can\'t be told' });
   }
-  const moved = step ?? treeId();
+  const moved = step ?? treeState();
   const now = createHash('sha256').update(`${moved}\n${next}`).digest('hex');
   const before = (() => { try { return readFileSync(last, 'utf8').trim(); } catch { return ''; } })();
   if (now === before) {
