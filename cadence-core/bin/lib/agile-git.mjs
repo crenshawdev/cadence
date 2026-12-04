@@ -444,6 +444,30 @@ export function headCommit(root) {
 }
 
 /**
+ * The files under `dir` that differ between two commits, each with its mode and blob ID after (the zero ID when the file is gone), paths relative to `dir`.
+ * Nothing is read from a blob here. @param {string} root @param {string} from @param {string} to @param {string} dir
+ * @returns {{ok: true, changes: {path: string, mode: string, id: string, gone: boolean}[]} | GitRefusal}
+ */
+function dirDiff(root, from, to, dir) {
+  const raw = merging(root, ['--literal-pathspecs', 'diff', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '-z', `--relative=${dir}`, from, to, '--', dir]);
+  if (!raw.ok) return mergeFailed('list what the two branches changed', raw.timedOut);
+  const parts = raw.stdout.split('\0').filter((p) => p !== '');
+  /** @type {{path: string, mode: string, id: string, gone: boolean}[]} */
+  const changes = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const [, mode, , id, status] = parts[i].split(' ');
+    changes.push({ path: parts[i + 1], mode, id, gone: status === 'D' });
+  }
+  return { ok: true, changes };
+}
+
+/** The commit where `tip` left the branch HEAD is on. @param {string} root @param {string} tip */
+function leftAt(root, tip) {
+  const base = merging(root, ['merge-base', 'HEAD', tip]);
+  return !base.ok || base.stdout.trim() === '' ? mergeFailed('find where the sprint\'s branch left the release branch', base.timedOut) : { ok: /** @type {const} */ (true), base: base.stdout.trim() };
+}
+
+/**
  * What a branch changed under one folder since it left the branch HEAD is on (D-30): every file that differs between the merge base of HEAD and `tip` and
  * `tip` itself, as `tip` holds it, with the paths relative to `dir`. A file `tip` no longer holds has `text` null. A file that is not a regular file there
  * (a link, a submodule), or that isn't UTF-8 text, is refused, since it can't be written back as the bytes it has. Nothing is written.
@@ -451,28 +475,41 @@ export function headCommit(root) {
  * @returns {{ok: true, base: string, files: {path: string, text: string | null}[]} | GitRefusal}
  */
 export function changedSince(root, { tip, dir }) {
-  const base = merging(root, ['merge-base', 'HEAD', tip]);
-  if (!base.ok || base.stdout.trim() === '') return mergeFailed('find where the sprint\'s branch left the release branch', base.timedOut);
-  const from = base.stdout.trim();
-  const raw = merging(root, ['--literal-pathspecs', 'diff', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '-z', `--relative=${dir}`, from, tip, '--', dir]);
-  if (!raw.ok) return mergeFailed('list what the sprint\'s branch changed', raw.timedOut);
-  const parts = raw.stdout.split('\0').filter((p) => p !== '');
+  const left = leftAt(root, tip);
+  if (left.ok === false) return left;
+  const diff = dirDiff(root, left.base, tip, dir);
+  if (diff.ok === false) return diff;
   /** @type {{path: string, text: string | null}[]} */
   const files = [];
   /** @param {string} detail */
   const refused = (detail) => /** @type {GitRefusal} */ ({ ok: false, reason: 'carry-unsupported', detail, hint: `change that file on the sprint's branch, then re-run; nothing was merged` });
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const [, mode, , id, status] = parts[i].split(' ');
-    const path = parts[i + 1];
+  for (const { path, mode, id, gone } of diff.changes) {
     if (path.includes('\uFFFD')) return refused(`${dir} holds a path whose name isn't UTF-8 (${JSON.stringify(path)}), so it can't be carried`);
-    if (status === 'D') { files.push({ path, text: null }); continue; }
+    if (gone) { files.push({ path, text: null }); continue; }
     if (mode !== '100644' && mode !== '100755') return refused(`${path} is not a regular file where the sprint's branch has it (mode ${mode}), so it can't be carried`);
     const blob = merging(root, ['cat-file', 'blob', id]);
     if (!blob.ok) return mergeFailed(`read ${path} as the sprint's branch holds it`, blob.timedOut);
     if (blob.stdout.includes('\uFFFD')) return refused(`${path} isn't UTF-8 text, so it can't be carried byte for byte`);
     files.push({ path, text: blob.stdout });
   }
-  return { ok: true, base: from, files };
+  return { ok: true, base: left.base, files };
+}
+
+/**
+ * The files under `dir` that both `tip` and HEAD changed since `tip` left the branch HEAD is on, and changed to different content (D-30): a change the
+ * branch took back out, or made the same as `tip`'s, is no change. Paths relative to `dir`. Nothing is read from a blob and nothing is written.
+ * @param {string} root @param {{tip: string, dir: string}} what
+ * @returns {{ok: true, files: string[]} | GitRefusal}
+ */
+export function changedByBoth(root, { tip, dir }) {
+  const left = leftAt(root, tip);
+  if (left.ok === false) return left;
+  const theirs = dirDiff(root, left.base, tip, dir);
+  if (theirs.ok === false) return theirs;
+  const mine = dirDiff(root, left.base, 'HEAD', dir);
+  if (mine.ok === false) return mine;
+  const here = new Map(mine.changes.map((c) => [c.path, c.id]));
+  return { ok: true, files: theirs.changes.filter((c) => here.has(c.path) && here.get(c.path) !== c.id).map((c) => c.path) };
 }
 
 /** HEAD is on `branch`, or the refusal naming the switch. @param {string} root @param {string} branch @param {string} call the landing call that needs it @param {string} did what it did not do @returns {{ok: true} | GitRefusal} */

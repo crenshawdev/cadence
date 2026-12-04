@@ -57,7 +57,7 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedSince, checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto } from './lib/agile-git.mjs';
+import { changedByBoth, changedSince, checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
@@ -1174,6 +1174,7 @@ function landingFinishCall(dir, id) {
   if ('refusal' in ground) return refuse(ground.refusal);
   const { release, root, warnings } = ground;
   const agile = agileDir(dir);
+  const agileFrom = fromRoot(root, resolve(agile));
   const sprint = /** @type {string} */ (id);
   // everything the call checks is what the start, the pick and the suite call wrote to the working file: no commit and no story is passed in
   const gate = updateLanding(agile, sprint, (had) => {
@@ -1193,7 +1194,17 @@ function landingFinishCall(dir, id) {
       if (refused) return { ...refused, hint: refused.hint || 'a sprint in review with the outcome sent-back is what a landing finishes, so put the sprint back, then re-run; nothing was merged' };
     }
     const stories = listed.record.stories;
-    if (had.landing_branch === '') return { ok: true, was: had, sha: null, stories, carry };
+    // D-30: the one check on the carry, before the merge and before anything is written
+    const open = (/** @type {string | null} */ sha) => {
+      if (!carry) return { ok: true, was: had, sha, stories, carry };
+      const both = changedByBoth(root, { tip: had.sprint_tip, dir: agileFrom });
+      if (both.ok === false) return both;
+      if (both.files.length === 0) return { ok: true, was: had, sha, stories, carry };
+      const files = both.files.map((f) => join(agileFrom, f));
+      return { ok: false, reason: 'records-collision', files, detail: `${had.sprint_branch} and ${release} both changed ${files.join(', ')} since ${had.sprint_branch} left ${release}, and the landing would write over ${release}'s change`,
+        hint: `${release} holds its own change to ${files.length === 1 ? 'that file' : 'those files'}: take it out of ${release} (git revert), or put it on ${had.sprint_branch}, then re-run, which goes on once ${release} no longer does; nothing was merged` };
+    };
+    if (had.landing_branch === '') return open(null);
     const at = readBranch(root, had.landing_branch);
     if (at.ok === false) return at;
     if (at.sha === null) return stop('landing-gone', `the start made ${had.landing_branch}, which doesn't exist`, `restore ${had.landing_branch} from a backup or a reflog, or start the landing again`);
@@ -1203,9 +1214,9 @@ function landingFinishCall(dir, id) {
     if (had.passed !== had.picked_tip || at.sha !== had.passed) {
       return stop('pass-stale', `${had.landing_branch} is at ${at.sha.slice(0, 10)}, the pick left it at ${had.picked_tip.slice(0, 10)} and the suite passed on ${had.passed.slice(0, 10)}`, redo);
     }
-    return { ok: true, was: had, sha: had.passed, stories, carry };
+    return open(had.passed);
   });
-  if (gate.ok === false) return refuse({ reason: gate.reason, detail: gate.detail, hint: gate.hint || RECORD_HINTS[gate.reason] || 'fix what the detail names, then re-run; nothing was merged' });
+  if (gate.ok === false) return refuse({ reason: gate.reason, detail: gate.detail, ...(gate.files ? { files: gate.files } : {}), hint: gate.hint || RECORD_HINTS[gate.reason] || 'fix what the detail names, then re-run; nothing was merged' });
   let merged = false;
   let commit = null;
   if (gate.sha !== null) {
@@ -1230,7 +1241,7 @@ function landingFinishCall(dir, id) {
   // the only writes to tracked records the landing makes: after the merge, with HEAD on the release branch; the caller commits them
   if (gate.carry) {
     // D-30: every agile file the sprint's branch changed since it left the release branch comes as that branch committed it, before any story moves on those records
-    const changed = changedSince(root, { tip: gate.was.sprint_tip, dir: fromRoot(root, resolve(agile)) });
+    const changed = changedSince(root, { tip: gate.was.sprint_tip, dir: agileFrom });
     if (changed.ok === false) return refuse(changed);
     const carried = carryFiles(agile, changed.files);
     if (carried.ok === false) return refuse({ reason: carried.reason, detail: carried.detail, hint: carried.hint || RECORD_HINTS[carried.reason] || 'the merge is made; fix what the detail names, then re-run, which finishes the rest' });
