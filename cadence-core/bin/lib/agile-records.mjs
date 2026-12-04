@@ -5,7 +5,7 @@
 'use strict';
 
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
   addItem, appendEntry, backlogProblem, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
@@ -20,7 +20,7 @@ import { normalize, parseCaptureSnippets, sectionSpan } from './planning-files.m
 import { atomicWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
 
 /** @typedef {Record<string, any>} AgileRecord */
-/** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
+/** @typedef {{ok: false, reason: string, detail: string, hint?: string, files?: string[]}} Refused */
 
 export const STORY_STATUSES = Object.freeze(['backlog', 'ready', 'in-progress', 'review', 'done']);
 export const EPIC_STATUSES = Object.freeze(['open', 'done']);
@@ -1120,13 +1120,18 @@ export function carryFiles(agile, files) {
     for (const f of files.filter((x) => x.text === null)) {
       const link = linkInside(agile, f.path);
       if (link) return no(`${f.path} sits under ${link}, which is a link, so it was not removed`, 'invalid-record');
-      // a finish run again finds the file already gone
-      try { unlinkFile(join(agile, f.path)); } catch (e) {
+      // a finish run again finds the file already gone, or the folder the sprint made in its place
+      try {
+        if (lstatSync(join(agile, f.path)).isDirectory() && files.some((w) => w.text !== null && w.path.startsWith(`${f.path}/`))) continue;
+        unlinkFile(join(agile, f.path));
+      } catch (e) {
         const code = /** @type {any} */ (e)?.code;
         if (code !== 'ENOENT' && code !== 'ENOTDIR') return no(`${f.path} could not be removed: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
       }
     }
     const writes = files.filter((f) => f.text !== null).map((f) => ({ path: join(agile, f.path), text: /** @type {string} */ (f.text) }));
+    // a folder the sprint turned into a file of the same name is left empty by the removals, and the file can't go where it stands
+    for (const w of writes) emptyFolder(w.path);
     if (writes.length) {
       const wrote = writeTogether(agile, writes);
       if (wrote.ok === false) return wrote;
@@ -1135,14 +1140,52 @@ export function carryFiles(agile, files) {
   });
 }
 
+/** The folder at `at` removed when nothing but empty folders is under it; anything else, or no folder, leaves it. @param {string} at */
+function emptyFolder(at) {
+  try {
+    if (!lstatSync(at).isDirectory()) return;
+    for (const name of readdirSync(at)) emptyFolder(join(at, name));
+    rmdirSync(at);
+  } catch { /* a folder that holds files stays, and the write refuses it by name */ }
+}
+
+/**
+ * The refusal, before the merge, for a carry that a file or folder in the release branch's working tree stands in the way of, or null: a file where a folder is
+ * needed, a folder where a file goes, or a folder where a file is removed that the carry writes nothing under. What the carry itself removes first is not in the way.
+ * @param {string} agile @param {{path: string, text: string | null}[]} files @returns {Refused | null}
+ */
+export function carryBlocked(agile, files) {
+  const gone = new Set(files.filter((f) => f.text === null).map((f) => resolve(agile, f.path)));
+  /** @type {(at: string) => boolean} */
+  const cleared = (at) => {
+    let st;
+    try { st = lstatSync(at); } catch { return false; }
+    if (!st.isDirectory()) return gone.has(at);
+    try { return readdirSync(at).every((name) => cleared(join(at, name))); } catch { return false; }
+  };
+  const stuck = new Set();
+  for (const f of files) {
+    if (f.text === null) {
+      try { if (lstatSync(join(agile, f.path)).isDirectory() && !files.some((w) => w.text !== null && w.path.startsWith(`${f.path}/`))) stuck.add(f.path); } catch { /* not there */ }
+      continue;
+    }
+    const at = blockedBy(agile, f.path);
+    if (at !== null && !cleared(resolve(at))) stuck.add(relative(resolve(agile), resolve(at)).split(sep).join('/'));
+  }
+  if (stuck.size === 0) return null;
+  const list = [...stuck].join(', ');
+  return { ...no(`${list} in the release branch's working tree stands where the sprint's branch has a file or a folder, so the carry can't write it`, 'carry-blocked'),
+    files: [...stuck], hint: 'move what stands there out of the way, then re-run; nothing was merged' };
+}
+
 /**
  * The refusal for a carry that names the landing's working file or the redo journal, or null. The gate asks it before the merge, so the refusal is never made after one.
  * @param {{path: string}[]} files @returns {Refused | null}
  */
 export function carryReserved(files) {
-  const own = files.filter((f) => /^sprints\/[^/]+\/landing\.json$/.test(f.path) || f.path === 'pending.json').map((f) => f.path);
+  const own = files.filter((f) => /^sprints\/[^/]+\/landing\.json(\/|$)/.test(f.path) || /^pending\.json(\/|$)/.test(f.path)).map((f) => f.path);
   if (own.length === 0) return null;
-  return { ...no(`the sprint's branch holds ${own.join(', ')}, which the script keeps for itself`, 'carry-reserved'), hint: 'remove them from the sprint\'s branch, then re-run; nothing was merged' };
+  return { ...no(`the sprint's branch holds ${own.join(', ')}, which the script keeps for itself`, 'carry-reserved'), hint: 'the landing never carries those; nothing was merged' };
 }
 
 /**

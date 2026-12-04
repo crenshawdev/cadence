@@ -482,7 +482,7 @@ export function changedSince(root, { tip, dir }) {
   /** @type {{path: string, text: string | null}[]} */
   const files = [];
   /** @param {string} detail */
-  const refused = (detail) => /** @type {GitRefusal} */ ({ ok: false, reason: 'carry-unsupported', detail, hint: `change that file on the sprint's branch, then re-run; nothing was merged` });
+  const refused = (detail) => /** @type {GitRefusal} */ ({ ok: false, reason: 'carry-unsupported', detail, hint: 'the landing carries regular UTF-8 files only; nothing was merged' });
   for (const { path, mode, id, gone } of diff.changes) {
     if (path.includes('\uFFFD')) return refused(`${dir} holds a path whose name isn't UTF-8 (${JSON.stringify(path)}), so it can't be carried`);
     if (gone) { files.push({ path, text: null }); continue; }
@@ -523,22 +523,31 @@ export function changedByBoth(root, { tip, dir }) {
 
 /**
  * The files of a carry whose working copy under `dir` is neither what HEAD holds nor what the carry would write, so writing or removing them loses
- * what no commit has. A file the carry already wrote, as an earlier run of the finish did, is not one.
+ * what no commit has. A file the carry already wrote, as an earlier run of the finish did, is not one. Git says whether a file is what HEAD holds, so a
+ * checkout's line-ending conversion is not a change; a link or other special file is one without being read. A folder where the carry writes or removes a file
+ * is not judged here, since the carry's own removals may empty it (`carryBlocked` judges it).
  * @param {string} root @param {{dir: string, files: {path: string, text: string | null}[], skip: string[]}} what `skip` paths are ones the finish itself changes after the carry
  */
 export function unsavedAt(root, { dir, files, skip }) {
   const clash = [];
   for (const f of files) {
     if (skip.includes(f.path)) continue;
-    let now = null;
-    try { now = readFileSync(resolve(root, dir, f.path), 'utf8'); } catch (e) {
+    const at = resolve(root, dir, f.path);
+    let here = false;
+    try {
+      const st = lstatSync(at);
+      if (st.isDirectory()) continue;
+      if (!st.isFile()) { clash.push(f.path); continue; }
+      here = true;
+      if (readFileSync(at, 'utf8') === f.text) continue;
+    } catch (e) {
       const code = /** @type {any} */ (e)?.code;
       if (code !== 'ENOENT' && code !== 'ENOTDIR') { clash.push(f.path); continue; }
     }
-    if (now === f.text) continue;
-    const held = readFileAt(root, 'HEAD', `${dir}/${f.path}`);
-    if (held.ok === false) return held;
-    if (now !== held.text) clash.push(f.path);
+    if (!here && f.text === null) continue;
+    const got = merging(root, ['--no-optional-locks', '--literal-pathspecs', 'status', '--porcelain', '--ignored', '--untracked-files=all', '--', `${dir}/${f.path}`]);
+    if (!got.ok) return mergeFailed('ask git whether a file holds what no commit has', got.timedOut);
+    if (got.stdout.trim() !== '') clash.push(f.path);
   }
   return { ok: /** @type {const} */ (true), files: clash };
 }
