@@ -1038,16 +1038,21 @@ export function recordSprintBranch(agile, number, step) {
 
 
 /**
- * The branch a committed copy of sprint `number`'s record names, or null when the text is not a valid record of that sprint (D-26). It reads text only:
+ * The sprint record a committed copy holds, or null when the text is not a valid record of sprint `number` (D-26, D-10). It reads text only:
  * the caller reads the copy through git, since this file runs no git child.
- * @param {string} text @param {string | number} number @returns {string | null}
+ * @param {string} text @param {string | number} number @returns {AgileRecord | null}
  */
-export function copyBranchOf(text, number) {
+export function copyOf(text, number) {
   let rec;
   try { rec = JSON.parse(text); } catch { return null; }
   if (!plain(rec)) return null;
   const whole = { ...SPRINT_FILL, ...rec };
-  return recordProblem(whole, SPRINT_FIELDS) === null && whole.number === Number(number) ? whole.branch : null;
+  return recordProblem(whole, SPRINT_FIELDS) === null && whole.number === Number(number) ? whole : null;
+}
+
+/** The branch a committed copy of sprint `number`'s record names, or null when the text is not a valid record of that sprint. @param {string} text @param {string | number} number @returns {string | null} */
+export function copyBranchOf(text, number) {
+  return copyOf(text, number)?.branch ?? null;
 }
 
 /**

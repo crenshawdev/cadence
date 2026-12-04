@@ -63,7 +63,7 @@ import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './l
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, buildOrder, copyBranchOf, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { addBacklogItem, addStoryToSprint, buildOrder, copyBranchOf, copyOf, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -839,10 +839,22 @@ function mergeBackCall(dir, id) {
   const { release, root, warnings } = ground;
   const read = readSprint(agileDir(dir), id);
   if (read.ok === false) return refuse({ reason: read.reason, detail: read.detail, hint: read.hint || RECORD_HINTS[read.reason] || 'fix what the detail names, then re-run; nothing was merged' });
-  const sprint = read.record;
+  // D-10: with the records committed, the outcome is written on the sprint's branch, so the branch's own copy of the record is judged, not the working one
+  let sprint = read.record;
+  const named = sprint.branch || `cadence/sprint-${Number(id)}`;
+  const from = readBranch(root, named);
+  if (from.ok === false) return refuse(from);
+  let committed = false;
+  if (from.sha !== null) {
+    const copy = readFileAt(root, from.sha, fromRoot(root, resolve(sprintFile(agileDir(dir), id))));
+    if (copy.ok === false) return refuse(copy);
+    const held = copy.text === null ? null : copyOf(copy.text, id);
+    if (held && held.branch === named) { sprint = held; committed = true; }
+  }
   if (sprint.status !== 'in-review' || sprint.review !== 'accepted') {
-    return refuse({ reason: 'not-accepted', detail: `sprint ${id} is ${sprint.status} with review ${sprint.review === '' ? 'none' : sprint.review}, and only a sprint in review that was accepted merges back`,
-      hint: 'merge back after the user accepts the sprint in its review; nothing was merged' });
+    return refuse({ reason: 'not-accepted', detail: `sprint ${id} is ${sprint.status} with review ${sprint.review === '' ? 'none' : sprint.review}${committed ? ` on ${named}` : ''}, and only a sprint in review that was accepted merges back`,
+      hint: committed ? `record the outcome with agile.mjs sprint outcome on ${named}, commit it there, then re-run; nothing was merged`
+        : 'merge back after the user accepts the sprint in its review; nothing was merged' });
   }
   if (sprint.branch === '') {
     return refuse({ reason: 'no-sprint-branch', detail: `sprint ${id}'s record names no branch`,
@@ -850,8 +862,6 @@ function mergeBackCall(dir, id) {
   }
   const at = releaseTip(root, release);
   if (at.ok === false) return refuse(at);
-  const from = readBranch(root, sprint.branch);
-  if (from.ok === false) return refuse(from);
   if (from.sha === null) {
     return refuse({ reason: 'branch-gone', detail: `sprint ${id}'s record names the branch ${sprint.branch}, which doesn't exist`,
       hint: `restore ${sprint.branch} from a backup or a reflog, then re-run; nothing was merged` });
