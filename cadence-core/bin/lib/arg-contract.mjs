@@ -1098,8 +1098,10 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--back': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // --settled takes the landing branch's tip as the pick's tip, for a branch whose collided picks were cherry-picked and settled by hand (D-28)
     'sprint landing-pick': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--settled': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
     'sprint landing-suite': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

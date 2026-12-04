@@ -57,7 +57,7 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedSince, checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite } from './lib/agile-git.mjs';
+import { changedSince, checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
@@ -1085,8 +1085,8 @@ function landingStartCall(dir, id, back) {
   emit({ ok: true, ...landingAnswer(done.was, warnings) });
 }
 
-/** @param {string} dir @param {string | undefined} id */
-function landingPickCall(dir, id) {
+/** @param {string} dir @param {string | undefined} id @param {boolean} settled the picks were settled by hand on the landing branch (D-28) */
+function landingPickCall(dir, id, settled) {
   const bad = landingId(id, 'sprint landing-pick');
   if (bad) return refuse(bad);
   const ground = landingGround(dir);
@@ -1094,13 +1094,17 @@ function landingPickCall(dir, id) {
   const { root, warnings } = ground;
   const done = updateLanding(agileDir(dir), /** @type {string} */ (id), (had) => {
     if (had === null) return noLanding(/** @type {string} */ (id));
+    if (settled && had.landing_branch === '') {
+      return { ok: false, reason: 'nothing-to-land', detail: `sprint ${id}'s landing has no landing branch, so no pick was settled`, hint: 'run agile.mjs sprint landing-pick --id without --settled; nothing was recorded' };
+    }
     if (had.landing_branch === '') return { ok: true, picked: 0, tip: null, was: had };
-    const got = pickOnto(root, { branch: had.landing_branch, base: had.landing_base, done: had.picked_tip,
-      picks: had.accepted.flatMap((/** @type {{picks: string[]}} */ a) => a.picks) });
+    // a pick already recorded is answered as the plain call answers it
+    const got = settled && had.picked_tip === '' ? settledOnto(root, { branch: had.landing_branch, base: had.landing_base })
+      : pickOnto(root, { branch: had.landing_branch, base: had.landing_base, done: had.picked_tip, picks: had.accepted.flatMap((/** @type {{picks: string[]}} */ a) => a.picks) });
     if (got.ok === false) return got;
     return { ok: true, picked: got.picked, tip: got.tip, was: had, record: had.picked_tip === '' ? { ...had, picked_tip: got.tip } : undefined };
   });
-  if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, ...(done.files ? { files: done.files } : {}), hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was picked' });
+  if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, ...(done.files ? { files: done.files } : {}), hint: done.hint || RECORD_HINTS[done.reason] || `fix what the detail names, then re-run; nothing was ${settled ? 'recorded' : 'picked'}` });
   emit({ ok: true, ...landingAnswer(done.was, warnings), picked: done.picked, tip: done.tip });
 }
 
@@ -1305,7 +1309,7 @@ try {
   else if (key === 'sprint branch') sprintBranchCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint merge-back') mergeBackCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint landing-start') landingStartCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--back'));
-  else if (key === 'sprint landing-pick') landingPickCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
+  else if (key === 'sprint landing-pick') landingPickCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--settled') === true);
   else if (key === 'sprint landing-suite') await landingSuiteCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint landing-finish') landingFinishCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (argv[0] === 'fix-branch') fixBranchCall(planningDir(arg('fix-branch', '--dir')), arg('fix-branch', '--slug'));

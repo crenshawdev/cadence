@@ -550,6 +550,41 @@ function pickLocked(root, { branch, base, done, picks }) {
   return pickFailed(`cherry-pick onto ${branch}`, run.timedOut);
 }
 
+/**
+ * Takes the tip of a landing branch whose picks were cherry-picked and settled by hand (D-28), under the lock a pick runs under. It takes it only when
+ * HEAD is on the branch, no cherry-pick is open, no tracked file is changed, and the tip descends from `base` and isn't it; the answer's `picked` is the
+ * commits the branch holds past `base`. Nothing is recorded here, and nothing is changed.
+ * @param {string} root @param {{branch: string, base: string}} what
+ */
+export function settledOnto(root, what) {
+  return underMergeLock(root, () => settledLocked(root, what), 'recorded');
+}
+
+function settledLocked(root, { branch, base }) {
+  const wrong = onLandingBranch(root, branch, 'pick', 'recorded');
+  if (wrong.ok === false) return wrong;
+  if (openPick(root) !== null) {
+    return { ok: false, reason: 'pick-open', detail: 'a cherry-pick is still in progress in this repository', hint: `finish it with git cherry-pick --continue or end it with git cherry-pick --abort, then re-run; nothing was recorded` };
+  }
+  const dirty = dirtyTracked(root, 'recorded');
+  if (dirty.ok === false) return dirty;
+  const at = headCommit(root);
+  if (at.ok === false) return at;
+  if (at.sha === base) {
+    return { ok: false, reason: 'not-settled', detail: `${branch} is still at ${base.slice(0, 10)}, where the start made it, so nothing was settled on it`,
+      hint: `cherry-pick the landing's picks onto ${branch}, settle them and commit, then re-run; nothing was recorded` };
+  }
+  const below = git(root, ['merge-base', '--is-ancestor', base, at.sha]);
+  if (below.timedOut) return mergeFailed('read the landing branch\'s history', true);
+  if (!below.ok) {
+    return { ok: false, reason: 'landing-moved', detail: `${branch} is at ${at.sha.slice(0, 10)}, which doesn't descend from ${base.slice(0, 10)}, where the start made it`,
+      hint: `with HEAD on ${branch}, run git reset --hard ${base}, settle the picks again, then re-run; nothing was recorded` };
+  }
+  const count = merging(root, ['rev-list', '--count', `${base}..${at.sha}`]);
+  if (!count.ok) return mergeFailed('count the commits settled on the landing branch', count.timedOut);
+  return { ok: true, picked: Number(count.stdout.trim()), tip: at.sha };
+}
+
 /** The suite's own bound: nine minutes, under the host's ten-minute hold on one Bash step. */
 const SUITE_TIMEOUT_MS = 540000;
 /** What a suite gets between the first signal and the SIGKILL. */
