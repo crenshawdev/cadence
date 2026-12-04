@@ -65,7 +65,7 @@ const STORY_FILL = { size: '', item: '', range: Object.freeze(noRanges()), no_co
  */
 function legacyRange(rec) {
   const pair = rec.range;
-  if (!plain(pair) || Object.keys(pair).sort().join() !== 'first,last') return;
+  if (!plain(pair) || !onlyKeys(pair, ['first', 'last'])) return;
   if (pair.first === '' && pair.last === '') rec.range = noRanges();
   else if (pair.first !== '' && pair.last !== '') rec.range = [pair];
 }
@@ -105,6 +105,9 @@ const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'size', '
 /** @param {unknown} v */
 const plain = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** The object holds exactly these keys, checked directly so no sort runs without a comparator. @param {object} o @param {string[]} keys */
+const onlyKeys = (o, keys) => Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
+
 /** A path a record names is inside the repository: not rooted, no `..` step, no control character. @param {unknown} p */
 function repoRelative(p) {
   return typeof p === 'string' && p !== '' && !/^([/\\]|[A-Za-z]:)/.test(p) && !/[\u0000-\u001f]/.test(p) && !p.split(/[/\\]/).includes('..');
@@ -122,7 +125,7 @@ function rangesProblem(v) {
   const shape = 'must be a list of {first, last}, two commit IDs each';
   if (!Array.isArray(v)) return shape;
   for (const [i, e] of v.entries()) {
-    if (!plain(e) || Object.keys(/** @type {object} */ (e)).sort().join() !== 'first,last') return shape;
+    if (!plain(e) || !onlyKeys(/** @type {object} */ (e), ['first', 'last'])) return shape;
     const { first, last } = /** @type {Record<string, unknown>} */ (e);
     const full = (/** @type {unknown} */ id) => typeof id === 'string' && OBJECT_ID.test(id);
     if (!full(first)) return 'must hold full commit IDs (40 or 64 hex characters), and a range has a first';
@@ -133,7 +136,7 @@ function rangesProblem(v) {
 
 /** A sprint's `done_when` (D-07): one `{item, lines}` entry per backlog item, no item twice, each item's lines kept as text. */
 function doneWhenProblem(v) {
-  const ok = (/** @type {unknown} */ e) => plain(e) && Object.keys(/** @type {object} */ (e)).sort().join() === 'item,lines' && validItemId(/** @type {any} */ (e).item)
+  const ok = (/** @type {unknown} */ e) => plain(e) && onlyKeys(/** @type {object} */ (e), ['item', 'lines']) && validItemId(/** @type {any} */ (e).item)
     && Array.isArray(/** @type {any} */ (e).lines) && /** @type {any} */ (e).lines.every((/** @type {unknown} */ l) => typeof l === 'string');
   if (!Array.isArray(v) || !v.every(ok)) return 'must be a list of {item, lines}, an item ID like BL-1 and its lines as text';
   return new Set(v.map((e) => e.item)).size === v.length ? null : 'names an item twice';
@@ -165,7 +168,7 @@ function kindProblem(kind, v) {
     case 'commit-or-empty': return v === '' || (typeof v === 'string' && OBJECT_ID.test(v)) ? null : 'must be a full commit ID, or empty';
     case 'branch': return typeof v === 'string' && v !== '' && isBranchName(v) ? null : 'must be a branch name';
     case 'landing-picks':
-      return Array.isArray(v) && v.every((e) => plain(e) && Object.keys(e).sort().join() === 'picks,story' && validStoryId(e.story)
+      return Array.isArray(v) && v.every((e) => plain(e) && onlyKeys(e, ['story', 'picks']) && validStoryId(e.story)
         && Array.isArray(e.picks) && e.picks.every((/** @type {unknown} */ p) => typeof p === 'string' && OBJECT_ID.test(p))) ? null : 'must be a list of {story, picks}';
     case 'size': return v === '' || v === 'S' || v === 'M' || v === 'L' ? null : 'must be S, M or L, or empty';
     case 'item-or-empty': return v === '' || validItemId(v) ? null : 'must be an item ID like BL-1, or empty';
@@ -874,11 +877,11 @@ export function recordStoryResult(agile, id, input) {
     const last = rec.range[rec.range.length - 1];
     if (last && last.last === '') return no(`${id}'s last commit range is still open, so a build dispatched for it hasn't come back`, 'range-open');
     const given = /** @type {AgileRecord} */ (input);
-    if (!plain(given) || Object.keys(given).sort().join() !== 'built,lines' || typeof given.built !== 'string' || !Array.isArray(given.lines)) return bad('the result is not one JSON object holding built, the commit the story was built to, and a lines list');
+    if (!plain(given) || !onlyKeys(given, ['built', 'lines']) || typeof given.built !== 'string' || !Array.isArray(given.lines)) return bad('the result is not one JSON object holding built, the commit the story was built to, and a lines list');
     const built = last ? last.last : '';
     if (given.built !== built) return bad(`the result was written for ${given.built === '' ? 'no commit' : `the build ending at ${given.built.slice(0, 10)}`}, and ${id}'s last build ends at ${built === '' ? 'no commit' : built.slice(0, 10)}, so it is not this build's result`);
     const lines = /** @type {AgileRecord[]} */ (given.lines);
-    const entries = lines.filter((e) => plain(e) && Object.keys(e).sort().join() === 'line,ruling,showed' && typeof e.line === 'string' && typeof e.showed === 'string' && e.showed.trim() !== '');
+    const entries = lines.filter((e) => plain(e) && onlyKeys(e, ['line', 'ruling', 'showed']) && typeof e.line === 'string' && typeof e.showed === 'string' && e.showed.trim() !== '');
     if (entries.length !== lines.length) return bad('an entry is not {line, ruling, showed} with the line and what the check showed as text, the second not empty');
     if (!rec.acceptance.length) return bad(`${id} has no acceptance line to rule on`);
     if (lines.length !== rec.acceptance.length) return bad(`the result holds ${lines.length} entries and ${id} has ${rec.acceptance.length} acceptance lines`);
@@ -1178,12 +1181,13 @@ export function updateLanding(agile, number, step) {
  */
 export function storiesGoingBack(byId, named) {
   const back = new Set(named);
-  for (let grew = true; grew;) {
+  let grew;
+  do {
     grew = false;
     for (const [id, rec] of Object.entries(byId)) {
       if (!back.has(id) && rec.builds_on.some((/** @type {string} */ b) => back.has(b))) { back.add(id); grew = true; }
     }
-  }
+  } while (grew);
   return [...back].sort((a, b) => Number(storyIdNumber(a)) - Number(storyIdNumber(b)));
 }
 
