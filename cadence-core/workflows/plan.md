@@ -592,6 +592,12 @@ print nothing.
 
 One suggestion only: `/cad-execute {N}` - safe to `/clear` first: the plan is
 on disk and each executor runs in a fresh context.
+
+Then mark the safe point, a no-op unless the session asked:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/clear-point.mjs" '/cadence:cad-execute {N}'
+```
 </step>
 
 </process>

@@ -6,15 +6,15 @@
 
 **Appearance is cheap. Verification is the work.**
 
-Cadence is a Claude Code plugin that brings engineering practices to software you'll keep running after the session ends.
+Cadence is a Claude Code plugin that brings engineering practices to software you'll keep running after the session ends. It works from a written spec, plans before it writes code, commits once per task, has a subagent review the work in a fresh context, and verifies the result against acceptance checks set before the build.
 
 Getting an agent to write code is usually the easy part. Keeping it working toward the thing you actually asked for takes more attention. Decisions get lost between sessions. A small change grows an abstraction nobody needed. The tests pass, but you still have to work out what they established.
 
-Cadence gives that work a structure. Requirements, decisions, plans and results stay in your repository under `.planning/`. Reviews run in a fresh context, apart from the work they check. A new session reads where the project stands and picks up from there.
+Cadence gives that work a structure. Requirements, decisions, plans and results stay in your repository under `.planning/`, so they survive a `/clear`. Reviews run in a fresh context, apart from the work they check. A new session reads where the project stands and picks up from there, so you can clear between steps and keep context rot out of long work.
 
 You decide what you're building and the constraints it needs to respect. Cadence carries those decisions through the work.
 
-## Get started
+## Install
 
 You'll need Claude Code with plugin support, Node.js, Git, and a signed-in forge CLI: `gh`, `glab` or `tea`. Testing-policy enforcement currently requires GitHub Actions. Cadence's own scripts have no runtime package dependencies.
 
@@ -23,7 +23,11 @@ You'll need Claude Code with plugin support, Node.js, Git, and a signed-in forge
 /plugin install cadence@foundation
 ```
 
-Then, in a new or existing repository:
+Update with `/plugin update cadence@foundation`.
+
+## Usage
+
+In a new or existing repository:
 
 ```text
 /cadence:cad-agile
@@ -32,8 +36,6 @@ Then, in a new or existing repository:
 That starts the agile path. In a folder with no `.planning/`, or one that holds none of the old path's files, it marks the project as on the agile path. In a project the old path started, it lists what it will move, asks, and moves those files into `.planning/_archive-old-path/`. Adding an epic isn't built yet, and the command says so when it's done.
 
 A project on the old path, started with `/cadence:cad-new-project` or `/cadence:cad-adopt` and worked a phase at a time, keeps working as it did until you run `/cadence:cad-agile` on it, and the [guide](https://crenshawdev.github.io/cadence/) covers it.
-
-Update with `/plugin update cadence@foundation`.
 
 ## The agile path
 

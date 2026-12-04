@@ -605,6 +605,12 @@ Open the report with "Phase N of M: <phase name>", from the `status` envelope
 the goal-check verdict FIRST, then plans executed, commits (count and range),
 deviations count, open items. One suggestion max: `/cad-verify <N>` - safe to
 `/clear` first, since SUMMARY.md and the STATE cursor are on disk.
+
+Then mark the safe point, a no-op unless the session asked:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/clear-point.mjs" '/cadence:cad-verify <N>'
+```
 </step>
 
 </process>

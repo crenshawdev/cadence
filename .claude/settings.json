@@ -1,5 +1,19 @@
 {
   "worktree": {
     "baseRef": "head"
+  },
+  "extraKnownMarketplaces": {
+    "foundation": {
+      "source": {
+        "source": "github",
+        "repo": "crenshawdev/foundation"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "cadence@foundation": true,
+    "burnrate@foundation": true,
+    "seldon@foundation": true,
+    "headroom@foundation": true
   }
 }
