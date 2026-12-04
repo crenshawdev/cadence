@@ -1,12 +1,12 @@
 // @ts-check
-// agile-step.mjs - names the agile path's next step (D-24) from its records and writes nothing: the open sprint's build, review or retrospective,
+// agile-step.mjs - names the agile path's next step (D-24) from its records and writes nothing: the open sprint's build, review or retrospective (a building sprint reaches its review by D-14's rule),
 // else sprint planning when a ready story waits, else refinement when an item or a backlog story waits, else nothing
 // it reads under the agile lock as `story show` does, so a half-finished write is finished first; it never moves the old capture file in
 'use strict';
 
 import { lstatSync } from 'node:fs';
 import { oldCaptureFile, validItemId } from './agile-paths.mjs';
-import { readBacklogOrSeed, readSprint, readStory, sprintNumbers, underAgileLock } from './agile-records.mjs';
+import { readBacklogOrSeed, readSprint, readStory, reviewBlockers, sprintNumbers, underAgileLock } from './agile-records.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
 /** @typedef {{ok: true, step: 'build' | 'review' | 'retrospective', sprint: number} | {ok: true, step: 'sprint-planning' | 'refinement' | 'nothing'}} Step */
@@ -20,12 +20,9 @@ function sprintStep(agile) {
     if (status === 'closed') continue;
     if (status === 'planned') return { ok: true, step: 'build', sprint: n };
     if (status === 'building') {
-      for (const id of stories) {
-        const story = readStory(agile, id);
-        if (story.ok === false) return story;
-        if (story.record.status !== 'done') return { ok: true, step: 'build', sprint: n };
-      }
-      return { ok: true, step: 'review', sprint: n };
+      const blockers = reviewBlockers(agile, stories);
+      if (blockers.ok === false) return blockers;
+      return { ok: true, step: blockers.blocking.length ? 'build' : 'review', sprint: n };
     }
     return { ok: true, step: review === '' ? 'review' : 'retrospective', sprint: n };
   }

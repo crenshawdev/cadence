@@ -810,6 +810,34 @@ export function notDone(agile, ids) {
 }
 
 /**
+ * The stories that keep a sprint from its review (D-14), and the one rule `step` and the move to in-review both read. A story doesn't block when it is done,
+ * or is ready and held for the review, or is not done and builds on a held story of the sprint, directly or through another. A story in progress or in
+ * review always blocks, and so does one that isn't done, isn't held and builds on nothing held. Each blocker reads as `notDone` writes it.
+ * @param {string} agile @param {string[]} ids a sprint's stories @returns {{ok: true, blocking: string[]} | Refused}
+ */
+export function reviewBlockers(agile, ids) {
+  /** @type {AgileRecord[]} */
+  const records = [];
+  for (const id of ids) {
+    const got = readStory(agile, id);
+    if (got.ok === false) return got;
+    records.push(got.record);
+  }
+  const open = records.filter((r) => r.status !== 'done');
+  const heldIds = new Set(open.filter((r) => r.status === 'ready' && r.held !== '').map((r) => r.id));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const r of open) {
+      if (heldIds.has(r.id) || !r.builds_on.some((/** @type {string} */ b) => heldIds.has(b))) continue;
+      heldIds.add(r.id);
+      grew = true;
+    }
+  }
+  const blocking = open.filter((r) => r.status === 'in-progress' || r.status === 'review' || !heldIds.has(r.id)).map((r) => `${r.id} (${r.status})`);
+  return { ok: true, blocking };
+}
+
+/**
  * One status move of one story. It reads, checks and writes inside the agile lock (D-23), so two moves can't both act on the
  * state they both read. A story that doesn't read valid, or a sprint the call names that doesn't, refuses and writes nothing.
  * @param {string} agile @param {string} id @param {string} to @param {string | number} [sprint]
@@ -939,8 +967,9 @@ export function moveSprint(agile, number, to) {
       if (got.ok === false) return no(`sprint ${number} lists ${id}, which doesn't read valid: ${got.detail}`, 'invalid-record');
     }
     if (to === 'in-review') {
-      const waiting = notDone(agile, rec.stories);
-      if (waiting.length) return no(`sprint ${number} can't go to in-review while ${waiting.join(', ')} ${waiting.length === 1 ? "isn't" : "aren't"} done`, 'not-done');
+      const waiting = reviewBlockers(agile, rec.stories);
+      if (waiting.ok === false) return waiting;
+      if (waiting.blocking.length) return no(`sprint ${number} can't go to in-review while ${waiting.blocking.join(', ')} ${waiting.blocking.length === 1 ? "isn't" : "aren't"} done`, 'not-done');
     }
     if (to === 'closed') {
       const refused = closeRefusal(agile, rec);
