@@ -1706,7 +1706,18 @@ export function splitBacklogStory(agile, id, input) {
     const had = readStory(agile, id);
     if (had.ok === false) return had;
     const story = had.record;
-    if (story.status !== 'backlog') return no(`${id} is ${story.status}, and only a story in backlog is split`, 'not-backlog');
+    // D-12: a held ready story that went back is split too, once no open sprint lists it; every part is written in backlog status with an empty held mark
+    const held = story.status === 'ready' && story.held !== '';
+    if (story.status !== 'backlog' && !held) return no(`${id} is ${story.status}, and only a story in backlog, or a held ready one, is split`, 'not-backlog');
+    if (held) {
+      for (const n of sprintNumbers(agile)) {
+        const got = readSprint(agile, n);
+        if (got.ok === false) return got;
+        if (got.record.status !== 'closed' && got.record.stories.includes(id)) {
+          return noHint(`${id} is held, and sprint ${n}, which isn't closed, still lists it`, 'sprint-holds', `close sprint ${n} with its retrospective, then re-run; nothing was written`);
+        }
+      }
+    }
     const listed = readBacklogOrSeed(agile);
     if (listed.ok === false) return listed;
     if (!listed.backlog.order.includes(id)) return no(`${id} is not in the backlog's order`, 'not-listed');

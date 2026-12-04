@@ -1,7 +1,7 @@
 <purpose>
 Refinement, the agile path's step when the backlog holds uncut items and no
-ready story: the entries at the top become stories in ready, and the run ends
-there. A script makes every write.
+ready story that sprint planning can offer: the entries at the top become
+stories in ready, and the run ends there. A script makes every write.
 </purpose>
 
 <process>
@@ -15,14 +15,18 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog show
 
 On `ok:false`, print `detail` and `hint`, one line each, and stop. The entries to
 refine are the ones at the top that aren't ready: items not yet cut into
-stories, and stories still in backlog status. Ready stories are skipped. With
-none, say that nothing at the top of the backlog needs refining, and end.
+stories, stories still in backlog status, and a held ready story, one whose
+`record` has a `held` that isn't empty. The build held it as too big and a
+sent-back sprint returned it, and sprint planning doesn't offer it. Other
+ready stories are skipped. With none, say that nothing at the top of the
+backlog needs refining, and end.
 </step>
 
 <step name="count">
 Step 2. Before anything is refined, say how many of those top entries this run
 will refine and why: enough for the next sprint, judged from the entries' epics
-and how much each holds. No number is fixed here. Ask once:
+and how much each holds. A held story is among them, with the reason its
+`held` gives. No number is fixed here. Ask once:
 
 - header: "How many"
 - question: "I'll refine the top {N} entries, because {the reason}. Keep {N}, or give another number?"
@@ -48,6 +52,11 @@ The splitting rule: cut where something is unknown, never to reach a count, and
 stop when the next cut would leave a half not worth accepting. Propose each
 story's size as S, M or L by the work it holds, never by hours or days. L means
 split.
+
+A held story is always split by that rule, since the build found it too big,
+and its `held` reason says where. It goes through the steps a split already
+takes: the `story show` for its `rev` and its `built_on_by`, the sizes ask, the
+split, then the move of each part to ready. Its parts have no held mark.
 </step>
 
 <step name="sizes">
