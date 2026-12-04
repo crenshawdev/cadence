@@ -2,9 +2,17 @@
 // agile-review.mjs - what a sprint's review shows (D-16): the sprint's "done when" lines as its file holds them, and each story with what it delivers, its acceptance lines with
 // what each check showed, and its held and no-commit marks; it writes nothing
 // every record is read through agile-records.mjs under the agile lock, as the wave's read is, so a half-finished write is finished first
+// the findings (D-17) come from each story's records folder and the sprint's own: what a review raised, and each finding marked fixed, survived, refuted or deferred
+// nothing is imported from planning/core.mjs, which reads its own argv when loaded, so the folder is read here the way its `readQueue` reads one
 'use strict';
 
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { deriveCounts, recordName } from './adjudication-record.mjs';
+import { isQueueName, queueIdentity } from './deferred-queue.mjs';
+import { sprintFile, storyRecord, storyRecordsDir } from './agile-paths.mjs';
 import { readSprint, readStory, underAgileLock } from './agile-records.mjs';
+import { isPlainObject } from './text-util.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
 /** @typedef {{line: string, ruling: string, showed: string}} Line */
@@ -37,9 +45,93 @@ function checks(acceptance, result) {
   return lines.length === acceptance.length && acceptance.length > 0 ? { lines, paired: true, result_text: '' } : { lines: bare, paired: false, result_text: result };
 }
 
+/** @typedef {{path: string, detail: string}} Unreadable */
+
+/**
+ * One finding as a review shows it, marked `refuted`, `fixed`, `survived` or `deferred`. A downgraded ruling and an override ride beside `survived`, and a finding
+ * the user overrode is never `fixed`, whatever else its entry carries.
+ * @param {Record<string, any>} e an adjudication record's entry
+ */
+function ruledFinding(e) {
+  const overridden = e.overridden === true;
+  const fixed = e.ruling === 'survived' && !overridden && (typeof e.fix_commit === 'string' || typeof e.fix_file === 'string');
+  const mark = e.ruling === 'refuted' ? 'refuted' : fixed ? 'fixed' : 'survived';
+  return { file: e.file, line: e.line, severity: e.severity, claim: e.claim, mark, downgraded: e.ruling === 'downgraded', overridden,
+    fix_commit: fixed && typeof e.fix_commit === 'string' ? e.fix_commit : '', fix_file: fixed && typeof e.fix_file === 'string' ? e.fix_file : '' };
+}
+
+/** A finding a gate deferred: raised, with no ruling yet. @param {Record<string, any>} f */
+const queuedFinding = (f) => ({ file: f.file, line: f.line, severity: f.severity, claim: f.claim, mark: 'deferred', downgraded: false, overridden: false, fix_commit: '', fix_file: '' });
+
+/** The range a fire covered, by the commit ids it resolved to and else the spellings it was called with. @param {Record<string, any>} r */
+const rangeOf = (r) => ({ base: String(r.base_id ?? r.base ?? ''), head: String(r.head_id ?? r.head ?? '') });
+
+/**
+ * Every fire one records folder holds, each with its trigger, discriminator, round, range, the count raised and its findings. A fire with an adjudication record is
+ * listed from the record, and a queue member with no record beside it as deferred. A folder that is a link or doesn't read, a file that isn't a plain one, one that
+ * doesn't parse and one whose own fields don't spell its name are listed as unreadable, never as no findings. A folder that isn't there holds no fire.
+ * An advisory fire writes no record, so it has nothing to list.
+ * @param {string} agile @param {string} home a story's or the sprint's records folder
+ * @returns {{fires: Record<string, any>[], unreadable: Unreadable[]}}
+ */
+function readFires(agile, home) {
+  const at = (/** @type {string} */ file) => relative(dirname(agile), file);
+  /** @type {Record<string, any>[]} */
+  const fires = [];
+  /** @type {Unreadable[]} */
+  const unreadable = [];
+  const why = (/** @type {unknown} */ e) => (e instanceof Error ? e.message : String(e));
+  let stat;
+  try { stat = lstatSync(home); } catch (e) {
+    if (e instanceof Error && /** @type {any} */ (e).code === 'ENOENT') return { fires, unreadable };
+    return { fires, unreadable: [{ path: at(home), detail: why(e) }] };
+  }
+  if (!stat.isDirectory()) return { fires, unreadable: [{ path: at(home), detail: 'a link or a file where a records folder should be - not read' }] };
+  /** @type {string[]} */
+  let names;
+  try { names = readdirSync(home).sort((a, b) => a.localeCompare(b)); } catch (e) { return { fires, unreadable: [{ path: at(home), detail: why(e) }] }; }
+  /** @param {string} name @returns {{ok: true, value: any} | null} null once the file is listed as unreadable */
+  const parse = (name) => {
+    const file = join(home, name);
+    try {
+      if (!lstatSync(file).isFile()) throw new Error('not a regular file - a link wearing a record\'s name is not a record');
+      return { ok: true, value: JSON.parse(readFileSync(file, 'utf8')) };
+    } catch (e) {
+      unreadable.push({ path: at(file), detail: why(e) });
+      return null;
+    }
+  };
+  const answered = new Set();
+  for (const name of names) {
+    if (!name.endsWith('.json') || isQueueName(name)) continue;
+    const got = parse(name);
+    if (!got) { answered.add(name); continue; }
+    const r = got.value;
+    const spelled = isPlainObject(r) && typeof r.trigger === 'string' && typeof r.discriminator === 'string' && Number.isSafeInteger(r.round) ? recordName(r.trigger, r.discriminator, r.round) : '';
+    if (spelled !== name || !Array.isArray(r.entries) || !r.entries.every(isPlainObject)) {
+      unreadable.push({ path: at(join(home, name)), detail: spelled === '' ? 'not a review record' : spelled === name ? 'the record\'s entries are not a list of findings' : `a record filed as ${name} whose own fields spell ${spelled}` });
+      answered.add(name);
+      continue;
+    }
+    answered.add(name);
+    fires.push({ trigger: r.trigger, discriminator: r.discriminator, round: r.round, range: rangeOf(r), raised: deriveCounts(r.entries).raised, source: 'record', findings: r.entries.map(ruledFinding) });
+  }
+  for (const name of names) {
+    if (!isQueueName(name)) continue;
+    const got = parse(name);
+    if (!got) continue;
+    const id = queueIdentity(name, got.value);
+    if (!id.ok) { unreadable.push({ path: at(join(home, name)), detail: id.detail }); continue; }
+    if (names.includes(recordName(id.trigger, id.discriminator, id.round))) continue;
+    fires.push({ trigger: id.trigger, discriminator: id.discriminator, round: id.round, range: rangeOf(got.value), raised: deriveCounts(got.value.findings).raised, source: 'queue', findings: got.value.findings.map(queuedFinding) });
+  }
+  return { fires, unreadable };
+}
+
 /**
  * Everything the review of one sprint shows, for a sprint in any state: its number, status and outcome, its `done_when` entries exactly as its file holds them (D-08), and one
- * entry for each story in the sprint's order. `not_done` names the stories that aren't done, so a workflow never works that out itself.
+ * entry for each story in the sprint's order. `not_done` names the stories that aren't done, so a workflow never works that out itself. Each story carries its review fires,
+ * `sprint_fires` the sprint's own, and `unreadable` names what couldn't be read, each with its story ('' for the sprint's own folder).
  * @param {string} agile @param {string} sprint a sprint's number as the call spelled it
  */
 export function sprintReview(agile, sprint) {
@@ -47,13 +139,19 @@ export function sprintReview(agile, sprint) {
     const had = readSprint(agile, sprint);
     if (had.ok === false) return had;
     const { number, status, review, done_when, stories: ids } = had.record;
+    /** @type {(Unreadable & {story: string})[]} */
+    const unreadable = [];
     const stories = [];
     for (const id of ids) {
       const got = readStory(agile, id);
       if (got.ok === false) return got;
       const r = got.record;
-      stories.push({ id, delivers: r.delivers, status: r.status, held: r.held, no_commit: r.no_commit, acceptance: checks(r.acceptance, r.result) });
+      const found = readFires(agile, storyRecordsDir(storyRecord(agile, id)));
+      unreadable.push(...found.unreadable.map((u) => ({ story: id, ...u })));
+      stories.push({ id, delivers: r.delivers, status: r.status, held: r.held, no_commit: r.no_commit, acceptance: checks(r.acceptance, r.result), fires: found.fires });
     }
-    return { ok: /** @type {const} */ (true), sprint: number, status, review, done_when, stories, not_done: stories.filter((s) => s.status !== 'done').map((s) => s.id) };
+    const own = readFires(agile, storyRecordsDir(sprintFile(agile, number)));
+    unreadable.push(...own.unreadable.map((u) => ({ story: '', ...u })));
+    return { ok: /** @type {const} */ (true), sprint: number, status, review, done_when, stories, not_done: stories.filter((s) => s.status !== 'done').map((s) => s.id), sprint_fires: own.fires, unreadable };
   });
 }
