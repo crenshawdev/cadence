@@ -47,7 +47,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
-import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, sprintFile, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { OLD_PATH_ARCHIVED, agileDir, landingGlob, oldPathArchive, sprintFile, storyRecord, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep } from './lib/agile-step.mjs';
 import { sprintReview } from './lib/agile-review.mjs';
@@ -63,7 +63,7 @@ import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './l
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, buildOrder, copyBranchOf, copyOf, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { addBacklogItem, addStoryToSprint, buildOrder, copyBranchOf, copyOf, copyStoryOf, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -905,19 +905,51 @@ function landingAnswer(rec, warnings) {
     accepted: rec.accepted, going_back: rec.going_back, warnings };
 }
 
+/**
+ * D-10: the sprint's record as the commit holds it, when that copy names `branch`; null when the commit holds no such copy, and the caller reads the working record.
+ * @param {string} root @param {string} agile @param {string | number} id @param {string} branch @param {string} sha
+ */
+function sprintAt(root, agile, id, branch, sha) {
+  const copy = readFileAt(root, sha, fromRoot(root, resolve(sprintFile(agile, id))));
+  if (copy.ok === false) return copy;
+  const held = copy.text === null ? null : copyOf(copy.text, id);
+  return { ok: /** @type {const} */ (true), held: held && held.branch === branch ? held : null };
+}
+
+/** A story's record as the commit holds it, or the refusal that says the branch committed none. @param {string} root @param {string} agile @param {string} sha @param {string} branch @param {string} story */
+function storyAt(root, agile, sha, branch, story) {
+  const copy = readFileAt(root, sha, fromRoot(root, resolve(storyRecord(agile, story))));
+  if (copy.ok === false) return copy;
+  const held = copy.text === null ? null : copyStoryOf(copy.text, story);
+  if (held === null) {
+    return { ok: false, reason: 'no-record', detail: `${branch} holds no valid record of ${story}, which its sprint lists`,
+      hint: `commit the sprint's records on ${branch}, then re-run; nothing was written` };
+  }
+  return { ok: /** @type {const} */ (true), record: held };
+}
+
 /** @param {{id: string, named: string[], root: string, release: string, relTip: string, agile: string}} c @param {Record<string, any> | null} had */
 function landingStart(c, had) {
   const { id, named, root, release, relTip, agile } = c;
-  for (const story of named) {
-    const refused = sendBackRefusal(agile, story, id);
-    if (refused) return refused;
-  }
-  const sprint = readSprint(agile, id);
-  if (sprint.ok === false) return sprint;
-  const rec = sprint.record;
-  if (rec.branch === '') return { ok: false, reason: 'no-sprint-branch', detail: `sprint ${id}'s record names no branch`, hint: 'run agile.mjs sprint branch --id, then re-run; nothing was written' };
-  const from = readBranch(root, rec.branch);
+  // a record that isn't in this worktree may be on the sprint's branch alone, so only that one refusal waits for the branch's copy
+  const read = readSprint(agile, id);
+  if (read.ok === false && read.reason !== 'no-record') return read;
+  const branch = (read.ok && read.record.branch) || `cadence/sprint-${Number(id)}`;
+  const from = readBranch(root, branch);
   if (from.ok === false) return from;
+  let rec = read.ok ? read.record : null;
+  let committed = false;
+  if (from.sha !== null) {
+    const got = sprintAt(root, agile, id, branch, from.sha);
+    if (got.ok === false) return got;
+    if (got.held) { rec = got.held; committed = true; }
+  }
+  if (rec === null) return read;
+  for (const story of named) {
+    const refused = sentBackRefusal(rec, story);
+    if (refused) return committed ? { ...refused, hint: `record the outcome with agile.mjs sprint outcome on ${branch} and commit it there first, then re-run; nothing was written` } : refused;
+  }
+  if (rec.branch === '') return { ok: false, reason: 'no-sprint-branch', detail: `sprint ${id}'s record names no branch`, hint: 'run agile.mjs sprint branch --id, then re-run; nothing was written' };
   if (from.sha === null) {
     return { ok: false, reason: 'branch-gone', detail: `sprint ${id}'s record names the branch ${rec.branch}, which doesn't exist`,
       hint: `restore ${rec.branch} from a backup or a reflog, then re-run; nothing was written` };
@@ -925,7 +957,7 @@ function landingStart(c, had) {
   /** @type {Record<string, any>} */
   const byId = {};
   for (const story of rec.stories) {
-    const got = readStory(agile, story);
+    const got = committed ? storyAt(root, agile, from.sha, branch, story) : readStory(agile, story);
     if (got.ok === false) return got;
     byId[story] = got.record;
   }

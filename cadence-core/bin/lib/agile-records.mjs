@@ -757,7 +757,11 @@ export function sendBackRefusal(agile, id, sprint) {
   if (sprint === undefined) return no(`${id} can only go back to ready from a sprint that was sent back, and the call names no --sprint`, 'bad-move');
   const got = readSprint(agile, sprint);
   if (got.ok === false) return got;
-  const rec = got.record;
+  return sentBackRefusal(got.record, id);
+}
+
+/** The same rule on a sprint record already in hand, as the working file or a branch's committed copy holds it (D-10). @param {AgileRecord} rec @param {string} id */
+export function sentBackRefusal(rec, id) {
   if (!rec.stories.includes(id)) return no(`sprint ${rec.number} doesn't list ${id}`, 'bad-move');
   if (rec.review !== 'sent-back') return no(`sprint ${rec.number}'s review outcome is ${rec.review === '' ? 'none' : rec.review}, not sent-back`, 'bad-move');
   if (rec.status !== 'in-review') return no(`sprint ${rec.number} is ${rec.status}, and only a sprint in review sends its stories back`, 'bad-move');
@@ -1053,6 +1057,19 @@ export function copyOf(text, number) {
 /** The branch a committed copy of sprint `number`'s record names, or null when the text is not a valid record of that sprint. @param {string} text @param {string | number} number @returns {string | null} */
 export function copyBranchOf(text, number) {
   return copyOf(text, number)?.branch ?? null;
+}
+
+/**
+ * The story record a committed copy holds, read as `readStory` reads the working file, or null when the text is not a valid record of story `id` (D-10).
+ * @param {string} text @param {string} id @returns {AgileRecord | null}
+ */
+export function copyStoryOf(text, id) {
+  let rec;
+  try { rec = JSON.parse(text); } catch { return null; }
+  if (!plain(rec)) return null;
+  const whole = { ...STORY_FILL, ...rec };
+  legacyRange(whole);
+  return recordProblem(whole, STORY_FIELDS) === null && whole.id === id ? whole : null;
 }
 
 /**
