@@ -1075,6 +1075,10 @@ export const CONTRACTS = {
     'sprint wave': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // what the sprint delivered (D-16), read-only; the sprint's number is --id
+    'sprint review': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // makes the sprint's branch at the release branch's commit and records its name; the sprint's number is --id
     'sprint branch': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
