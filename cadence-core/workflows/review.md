@@ -117,8 +117,14 @@ in this order, each after the one before it passed.
 
    ```
    git add -- .planning/agile/sprints/<N>/ .planning/agile/stories/
+   git diff --cached --quiet -- .planning/agile/sprints/<N>/ .planning/agile/stories/
    git commit -m "docs: review sprint <N>" -- .planning/agile/sprints/<N>/ .planning/agile/stories/
    ```
+
+   Run the commit only when the `git diff --cached --quiet` line exits 1, which
+   means there is something staged. When it exits 0 there is nothing to commit:
+   an earlier run of this step already committed the outcome, so go on to call 3
+   with no commit. Any other exit is git refusing.
 
 3. Find the release branch and switch to it:
 

@@ -761,7 +761,7 @@ function branchGround(dir) {
   const root = dirname(resolve(dir));
   const repo = checkRepo(root);
   if (repo.ok === false) return { refusal: repo };
-  return { release: name, root, git: config.git || {}, warnings };
+  return { release: name, root, git: config.git || {}, warnings, commitDocs: config.planning?.commit_docs !== false };
 }
 
 function releaseBranchCall(dir) {
@@ -836,24 +836,36 @@ function mergeBackCall(dir, id) {
   if (!validSprintNumber(id)) return refuse({ reason: 'bad-id', detail: `${JSON.stringify(id)} is not a sprint number like 1`, hint: 'give --id a sprint number like 1, then re-run; nothing was merged' });
   const ground = branchGround(dir);
   if ('refusal' in ground) return refuse(ground.refusal);
-  const { release, root, warnings } = ground;
+  const { release, root, warnings, commitDocs } = ground;
   const read = readSprint(agileDir(dir), id);
-  if (read.ok === false) return refuse({ reason: read.reason, detail: read.detail, hint: read.hint || RECORD_HINTS[read.reason] || 'fix what the detail names, then re-run; nothing was merged' });
-  // D-10: with the records committed, the outcome is written on the sprint's branch, so the branch's own copy of the record is judged, not the working one
-  let sprint = read.record;
-  const named = sprint.branch || `cadence/sprint-${Number(id)}`;
+  // D-10: with planning.commit_docs on, the outcome is written on the sprint's branch, so that branch's own copy of the record is the only one judged (the release worktree's may be older, absent or an earlier landing's);
+  // with it off the records are not committed, and the working record is judged
+  if (!commitDocs && read.ok === false) return refuse({ reason: read.reason, detail: read.detail, hint: read.hint || RECORD_HINTS[read.reason] || 'fix what the detail names, then re-run; nothing was merged' });
+  const named = (read.ok ? read.record.branch : '') || `cadence/sprint-${Number(id)}`;
   const from = readBranch(root, named);
   if (from.ok === false) return refuse(from);
-  let committed = false;
-  if (from.sha !== null) {
-    const copy = readFileAt(root, from.sha, fromRoot(root, resolve(sprintFile(agileDir(dir), id))));
-    if (copy.ok === false) return refuse(copy);
-    const held = copy.text === null ? null : copyOf(copy.text, id);
-    if (held && held.branch === named) { sprint = held; committed = true; }
+  let sprint;
+  if (commitDocs) {
+    let held = null;
+    if (from.sha !== null) {
+      const copy = readFileAt(root, from.sha, fromRoot(root, resolve(sprintFile(agileDir(dir), id))));
+      if (copy.ok === false) return refuse(copy);
+      held = copy.text === null ? null : copyOf(copy.text, id);
+    }
+    if (held === null || held.branch !== named) {
+      return refuse(from.sha === null
+        ? { reason: 'branch-gone', detail: `sprint ${id}'s branch ${named} doesn't exist, and with planning.commit_docs on its record is judged from that branch`,
+          hint: `restore ${named} from a backup or a reflog, then re-run; nothing was merged` }
+        : { reason: 'not-accepted', detail: `with planning.commit_docs on, sprint ${id}'s record is judged from ${named}, which holds no committed record of the sprint that names it`,
+          hint: `commit the sprint's record on ${named} (the review commits it there), then re-run; nothing was merged` });
+    }
+    sprint = held;
+  } else {
+    sprint = /** @type {any} */ (read).record; // refused above when unreadable
   }
   if (sprint.status !== 'in-review' || sprint.review !== 'accepted') {
-    return refuse({ reason: 'not-accepted', detail: `sprint ${id} is ${sprint.status} with review ${sprint.review === '' ? 'none' : sprint.review}${committed ? ` on ${named}` : ''}, and only a sprint in review that was accepted merges back`,
-      hint: committed ? `record the outcome with agile.mjs sprint outcome on ${named}, commit it there, then re-run; nothing was merged`
+    return refuse({ reason: 'not-accepted', detail: `sprint ${id} is ${sprint.status} with review ${sprint.review === '' ? 'none' : sprint.review}${commitDocs ? ` on ${named}` : ''}, and only a sprint in review that was accepted merges back`,
+      hint: commitDocs ? `record the outcome with agile.mjs sprint outcome on ${named}, commit it there, then re-run; nothing was merged`
         : 'merge back after the user accepts the sprint in its review; nothing was merged' });
   }
   if (sprint.branch === '') {
