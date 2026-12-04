@@ -437,10 +437,12 @@ One suggestion max: the resume command if partial, the next phase if
 complete. Either way, safe to `/clear` first: UAT.md and the STATE cursor
 hold the result and the next command starts fresh.
 
-Then mark the safe point, a no-op unless the session asked:
+Then mark the safe point, a no-op unless the session asked. Pass the suggestion
+with its leading `/` swapped for `/cadence:`, so `/cad-context 4` goes as
+`/cadence:cad-context 4`:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/clear-point.mjs" '/cadence:<the suggestion>'
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/clear-point.mjs" '/cadence:{the suggestion without its leading /}'
 ```
 </step>
 

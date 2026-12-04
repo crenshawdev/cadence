@@ -16,9 +16,10 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   It writes that command to the file `HEADROOM_CLEAR_POINT` names, which
   [Headroom](https://github.com/crenshawdev/headroom)'s auto-clear sets, and
   does nothing when the variable is unset, so without Headroom nothing changes.
-  It won't mark the same point twice with nothing changed in the tree, so a
-  step that keeps failing can't loop a clear and a retry. Tests:
-  `tests/clear-point.test.mjs`.
+  It won't mark again with nothing moved since the last mark, the tree's
+  content on the old path and the release's next step on the agile path, so a
+  step that keeps stopping gets one retry at most. `/cad-new-project` and
+  `/cad-adopt` mark theirs too. Tests: `tests/clear-point.test.mjs`.
 
 ## [4.5.3] - 2026-12-02
 

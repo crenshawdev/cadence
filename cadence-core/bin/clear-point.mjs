@@ -5,19 +5,23 @@
 //   clear-point.mjs '<next command>'   the old path: the done-report's one suggestion, as "/cadence:cad-execute 3"
 //   clear-point.mjs --agile            the agile path: marks /cadence:cad-agile while the release has a next step
 // It writes only where the session asked, through HEADROOM_CLEAR_POINT; unset, it's a no-op that says so.
-// It won't mark twice with nothing changed in between, so a step that keeps failing can't loop a clear-and-retry.
+// It won't mark again with nothing moved since the last mark: on the old path the tree's content, on the agile path
+// the release's next step. So a step that keeps stopping gets one retry at most, never a clear-and-retry loop.
 'use strict';
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE_NEXT = '/cadence:cad-agile';
+// the bound agile.mjs gives its own children: a hung git or node can't hold the done step open
+const TIMEOUT_MS = 10000;
 // the same shape Headroom accepts: one slash command, a plugin namespace at most, arguments on the same line.
 // The name is matched alone: one pattern over the name and its arguments is the slow kind Sonar flags.
 const NAME = /^\/[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)?$/;
@@ -29,56 +33,85 @@ function isCommand(next) {
   return NAME.test(gap === -1 ? next : next.slice(0, gap));
 }
 
-/** @param {string[]} args @returns {string} */
-const git = (args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+/** @param {string} bin @param {string[]} args @param {NodeJS.ProcessEnv} [env] @returns {string} */
+const run = (bin, args, env) => execFileSync(bin, args, {
+  encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: TIMEOUT_MS, ...(env ? { env: { ...process.env, ...env } } : {}),
+});
+
+/** git's own path for `name`, absolute: --git-path answers relative to the cwd. @param {string} name */
+const gitPath = (name) => resolve(run('git', ['rev-parse', '--git-path', name]).trim());
 
 /**
- * The agile path's next step, or why there's none: a stop, a closed release or a refusal never earns a mark.
- * @returns {{ next: string } | { reason: string, detail: string }}
+ * The agile path's next step, or why there's none: a closed release or a refusal never earns a mark.
+ * @returns {{ next: string, step: string } | { reason: string, detail: string }}
  */
 function agileNext() {
+  let out;
+  try {
+    out = run(process.execPath, [join(HERE, 'agile.mjs'), 'next']);
+  } catch (e) {
+    // a refusal exits 1 with its JSON on stdout, and that's the part worth showing
+    out = /** @type {{ stdout?: string }} */ (e).stdout;
+  }
   let got;
   try {
-    got = JSON.parse(execFileSync('node', [join(HERE, 'agile.mjs'), 'next'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+    got = JSON.parse(String(out ?? ''));
   } catch {
     return { reason: 'agile', detail: 'agile.mjs next gave no answer' };
   }
-  if (!got.ok) return { reason: 'agile', detail: `agile.mjs next refused: ${got.reason}` };
+  if (!got.ok) return { reason: 'agile', detail: `agile.mjs next refused: ${got.reason}${got.detail ? ` - ${got.detail}` : ''}` };
   if (!got.release || !got.next?.step) return { reason: 'agile', detail: 'no release is open with a next step' };
-  return { next: AGILE_NEXT };
+  return { next: AGILE_NEXT, step: [got.next.step, got.next.story?.id ?? got.next.id ?? ''].join(' ').trim() };
 }
 
 /**
- * What the tree looks like now, for this next command: HEAD and every change on top of it.
- * @param {string} next @returns {string}
+ * The working tree's content as one tree id: tracked, untracked and an ignored .planning alike. It goes through a
+ * throwaway copy of the index, so the real index never changes; git status names paths, not what's in them.
+ * @returns {string}
  */
-function fingerprint(next) {
-  const head = (() => { try { return git(['rev-parse', 'HEAD']).trim(); } catch { return 'no-commit'; } })();
-  return createHash('sha256').update(`${head}\n${git(['status', '--porcelain'])}\n${next}`).digest('hex');
+function treeId() {
+  const top = run('git', ['rev-parse', '--show-toplevel']).trim();
+  const index = gitPath('index');
+  const scratch = mkdtempSync(join(tmpdir(), 'cad-clear-point-'));
+  const env = { GIT_INDEX_FILE: join(scratch, 'index') };
+  try {
+    if (existsSync(index)) copyFileSync(index, env.GIT_INDEX_FILE);
+    run('git', ['-C', top, 'add', '-A'], env);
+    if (existsSync(join(top, '.planning'))) run('git', ['-C', top, 'add', '-A', '-f', '--', '.planning'], env);
+    return run('git', ['-C', top, 'write-tree'], env).trim();
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
-/** @param {string} next */
-function mark(next) {
+/** @param {string} next @param {string} [step] the agile step this mark is for, which progress has to move */
+function mark(next, step) {
   const point = process.env.HEADROOM_CLEAR_POINT;
   if (!point) return emit({ ok: true, marked: false, reason: 'off', detail: 'HEADROOM_CLEAR_POINT is unset: no host asked' });
-  if (!isAbsolute(point)) return emit({ ok: false, marked: false, reason: 'path', detail: `HEADROOM_CLEAR_POINT is not an absolute path: ${point}`,
-    hint: 'the host sets it; unset it or give it an absolute path, then re-run; nothing was written' });
-  if (!isCommand(next)) return emit({ ok: false, marked: false, reason: 'usage', detail: `not one slash command: ${JSON.stringify(next)}`,
-    hint: "pass the done-report's one suggestion, as '/cadence:cad-plan 2'; nothing was written" });
+  if (!isAbsolute(point)) {
+    return emit({ ok: false, marked: false, reason: 'path', detail: `HEADROOM_CLEAR_POINT is not an absolute path: ${point}`,
+      hint: 'the host sets it; unset it or give it an absolute path, then re-run; nothing was written' });
+  }
+  if (!isCommand(next)) {
+    return emit({ ok: false, marked: false, reason: 'usage', detail: `not one slash command: ${JSON.stringify(next)}`,
+      hint: "pass the done-report's one suggestion, as '/cadence:cad-plan 2'; nothing was written" });
+  }
 
   let last;
   try {
-    last = git(['rev-parse', '--git-path', 'cadence-clear-point']).trim();
+    last = gitPath('cadence-clear-point');
   } catch {
     return emit({ ok: true, marked: false, reason: 'no-git', detail: 'not in a git repository, so no-progress can\'t be told' });
   }
-  const now = fingerprint(next);
+  const moved = step ?? treeId();
+  const now = createHash('sha256').update(`${moved}\n${next}`).digest('hex');
   const before = (() => { try { return readFileSync(last, 'utf8').trim(); } catch { return ''; } })();
   if (now === before) {
-    return emit({ ok: true, marked: false, reason: 'no-progress', detail: `nothing changed since the last safe point, so ${next} isn't marked again` });
+    return emit({ ok: true, marked: false, reason: 'no-progress', detail: `nothing moved since the last safe point, so ${next} isn't marked again` });
   }
-  writeFileSync(point, JSON.stringify({ next }) + '\n');
+  // the fingerprint first: if it can't be kept, no mark goes out that the guard could never stop
   writeFileSync(last, now + '\n');
+  writeFileSync(point, JSON.stringify({ next }) + '\n');
   emit({ ok: true, marked: true, next });
 }
 
@@ -86,15 +119,16 @@ const argv = process.argv.slice(2);
 const arg = rowReader(argv, CONTRACTS['clear-point.mjs']);
 
 try {
-  if (arg('', '--agile')) {
+  const agile = arg('', '--agile');
+  if (agile && argv.length === 1) {
     const got = agileNext();
-    if ('next' in got) mark(got.next);
+    if ('next' in got) mark(got.next, got.step);
     else emit({ ok: true, marked: false, ...got });
-  } else if (argv.length === 1 && !argv[0].startsWith('--')) {
+  } else if (!agile && argv.length === 1 && !argv[0].startsWith('--')) {
     mark(argv[0]);
   } else {
     emit({ ok: false, marked: false, reason: 'usage', detail: "usage: clear-point.mjs '<next command>' | --agile",
-      hint: 'pass one next command or --agile; nothing was written' });
+      hint: 'pass one next command or --agile, not both; nothing was written' });
   }
 } catch (e) {
   emitCaught(e);
