@@ -223,9 +223,11 @@ the main tree on the sprint's branch.
 
 **The merges.** Each story's branch `cadence/sprint-<N>-<story ID>` merges into the
 sprint's branch one at a time, in the wave's order. For each, print
-`git rev-parse HEAD`, run `git merge '<branch>'`, print `git rev-parse HEAD` again,
-and keep the two as the story's HEAD before the merge and the HEAD it produced. Read
-the merge's exit status before anything else is recorded.
+`git rev-parse HEAD`, run `git merge --no-ff --no-edit '<branch>'`, print
+`git rev-parse HEAD` again, and keep the two as the story's HEAD before the merge and
+the HEAD it produced. `--no-ff` makes a merge commit even where a fast-forward was
+possible, and that commit is what step 5f reads to tell a stopped run's merge from a
+stopped build. Read the merge's exit status before anything else is recorded.
 
 **Two things in those steps aren't a story's.** Step 4's cursor rewrite isn't made:
 the cursor is the old path's, and `planning.mjs` refuses that call on an agile
