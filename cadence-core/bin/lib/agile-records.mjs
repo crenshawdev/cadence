@@ -922,6 +922,29 @@ export function moveStory(agile, id, to, sprint) {
   });
 }
 
+/**
+ * A going-back story that is already ready (a held one, or one that never started) returns to the top of the backlog's order, by the rule moveStory's send-back arm
+ * uses: the sprint the call names lists it, is in review and holds the outcome sent-back. Its record isn't written, so a held reason stays as it was (D-12), and a story
+ * the order already lists is left where it is, so a finish run again puts nothing twice. Only the script writes the backlog (D-04).
+ * @param {string} agile @param {string} id @param {string | number} sprint
+ */
+export function putBackStory(agile, id, sprint) {
+  return underAgileLock(agile, () => {
+    const had = readStory(agile, id);
+    if (!had.ok) return had;
+    if (had.record.status !== 'ready') return no(`${id} is ${had.record.status}, and only a ready story is put back in the order`, 'bad-move');
+    const refused = sendBackRefusal(agile, id, sprint);
+    if (refused) return refused;
+    const listed = readBacklogOrSeed(agile);
+    if (listed.ok === false) return listed;
+    if (!listed.backlog.order.includes(id)) {
+      const wrote = writeTogether(agile, [{ path: backlogFile(agile), text: recordText(prependEntry(listed.backlog, id)) }]);
+      if (wrote.ok === false) return wrote;
+    }
+    return readStory(agile, id);
+  });
+}
+
 
 /**
  * A verifier's result for a story in review (D-11, D-27): the one writer of `result`, and with `moveStory` unable to reach `done` (D-27) the only call that

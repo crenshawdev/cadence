@@ -63,7 +63,7 @@ import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './l
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, copyBranchOf, copyOf, copyRead, copyStoryOf, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { addBacklogItem, addStoryToSprint, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, copyBranchOf, copyOf, copyRead, copyStoryOf, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -1287,12 +1287,10 @@ function landingFinishCall(dir, id) {
   const moved = [];
   for (const story of gate.stories.filter((/** @type {string} */ s) => gate.was.going_back.includes(s))) {
     const had = readStory(agile, story);
-    // a story already ready counts as moved
-    if (!(had.ok && had.record.status === 'ready')) {
-      const done = moveStory(agile, story, 'ready', sprint);
-      if (done.ok === false) {
-        return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || `the merge is made and ${moved.length ? moved.join(', ') : 'no story'} went back; fix what the detail names, then re-run, which finishes the rest` });
-      }
+    // a story already ready (held, or never started) counts as moved, and goes to the top of the order when no order lists it, its record as it was (D-12)
+    const done = had.ok && had.record.status === 'ready' ? putBackStory(agile, story, sprint) : moveStory(agile, story, 'ready', sprint);
+    if (done.ok === false) {
+      return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || `the merge is made and ${moved.length ? moved.join(', ') : 'no story'} went back; fix what the detail names, then re-run, which finishes the rest` });
     }
     moved.push(story);
   }
