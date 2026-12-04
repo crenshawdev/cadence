@@ -7,9 +7,9 @@ A project is on this path or on the phase path below, never on both.
 
 | Command | What it does |
 |---|---|
-| `/cad-agile` | Starts the agile path. On an old-path project it lists what it archives into .planning/_archive-old-path/ and what it leaves, asks first, moves the files and commits. In a folder with no old-path files it marks the project as on the agile path. Adding an epic isn't built yet, and it says so. |
+| `/cad-agile [--brief <design folder>]` | Adds an epic from a Seldon design or its own questions, while other work is open, and refuses a design already added. The first run asks the setup questions once. An old-path project is first listed, asked and archived, and a new one is marked as on the agile path. |
 | `/cad-backlog [<entry> to top\|<position>\|before <entry>\|after <entry>]` | Shows the agile backlog in order, one numbered line per entry. With a move it makes that one move, commits the backlog file and shows the new order. |
-| `/cad-next` | Runs the agile path's next step; refinement is the only one so far. It says how many entries at the top of the backlog it will refine and why, and lets you change the number. It proposes each story with its acceptance lines, files, builds-on and size, asks you to approve the sizes, splits an L, then moves the stories to ready, commits and stops. |
+| `/cad-next` | The agile path's next step. Needs setup (`/cad-agile`). Refinement and sprint planning run on the release branch (made from main on the first run). Refinement proposes stories with acceptance lines, files, builds-on and size, asks you to approve sizes, splits an L, moves them to ready, commits. Sprint planning lists the ready stories with sizes, marks a suggested set and why, and your pick becomes a planned sprint. A build works the next wave of the sprint's stories on the sprint's branch, each planned just before it's built and done only when its acceptance lines pass, one wave a run. The review and the retrospective aren't built yet. |
 
 ## Build spine (the core loop)
 A phase travels new-project -> context -> plan -> execute -> verify.
@@ -25,7 +25,7 @@ A phase travels new-project -> context -> plan -> execute -> verify.
 | `/cad-verify [N]` | Conversational UAT for a completed phase (persistent checklist; `--sweep` cross-phase, `--deep` goal-backward). |
 | `/cad-progress` | Where the project stands and what is next - derived from files and git; offers to resume incomplete or paused work (`--stats`, `--trace`). |
 | `/cad-report [N]` | A phase's run record as receipts - every dispatch priced, every gate's outcome, every refuted assumption (`--all` for the milestone view). |
-| `/cad-task <desc>` | A small off-roadmap task with atomic commits (`--plan` for multi-step). |
+| `/cad-task <desc>` | Small off-roadmap task, atomic commits (`--plan` for multi-step). Agile project: urgent fixes, off main, into main, then the release branch; a collision lists the files, offers an agent or you. Not urgent: `/cad-capture`. Pushes nothing. |
 
 ## Review & quality gates
 These run on demand; the automatic reviews are under Capabilities.

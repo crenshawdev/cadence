@@ -1,0 +1,30 @@
+Tester console logging started at 2026-11-23T21:52:48.006255Z
+
+1: Bus=0x03:00 DevId=0x7550   16GB AMD Radeon RX 9070 XT (RADV GFX1201)
+2: Bus=0x7B:00 DevId=0x13C0   22GB AMD Ryzen 9 9950X3D 16-Core Processor (RADV RAPHAEL_MENDOCINO)
+Tester worker logging started at 2026-11-23T21:52:54.166789Z
+Standard 5-minute test of 1: Bus=0x03:00 DevId=0x7550   16GB AMD Radeon RX 9070 XT (RADV GFX1201)
+      1 iteration. Passed  0.0466 seconds  written:   10.5GB 553.9GB/sec        checked:   14.0GB 506.2GB/sec
+     24 iteration. Passed  1.0084 seconds  written:  241.5GB 554.3GB/sec        checked:  322.0GB 562.2GB/sec
+    141 iteration. Passed  5.0173 seconds  written: 1228.5GB 554.5GB/sec        checked: 1638.0GB 584.6GB/sec
+    839 iteration. Passed 30.0098 seconds  written: 7329.0GB 553.1GB/sec        checked: 9772.0GB 583.1GB/sec
+   1536 iteration. Passed 30.0219 seconds  written: 7318.5GB 552.3GB/sec        checked: 9758.0GB 581.8GB/sec
+   2233 iteration. Passed 30.0217 seconds  written: 7318.5GB 552.0GB/sec        checked: 9758.0GB 582.1GB/sec
+   2580 iteration. Passed 30.0756 seconds  written: 3643.5GB 278.2GB/sec        checked: 4858.0GB 286.1GB/sec
+Tester console logging started at 2026-11-23T21:55:27.206901Z
+
+1: Bus=0x03:00 DevId=0x7550   16GB AMD Radeon RX 9070 XT (RADV GFX1201)
+2: Bus=0x7B:00 DevId=0x13C0   22GB AMD Ryzen 9 9950X3D 16-Core Processor (RADV RAPHAEL_MENDOCINO)
+memtest_vulkan: early exit during init: Test cancelled, no device selected
+Tester console logging started at 2026-11-23T21:55:39.892456Z
+
+1: Bus=0x03:00 DevId=0x7550   16GB AMD Radeon RX 9070 XT (RADV GFX1201)
+2: Bus=0x7B:00 DevId=0x13C0   22GB AMD Ryzen 9 9950X3D 16-Core Processor (RADV RAPHAEL_MENDOCINO)
+Tester worker logging started at 2026-11-23T21:55:40.714376Z
+Standard 5-minute test of 1: Bus=0x03:00 DevId=0x7550   16GB AMD Radeon RX 9070 XT (RADV GFX1201)
+      1 iteration. Passed  0.1025 seconds  written:   10.5GB 236.1GB/sec        checked:   14.0GB 241.2GB/sec
+     11 iteration. Passed  1.0260 seconds  written:  105.0GB 235.9GB/sec        checked:  140.0GB 241.0GB/sec
+     61 iteration. Passed  5.0680 seconds  written:  525.0GB 238.4GB/sec        checked:  700.0GB 244.3GB/sec
+    358 iteration. Passed 30.0502 seconds  written: 3118.5GB 239.1GB/sec        checked: 4158.0GB 244.5GB/sec
+    742 iteration. Passed 30.0382 seconds  written: 4032.0GB 307.6GB/sec        checked: 5376.0GB 317.5GB/sec
+   1338 iteration. Passed 30.1690 seconds  written: 6258.0GB 473.0GB/sec        checked: 8344.0GB 492.6GB/sec

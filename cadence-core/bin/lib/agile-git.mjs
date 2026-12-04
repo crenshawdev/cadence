@@ -1,0 +1,562 @@
+// @ts-check
+// agile-git.mjs - every git child the agile path runs, and nothing else; it reads and writes no record (D-21)
+// no call here checks out a branch: HEAD is where it was when the call came in (D-14)
+'use strict';
+
+import { spawn } from 'node:child_process';
+import { lstatSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { isBranchName } from './config-value.mjs';
+import { boundedRun } from './bounded-run.mjs';
+import { readCurrentBranch } from './git-head.mjs';
+import { appendFile, makeDir, withPlanningFileLock } from './planning-store.mjs';
+import { suiteBounds } from './test-seam.mjs';
+import { sleep } from './text-util.mjs';
+
+const CHILD_TIMEOUT_MS = 10000;
+
+// a merge touches the working tree, and a child killed halfway leaves it half done, so it gets longer than a ref read does
+const MERGE_TIMEOUT_MS = 60000;
+// a path list can run past Node's 1 MiB default
+const LIST_BYTES = 64 * 1024 * 1024;
+
+// a loser of the create race reads the winner's branch on its next look, so a few looks is the whole retry
+const CREATE_LOOKS = 5;
+const LOOK_PAUSE_MS = 20;
+
+/** @param {string} root @param {string[]} args */
+const git = (root, args) => boundedRun('git', args, { cwd: root, timeout: CHILD_TIMEOUT_MS });
+
+/** @typedef {{ok: false, reason: string, detail: string, hint: string}} GitRefusal */
+
+/** @param {string} what */
+const failed = (what) => /** @type {GitRefusal} */ ({ ok: false, reason: 'git-failed', detail: `git couldn't ${what}`,
+  hint: 'run it at the top of the project, inside its repository, then re-run; nothing was written' });
+
+/** Is `root` inside a git work tree? @param {string} root @returns {{ok: true} | GitRefusal} */
+export function checkRepo(root) {
+  const got = git(root, ['rev-parse', '--is-inside-work-tree']);
+  if (got.ok && got.stdout.trim() === 'true') return { ok: true };
+  return got.timedOut ? failed('answer in time')
+    : { ok: false, reason: 'not-git', detail: `${root} is not inside a git repository`, hint: 'run it at the top of the project, inside its repository, then re-run; nothing was written' };
+}
+
+/**
+ * The commit a local branch points at, null when there is no such branch. Resolved as refs/heads/<name>, since a bare name also matches a tag.
+ * @param {string} root @param {string} name @returns {{ok: true, sha: string | null} | GitRefusal}
+ */
+export function readBranch(root, name) {
+  if (!isBranchName(name)) return failed(`read ${JSON.stringify(name)}, which is not a branch name`);
+  const full = `refs/heads/${name}`;
+  const got = git(root, ['for-each-ref', '--format=%(refname) %(objectname)', full]);
+  if (!got.ok) return failed(`list the branch ${name}`);
+  const line = got.stdout.split('\n').find((l) => l.startsWith(`${full} `));
+  return { ok: true, sha: line ? line.slice(full.length + 1).trim() : null };
+}
+
+/**
+ * A file's text as a commit holds it, read through git with nothing checked out; null when the commit has no file at that path.
+ * @param {string} root @param {string} sha @param {string} rel the path from the repository's top @returns {{ok: true, text: string | null} | GitRefusal}
+ */
+export function readFileAt(root, sha, rel) {
+  const got = git(root, ['cat-file', 'blob', `${sha}:${rel}`]);
+  if (got.timedOut) return failed('answer in time');
+  return { ok: true, text: got.ok ? got.stdout : null };
+}
+
+/**
+ * Makes a local branch at a commit without checking it out, and says whether this call made it. A call that loses the race to create reads
+ * the winner's branch as there; `sha` is the commit the branch holds afterward.
+ * @param {string} root @param {string} name @param {string} at @returns {{ok: true, created: boolean, sha: string} | GitRefusal}
+ */
+export function makeBranch(root, name, at) {
+  for (let look = 0; look < CREATE_LOOKS; look++) {
+    const had = readBranch(root, name);
+    if (had.ok === false) return had;
+    if (had.sha !== null) return { ok: true, created: false, sha: had.sha };
+    if (git(root, ['branch', '--no-track', name, at]).ok) return { ok: true, created: true, sha: at };
+    sleep(LOOK_PAUSE_MS);
+  }
+  return failed(`make the branch ${name}`);
+}
+
+/**
+ * The release branch: reused as it is when it exists, else made at the commit of `main` (the first protected branch) and never checked out.
+ * A new one is refused when HEAD tracks one of `records` (paths from `root`: the agile folder and the project's state file) and main doesn't: the
+ * switch onto it would take that path away, and the step call after it would say the project isn't on the agile path.
+ * @param {string} root @param {string} name the release branch @param {string | undefined} main the first protected branch, if any @param {string[]} [records]
+ * @returns {{ok: true, created: boolean, from: string | null} | GitRefusal}
+ */
+export function ensureReleaseBranch(root, name, main, records) {
+  const had = readBranch(root, name);
+  if (had.ok === false) return had;
+  if (had.sha !== null) return { ok: true, created: false, from: null };
+  const base = readMain(root, main, `make ${name} from`);
+  if (base.ok === false) return base;
+  for (const path of records || []) {
+    const [here, there] = ['HEAD', base.sha].map((rev) => git(root, ['cat-file', '-e', `${rev}:./${path}`]));
+    if (here.timedOut || there.timedOut) return failed('answer in time');
+    if (here.ok && !there.ok) {
+      return { ok: false, reason: 'setup-not-on-main', detail: `${path} is tracked here but not on ${main}, so ${name} made from ${main} would have no agile records`,
+        hint: `merge the agile setup into ${main}, then re-run; nothing was made` };
+    }
+  }
+  const made = makeBranch(root, name, base.sha);
+  return made.ok === false ? made : { ok: true, created: made.created, from: main };
+}
+
+/**
+ * The commit of main, the first protected branch: the one resolution the release branch, a fix's branch and the pull-in share.
+ * @param {string} root @param {string | undefined} main the first protected branch, if any @param {string} use what the commit is wanted for, finishing "there is no main to ..."
+ * @returns {{ok: true, sha: string} | GitRefusal}
+ */
+export function readMain(root, main, use) {
+  const noMain = (/** @type {string} */ detail) => /** @type {GitRefusal} */ ({ ok: false, reason: 'no-main', detail,
+    hint: 'make main a local branch, or name the branch the release starts from first in git.protected_branches, then re-run; nothing was written' });
+  if (main === undefined) return noMain(`git.protected_branches is empty, so there is no main to ${use}`);
+  const base = isBranchName(main) ? readBranch(root, main) : { ok: /** @type {const} */ (true), sha: null };
+  if (base.ok === false) return base;
+  if (base.sha === null) return noMain(`the first entry of git.protected_branches, ${JSON.stringify(main)}, is not a local branch`);
+  return { ok: true, sha: base.sha };
+}
+
+/**
+ * A fix's branch at a commit, without checking it out. A fix's branch is new every time: one already there is refused, never reused or moved.
+ * @param {string} root @param {string} name @param {string} at @returns {{ok: true} | GitRefusal}
+ */
+export function makeFixBranch(root, name, at) {
+  const taken = (/** @type {string} */ sha) => /** @type {GitRefusal} */ ({ ok: false, reason: 'branch-taken', detail: `the branch ${name} is already there, at ${sha.slice(0, 10)}`,
+    hint: `finish that fix, or give the task another name, then re-run; nothing was made` });
+  const had = readBranch(root, name);
+  if (had.ok === false) return had;
+  if (had.sha !== null) return taken(had.sha);
+  if (git(root, ['branch', '--no-track', name, at]).ok) return { ok: true };
+  // a call that lost the race to make it reads the winner's branch and refuses it like any other
+  const now = readBranch(root, name);
+  if (now.ok === false) return now;
+  return now.sha === null ? failed(`make the branch ${name}`) : taken(now.sha);
+}
+
+/** @typedef {{ok: true, merged: boolean, commit: string | null} | GitRefusal | (GitRefusal & {files: string[]})} MergeAnswer */
+
+/** @param {string} root @param {string[]} args @returns {{ok: boolean, stdout: string, timedOut: boolean}} */
+const merging = (root, args) => boundedRun('git', args, { cwd: root, timeout: MERGE_TIMEOUT_MS, maxBuffer: LIST_BYTES });
+
+/** A git failure of a merge, said as one: the run could not be completed, which is never a collision. @param {string} what @param {boolean} timedOut */
+const mergeFailed = (what, timedOut) => /** @type {GitRefusal} */ ({ ok: false, reason: 'git-failed',
+  detail: `git couldn't ${what}${timedOut ? ' in time' : ''}`,
+  hint: 'look at the repository with git status; if a merge is in progress, git merge --abort puts it back; then re-run' });
+
+/** The commit MERGE_HEAD names, or null when no merge is in progress. @param {string} root @returns {string | null} */
+function openMerge(root) {
+  const got = git(root, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
+  return got.ok ? got.stdout.trim() : null;
+}
+
+/** Puts back this call's own trial merge, and says so when it could not. A merge of another commit is someone else's, and is left alone. @param {string} root @param {string} sha @returns {boolean} */
+function abortMerge(root, sha) {
+  const open = openMerge(root);
+  return open === null || (open === sha && merging(root, ['merge', '--abort']).ok);
+}
+
+/**
+ * The paths an ignored file would be lost under: every path the incoming side added or changed since the merge base, and any leading part of one
+ * that an ignored file holds where the merge needs a folder. Git treats an ignored file as expendable: a trial merge would overwrite it, and the
+ * abort would then remove the path with the bytes gone. The trial runs with directory renames off (see mergeInto), so a file lands where the
+ * incoming side put it and these are all the places a merge writes. A name that isn't UTF-8 can't be read back from git's text, so it is refused.
+ * @param {string} root @param {string} sha @returns {{ok: true, paths: string[]} | GitRefusal}
+ */
+function ignoredInTheWay(root, sha) {
+  const base = merging(root, ['merge-base', 'HEAD', sha]);
+  if (!base.ok || base.stdout.trim() === '') return mergeFailed('find the commit HEAD and the incoming commit share', base.timedOut);
+  const added = merging(root, ['diff', '--name-only', '--no-renames', '--diff-filter=d', '-z', base.stdout.split('\n')[0], sha, '--']);
+  if (!added.ok) return mergeFailed('list what the merge would write', added.timedOut);
+  return ignoredAmong(root, added.stdout.split('\0').filter((p) => p !== ''));
+}
+
+
+/**
+ * Which of the paths a merge or a pick would write hold an ignored file, or a leading part of one does. See ignoredInTheWay for why. A pick
+ * asks for `untracked` too: its commits run in one git call, and an earlier one that ignores a path makes git treat an untracked file there as
+ * expendable for the next, so the file is guarded from the start, and so is one inside a folder where a pick writes a file.
+ * @param {string} root @param {string[]} wanted @param {boolean} [untracked] @returns {{ok: true, paths: string[]} | GitRefusal}
+ */
+function ignoredAmong(root, wanted, untracked = false) {
+  const odd = wanted.find((p) => p.includes('\uFFFD'));
+  if (odd !== undefined) {
+    return /** @type {GitRefusal} */ ({ ok: false, reason: 'unreadable-path', detail: `the incoming commit tracks a path whose name isn't UTF-8 (${JSON.stringify(odd)}), so the merge can't check what it would overwrite`,
+      hint: 'rename that file on its branch, then re-run; nothing was merged' });
+  }
+  const there = [...new Set(wanted.flatMap((p) => occupants(root, p)))];
+  const found = [];
+  for (let i = 0; i < there.length; i += 200) {
+    const chunk = there.slice(i, i + 200);
+    // status exits 0 whatever it finds, so a failure can't pass for "nothing ignored"; an ignored folder is listed as itself with a trailing slash
+    const seen = merging(root, ['--literal-pathspecs', 'status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all', '--', ...chunk]);
+    if (!seen.ok) return mergeFailed('read which files the working tree ignores', seen.timedOut);
+    const ignored = seen.stdout.split('\0').filter((entry) => entry.startsWith('!! ')).map((entry) => entry.slice(3));
+    const loose = untracked ? seen.stdout.split('\0').filter((entry) => entry.startsWith('?? ')).map((entry) => entry.slice(3)) : [];
+    for (const q of chunk) if (ignored.some((i) => i.replace(/\/$/, '') === q || (i.endsWith('/') && q.startsWith(i))) || loose.some((u) => u === q || u.startsWith(`${q}/`))) found.push(q);
+  }
+  return { ok: true, paths: found };
+}
+
+/** What the working tree holds at `p` or at a leading part of it: the path itself, or the first part that isn't a folder, where the merge needs one. @param {string} root @param {string} p */
+function occupants(root, p) {
+  const parts = p.split('/');
+  /** @type {string[]} */ const held = [];
+  for (let n = 1; n <= parts.length; n++) {
+    const q = parts.slice(0, n).join('/');
+    const at = lstatOrNull(`${root}/${q}`);
+    if (at === null) break;
+    if (n === parts.length || !at.isDirectory()) held.push(q);
+    if (!at.isDirectory()) break;
+  }
+  return held;
+}
+
+/** @param {string} path */
+function lstatOrNull(path) {
+  try { return lstatSync(path); } catch { return null; }
+}
+
+/**
+ * The merge commit HEAD is, when its parents are the tip the merge started from and the commit merged; else null. The one proof a merge landed
+ * on the branch the call checked, however its commit ended.
+ * @param {string} root @param {string} tip @param {string} sha @returns {string | null}
+ */
+function landed(root, tip, sha) {
+  const got = git(root, ['rev-list', '--parents', '--max-count=1', 'HEAD']);
+  const [head, first, second] = got.ok ? got.stdout.trim().split(' ') : [];
+  return head && first === tip && second === sha ? head : null;
+}
+
+/**
+ * Merges one commit into the branch HEAD is on, as a merge commit and never a fast-forward, so each landing shows as one commit. The caller
+ * resolves a branch to its commit once and hands it here with the branch's name; the merge never reads the ref again. A collision aborts
+ * the trial and answers the conflicted files, with HEAD, the index and the working tree as they were. Nothing here checks out a branch (D-14).
+ * One merge runs at a time per repository: a second call waits, then refuses.
+ * @param {string} root @param {{into: string, sha: string, name: string}} what the branch HEAD must be on, the commit to merge, that commit's branch name
+ * @returns {MergeAnswer}
+ */
+export function mergeInto(root, what) {
+  return underMergeLock(root, () => mergeLocked(root, what), 'merged');
+}
+
+
+function underMergeLock(root, fn, did) {
+  const dir = git(root, ['rev-parse', '--absolute-git-dir']);
+  if (!dir.ok || dir.stdout.trim() === '') return mergeFailed('find the repository', dir.timedOut);
+  const held = withPlanningFileLock(`${dir.stdout.trim()}/cadence-merge`, fn, 'merge-locked');
+  if (held.ok === false) {
+    return { ok: false, reason: held.reason, detail: held.detail,
+      hint: `another merge or pick in this repository is running; wait for it, or delete the lock file if its run died, then re-run; nothing was ${did}` };
+  }
+  return held.value;
+}
+
+/** @param {string} root @param {{into: string, sha: string, name: string}} what @returns {MergeAnswer} */
+function mergeLocked(root, { into, sha, name }) {
+  if (!/^[0-9a-f]{40,64}$/.test(sha)) return mergeFailed(`merge ${JSON.stringify(sha)}, which is not a commit id`, false);
+  const on = readCurrentBranch(root);
+  if (on !== into) {
+    return { ok: false, reason: 'wrong-branch', detail: `HEAD is on ${on || 'no branch'}, and the merge goes into ${into}`,
+      hint: `run git switch ${into}, then re-run; nothing was merged` };
+  }
+  const start = git(root, ['rev-parse', 'HEAD']);
+  if (!start.ok) return mergeFailed(`read where ${into} is`, start.timedOut);
+  const tip = start.stdout.trim();
+  const unseen = merging(root, ['rev-list', '--max-count=1', sha, '^HEAD']);
+  if (!unseen.ok) return mergeFailed(`tell whether ${name} is already in ${into}`, unseen.timedOut);
+  if (unseen.stdout.trim() === '') return { ok: true, merged: false, commit: null };
+
+  if (openMerge(root) !== null) {
+    return { ok: false, reason: 'merge-open', detail: 'a merge is already in progress in this repository', hint: 'finish it or run git merge --abort, then re-run; nothing was merged' };
+  }
+  const dirty = merging(root, ['status', '--porcelain', '--untracked-files=no']);
+  if (!dirty.ok) return mergeFailed('read the working tree', dirty.timedOut);
+  if (dirty.stdout.trim() !== '') {
+    return { ok: false, reason: 'dirty-tree', detail: `tracked files have uncommitted changes, and a merge that stops can't put them back:\n${dirty.stdout.trimEnd()}`,
+      hint: 'commit or stash them, then re-run; nothing was merged' };
+  }
+  const way = ignoredInTheWay(root, sha);
+  if (way.ok === false) return way;
+  if (way.paths.length) {
+    return { ok: false, reason: 'ignored-in-the-way', detail: `a merge of ${name} would write over ${way.paths.join(', ')}, where this working tree holds an ignored file`,
+      hint: 'move or keep that file somewhere else, then re-run; nothing was merged' };
+  }
+
+  // the branch's own mergeOptions are emptied, so a -s or -X there can't change what merges; directory renames are off so a file lands where the guard looked
+  const trial = merging(root, ['-c', `branch.${into}.mergeOptions=`, '-c', 'merge.directoryRenames=false', 'merge', '--no-ff', '--no-commit', sha]);
+  if (!trial.ok) {
+    // a conflict leaves this commit's merge open with unmerged paths; anything else - an untracked file in the way, a killed child - is not one
+    const mine = openMerge(root) === sha;
+    const listed = mine ? merging(root, ['diff', '--name-only', '--diff-filter=U', '-z']) : null;
+    const files = listed?.ok ? listed.stdout.split('\0').filter((p) => p !== '') : [];
+    const aborted = abortMerge(root, sha);
+    if (!aborted) return mergeFailed(`abort the merge of ${name}`, trial.timedOut);
+    if (mine && files.length) {
+      return { ok: false, reason: 'collision', files, detail: `${name} and ${into} changed the same lines: ${files.join(', ')}`,
+        hint: 'fix the collision on a branch of its own, or have an agent fix it and go through the diff review; nothing was merged' };
+    }
+    return mergeFailed(`merge ${name} into ${into}`, trial.timedOut);
+  }
+  const made = merging(root, ['commit', '--no-edit', '-m', `Merge ${name} into ${into}`]);
+  // a commit killed after it moved the branch (a slow post-commit hook) still landed: HEAD's parents say so, whatever the child answered
+  const commit = landed(root, tip, sha);
+  if (commit !== null) return { ok: true, merged: true, commit };
+  if (made.ok) return mergeFailed(`confirm the merge of ${name} landed on ${into}, which HEAD is no longer on`, false);
+  return abortMerge(root, sha) ? mergeFailed(`commit the merge of ${name}`, made.timedOut) : mergeFailed(`commit the merge of ${name}, or abort it`, made.timedOut);
+}
+
+
+// --- the landing of a sent-back sprint (D-06): a start settles what lands, a pick cherry-picks it, a suite call proves the tip ---
+
+const lines = (/** @type {string} */ out) => out.split('\n').filter((l) => l !== '');
+
+
+function noRange(why) {
+  return { ok: false, why };
+}
+
+/**
+ * One story's picks from its recorded range (D-11), or why the range can't be read: the commits on the first-parent line from `last` back to
+ * `first`, less the merges, oldest first. A commit that came in through a merge's other parent is the story that built it's, never this one's.
+ * @param {string} root @param {string} sprintSha the sprint branch's commit @param {{first: string, last: string}} range
+ */
+export function readRange(root, sprintSha, { first, last }) {
+  for (const sha of [first, last]) {
+    const held = git(root, ['merge-base', '--is-ancestor', sha, sprintSha]);
+    if (held.timedOut) return failed('read the sprint branch\'s history');
+    if (!held.ok) return noRange(`the sprint's branch doesn't hold ${sha.slice(0, 10)}`);
+  }
+  const line = merging(root, ['rev-list', '--first-parent', '--parents', last]);
+  if (!line.ok) return mergeFailed('walk the first-parent line of a range', line.timedOut);
+  const commits = lines(line.stdout).map((l) => l.split(' '));
+  const at = commits.findIndex((c) => c[0] === first.toLowerCase());
+  if (at < 0) return noRange(`its first commit ${first.slice(0, 10)} is not on the first-parent line of its last commit ${last.slice(0, 10)}`);
+  if (at === 0) return noRange('its range holds no commit: the first and the last are one');
+  return { ok: true, picks: commits.slice(0, at).filter((c) => c.length <= 2).map((c) => c[0]).reverse() };
+}
+
+/**
+ * The full ID of the commit a value names, or why it names none. A value that starts with a dash or holds a control character is never handed to git.
+ * @param {string} root @param {string} value
+ */
+export function readCommit(root, value) {
+  if (typeof value !== 'string' || value === '' || value.startsWith('-') || /[\u0000-\u001f]/.test(value)) return noRange(`${JSON.stringify(value)} names no commit`);
+  const got = git(root, ['rev-parse', '--verify', '--quiet', `${value}^{commit}`]);
+  if (got.timedOut) return failed('answer in time');
+  const sha = got.stdout.trim();
+  return got.ok && sha !== '' ? { ok: true, sha } : noRange(`${JSON.stringify(value)} names no commit`);
+}
+
+/**
+ * The commits on a range's first-parent line, from its `last` back to its `first` and both included, newest first; empty when `first` isn't on that line.
+ * @param {string} root @param {{first: string, last: string}} range
+ */
+export function rangeLine(root, { first, last }) {
+  const got = merging(root, ['rev-list', '--first-parent', last]);
+  if (!got.ok) return mergeFailed('walk the first-parent line of a range', got.timedOut);
+  const ids = lines(got.stdout);
+  const at = ids.indexOf(first.toLowerCase());
+  return { ok: true, ids: at < 0 ? [] : ids.slice(0, at + 1) };
+}
+
+/** Where each commit of `sha`'s history sits, oldest first, so two ranges' last commits can be put in order. @param {string} root @param {string} sha */
+export function historyRanks(root, sha) {
+  const got = merging(root, ['rev-list', '--topo-order', '--reverse', sha]);
+  if (!got.ok) return mergeFailed('read the sprint branch\'s history', got.timedOut);
+  return { ok: true, rank: new Map(lines(got.stdout).map((c, i) => [c, i])) };
+}
+
+/** A glob metacharacter in a path is the path's, so it is escaped; the `*` of the sprint folder is the one thing left to match. @param {string} p */
+const exclusionOf = (p) => p.replace(/[\\?[\]]/g, '\\$&');
+
+/**
+ * Makes git ignore the landing's working files through the repository's own `info/exclude`, at the path git gives for it, so a linked worktree reaches
+ * the shared one. Adds the one line when it isn't there and leaves every other byte alone. No tracked file is written.
+ * @param {string} root @param {string} glob the working files' glob, relative to `root`
+ */
+export function ignoreLandingFiles(root, glob) {
+  const where = git(root, ['rev-parse', '--git-path', 'info/exclude']);
+  const prefix = git(root, ['rev-parse', '--show-prefix']);
+  if (!where.ok || where.stdout.trim() === '' || !prefix.ok) return failed('find the repository\'s exclude file');
+  const file = resolve(root, where.stdout.trim());
+  const line = `/${prefix.stdout.trim()}${exclusionOf(glob)}`;
+  /** @type {string} */
+  let had = '';
+  try { had = readFileSync(file, 'utf8'); } catch (e) { if (/** @type {any} */ (e)?.code !== 'ENOENT') return failed('read the repository\'s exclude file'); }
+  if (had.split('\n').includes(line)) return { ok: true, added: false };
+  makeDir(dirname(file));
+  appendFile(file, `${had === '' || had.endsWith('\n') ? '' : '\n'}${line}\n`);
+  return { ok: true, added: true };
+}
+
+/** Git's own word on the tracked files: a refusal when one has an uncommitted change. @param {string} root @param {string} did what the call would have done */
+export function dirtyTracked(root, did) {
+  const dirty = merging(root, ['status', '--porcelain', '--untracked-files=no']);
+  if (!dirty.ok) return mergeFailed('read the working tree', dirty.timedOut);
+  if (dirty.stdout.trim() === '') return { ok: true };
+  return { ok: false, reason: 'dirty-tree', detail: `tracked files have uncommitted changes:\n${dirty.stdout.trimEnd()}`,
+    hint: `commit or stash them, then re-run; nothing was ${did}` };
+}
+
+/** HEAD's commit, or the refusal. @param {string} root */
+/** Whether the local branch holds the commit, read from the branch's own ref and not from HEAD: `held`, or the refusal. @param {string} root @param {string} branch @param {string} sha */
+export function branchHolds(root, branch, sha) {
+  const unseen = merging(root, ['rev-list', '--max-count=1', sha, `^refs/heads/${branch}`, '--']);
+  return unseen.ok ? { ok: /** @type {const} */ (true), held: unseen.stdout.trim() === '' } : mergeFailed(`tell whether ${sha.slice(0, 10)} is already in ${branch}`, unseen.timedOut);
+}
+
+
+/**
+ * Deletes a branch only while it points at the commit the landing read for it, with HEAD on another branch. A branch already gone is passed over,
+ * and one of that name anywhere else is kept: the delete is forced, so it would lose whatever that branch holds.
+ * @param {string} root @param {string} name @param {string} at
+ */
+export function deleteBranchAt(root, name, at) {
+  const had = readBranch(root, name);
+  if (had.ok === false) return had;
+  if (had.sha === null) return { ok: /** @type {const} */ (true), deleted: false };
+  if (had.sha !== at) {
+    return { ok: /** @type {const} */ (false), reason: 'sprint-branch-moved', detail: `${name} is at ${had.sha.slice(0, 10)}, and the landing read it at ${at.slice(0, 10)}`,
+      hint: `the merge is made and the stories are back; ${name} isn't the branch this landing read, so it was kept: look at what it holds, delete it with git branch -D ${name} if it can go, then re-run` };
+  }
+  // update-ref skips the refusal git branch makes for a branch checked out in a worktree, so that is read here
+  const trees = git(root, ['worktree', 'list', '--porcelain']);
+  if (!trees.ok) return failed('list the worktrees');
+  if (trees.stdout.split('\n').includes(`branch refs/heads/${name}`)) {
+    return { ok: /** @type {const} */ (false), reason: 'sprint-branch-checked-out', detail: `${name} is checked out in a worktree of this repository`,
+      hint: `switch that worktree to another branch, then re-run; ${name} was kept` };
+  }
+  // the old value makes the delete atomic: a ref that moved since the read is not deleted
+  const gone = git(root, ['update-ref', '-d', `refs/heads/${name}`, at]);
+  if (!gone.ok) return failed(`delete the branch ${name}, which may have moved since the landing read it`);
+  git(root, ['config', '--remove-section', `branch.${name}`]);
+  return { ok: /** @type {const} */ (true), deleted: true };
+}
+
+
+export function headCommit(root) {
+  const got = git(root, ['rev-parse', 'HEAD']);
+  return got.ok ? { ok: true, sha: got.stdout.trim() } : mergeFailed('read HEAD', got.timedOut);
+}
+
+/** HEAD is on `branch`, or the refusal naming the switch. @param {string} root @param {string} branch @param {string} call the landing call that needs it @param {string} did what it did not do @returns {{ok: true} | GitRefusal} */
+export function onLandingBranch(root, branch, call, did) {
+  const on = readCurrentBranch(root);
+  if (on === branch) return { ok: true };
+  return { ok: false, reason: 'wrong-branch', detail: `HEAD is on ${on || 'no branch'}, and the landing's ${call} runs on ${branch}`,
+    hint: `run git switch ${branch}, then re-run; nothing was ${did}` };
+}
+
+function openPick(root) {
+  const got = git(root, ['rev-parse', '-q', '--verify', 'CHERRY_PICK_HEAD']);
+  return got.ok ? got.stdout.trim() : null;
+}
+
+const pickFailed = (what, timedOut) => ({ ok: false, reason: 'git-failed', detail: `git couldn't ${what}${timedOut ? ' in time' : ''}`,
+  hint: 'look at the repository with git status; if a cherry-pick is in progress, git cherry-pick --abort puts it back; then re-run' });
+
+/**
+ * Cherry-picks `picks` in order onto the landing branch HEAD is on, one merge or pick at a time in this repository. `base` is the commit the start
+ * made the branch at and `done` the tip a finished pick recorded, or ''. A conflict aborts the whole pick, so the branch is back where it was, and
+ * answers the files. Nothing is recorded here.
+ * @param {string} root @param {{branch: string, base: string, done: string, picks: string[]}} what
+ */
+export function pickOnto(root, what) {
+  return underMergeLock(root, () => pickLocked(root, what), 'picked');
+}
+
+function pickLocked(root, { branch, base, done, picks }) {
+  const wrong = onLandingBranch(root, branch, 'pick', 'picked');
+  if (wrong.ok === false) return wrong;
+  const dirty = dirtyTracked(root, 'picked');
+  if (dirty.ok === false) return dirty;
+  const at = headCommit(root);
+  if (at.ok === false) return at;
+  const start = at.sha;
+  const expected = done || base;
+  if (start !== expected) {
+    return { ok: false, reason: 'landing-moved', detail: `${branch} is at ${start.slice(0, 10)}, and the landing left it at ${expected.slice(0, 10)}`,
+      hint: `something else moved it, or an earlier pick stopped partway: with HEAD on ${branch}, run git reset --hard ${expected} if its commits can go, then re-run; nothing was picked` };
+  }
+  if (done) return { ok: true, picked: 0, tip: start };
+  if (openPick(root) !== null) {
+    return { ok: false, reason: 'pick-open', detail: 'a cherry-pick is already in progress in this repository', hint: 'finish it or run git cherry-pick --abort, then re-run; nothing was picked' };
+  }
+  const added = [];
+  for (const sha of picks) {
+    const names = merging(root, ['diff-tree', '--root', '-r', '--no-commit-id', '--name-only', '--no-renames', '--diff-filter=d', '-z', sha]);
+    if (!names.ok) return mergeFailed('list what a pick would write', names.timedOut);
+    added.push(...names.stdout.split('\0').filter((p) => p !== ''));
+  }
+  const way = ignoredAmong(root, [...new Set(added)], true);
+  if (way.ok === false) return way;
+  if (way.paths.length) {
+    return { ok: false, reason: 'ignored-in-the-way', detail: `the picks would write over ${way.paths.join(', ')}, where this working tree holds an ignored or an untracked file`,
+      hint: 'move or keep that file somewhere else, then re-run; nothing was picked' };
+  }
+  if (!picks.length) return { ok: true, picked: 0, tip: start };
+
+  const run = merging(root, ['-c', 'merge.directoryRenames=false', 'cherry-pick', ...picks]);
+  if (run.ok) {
+    const now = headCommit(root);
+    return now.ok === false ? now : { ok: true, picked: picks.length, tip: now.sha };
+  }
+  const mine = openPick(root) !== null;
+  const listed = mine ? merging(root, ['diff', '--name-only', '--diff-filter=U', '-z']) : null;
+  const files = listed?.ok ? listed.stdout.split('\0').filter((p) => p !== '') : [];
+  if (mine && !merging(root, ['cherry-pick', '--abort']).ok) return pickFailed(`abort the pick onto ${branch}`, run.timedOut);
+  const back = headCommit(root);
+  if (back.ok === false || back.sha !== start || openPick(root) !== null) return pickFailed(`put ${branch} back where it was`, run.timedOut);
+  if (files.length) {
+    return { ok: false, reason: 'collision', files, detail: `the picks and ${branch} changed the same lines: ${files.join(', ')}`,
+      hint: 'fix the collision on a branch of its own, or have an agent fix it and go through the diff review; nothing was picked' };
+  }
+  return pickFailed(`cherry-pick onto ${branch}`, run.timedOut);
+}
+
+/** The suite's own bound: nine minutes, under the host's ten-minute hold on one Bash step. */
+const SUITE_TIMEOUT_MS = 540000;
+/** What a suite gets between the first signal and the SIGKILL. */
+const SUITE_GRACE_MS = 5000;
+
+/**
+ * Runs the project's test command through the platform's shell at the top of the repository, in a process group of its own. At the bound the whole
+ * group gets SIGTERM, and after the grace the whole group gets SIGKILL, so a runner or a worker that ignores the first can't hold the call or go on
+ * writing once it answered. Its output goes nowhere, so no buffer limit can kill a loud suite and nothing reaches this call's stdout.
+ * @param {string} root @param {string} command
+ * @returns {Promise<{ran: false, detail: string} | {ran: true, killed: boolean, code: number | null, signal: string | null, bound: number}>}
+ */
+export function runSuite(root, command) {
+  const { bound, grace } = suiteBounds(SUITE_TIMEOUT_MS, SUITE_GRACE_MS);
+  return new Promise((done) => {
+    let child;
+    try { child = spawn(command, { cwd: root, shell: true, detached: true, stdio: 'ignore' }); } catch (e) {
+      return done({ ran: false, detail: e instanceof Error ? e.message : String(e) });
+    }
+    let killed = false;
+    let over = false;
+    /** @type {ReturnType<typeof setTimeout>[]} */
+    const timers = [];
+    const group = (/** @type {NodeJS.Signals} */ sig) => {
+      try { process.kill(process.platform === 'win32' ? Number(child.pid) : -Number(child.pid), sig); } catch { /* the group is gone */ }
+    };
+    const end = (/** @type {number | null} */ code, /** @type {string | null} */ signal) => {
+      if (over) return;
+      over = true;
+      for (const t of timers) clearTimeout(t);
+      done({ ran: true, killed, code, signal, bound });
+    };
+    child.once('error', (e) => { if (!over) { over = true; for (const t of timers) clearTimeout(t); done({ ran: false, detail: e.message }); } });
+    child.once('exit', (code, signal) => { if (!killed) end(code, signal); });
+    timers.push(setTimeout(() => {
+      killed = true;
+      group('SIGTERM');
+      // the leader may have gone on the first signal while a worker kept it, so the group gets the kill whatever has exited
+      timers.push(setTimeout(() => { group('SIGKILL'); timers.push(setTimeout(() => end(null, 'SIGKILL'), 500)); }, grace));
+    }, bound));
+  });
+}

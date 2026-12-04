@@ -52,6 +52,35 @@ On an agile project (`.planning/agile/` exists and `.planning/PROJECT.md`
 doesn't) every `.planning/tasks/` in this file is `.planning/agile/tasks/`.
 </step>
 
+<step name="agile_branch">
+(Agile project, inline and planned scope only. Any other project skips this step
+and `agile_ship`.)
+
+Say first, asking nothing since every task here is a fix: "On this project a task
+is an urgent fix. It branches off main, merges into main and is pulled into the
+release branch. Work that isn't urgent goes to /cad-capture."
+
+Make the release branch, which this call reuses once it exists, then the fix's
+branch, with `{slug}` the task's slug, derived here and used by every later step:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
+```
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" fix-branch --slug '{slug}'
+```
+
+On `ok:false` from either, print `detail` and `hint`, one line each, and end,
+having written nothing. Keep the branch the run started on
+(`git branch --show-current`), the release branch's `branch` and the fix's, and
+`from`, which is main. Every `git switch` in this arm carries
+`--no-overwrite-ignore`, since git's default writes over an ignored local file
+the target branch tracks. Run `git switch --no-overwrite-ignore '<the fix's branch>'`,
+and if git refuses, print what git said and end. The guard then passes, since
+that branch isn't protected.
+</step>
+
 <step name="git_guard">
 (Inline and planned scope only. Before `bracket` rather than after.)
 
@@ -258,6 +287,66 @@ completion rule.
 Git and this receipt are the record: STATE.md is never written for a task.
 </step>
 
+<step name="agile_ship">
+(Agile project only. Every path that gets this far runs it. Nothing is pushed:
+that stays /cad-land's.)
+
+1. Merge into main only when the run is reporting done and commits landed; a
+   surviving blocking finding, or no commit, merges nothing, and the run says so.
+   Run `git switch --no-overwrite-ignore '<main>'`. If git refuses, print what
+   git said, merge nothing, say the fix is on its branch, unmerged, and go on to
+   step 2, since the merge would otherwise run on the fix's branch. Otherwise
+   merge as this session's own Bash step, so the commit hook's rail on a
+   protected branch sees it:
+
+   ```
+   git merge --no-ff -m '<a conventional message naming the fix>' '<the fix's branch>'
+   ```
+
+   When the hook refuses, the user says no, or git stops the merge, say the fix
+   is on its branch, unmerged. For a git stop, on a conflict or any other failure
+   such as a commit that can't be signed, read
+   `git diff --name-only --diff-filter=U`, run `git merge --abort` so no merge
+   is left in progress on main, and print those files, or what git said when
+   there are none. Every one of these goes on to step 2.
+2. Pull main into the release branch whether or not step 1 merged, since what
+   main holds still comes in, and with `git.on_protected` set to `refuse` the
+   hook refuses every merge in step 1. Run
+   `git switch --no-overwrite-ignore '<the release branch>'`, then:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" pull-in
+   ```
+
+   On `ok:true` go on. On `ok:false` with reason `collision`, print the `files`
+   and ask once through the ask-user seam, with no option recommended:
+
+   - header: "Collision"
+   - question: "Main and the release branch both changed the same lines in these files. Who fixes it?"
+   - options:
+     - "An agent - it brings main into the release branch, settles those files and commits"
+     - "I will - you get the two git commands to redo the merge by hand"
+
+   An agent: note `git rev-parse --short HEAD` and write
+   `.planning/tasks/{slug}/PLAN-2.md`, beside any PLAN.md this run wrote, with
+   one task: merge '<main>' into '<the release branch>', settle the listed
+   files and commit, with those files as its `files:`. Dispatch `cad-executor`
+   with that plan through the spawn-agent seam, resolved with
+   `--role cad-executor` and bracketed under worker key `2`. When it returns, run `git rev-parse -q --verify MERGE_HEAD`: a
+   sha means its merge is still open, so run `git merge --abort`, say the
+   collision is unresolved, print the two commands below and skip the review,
+   since nothing landed. Otherwise run the `risk_check` step's own sequence over
+   the range from that tip to HEAD, so the fix is reviewed like any other
+   change; a FAIL there goes to a continuation `cad-executor` with `PLAN-2.md`,
+   under the same key. The user: print `git switch '<the release branch>'` and `git merge '<main>'`.
+
+   On any other `ok:false`, print `detail` and `hint`.
+3. Run `git switch --no-overwrite-ignore '<the start branch>'`, and if git refuses, print what git
+   said. Give `done` the fix's branch and whether
+   `git merge-base --is-ancestor '<the fix's branch>' '<main>'` and the same
+   against the release branch say it is in each.
+</step>
+
 <step name="done">
 Close the bracket first - this is the only close of THIS RUN's own `cad-task`
 bracket, and every path that ends the run reaches it. A dispatched fix
@@ -280,6 +369,7 @@ Commit(s): {hashes}
 Files: {list}
 Risk check: {`risk_check_skipped` when nothing landed | `checked: false` and the row's cause when the range could not be read | `checked: true, empty: true` when it was read and held nothing | the `matches` list or `inconclusive: true` and the review's outcome when the trigger fired}, {recorded, or unrecorded because <the reason, in words>}
 Record: {the `record` path from the task-record envelope}
+Fix: {agile project only: the fix's branch, in main yes or no, in the release branch yes or no}
 ```
 
 The `Record:` line rides an envelope that said `written: true`; on

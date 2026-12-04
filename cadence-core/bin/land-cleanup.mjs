@@ -14,7 +14,8 @@ import { join } from 'node:path';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { autoCloseLayers } from './lib/repo-auto-close.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
-import { integrationBranchName, configuredNameProblem, releaseBranchName } from './lib/branch-decision.mjs';
+import { integrationBranchName, configuredNameProblem } from './lib/branch-decision.mjs';
+import { answeredReleaseBranch } from './lib/agile-setup.mjs';
 import { agileDir, releaseFile, releasesDir, tagSafeVersion } from './lib/agile-paths.mjs';
 import { newerRelease } from './lib/release-decision.mjs';
 import { readReleaseFile } from './lib/agile-read.mjs';
@@ -90,7 +91,7 @@ function readFindings() {
 
 function cleanup(dir, branchArg, baseArg, mergedArg) {
   // warnings ride the envelope: a torn layer means this advice is the default cleanup, not the user's
-  const { config, warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
+  const { config, layers, warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
   const git = config.git || {};
   const onLandCleanup = git.on_land_cleanup !== false; // default true
   // one coercion for all readers, so protected_branches: "release" also makes release the base, like git-guard
@@ -120,13 +121,18 @@ function cleanup(dir, branchArg, baseArg, mergedArg) {
     ? git.integration_branch_name : null;
   const agile = onAgilePath(join(dir, '.planning')) ? agileDir(join(dir, '.planning')) : null;
   const closed = agile === null ? null : newestClosed(agile, warnings);
-  const derived = branchArg !== undefined ? branchArg
-    : agile !== null ? agileBranch(agile, closed)
-    : integrationBranchName(
-      readText(join(dir, '.planning', 'PROJECT.md')),
-      readText(join(dir, '.planning', 'ROADMAP.md')),
-    );
-  const branch = resolveReapBranch(derived, mergedList, configured);
+  // an agile project reaps the answered release branch (D-07) or the `--branch` one, and only when git lists it merged:
+  // no integration_branch_name and no `cadence/*` guess, since either could name a branch that isn't the release branch
+  // and the value reaches `git branch -D`
+  const named = branchArg !== undefined ? branchArg : answeredReleaseBranch({ layers });
+  const branch = agile !== null
+    ? (named !== null && mergedList.includes(named) ? named : null)
+    : resolveReapBranch(
+      branchArg !== undefined ? branchArg : integrationBranchName(
+        readText(join(dir, '.planning', 'PROJECT.md')),
+        readText(join(dir, '.planning', 'ROADMAP.md')),
+      ),
+      mergedList, configured);
   const mergedIntoBase = mergedArg !== undefined
     ? mergedArg === 'true'
     : (branch !== null && mergedList.includes(branch));
@@ -154,16 +160,6 @@ function newestClosed(agile, warnings) {
   const newest = candidates.sort(newerRelease)[0];
   if (!newest) return null;
   return { version: newest.version, title: readReleaseFile(readText(releaseFile(join(releasesDir(agile), newest.version))) ?? '')?.title ?? null };
-}
-
-/**
- * The branch an agile release was built on, the name its start suggested: the open release's title, else the newest
- * closed one's, or null when neither reads.
- * @param {string} agile @param {{title: string|null}|null} closed
- */
-function agileBranch(agile, closed) {
-  const title = readReleaseFile(readText(releaseFile(agile)) ?? '')?.title ?? closed?.title;
-  return title ? releaseBranchName(title) : null;
 }
 
 function gate(dir) {

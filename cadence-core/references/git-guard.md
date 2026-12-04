@@ -12,7 +12,8 @@ the protected list:
 
 - `ask` (default) -> ask the user (ask-user seam), no preselected default,
   filling in the branch and a suggested name from the task/phase slug, or on an
-  agile project the release's branch, from **Integration branch** below:
+  agile project the release branch (`git.release_branch_name`), from
+  **Integration branch** below:
 
   - header: "Branch"
   - question: "You're on {branch}, a protected branch. Cadence won't commit there unless you say so. What do you want to do?"
@@ -60,29 +61,50 @@ Relay the envelope's `warnings[]` to the user before acting: a config layer
 that did not parse means the advice came from DEFAULTS, not the user's settings.
 
 On an agile project (`.planning/agile/` exists and `.planning/PROJECT.md`
-doesn't) run it before the guard's question and suggest its `branch` there. Null
--> say its `reason` and suggest the slug, or with no slug let the user type the
-name. Act on its `action` only when that question wasn't asked, and switch to a
-branch that already exists. On `kept: true` the start was told to commit this
-release on that branch, so `ask` asks nothing; `refuse` still stops.
+doesn't) run it before the guard's question. Its `branch` is the release branch,
+from `git.release_branch_name`, and the question suggests it. Null -> the
+release branch has no name yet: say its `reason`, which points to `/cad-agile`,
+and suggest the slug, or with no slug let the user type the name. Act on its
+`action` only when that question wasn't asked. On `kept: true` the start was told
+to commit this release on that branch, so `ask` asks nothing; `refuse` still
+stops.
+
+On an agile project, whenever the guard is to make the release branch or move
+onto it - the user chose the new branch at the question, or `decide` answered
+`create` - never run `git checkout -b`, which starts from wherever HEAD is. Run:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
+```
+
+It makes the branch at the first protected branch's commit, or reuses the one
+already there. On `ok:true`, run `git switch '<branch>'` with the answer's
+`branch` single-quoted when `on_branch` is false. On `ok:false`, print `detail`
+and `hint` and stop with nothing committed. The release branch is not a
+protected branch, so commits and merges on it pass this guard.
 
 Act on its `action`:
 
-- `create` -> `git checkout -b <branch>` and continue on it. `<branch>` is the
+- `create` -> on an agile project, the release-branch call above. On the old
+  path, `git checkout -b <branch>` and continue on it, where `<branch>` is the
   seam's `branch` field: `git.integration_branch_name` if set (e.g.
   `seldon/hardin`), else `cadence/<version>` (e.g. `cadence/v1.1.0-rc.2`) from
   `PROJECT.md`'s `### Active` milestone, falling back to the `ROADMAP.md`
-  title, or on an agile project `cadence/` and the release's name. A configured
-  name that fails its grammar comes back as `ask`, never `create`. Never run
-  `checkout -b` with an empty/null `branch`: treat a `create` with a null
-  `branch` as a naming problem too.
+  title. A configured name that fails its grammar comes back as `ask`, never
+  `create`. Never run `checkout -b` with an empty/null `branch`: treat a
+  `create` with a null `branch` as a naming problem too.
 - `ask` -> prompt once via the ask-user seam, no preselected default. With
   `branch` named: create it / stay on the base / abort. With `branch` null:
   tell the user no milestone version was found in `PROJECT.md`'s `### Active`
   or the `ROADMAP.md` title, and offer to set the version / stay on the base /
   abort - never invent a name. On an agile project, tell them the `reason` and
-  offer the last two.
+  offer the last two. With `branch` named, "create it" is the release-branch
+  call on an agile project.
 - `stay` -> do nothing.
+
+On an agile project `git.integration_branch` reads as `milestone` and
+`git.auto_branch` of `off` as `ask`, so neither exempts the release branch, and
+`auto` still applies.
 
 `git.integration_branch` picks the model. `milestone` creates the integration
 branch, which parallel worktree branches merge back into (they fork FROM the

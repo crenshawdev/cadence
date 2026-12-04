@@ -7,18 +7,46 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { itemId, itemIdNumber, validEpicId, validItemId, validStoryId } from './agile-paths.mjs';
+import { isRequirementId } from './planning-files.mjs';
 import { atomicWrite, makeDir } from './planning-store.mjs';
 
 /**
  * order: what's waiting, top first, each an item ID or a story ID. items: every item record, cut ones too, so a number is never used twice.
- * @typedef {{id: string, name: string, epic: string, done_when: string[]}} Item
+ * @typedef {{id: string, title: string, kind: string, text: string}} SpineDecision a design's decision, kept whole so nothing later needs the design folder (D-08)
+ * @typedef {{id: string, name: string, epic: string, done_when: string[], outcome: string, requirements: string[], spine_decisions: SpineDecision[]}} Item
  * @typedef {{order: string[], items: Item[]}} Backlog
  * @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused
  * @typedef {{to: 'top' | number} | {before: string} | {after: string}} Placement
  */
 
 const TOP_FIELDS = ['order', 'items'];
-const ITEM_FIELDS = ['id', 'name', 'epic', 'done_when'];
+const ITEM_FIELDS = ['id', 'name', 'epic', 'done_when', 'outcome', 'requirements', 'spine_decisions'];
+const DECISION_FIELDS = ['id', 'title', 'kind', 'text'];
+
+/** What a list of requirement IDs holds wrong, or null. @param {unknown} v @returns {string | null} */
+export function requirementsProblem(v) {
+  return Array.isArray(v) && v.every((x) => typeof x === 'string' && isRequirementId(x)) ? null : 'must be a list of requirement IDs';
+}
+
+/** What a list of spine decisions holds wrong, or null: each is an object of exactly the four text fields. @param {unknown} v @returns {string | null} */
+export function decisionsProblem(v) {
+  const ok = (/** @type {unknown} */ d) => plain(d) && Object.keys(/** @type {object} */ (d)).length === DECISION_FIELDS.length
+    && DECISION_FIELDS.every((k) => typeof (/** @type {Record<string, unknown>} */ (d))[k] === 'string');
+  return Array.isArray(v) && v.every(ok) ? null : 'must be a list of decisions, each holding exactly id, title, kind and text as text';
+}
+
+/** A backlog file's item written before epic intake has none of the design fields; each reads as empty (D-08). @param {unknown} rec the parsed file, filled in place */
+export function fillItems(rec) {
+  if (plain(rec) && Array.isArray(/** @type {any} */ (rec).items)) {
+    for (const it of /** @type {any} */ (rec).items) {
+      if (!plain(it)) continue;
+      if (!('outcome' in it)) it.outcome = '';
+      if (!('requirements' in it)) it.requirements = [];
+      if (!('spine_decisions' in it)) it.spine_decisions = [];
+    }
+  }
+  return rec;
+}
 
 /** @param {string} detail @param {string} [reason] @returns {Refused} */
 const no = (detail, reason = 'invalid-record') => ({ ok: false, reason, detail });
@@ -45,6 +73,10 @@ export function backlogProblem(rec) {
     if (typeof r.name !== 'string') return `${r.id} field name must be text`;
     if (r.epic !== '' && !validEpicId(r.epic)) return `${r.id} field epic must be an epic ID like E-02, or empty`;
     if (!Array.isArray(r.done_when) || !r.done_when.every((x) => typeof x === 'string')) return `${r.id} field done_when must be a list of text`;
+    if (typeof r.outcome !== 'string') return `${r.id} field outcome must be text`;
+    const wrong = requirementsProblem(r.requirements) ? `${r.id} field requirements ${requirementsProblem(r.requirements)}`
+      : decisionsProblem(r.spine_decisions) ? `${r.id} field spine_decisions ${decisionsProblem(r.spine_decisions)}` : null;
+    if (wrong) return wrong;
     if (held.has(r.id)) return `lists ${r.id} twice in items`;
     held.add(r.id);
   }
@@ -70,7 +102,7 @@ export function readBacklog(file) {
   }
   if (!st.isFile()) return no(`${file} is a link or folder, not a backlog`);
   let rec;
-  try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
+  try { rec = fillItems(JSON.parse(readFileSync(file, 'utf8'))); } catch (e) {
     return no(`${file} isn't JSON: ${/** @type {any} */ (e)?.message}`);
   }
   const bad = backlogProblem(rec);
@@ -92,13 +124,16 @@ export function nextItemId(backlog) {
 
 /**
  * The backlog with a new item at the bottom, and the item; refused when the counter can't advance.
- * @param {Backlog} backlog @param {{name: string, epic: string, done_when: string[]}} fields
+ * @param {Backlog} backlog @param {{name: string, epic: string, done_when: string[], outcome?: string, requirements?: string[], spine_decisions?: SpineDecision[]}} fields the design fields default to empty
  * @returns {{backlog: Backlog, item: Item} | Refused}
  */
 export function addItem(backlog, fields) {
   const id = nextItemId(backlog);
   if (id === null) return no('the backlog holds an item number too large to count past, so no new item can be numbered', 'counter-exhausted');
-  const item = { id, name: fields.name, epic: fields.epic, done_when: fields.done_when };
+  const item = {
+    id, name: fields.name, epic: fields.epic, done_when: fields.done_when,
+    outcome: fields.outcome ?? '', requirements: fields.requirements ?? [], spine_decisions: fields.spine_decisions ?? [],
+  };
   return { backlog: { order: [...backlog.order, item.id], items: [...backlog.items, item] }, item };
 }
 

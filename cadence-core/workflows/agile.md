@@ -1,6 +1,7 @@
 <purpose>
-The agile path's one command: it archives an old-path project's files after you
-say yes, or marks a project that has none. A script makes every write.
+The agile path's one command: it adds an epic from a Seldon design (--brief) or
+its own questions, asking the setup questions the first time. An old-path
+project is archived first, once you say yes.
 </purpose>
 
 <process>
@@ -13,30 +14,35 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" check
 git check-ignore .planning/records/state.json .planning/records/.gitignore >/dev/null 2>&1 && echo IGNORED
 git rev-parse -q --verify HEAD >/dev/null 2>&1 || echo NO_COMMITS
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" setup
 ```
 
 On `ok:false` from `agile.mjs`, print `detail` and `hint`, one line each, and
-stop. Keep the check's `digest`.
+stop. Keep the check's `digest` and the setup's `open` list.
 </step>
 
 <step name="ask">
-Only when the check answered `action: "switch"`. Print what moves, one line each,
-a line left out when its list is empty:
+When the check answered `action: "switch"`, print what moves, a line left out
+when its list is empty:
 
 ```
 Archived into .planning/_archive-old-path/: {switch.archive, comma-separated}
 Left where it is: {switch.leave, comma-separated}
 ```
 
-Then ask once, with no option recommended:
+Ask once, no option recommended:
 
 - header: "Switch"
-- question: "Move this project to the agile path? The old path's files go to .planning/_archive-old-path/ as they are, and the old path's commands stop working here."
+- question: "Move this project to the agile path? The old path's commands stop working here."
 - options:
   - "Switch - move them as listed"
   - "Stop - nothing is written"
 
 On Stop, end the run.
+
+Then, when `open` lists anything, read
+`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/agile-setup.md` and run its ask
+step before anything is written.
 </step>
 
 <step name="start">
@@ -44,50 +50,52 @@ On Stop, end the run.
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" start --expect <the check's digest>
 ```
 
-On `ok:false`, print `detail` and `hint`, one line each, and end the run.
-</step>
-
-<step name="commit">
-One Bash step, run after every start that answered `ok:true`, not only one that
-changed something: a switch whose commit was cut short has dropped its list, so
-the next start changes nothing, and this step commits the moves then.
+On `ok:false`, print `detail` and `hint` as above and end the run. Otherwise:
 
 ```
 git rev-parse --git-dir >/dev/null 2>&1 || git init
+```
+
+When `open` listed anything, run `agile-setup.md`'s write step: it
+writes the identity the commit below uses.
+</step>
+
+<step name="commit">
+Run after every `ok:true` start, even one that changed nothing.
+
+```
 git status --porcelain -- .planning/records/state.json .planning/records/.gitignore | grep -q . && echo UNCOMMITTED
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" stage-switch
 ```
 
 Make no commit on `IGNORED` or with `planning.commit_docs` false. On
-`stage-switch`'s `ok:false`, go on to `report` with its `detail`. Commit when
-`stage-switch` named `paths`, or when the step printed `UNCOMMITTED` or the check
-printed `NO_COMMITS`. With none of those the report says `Commit: none - nothing
-to commit`.
+`stage-switch`'s `ok:false`, a guard stop or a git refusal, go to `report` with the reason and end the run: no epic is added. Commit when
+`stage-switch` named `paths`, or the step printed `UNCOMMITTED`, or the check
+printed `NO_COMMITS`; else the report says `Commit: none - nothing to commit`.
 
-The commit takes the marker, the records ignore file, the paths `stage-switch`
-named and nothing else the user has staged, and pushes nothing. Add each of
-those paths, in single quotes, at the end of the `git commit` line, never the
-`git add` line. The message is "docs: move to the agile path" when
-`stage-switch` named paths, and "docs: start the agile path" when it named none:
+The commit takes the marker, the records ignore file and `stage-switch`'s paths,
+nothing else the user staged, and pushes nothing. Add each path, single-quoted,
+to the `git commit` line only. The message is "docs: move to the agile path"
+when `stage-switch` named paths, else "docs: start the agile path":
 
 ```
 set -- .planning/records/state.json .planning/records/.gitignore
 git add -- "$@"
 git --literal-pathspecs commit -m "docs: move to the agile path" -- "$@" '<each path stage-switch named>'
 ```
-
-When the guard stops the commit or git refuses it, go on to `report` with the
-reason.
 </step>
 
 <step name="report">
 ```
-Switched: {N of start's switched.archive} paths archived into .planning/_archive-old-path/, when the start's action was switch or finish
-Marked: .planning/ is on the agile path, when the action was mark
-Already on the agile path, when the action was already
+Switched: {N of start's switched.archive} paths archived (switch or finish)
+Marked: on the agile path (mark)
+Already on the agile path (already)
 Commit: {hash, or "none - " and why}
-Adding an epic isn't built yet.
 ```
+</step>
+
+<step name="epic">
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/agile-epic.md` and follow it.
 </step>
 
 </process>

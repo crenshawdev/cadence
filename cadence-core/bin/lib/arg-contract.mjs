@@ -970,10 +970,22 @@ export const CONTRACTS = {
       '--expect': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'stage-switch': {},
+    // the setup questions still open, read-only, so /cad-agile can ask them before it writes anything
+    setup: {},
+    // the next step /cad-next takes, read-only, and a refusal while a setup question is open
+    step: {},
+    // makes the release branch from main, or reuses it; writes nothing under the planning folder
+    'release-branch': {},
     // the record calls: a payload is the JSON file holding the record's content fields, an id the record named. Not required
     // here: a call with two of these would refuse on whichever is read first, so agile.mjs names the missing one itself
     'epic add': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // the epic intake: one epic and its rough items, from a payload of the epic's name, outcome and items or from a Seldon design folder (--brief);
+    // exactly one of the two, which agile.mjs checks itself since a row can't say "one of"; the new epic's ID is the script's pick
+    'epic intake': {
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--brief': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'epic show': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -998,10 +1010,47 @@ export const CONTRACTS = {
       '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the verifier's result for a story in review (D-27): --payload is one JSON object {"built", "lines": [{"line", "ruling", "showed"}]}. "built" is the story's last
+    // commit as the dispatch gave it (the last of its last range, "" when it has none), so a result written for an earlier build is refused. "lines" holds one entry
+    // for each acceptance line in the record's order. "line" is the acceptance line's text as the verifier was given it, "ruling" is "pass" or "fail", "showed" is
+    // what the check showed. The call writes the story's result and moves it: to done when every ruling is pass, back to in-progress when one is fail
+    'story result': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // the hold (D-31): --id is a ready story of an open sprint and --why the reason it is held for the sprint's review, as text; the story stays ready
+    'story hold': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--why': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // --why's path transport: a reason drawn from agent output rides a file, since $(...) inside a double-quoted shell word runs before Node starts
+      '--why-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // what one role reads for a story (D-19): --id the story, --sprint the sprint that lists it, --role story, executor or verifier; --out-dir is where the file is written
+    // (outside the agile folder, none means compose and check only) and --main-root the main tree's root, which makes the paths it names absolute there
+    'story brief': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--role': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--main-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // the story's plan size (D-19): --max-tasks and --max-bytes are the ceilings the caller already resolved, whole numbers; a ceiling left out is not compared
+    'story size': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--max-tasks': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--max-bytes': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the split names the story as --id and holds its parts, and the rev its show gave, in the payload
     'story split': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // the story's commits: --first and --last are the commits a build started from and ended at, --start opens a main-tree build's range at the sprint branch's tip
+    'story range': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--first': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--last': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--start': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
     // a sprint's number is --id, and the story it takes is --story
     'sprint add': {
@@ -1018,6 +1067,44 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the ready stories in backlog order with their sizes, epics and builds-on, read-only; sprint planning shows them. --set is story IDs, comma separated: the call then checks that set against the pick rules and writes nothing
+    'sprint ready': {
+      '--set': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // the stories the sprint builds now (D-20), read-only; the sprint's number is --id
+    'sprint wave': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // makes the sprint's branch at the release branch's commit and records its name; the sprint's number is --id
+    'sprint branch': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // merges an accepted sprint's branch into the release branch, HEAD on the release branch; the sprint's number is --id
+    'sprint merge-back': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // a sent-back sprint's landing, in four calls with the caller switching branches between them: the start settles what lands (--back names the stories
+    // going back, comma separated) and makes cadence/sprint-<n>-landing; the pick cherry-picks onto it; the suite call runs the user-global test command on its tip; the finish merges it
+    'sprint landing-start': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--back': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'sprint landing-pick': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'sprint landing-suite': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // the landing's finish, HEAD on the release branch: merges the commit the suite passed on, sends the stories back and deletes the sprint's branch; it takes the sprint's number and nothing else
+    'sprint landing-finish': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // makes a fix's branch cadence/fix-<slug> at main's commit, without checking it out
+    'fix-branch': {
+      '--slug': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // merges main into the release branch, HEAD on the release branch; takes no branch
+    'pull-in': {},
     // the backlog: show takes nothing, add takes a payload, and a move names its entry as --id and one placement - --to (top or a position), --before or --after
     'backlog show': {},
     'backlog add': {

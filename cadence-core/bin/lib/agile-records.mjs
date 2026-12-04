@@ -7,12 +7,15 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { addItem, appendEntry, backlogProblem, cutEntry, moveEntry, prependEntry, readBacklog, removeEntries, writeBacklog } from './agile-backlog.mjs';
 import {
-  agileLockFile, backlogFile, epicFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
+  addItem, appendEntry, backlogProblem, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
+} from './agile-backlog.mjs';
+import {
+  agileLockFile, backlogFile, epicFile, landingFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
 import { CAPTURE_HEADINGS } from './capture-file.mjs';
+import { isBranchName } from './config-value.mjs';
 import { normalize, parseCaptureSnippets, sectionSpan } from './planning-files.mjs';
 import { atomicWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
 
@@ -30,30 +33,113 @@ export const SPRINT_REVIEWS = Object.freeze(['', 'accepted', 'sent-back']);
 /** @type {Record<string, Kind>} */
 const STORY_FIELDS = {
   id: 'story-id', delivers: 'text', acceptance: 'texts', files: 'paths', builds_on: 'story-ids', epic: 'epic-or-empty',
-  size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES,
+  size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES, range: 'commit-ranges', no_commit: 'flag', held: 'text',
 };
 
-/** A story file phase 2's code wrote has neither of these, and the read takes them as empty (D-22). */
-const STORY_FILL = { size: '', item: '' };
+/**
+ * The commits a story built, as a list of ranges (D-25): one `{first, last}` for each unbroken stretch of them, in the order recorded. `first` is the
+ * commit a stretch started from, which is not part of the story, and `last` is its last commit. Each range is read as the story's own commits, the
+ * first-parent line from `last` back to `first` less any merge commit on it, never as everything `git rev-list first..last` reaches. Whoever fills a
+ * range keeps `first` on `last`'s first-parent line, and the landing refuses one that doesn't. An empty list means no build has recorded one.
+ * The list's last range may be open (D-30): a `first` and an empty `last`, a build that has started and not come back. Wherever a range's end is read,
+ * an open range counts as absent. The first range is the build's (D-23), and build order reads it alone.
+ */
+const noRanges = () => [];
+
+/**
+ * What a story made new holds of its build: no range, no mark and no hold. The mark says the story's build came back with no commit (D-33). `held` is why the story
+ * is held for its sprint's review, empty when it isn't (D-31); only `holdStory` writes it.
+ */
+const freshBuild = () => ({ range: noRanges(), no_commit: false, held: '' });
+
+/**
+ * A story file phase 2's code wrote has neither of these, and the read takes them as empty (D-22); one before the mark has it unset (D-33).
+ * A file that phase 5's code wrote holds one pair in `range`: `legacyRange` reads it as the list it stands for.
+ */
+const STORY_FILL = { size: '', item: '', range: Object.freeze(noRanges()), no_commit: false, held: '' };
+
+/**
+ * A story's `range` as phase 5's code wrote it, one `{first, last}` pair: an empty pair reads as the empty list and a filled one as a list of that
+ * range. A pair holding one ID is left as it is, so the field check refuses it. The file isn't touched; the record's next write writes the list.
+ * @param {AgileRecord} rec
+ */
+function legacyRange(rec) {
+  const pair = rec.range;
+  if (!plain(pair) || !onlyKeys(pair, ['first', 'last'])) return;
+  if (pair.first === '' && pair.last === '') rec.range = noRanges();
+  else if (pair.first !== '' && pair.last !== '') rec.range = [pair];
+}
 
 /** @type {Record<string, Kind>} */
-const EPIC_FIELDS = { id: 'epic-id', name: 'text', outcome: 'text', status: EPIC_STATUSES };
+export const EPIC_FIELDS = {
+  id: 'epic-id', name: 'text', outcome: 'text', status: EPIC_STATUSES, requirements: 'requirement-ids', spine_decisions: 'spine-decisions', source: 'text',
+};
+
+/** An epic file written before epic intake has none of the design fields, and the read takes them as empty (D-08, D-09). */
+const EPIC_FILL = { requirements: [], spine_decisions: [], source: '' };
 
 /** @type {Record<string, Kind>} */
-const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories: 'unique-story-ids', status: SPRINT_STATUSES, review: SPRINT_REVIEWS };
+const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories: 'unique-story-ids', status: SPRINT_STATUSES, review: SPRINT_REVIEWS, branch: 'branch-or-empty', done_when: 'done-when' };
+
+/** A sprint file written before the branch field has none, and the read takes it as empty: no branch has been made (D-15). One before `done_when` reads it empty too (D-14). */
+const SPRINT_FILL = { branch: '', done_when: [] };
+
+/**
+ * A sent-back sprint's landing working file (Phase 5, D-06). It is the script's alone and git ignores it, so a landing that runs while the project's
+ * records are committed changes no tracked file. It holds what the start settled, then what the pick and the suite call recorded.
+ * @type {Record<string, Kind>}
+ */
+const LANDING_FIELDS = {
+  sprint: 'sprint-number', release_branch: 'branch', landing_branch: 'branch-or-empty', landing_base: 'commit-or-empty', sprint_branch: 'branch', sprint_tip: 'commit',
+  going_back: 'story-ids', accepted: 'landing-picks', picked_tip: 'commit-or-empty', passed: 'commit-or-empty',
+};
 
 /** What a story's content is: the fields a make gives and an edit replaces. The rest are the script's. */
 /** A backlog item's fields (D-11): no status, since an item is uncut while the backlog's order lists it. */
-const ITEM_FIELDS = { id: 'item-id', name: 'text', epic: 'epic-or-empty', done_when: 'texts' };
+const ITEM_FIELDS = {
+  id: 'item-id', name: 'text', epic: 'epic-or-empty', done_when: 'texts', outcome: 'text', requirements: 'requirement-ids', spine_decisions: 'spine-decisions',
+};
 
 const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'size', 'plan', 'result'];
 
 /** @param {unknown} v */
 const plain = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** The object holds exactly these keys, checked directly so no sort runs without a comparator. @param {object} o @param {string[]} keys */
+const onlyKeys = (o, keys) => Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
+
 /** A path a record names is inside the repository: not rooted, no `..` step, no control character. @param {unknown} p */
 function repoRelative(p) {
   return typeof p === 'string' && p !== '' && !/^([/\\]|[A-Za-z]:)/.test(p) && !/[\u0000-\u001f]/.test(p) && !p.split(/[/\\]/).includes('..');
+}
+
+/** A full git object ID: 40 hex characters, or 64 under sha256. */
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+/**
+ * What is wrong with a story's list of ranges, or null: each entry exactly a `first` and a `last`, each a full object ID, and an empty `last`
+ * only on the list's last entry, where it is the open range (D-30).
+ * @param {unknown} v
+ */
+function rangesProblem(v) {
+  const shape = 'must be a list of {first, last}, two commit IDs each';
+  if (!Array.isArray(v)) return shape;
+  for (const [i, e] of v.entries()) {
+    if (!plain(e) || !onlyKeys(/** @type {object} */ (e), ['first', 'last'])) return shape;
+    const { first, last } = /** @type {Record<string, unknown>} */ (e);
+    const full = (/** @type {unknown} */ id) => typeof id === 'string' && OBJECT_ID.test(id);
+    if (!full(first)) return 'must hold full commit IDs (40 or 64 hex characters), and a range has a first';
+    if (last === '' ? i !== v.length - 1 : !full(last)) return 'must hold full commit IDs (40 or 64 hex characters), and only its last range may be open';
+  }
+  return null;
+}
+
+/** A sprint's `done_when` (D-07): one `{item, lines}` entry per backlog item, no item twice, each item's lines kept as text. */
+function doneWhenProblem(v) {
+  const ok = (/** @type {unknown} */ e) => plain(e) && onlyKeys(/** @type {object} */ (e), ['item', 'lines']) && validItemId(/** @type {any} */ (e).item)
+    && Array.isArray(/** @type {any} */ (e).lines) && /** @type {any} */ (e).lines.every((/** @type {unknown} */ l) => typeof l === 'string');
+  if (!Array.isArray(v) || !v.every(ok)) return 'must be a list of {item, lines}, an item ID like BL-1 and its lines as text';
+  return new Set(v.map((e) => e.item)).size === v.length ? null : 'names an item twice';
 }
 
 /** What is wrong with one value for its kind, or null. @param {Kind} kind @param {unknown} v */
@@ -68,10 +154,22 @@ function kindProblem(kind, v) {
     case 'story-ids': return list(validStoryId, 'story IDs like ST-1');
     case 'unique-story-ids': return list(validStoryId, 'story IDs like ST-1') || (new Set(/** @type {unknown[]} */ (v)).size === /** @type {unknown[]} */ (v).length ? null : 'lists a story twice');
     case 'sprint-number': return typeof v === 'number' && validSprintNumber(v) ? null : 'must be a positive whole number';
+    case 'requirement-ids': return requirementsProblem(v);
+    case 'spine-decisions': return decisionsProblem(v);
     case 'item-id': return validItemId(v) ? null : 'must be an item ID like BL-1';
     case 'story-id': return validStoryId(v) ? null : 'must be a story ID like ST-1';
     case 'epic-id': return validEpicId(v) ? null : 'must be an epic ID like E-02';
     case 'epic-or-empty': return v === '' || validEpicId(v) ? null : 'must be an epic ID like E-02, or empty';
+    case 'branch-or-empty': return v === '' || isBranchName(v) ? null : 'must be a branch name, or empty';
+    case 'done-when': return doneWhenProblem(v);
+    case 'commit-ranges': return rangesProblem(v);
+    case 'flag': return typeof v === 'boolean' ? null : 'must be true or false';
+    case 'commit': return typeof v === 'string' && OBJECT_ID.test(v) ? null : 'must be a full commit ID';
+    case 'commit-or-empty': return v === '' || (typeof v === 'string' && OBJECT_ID.test(v)) ? null : 'must be a full commit ID, or empty';
+    case 'branch': return typeof v === 'string' && v !== '' && isBranchName(v) ? null : 'must be a branch name';
+    case 'landing-picks':
+      return Array.isArray(v) && v.every((e) => plain(e) && onlyKeys(e, ['story', 'picks']) && validStoryId(e.story)
+        && Array.isArray(e.picks) && e.picks.every((/** @type {unknown} */ p) => typeof p === 'string' && OBJECT_ID.test(p))) ? null : 'must be a list of {story, picks}';
     case 'size': return v === '' || v === 'S' || v === 'M' || v === 'L' ? null : 'must be S, M or L, or empty';
     case 'item-or-empty': return v === '' || validItemId(v) ? null : 'must be an item ID like BL-1, or empty';
     default: return `has no rule (${String(kind)})`;
@@ -99,11 +197,12 @@ const no = (detail, reason = 'invalid') => ({ ok: false, reason, detail });
 
 /**
  * One record read back and validated: it is a plain file, parses, fits its fields and carries the ID its file name does.
- * A field in `fill` that the file lacks reads as that value; any other missing field refuses.
+ * A field in `fill` that the file lacks reads as that value; any other missing field refuses. `adapt` reads an older shape as the current one, on the read alone.
  * @param {string} file @param {Record<string, Kind>} fields @param {string} idKey @param {string | number} id @param {Record<string, unknown>} [fill]
+ * @param {(rec: AgileRecord) => void} [adapt]
  * @returns {{ok: true, record: AgileRecord} | Refused}
  */
-export function readRecord(file, fields, idKey, id, fill = {}) {
+export function readRecord(file, fields, idKey, id, fill = {}, adapt) {
   let st;
   try { st = lstatSync(file); } catch (e) {
     return /** @type {any} */ (e)?.code === 'ENOENT' ? no(`${file} is not there`, 'no-record') : no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
@@ -113,7 +212,10 @@ export function readRecord(file, fields, idKey, id, fill = {}) {
   try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
     return no(`${file} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
   }
-  if (plain(rec)) for (const [k, v] of Object.entries(fill)) if (!(k in rec)) rec[k] = v;
+  if (plain(rec)) {
+    for (const [k, v] of Object.entries(fill)) if (!(k in rec)) rec[k] = v;
+    adapt?.(rec);
+  }
   const bad = recordProblem(rec, fields);
   if (bad) return no(`${file} ${bad}`, 'invalid-record');
   if (rec[idKey] !== id) return no(`${file} says its ${idKey} is ${JSON.stringify(rec[idKey])}, not ${id}`, 'invalid-record');
@@ -123,13 +225,13 @@ export function readRecord(file, fields, idKey, id, fill = {}) {
 /** @param {string} agile @param {string} id */
 export function readEpic(agile, id) {
   if (!validEpicId(id)) return no(`${JSON.stringify(id)} is not an epic ID like E-02`, 'bad-id');
-  return readRecord(epicFile(agile, id), EPIC_FIELDS, 'id', id);
+  return readRecord(epicFile(agile, id), EPIC_FIELDS, 'id', id, EPIC_FILL);
 }
 
 /** @param {string} agile @param {string} id */
 export function readStory(agile, id) {
   if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
-  return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id, STORY_FILL);
+  return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id, STORY_FILL, legacyRange);
 }
 
 /** @param {string} file @param {AgileRecord} rec */
@@ -186,7 +288,7 @@ function textProblem(agile, w) {
   let rec;
   try { rec = JSON.parse(w.text); } catch (e) { return `isn't JSON: ${/** @type {any} */ (e)?.message}`; }
   if (story === null) {
-    const bad = backlogProblem(rec);
+    const bad = backlogProblem(fillItems(rec));
     return bad ? `isn't a valid backlog: ${bad}` : null;
   }
   const bad = recordProblem(rec, STORY_FIELDS) ?? (rec.id === story ? null : `says its id is ${JSON.stringify(rec.id)}, not ${story}`);
@@ -294,14 +396,14 @@ export function makeEpic(agile, input) {
   const { id, name, outcome } = /** @type {AgileRecord} */ (input);
   if (!validEpicId(id)) return no(`${JSON.stringify(id)} is not an epic ID like E-02`, 'bad-id');
   /** @type {AgileRecord} */
-  const rec = { id, name, outcome, status: 'open' };
+  const rec = { id, name, outcome, status: 'open', requirements: [], spine_decisions: [], source: '' };
   const wrong = recordProblem(rec, EPIC_FIELDS);
   if (wrong) return no(`the epic ${wrong}`);
   return underAgileLock(agile, () => {
     const file = epicFile(agile, id);
     try { lstatSync(file); return no(`${file} is already there`, 'exists'); } catch { /* nothing by that ID yet */ }
     writeRecord(file, rec);
-    return readRecord(file, EPIC_FIELDS, 'id', id);
+    return readRecord(file, EPIC_FIELDS, 'id', id, EPIC_FILL);
   });
 }
 
@@ -395,7 +497,7 @@ function nextStoryId(agile) {
  * saves that order. A story or sprint that doesn't read valid refuses, since what is waiting can't be told without it.
  * @param {string} agile @returns {{ok: true, backlog: import('./agile-backlog.mjs').Backlog} | Refused}
  */
-function readBacklogOrSeed(agile) {
+export function readBacklogOrSeed(agile) {
   const file = backlogFile(agile);
   try { lstatSync(file); return readBacklog(file); } catch (e) {
     if (/** @type {any} */ (e)?.code !== 'ENOENT') return readBacklog(file);
@@ -424,7 +526,7 @@ export function makeStory(agile, input) {
   /** @type {AgileRecord} */
   const content = { epic: '', size: '', plan: '', result: '' };
   for (const k of [...STORY_CONTENT, 'epic']) if (k in given) content[k] = given[k];
-  const wrong = recordProblem({ id: 'ST-1', status: 'backlog', item: '', ...content }, STORY_FIELDS);
+  const wrong = recordProblem({ id: 'ST-1', status: 'backlog', item: '', ...freshBuild(), ...content }, STORY_FIELDS);
   if (wrong) return no(`the story ${wrong}`);
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, content.epic);
@@ -433,7 +535,7 @@ export function makeStory(agile, input) {
     if (unbuilt) return unbuilt;
     const id = nextStoryId(agile);
     const rec = { id, delivers: content.delivers, acceptance: content.acceptance, files: content.files, builds_on: content.builds_on,
-      epic: content.epic, size: content.size, item: '', plan: content.plan, result: content.result, status: 'backlog' };
+      epic: content.epic, size: content.size, item: '', plan: content.plan, result: content.result, status: 'backlog', ...freshBuild() };
     // a story just made is waiting, so it goes at the bottom of the backlog under the same lock (D-12)
     const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
@@ -489,11 +591,11 @@ export function editStory(agile, id, input) {
 /** @param {string} agile @param {string | number} n */
 export function readSprint(agile, n) {
   if (!validSprintNumber(n)) return no(`${JSON.stringify(n)} is not a sprint number like 1`, 'bad-id');
-  return readRecord(sprintFile(agile, n), SPRINT_FIELDS, 'number', Number(n));
+  return readRecord(sprintFile(agile, n), SPRINT_FIELDS, 'number', Number(n), SPRINT_FILL);
 }
 
 /** The sprint numbers that have a folder, ascending. @param {string} agile @returns {number[]} */
-function sprintNumbers(agile) {
+export function sprintNumbers(agile) {
   /** @type {string[]} */
   let names = [];
   try { names = readdirSync(sprintsDir(agile)); } catch { /* no sprints yet */ }
@@ -512,7 +614,7 @@ function sprintNumbers(agile) {
  * that can't be read can't be ruled out, so it refuses. `self` is the sprint the stories join, or null when it is being made.
  * @param {string} agile @param {string} epic the sprint's epic, or '' @param {string[]} ids @param {number | null} self @returns {Refused | null}
  */
-function storiesRefusal(agile, epic, ids, self) {
+export function storiesRefusal(agile, epic, ids, self) {
   /** @type {AgileRecord[]} */
   const others = [];
   for (const n of sprintNumbers(agile)) {
@@ -536,6 +638,38 @@ function storiesRefusal(agile, epic, ids, self) {
 }
 
 /**
+ * Only a ready story goes into a sprint: one still in the backlog has no approved size, and one past ready is already being built or done.
+ * `makeSprint` and the set check both run it, so the listing's prose isn't the only thing keeping an unrefined story out. Each must read valid.
+ * @param {string} agile @param {string[]} ids @returns {Refused | null}
+ */
+export function notReadyRefusal(agile, ids) {
+  const lines = [];
+  for (const id of ids) {
+    const got = readStory(agile, id);
+    if (got.ok === false) return got;
+    if (got.record.status !== 'ready') lines.push(`${id} is ${got.record.status}`);
+  }
+  return lines.length ? no(`${lines.join('; ')}, and a sprint takes only ready stories`, 'not-ready') : null;
+}
+
+/**
+ * D-09's builds-on rule for a set of stories: none builds on a story that is neither done nor in the set. `makeSprint` runs it inside its
+ * lock and the check of a suggested set runs this same function, so the check and the write can't disagree. Each story must read valid.
+ * @param {string} agile @param {string[]} ids @returns {Refused | null}
+ */
+export function setBuildsOnRefusal(agile, ids) {
+  const inSet = new Set(ids);
+  const lines = [];
+  for (const id of ids) {
+    const got = readStory(agile, id);
+    if (got.ok === false) return got;
+    const waiting = notDone(agile, got.record.builds_on.filter((/** @type {string} */ b) => !inSet.has(b)));
+    if (waiting.length) lines.push(`${id} builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done or in the set`);
+  }
+  return lines.length ? no(lines.join('; '), 'waiting') : null;
+}
+
+/**
  * Make a sprint, planned, with the next number on the project's one counter. Its epic is set here and never changes.
  * @param {string} agile @param {unknown} input {epic?, stories?} @returns {{ok: true, record: AgileRecord} | Refused}
  */
@@ -545,21 +679,30 @@ export function makeSprint(agile, input) {
   const given = /** @type {AgileRecord} */ (input);
   const epic = 'epic' in given ? given.epic : '';
   const stories = 'stories' in given ? given.stories : [];
-  const wrong = recordProblem({ number: 1, epic, stories, status: 'planned', review: '' }, SPRINT_FIELDS);
+  const wrong = recordProblem({ number: 1, epic, stories, status: 'planned', review: '', branch: '', done_when: [] }, SPRINT_FIELDS);
   if (wrong) return no(`the sprint ${wrong}`);
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, epic);
     if (gone) return gone;
-    const refused = storiesRefusal(agile, epic, stories, null);
+    const refused = storiesRefusal(agile, epic, stories, null) ?? notReadyRefusal(agile, stories) ?? setBuildsOnRefusal(agile, stories);
     if (refused) return refused;
     const numbers = sprintNumbers(agile);
     const number = (numbers.length ? numbers[numbers.length - 1] : 0) + 1;
     const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
-    const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ number, epic, stories, status: 'planned', review: '' }) },
+    // the lines are worked out here and nowhere else (D-06); a story read above is valid, and a standalone one has no item
+    /** @type {{item: string, lines: string[]}[]} */
+    const done_when = [];
+    for (const id of stories) {
+      const read = readStory(agile, id);
+      const item = read.ok === false ? '' : read.record.item;
+      const lines = had.backlog.items.find((it) => it.id === item)?.done_when ?? [];
+      if (item !== '' && lines.length && !done_when.some((e) => e.item === item)) done_when.push({ item, lines: [...lines] });
+    }
+    const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ number, epic, stories, status: 'planned', review: '', branch: '', done_when }) },
       { path: backlogFile(agile), text: recordText(removeEntries(had.backlog, stories)) }]);
     if (wrote.ok === false) return wrote;
-    return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', number);
+    return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', number, SPRINT_FILL);
   });
 }
 
@@ -567,7 +710,7 @@ export function makeSprint(agile, input) {
 const ADDS_OPEN = ['planned', 'building'];
 
 /**
- * Add one story to a sprint: the same checks a make runs, and a story the sprint already lists is refused. A sprint in review
+ * Add one story to a sprint: the same checks a make runs, and a story the sprint already lists is refused. A story cut from a backlog item is refused too. A sprint in review
  * or closed takes none, so no story joins after the done check. Only the sprint record is written, since the sprint owns the link.
  * @param {string} agile @param {string | number} number @param {string} story @returns {{ok: true, record: AgileRecord} | Refused}
  */
@@ -582,19 +725,24 @@ export function addStoryToSprint(agile, number, story) {
     if (had.record.stories.includes(story)) return no(`sprint ${number} already lists ${story}`, 'story-listed');
     const refused = storiesRefusal(agile, had.record.epic, [story], Number(number));
     if (refused) return refused;
+    // a cut story would bring its item's lines, and the sprint's done_when is fixed at planning (D-08)
+    const cut = readStory(agile, story);
+    if (cut.ok && cut.record.item !== '') {
+      return { ok: false, reason: 'story-cut', detail: `${story} was cut from ${cut.record.item}, and a planned sprint's done-when lines are fixed at planning`, hint: `${story} waits for the next sprint's planning; only a standalone story joins this sprint` };
+    }
     const listed = readBacklogOrSeed(agile);
     if (listed.ok === false) return listed;
     const wrote = writeTogether(agile, [{ path: sprintFile(agile, number), text: recordText({ ...had.record, stories: [...had.record.stories, story] }) },
       { path: backlogFile(agile), text: recordText(removeEntries(listed.backlog, [story])) }]);
     if (wrote.ok === false) return wrote;
-    return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', Number(number));
+    return readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', Number(number), SPRINT_FILL);
   });
 }
 
 
-/** The story moves the table allows, each state to the states it may go to (D-16). The send-back arm is `moveStory`'s own rule. */
+/** The story moves the table allows, each state to the states it may go to (D-16). `done` is no entry's: only `recordStoryResult` writes it (D-27). The send-back arm is `moveStory`'s own rule. */
 export const STORY_MOVES = Object.freeze({
-  backlog: ['ready'], ready: ['in-progress'], 'in-progress': ['review'], review: ['done', 'in-progress'], done: [],
+  backlog: ['ready'], ready: ['in-progress'], 'in-progress': ['review'], review: ['in-progress'], done: [],
 });
 
 /**
@@ -603,7 +751,7 @@ export const STORY_MOVES = Object.freeze({
  * finished in a later one (D-08, D-16).
  * @param {string} agile @param {string} id @param {string | number | undefined} sprint
  */
-function sendBackRefusal(agile, id, sprint) {
+export function sendBackRefusal(agile, id, sprint) {
   if (sprint === undefined) return no(`${id} can only go back to ready from a sprint that was sent back, and the call names no --sprint`, 'bad-move');
   const got = readSprint(agile, sprint);
   if (got.ok === false) return got;
@@ -629,6 +777,27 @@ function startRefusal(agile, id) {
   return no(`${id} isn't in a sprint that's still open, and only a sprint's build moves a story to in-progress`, 'no-sprint');
 }
 
+/**
+ * Hold a story for its sprint's review (D-31): `why` is written into the record's `held` field and nothing else changes, so the story stays `ready`. Only a
+ * `ready` story an open sprint lists can be held, judged as a start judges it; no other story has a build to be held from. Every check and the write run inside
+ * the agile lock. Nothing here lifts a hold: sending a held story back is the sprint review's (E-08).
+ * @param {string} agile @param {string} id @param {unknown} why
+ * @returns {{ok: true, record: AgileRecord} | Refused}
+ */
+export function holdStory(agile, id, why) {
+  if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
+  if (typeof why !== 'string' || why.trim() === '') return no('the reason a story is held is empty', 'bad-reason');
+  return underAgileLock(agile, () => {
+    const had = readStory(agile, id);
+    if (!had.ok) return had;
+    if (had.record.status !== 'ready') return no(`${id} is ${had.record.status}, and only a ready story is held`, 'bad-move');
+    const unheld = startRefusal(agile, id);
+    if (unheld) return unheld;
+    writeRecord(storyRecord(agile, id), { ...had.record, held: why });
+    return readStory(agile, id);
+  });
+}
+
 /** The stories in `ids` that don't read `done`, each with why. @param {string} agile @param {string[]} ids */
 export function notDone(agile, ids) {
   const out = [];
@@ -648,6 +817,10 @@ export function notDone(agile, ids) {
 export function moveStory(agile, id, to, sprint) {
   if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
   if (!STORY_STATUSES.includes(to)) return no(`${JSON.stringify(to)} is not a story status: ${STORY_STATUSES.join(', ')}`, 'bad-move');
+  if (to === 'done') {
+    return { ...no(`${id} can't be moved to done: no story move reaches it`, 'bad-move'),
+      hint: 'a story is done when the verifier\'s result has every acceptance line passed, so run agile.mjs story result --id and --payload with that file; nothing was written' };
+  }
   return underAgileLock(agile, () => {
     const had = readStory(agile, id);
     if (!had.ok) return had;
@@ -685,6 +858,46 @@ export function moveStory(agile, id, to, sprint) {
   });
 }
 
+
+/**
+ * A verifier's result for a story in review (D-11, D-27): the one writer of `result`, and with `moveStory` unable to reach `done` (D-27) the only call that
+ * moves a story there. `input` is `{lines: [{line, ruling, showed}]}`, one entry for each acceptance line in the record's order. Every check and the one write run
+ * inside the agile lock, so two calls for one story can't both land. The story goes to `done` when every ruling is pass and back to `in-progress` when any is fail.
+ * @param {string} agile @param {string} id @param {unknown} input
+ * @returns {{ok: true, record: AgileRecord, before?: string, failed?: number[]} | Refused}
+ */
+export function recordStoryResult(agile, id, input) {
+  if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
+  const bad = (/** @type {string} */ detail) => no(detail, 'bad-result');
+  return underAgileLock(agile, () => {
+    const had = readStory(agile, id);
+    if (!had.ok) return had;
+    const rec = had.record;
+    if (rec.status !== 'review') return no(`${id} is ${rec.status}, and only a story in review takes a verifier's result`, 'bad-move');
+    const last = rec.range[rec.range.length - 1];
+    if (last && last.last === '') return no(`${id}'s last commit range is still open, so a build dispatched for it hasn't come back`, 'range-open');
+    const given = /** @type {AgileRecord} */ (input);
+    if (!plain(given) || !onlyKeys(given, ['built', 'lines']) || typeof given.built !== 'string' || !Array.isArray(given.lines)) return bad('the result is not one JSON object holding built, the commit the story was built to, and a lines list');
+    const built = last ? last.last : '';
+    if (given.built !== built) return bad(`the result was written for ${given.built === '' ? 'no commit' : `the build ending at ${given.built.slice(0, 10)}`}, and ${id}'s last build ends at ${built === '' ? 'no commit' : built.slice(0, 10)}, so it is not this build's result`);
+    const lines = /** @type {AgileRecord[]} */ (given.lines);
+    const entries = lines.filter((e) => plain(e) && onlyKeys(e, ['line', 'ruling', 'showed']) && typeof e.line === 'string' && typeof e.showed === 'string' && e.showed.trim() !== '');
+    if (entries.length !== lines.length) return bad('an entry is not {line, ruling, showed} with the line and what the check showed as text, the second not empty');
+    if (!rec.acceptance.length) return bad(`${id} has no acceptance line to rule on`);
+    if (lines.length !== rec.acceptance.length) return bad(`the result holds ${lines.length} entries and ${id} has ${rec.acceptance.length} acceptance lines`);
+    const got = /** @type {{line: string, ruling: unknown, showed: string}[]} */ (entries);
+    const moved = got.findIndex((e, i) => e.line !== rec.acceptance[i]);
+    if (moved >= 0) return bad(`entry ${moved + 1} does not carry acceptance line ${moved + 1} as the record has it now, so the ruling is not on this line`);
+    const odd = got.findIndex((e) => e.ruling !== 'pass' && e.ruling !== 'fail');
+    if (odd >= 0) return bad(`entry ${odd + 1} rules ${JSON.stringify(got[odd].ruling)}, and a ruling is pass or fail`);
+    const flat = (/** @type {string} */ s) => s.replace(/\s+/g, ' ').trim();
+    const failed = got.flatMap((e, i) => (e.ruling === 'fail' ? [i + 1] : []));
+    const result = got.map((e, i) => `${i + 1}. ${e.ruling}: ${flat(e.line)} - ${flat(e.showed)}`).join('\n');
+    writeRecord(storyRecord(agile, id), { ...rec, result, status: failed.length ? 'in-progress' : 'done' });
+    const now = readStory(agile, id);
+    return now.ok ? { ...now, before: 'review', failed } : now;
+  });
+}
 
 /** The sprint moves the table allows: planned, building and in review, and a sprint in review can go back to building (D-08). */
 export const SPRINT_MOVES = Object.freeze({
@@ -742,6 +955,263 @@ export function moveSprint(agile, number, to) {
 
 
 /**
+ * A planned or building sprint's branch (D-15), under the agile lock. `step` gets the branch name the record holds, '' when none, and
+ * answers the branch to hold or a refusal; the git work lives in `step`, so this file runs no git child. A record that already names
+ * that branch is left as it is, and any other is written with it, except when `step` answers `keep`: the branch is the sprint's own (D-26),
+ * the answer names it and nothing is written, because the build's switch to it brings the record that names it.
+ * @param {string} agile @param {string | number} number
+ * @param {(recorded: string) => {ok: true, branch: string, created: boolean, keep?: boolean} | Refused} step
+ * @returns {{ok: true, record: AgileRecord, created?: boolean} | Refused}
+ */
+export function recordSprintBranch(agile, number, step) {
+  if (!validSprintNumber(number)) return no(`${JSON.stringify(number)} is not a sprint number like 1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const had = readSprint(agile, number);
+    if (!had.ok) return had;
+    const rec = had.record;
+    if (rec.status !== 'planned' && rec.status !== 'building') {
+      return { ...no(`sprint ${number} is ${rec.status}, and only a planned or building sprint gets a branch`, 'sprint-status'),
+        hint: 'a sprint past its build has no first build ahead of it; nothing was written' };
+    }
+    const got = step(rec.branch);
+    if (got.ok === false) return got;
+    if (rec.branch === got.branch) return { ok: true, record: rec, created: false };
+    if (got.keep) return { ok: true, record: { ...rec, branch: got.branch }, created: false };
+    writeRecord(sprintFile(agile, number), { ...rec, branch: got.branch });
+    const now = readSprint(agile, number);
+    return now.ok ? { ...now, created: got.created } : now;
+  });
+}
+
+
+/**
+ * The branch a committed copy of sprint `number`'s record names, or null when the text is not a valid record of that sprint (D-26). It reads text only:
+ * the caller reads the copy through git, since this file runs no git child.
+ * @param {string} text @param {string | number} number @returns {string | null}
+ */
+export function copyBranchOf(text, number) {
+  let rec;
+  try { rec = JSON.parse(text); } catch { return null; }
+  if (!plain(rec)) return null;
+  const whole = { ...SPRINT_FILL, ...rec };
+  return recordProblem(whole, SPRINT_FIELDS) === null && whole.number === Number(number) ? whole.branch : null;
+}
+
+/**
+ * The git reads a story's range call needs, handed in so this file runs no git child. `tip` answers `{ok, sha}` for a branch (`sha` null when there is none),
+ * `commit` the full ID a value names, `read` the landing's own read of a range against the branch's tip, and `line` the commits a range's first-parent line holds.
+ * A read that can't be made answers `{ok: false, why}` for the caller's value, or a refusal for git itself.
+ * @typedef {{tip: (branch: string) => any, commit: (value: string) => any, read: (tip: string, range: {first: string, last: string}) => any, line: (range: {first: string, last: string}) => any}} StoryGit
+ */
+
+/** The sprint that isn't closed and lists the story, or the refusal. @param {string} agile @param {string} id */
+function openSprintOf(agile, id) {
+  for (const n of sprintNumbers(agile)) {
+    const got = readSprint(agile, n);
+    if (got.ok === false) return got;
+    if (got.record.status !== 'closed' && got.record.stories.includes(id)) return got;
+  }
+  return no(`${id} isn't in a sprint that's still open, so there is no branch its commits are read against`, 'no-sprint');
+}
+
+/**
+ * Record the commits made for a story (D-23, D-25, D-30, D-33), under the agile lock. The form is one of three:
+ * `{start: true}` opens a range at the tip of the story's sprint branch, `{last}` closes the open range at that commit, and `{first, last}` records a pair.
+ * A pair extends the story's last range when its `first` is that range's `last`, and joins the list otherwise. A range the landing couldn't read is refused,
+ * judged against the sprint branch's tip as passed and as stored, and a call that adds nothing new writes nothing. The answer is the record.
+ * @param {string} agile @param {string} id @param {{start?: boolean, first?: string, last?: string}} form @param {StoryGit} git
+ * @returns {{ok: true, record: AgileRecord} | Refused}
+ */
+export function recordStoryRange(agile, id, form, git) {
+  if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const had = readStory(agile, id);
+    if (had.ok === false) return had.reason === 'no-record' ? no(`${id} has no record`, 'unknown-story') : had;
+    const rec = had.record;
+    const sprint = openSprintOf(agile, id);
+    if (sprint.ok === false) return sprint;
+    const { number, branch } = sprint.record;
+    if (branch === '') return { ...no(`sprint ${number} names no branch`, 'no-sprint-branch'), hint: 'run agile.mjs sprint branch --id, then re-run; nothing was written' };
+    const tip = git.tip(branch);
+    if (tip.ok === false) return tip;
+    if (tip.sha === null) return no(`sprint ${number}'s record names the branch ${branch}, which doesn't exist`, 'branch-gone');
+    /** @type {{first: string, last: string}[]} */
+    const list = rec.range;
+    const open = list.length && list[list.length - 1].last === '' ? list[list.length - 1] : null;
+    const closed = open ? list.slice(0, -1) : list;
+    const same = { ok: /** @type {const} */ (true), record: rec };
+    /** @param {{first: string, last: string}[]} range @param {boolean} mark */
+    const write = (range, mark) => {
+      writeRecord(storyRecord(agile, id), { ...rec, range, no_commit: mark });
+      const now = readStory(agile, id);
+      return now.ok ? { ok: /** @type {const} */ (true), record: now.record } : now;
+    };
+    /** @param {string} value */
+    const named = (value) => {
+      const got = git.commit(value);
+      return 'why' in got ? no(`${id}: ${got.why}`, 'bad-commit') : got;
+    };
+
+    if (form.start) {
+      if (open) return same;
+      for (const other of sprint.record.stories) {
+        if (other === id) continue;
+        const theirs = readStory(agile, other);
+        if (theirs.ok === false) return no(`sprint ${number} lists ${other}, which doesn't read valid: ${theirs.detail}`, 'invalid-record');
+        const r = theirs.record.range;
+        if (r.length && r[r.length - 1].last === '') {
+          return { ...no(`${other} holds an open range in sprint ${number}, and only one story's build is open at a time`, 'range-open'),
+            hint: `close ${other}'s range with story range --id ${other} --last <the tip>, then re-run; nothing was written` };
+        }
+      }
+      return write([...list, { first: tip.sha, last: '' }], rec.no_commit);
+    }
+
+    const last = named(/** @type {string} */ (form.last));
+    if (last.ok === false) return last;
+    /** @type {{first: string, last: string}} */
+    let pair;
+    if (form.first === undefined) {
+      if (!open) return same;
+      // no commit was made: the open range goes, and a story left with no range says its build made none
+      if (last.sha === open.first) return write(closed, closed.length === 0 ? true : rec.no_commit);
+      pair = { first: open.first, last: last.sha };
+    } else {
+      if (open) return no(`${id} holds an open range, so a pair of commits isn't recorded until it is closed`, 'range-open');
+      const first = named(form.first);
+      if (first.ok === false) return first;
+      pair = { first: first.sha, last: last.sha };
+    }
+
+    /** @param {{first: string, last: string}} range */
+    const judged = (range) => {
+      const got = git.read(tip.sha, range);
+      if ('why' in got) return no(`${id}: ${got.why}`, 'bad-range');
+      return got.ok === false ? got : null;
+    };
+    const refused = judged(pair);
+    if (refused) return refused;
+    /** The commits a range holds past its first, on its first-parent line. @param {{first: string, last: string}} range */
+    const claimed = (range) => {
+      const got = git.line(range);
+      return got.ok === false ? got : { ok: /** @type {const} */ (true), ids: new Set(got.ids.slice(0, -1)) };
+    };
+    // a call whose pair is one of the ranges, or inside one, adds nothing, wherever in the list that range sits
+    let inside = closed.some((r) => r.first === pair.first && r.last === pair.last);
+    for (const r of inside ? [] : closed) {
+      const line = git.line(r);
+      if (line.ok === false) return line;
+      const [at, from] = [line.ids.indexOf(pair.last), line.ids.indexOf(pair.first)];
+      if (at >= 0 && from > at) { inside = true; break; }
+    }
+    if (inside) return open ? write(closed, rec.no_commit) : same;
+    // a commit lives in one range of one story: the pair may not take in any commit the story's earlier ranges or another story of the sprint already hold
+    const mine = claimed(pair);
+    if (mine.ok === false) return mine;
+    /** @type {[string, {first: string, last: string}][]} */
+    const held = closed.map((r) => [id, r]);
+    for (const other of sprint.record.stories) {
+      if (other === id) continue;
+      const theirs = readStory(agile, other);
+      if (theirs.ok === false) return no(`sprint ${number} lists ${other}, which doesn't read valid: ${theirs.detail}`, 'invalid-record');
+      for (const r of theirs.record.range) if (r.last !== '') held.push([other, r]);
+    }
+    for (const [owner, r] of held) {
+      const theirs = claimed(r);
+      if (theirs.ok === false) return theirs;
+      const shared = [...mine.ids].find((c) => theirs.ids.has(c));
+      if (shared !== undefined) {
+        return no(`${id}: the range ${pair.first.slice(0, 10)}..${pair.last.slice(0, 10)} holds ${shared.slice(0, 10)}, which ${owner === id ? 'its own earlier range' : `${owner}'s range`} ${r.first.slice(0, 10)}..${r.last.slice(0, 10)} already holds`, 'range-overlap');
+      }
+    }
+    const before = closed[closed.length - 1];
+    if (before !== undefined && before.last === pair.first) {
+      const stored = { first: before.first, last: pair.last };
+      const wrong = judged(stored);
+      if (wrong) return wrong;
+      return write([...closed.slice(0, -1), stored], false);
+    }
+    return write([...closed, pair], false);
+  });
+}
+
+/** What is wrong with a landing file across its fields, or null: a branch and its base come together, a pick's tip and a pass need a branch, and a pass is the pick's tip. @param {AgileRecord} r */
+function landingProblem(r) {
+  if ((r.landing_branch === '') !== (r.landing_base === '')) return 'must hold a landing branch and the commit it was made at together, or neither';
+  if (r.landing_branch === '' && (r.picked_tip !== '' || r.accepted.length)) return 'holds picks but no landing branch';
+  if (r.passed !== '' && r.passed !== r.picked_tip) return 'holds a pass on a commit the pick did not record';
+  if (r.accepted.some((/** @type {{story: string}} */ a) => r.going_back.includes(a.story))) return 'lists a story as both going back and accepted';
+  return null;
+}
+
+/** What a step on a landing file answers: a refusal, or ok with the record to write and whatever else the call wants back. @typedef {{ok: boolean, record?: AgileRecord} & Record<string, any>} LandingStep */
+
+/** A sprint's landing file, read and checked as a record is. @param {string} agile @param {string | number} n */
+export function readLanding(agile, n) {
+  if (!validSprintNumber(n)) return no(`${JSON.stringify(n)} is not a sprint number like 1`, 'bad-id');
+  const got = readRecord(landingFile(agile, n), LANDING_FIELDS, 'sprint', Number(n));
+  if (got.ok === false) return got;
+  const bad = landingProblem(got.record);
+  return bad === null ? got : no(`${landingFile(agile, n)} ${bad}`, 'invalid-record');
+}
+
+/**
+ * One step on a sprint's landing file inside the agile lock: `step` gets the file's record, or null when none was made, and answers a refusal,
+ * or ok with a `record` to write (omitted to write nothing) and whatever else the caller wants back. The file is the script's only write
+ * for a landing, so no sprint or story record changes here.
+ * @param {string} agile @param {string | number} number
+ * @param {(had: AgileRecord | null) => LandingStep} step
+ * @returns {LandingStep}
+ */
+export function updateLanding(agile, number, step) {
+  if (!validSprintNumber(number)) return no(`${JSON.stringify(number)} is not a sprint number like 1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const had = readLanding(agile, number);
+    if (had.ok === false && had.reason !== 'no-record') return had;
+    const got = step(had.ok ? had.record : null);
+    if (got.ok === false || got.record === undefined) return got;
+    writeRecord(landingFile(agile, number), got.record);
+    return got;
+  });
+}
+
+/**
+ * The stories going back (D-06): the ones named plus every story that builds on one going back, directly or through another. In ID order.
+ * @param {Record<string, AgileRecord>} byId the sprint's stories @param {string[]} named
+ */
+export function storiesGoingBack(byId, named) {
+  const back = new Set(named);
+  let grew;
+  do {
+    grew = false;
+    for (const [id, rec] of Object.entries(byId)) {
+      if (!back.has(id) && rec.builds_on.some((/** @type {string} */ b) => back.has(b))) { back.add(id); grew = true; }
+    }
+  } while (grew);
+  return [...back].sort((a, b) => Number(storyIdNumber(a)) - Number(storyIdNumber(b)));
+}
+
+/**
+ * The accepted stories in build order: a story after every accepted story it builds on, and among those free to go, the one whose first range ends
+ * earliest in the sprint branch's history first (ID order breaks a tie).
+ * @param {string[]} accepted @param {Record<string, AgileRecord>} byId @param {Record<string, number>} rank where each story's first range ends
+ */
+export function buildOrder(accepted, byId, rank) {
+  const left = new Set(accepted);
+  /** @type {string[]} */
+  const out = [];
+  while (left.size) {
+    const free = [...left].filter((id) => !byId[id].builds_on.some((/** @type {string} */ b) => left.has(b)));
+    // a cycle can't be written, so a hand-edited one is the only way none is free, and it still ends
+    const pool = free.length ? free : [...left];
+    const next = pool.reduce((a, b) => (rank[b] - rank[a] || Number(storyIdNumber(b)) - Number(storyIdNumber(a))) < 0 ? b : a);
+    out.push(next);
+    left.delete(next);
+  }
+  return out;
+}
+
+/**
  * The user's close of an epic, the one way an epic moves from open to done (D-20). Refused while the backlog lists any of its items (D-17), while any story of the epic doesn't read
  * done, and while any story record doesn't read valid, since it can't be shown done. Read and written inside the agile lock.
  * @param {string} agile @param {string} id
@@ -792,7 +1262,7 @@ function oldCaptureNames(text) {
  * leaves a duplicate and never a loss. Runs inside the agile lock; a refusal writes nothing and removes nothing.
  * @param {string} agile @returns {Refused | null}
  */
-function moveOldCaptures(agile) {
+export function moveOldCaptures(agile) {
   const old = oldCaptureFile(agile);
   let st;
   try { st = lstatSync(old); } catch (e) {
@@ -806,7 +1276,7 @@ function moveOldCaptures(agile) {
   }
   const names = oldCaptureNames(text);
   for (const name of names) {
-    const wrong = recordProblem({ id: 'BL-1', name, epic: '', done_when: [] }, ITEM_FIELDS);
+    const wrong = recordProblem({ id: 'BL-1', name, epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] }, ITEM_FIELDS);
     if (wrong) return no(`${old} holds a capture that can't be an item (the item ${wrong}): ${name}`);
   }
   if (names.length) {
@@ -838,7 +1308,7 @@ export function addBacklogItem(agile, input) {
   if (bad) return no(bad);
   const given = /** @type {AgileRecord} */ (input);
   const fields = { name: given.name, epic: 'epic' in given ? given.epic : '', done_when: 'done_when' in given ? given.done_when : [] };
-  const wrong = recordProblem({ id: 'BL-1', ...fields }, ITEM_FIELDS);
+  const wrong = recordProblem({ id: 'BL-1', ...fields, outcome: '', requirements: [], spine_decisions: [] }, ITEM_FIELDS);
   if (wrong) return no(`the item ${wrong}`);
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, fields.epic);
@@ -898,7 +1368,7 @@ function cutProblem(input, extra = []) {
     }
     // a place number stands in as a valid ID, so the same content rules that story add applies read the rest
     const shaped = { size: '', plan: '', result: '', ...given, builds_on: given.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? 'ST-1' : b)) };
-    const invalid = recordProblem({ id: 'ST-1', status: 'backlog', epic: '', item: '', ...shaped }, STORY_FIELDS);
+    const invalid = recordProblem({ id: 'ST-1', status: 'backlog', epic: '', item: '', ...freshBuild(), ...shaped }, STORY_FIELDS);
     if (invalid) return `story ${place}: the story ${invalid}`;
   }
   return null;
@@ -933,7 +1403,7 @@ export function cutBacklogItem(agile, id, input) {
     const ids = entries.map((_, i) => storyId(first + i));
     const records = entries.map((e, i) => ({ id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files,
       builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
-      epic: item.epic, size: e.size ?? '', item: id, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog' }));
+      epic: item.epic, size: e.size ?? '', item: id, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog', ...freshBuild() }));
     const cut = cutEntry(had.backlog, id, ids);
     if (cut.ok === false) return cut;
     const wrote = writeTogether(agile, [...records.map((r) => ({ path: storyRecord(agile, r.id), text: recordText(r) })), { path: file, text: recordText(cut.backlog) }]);
@@ -1014,7 +1484,9 @@ export function splitBacklogStory(agile, id, input) {
     const ids = [id, ...entries.slice(1).map((_, i) => storyId(first + i))];
     const records = entries.map((e, i) => ({ id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files,
       builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
-      epic: story.epic, size: e.size ?? '', item: story.item, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog' }));
+      epic: story.epic, size: e.size ?? '', item: story.item, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog',
+      // the story being split keeps what it holds, and a part that is new starts with none
+      ...(i === 0 ? { ...freshBuild(), range: story.range, no_commit: story.no_commit } : freshBuild()) }));
     if (recordText(records[0]) === readFileSync(storyRecord(agile, id), 'utf8')) {
       return noHint(`the first part leaves ${id} as it is, so the split would only add stories`, 'no-change', "make the first part the story's own smaller share, then re-run; nothing was written");
     }

@@ -33,7 +33,7 @@ In a new or existing repository:
 /cadence:cad-agile
 ```
 
-That starts the agile path. In a folder with no `.planning/`, or one that holds none of the old path's files, it marks the project as on the agile path. In a project the old path started, it lists what it will move, asks, and moves those files into `.planning/_archive-old-path/`. Adding an epic isn't built yet, and the command says so when it's done.
+That starts the agile path. In a folder with no `.planning/`, or one that holds none of the old path's files, it marks the project as on the agile path. In a project the old path started, it lists what it will move, asks, and moves those files into `.planning/_archive-old-path/`. It then adds an epic, from a Seldon design with `--brief <design folder>` or from its own questions, and the first run asks the setup questions once. It adds an epic while other work is open, and refuses a design already added.
 
 A project on the old path, started with `/cadence:cad-new-project` or `/cadence:cad-adopt` and worked a phase at a time, keeps working as it did until you run `/cadence:cad-agile` on it, and the [guide](https://crenshawdev.github.io/cadence/) covers it.
 
@@ -45,7 +45,9 @@ It refuses while the old path has a cycle open: close it with `/cadence:cad-mile
 
 Once a project is on the agile path, the old path's commands refuse it, and only `/cadence:cad-why` reads the archive. A project that Cadence 4.5.1's agile path made is refused too, until it's converted, and conversion isn't built yet.
 
-Adding epics comes in a later release.
+`/cadence:cad-next` takes the next step once setup is answered. When refinement is next, it runs on the release branch, which the first run makes from the main branch, and cuts the top of the backlog into stories, each with its acceptance lines and size, asks you to approve the sizes, moves them to ready and commits. When sprint planning is next, it lists the ready stories from the top of the backlog with their sizes, marks the set it suggests and why, and your pick becomes a planned sprint. When a build is next, it builds the next wave of the sprint's stories on the sprint's branch, each planned just before it's built and done only when its acceptance lines pass, and one run builds one wave. The sprint review and the retrospective aren't built yet, and it says so when one of them is next.
+
+On an agile project `/cadence:cad-task` is the urgent-fix flow: it branches off main, merges into main, then pulls main into the release branch, and pushes nothing. When the two collide it lists the conflicted files and offers an agent or you to fix them. Work that isn't urgent goes to `/cadence:cad-capture`.
 
 ### Testing policy
 

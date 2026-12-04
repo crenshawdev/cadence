@@ -1,6 +1,6 @@
 ---
 name: cad-next
-description: "Runs the agile path's next step, and refinement is the step it runs so far - it turns the top of the backlog into ready stories"
+description: "Takes the agile path's next step: runs refinement, sprint planning or a build when one is next, and names the review or the retrospective as not built yet"
 argument-hint: ""
 allowed-tools:
   - Read
@@ -9,11 +9,16 @@ allowed-tools:
   - Glob
   - AskUserQuestion
   - PushNotification
+  - Task
+  - Workflow
+  - Workflow(cadence:execute-wave)
+  - Workflow(cadence:review-panel)
 ---
 
 <objective>
-Run the agile path's next step. Refinement is the step it runs: the top of the
-backlog becomes stories in ready, and no other step starts.
+Take the agile path's next step. It runs refinement, sprint planning or a build
+when one is next, and names the review or the retrospective, saying it isn't
+built yet. No other step starts.
 </objective>
 
 <execution_context>
