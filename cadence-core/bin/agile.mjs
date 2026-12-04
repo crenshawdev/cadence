@@ -838,10 +838,13 @@ function mergeBackCall(dir, id) {
   if ('refusal' in ground) return refuse(ground.refusal);
   const { release, root, warnings } = ground;
   const read = readSprint(agileDir(dir), id);
-  if (read.ok === false) return refuse({ reason: read.reason, detail: read.detail, hint: read.hint || RECORD_HINTS[read.reason] || 'fix what the detail names, then re-run; nothing was merged' });
+  /** @param {any} r the refusal readSprint answered */
+  const unread = (r) => refuse({ reason: r.reason, detail: r.detail, hint: r.hint || RECORD_HINTS[r.reason] || 'fix what the detail names, then re-run; nothing was merged' });
+  // a record that isn't in this worktree may be on the sprint's branch alone, so only that one refusal waits for the branch's copy
+  if (read.ok === false && read.reason !== 'no-record') return unread(read);
   // D-10: with the records committed, the outcome is written on the sprint's branch, so the branch's own copy of the record is judged, not the working one
-  let sprint = read.record;
-  const named = sprint.branch || `cadence/sprint-${Number(id)}`;
+  let sprint = read.ok ? read.record : null;
+  const named = sprint?.branch || `cadence/sprint-${Number(id)}`;
   const from = readBranch(root, named);
   if (from.ok === false) return refuse(from);
   let committed = false;
@@ -851,6 +854,7 @@ function mergeBackCall(dir, id) {
     const held = copy.text === null ? null : copyOf(copy.text, id);
     if (held && held.branch === named) { sprint = held; committed = true; }
   }
+  if (sprint === null) return unread(read);
   if (sprint.status !== 'in-review' || sprint.review !== 'accepted') {
     return refuse({ reason: 'not-accepted', detail: `sprint ${id} is ${sprint.status} with review ${sprint.review === '' ? 'none' : sprint.review}${committed ? ` on ${named}` : ''}, and only a sprint in review that was accepted merges back`,
       hint: committed ? `record the outcome with agile.mjs sprint outcome on ${named}, commit it there, then re-run; nothing was merged`
