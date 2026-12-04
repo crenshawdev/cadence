@@ -259,6 +259,8 @@ function journalProblem(agile, rec) {
     if (!inside) return `holds a write to ${JSON.stringify(w.path)}, which is not a path inside the agile folder`;
     const link = linkInside(agile, w.path);
     if (link) return `holds a write to ${JSON.stringify(w.path)} through ${link}, which is a link, so the write could land outside the agile folder`;
+    const stuck = blockedBy(agile, w.path);
+    if (stuck) return `holds a write to ${JSON.stringify(w.path)}, which ${stuck} stands in the way of: a file where a folder is needed, or a folder where the file goes`;
     const twin = caseVariantOf(agile, w.path);
     if (twin) return `holds a write to ${JSON.stringify(w.path)}, which differs from ${twin} only in letter case, so on a case-insensitive volume it would replace that record unchecked`;
     const wrong = textProblem(agile, w);
@@ -310,6 +312,19 @@ function linkInside(agile, path) {
   return null;
 }
 
+/** The first thing on a journal path that can't take the write: a parent that is not a folder, or the file's own place held by a folder. Null when the way is clear or not made yet. @param {string} agile @param {string} path @returns {string | null} */
+function blockedBy(agile, path) {
+  const segs = path.split(/[\\/]/);
+  let at = agile;
+  for (const [i, seg] of segs.entries()) {
+    at = join(at, seg);
+    let st;
+    try { st = lstatSync(at); } catch (e) { return /** @type {any} */ (e)?.code === 'ENOENT' ? null : at; }
+    if (i < segs.length - 1 ? !st.isDirectory() : st.isDirectory()) return at;
+  }
+  return null;
+}
+
 /** Where a write's parent folder really is when that isn't inside the agile folder, else null. The folder must exist. @param {string} agile @param {string} path */
 function realOutside(agile, path) {
   const home = realpathSync(agile);
@@ -326,10 +341,16 @@ export function applyJournal(agile, writes) {
   for (const w of writes) {
     const swapped = linkInside(agile, w.path);
     if (swapped) return no(`${pendingFile(agile)} holds a write to ${JSON.stringify(w.path)} through ${swapped}, which is a link, so it was not made`, 'invalid-journal');
-    makeDir(dirname(join(agile, w.path)));
-    const outside = realOutside(agile, w.path);
-    if (outside) return no(`${pendingFile(agile)} holds a write to ${JSON.stringify(w.path)} whose folder is really ${outside}, outside the agile folder, so it was not made`, 'invalid-journal');
-    atomicWrite(join(agile, w.path), w.text);
+    try {
+      makeDir(dirname(join(agile, w.path)));
+      const outside = realOutside(agile, w.path);
+      if (outside) return no(`${pendingFile(agile)} holds a write to ${JSON.stringify(w.path)} whose folder is really ${outside}, outside the agile folder, so it was not made`, 'invalid-journal');
+      atomicWrite(join(agile, w.path), w.text);
+    } catch (e) {
+      // a file system that refuses a write is a refusal the call can say, not a throw out of every later locked call
+      return { ...no(`${pendingFile(agile)} holds a write to ${JSON.stringify(w.path)} that the file system refused: ${/** @type {any} */ (e)?.message}`, 'invalid-journal'),
+        hint: `clear what stands in that path, or remove ${pendingFile(agile)} if its writes are not wanted, then re-run` };
+    }
   }
   unlinkFile(pendingFile(agile));
   return null;
@@ -1050,11 +1071,21 @@ export function recordSprintBranch(agile, number, step) {
  * @param {string} text @param {string | number} number @returns {AgileRecord | null}
  */
 export function copyOf(text, number) {
+  return copyRead(text, number).record ?? null;
+}
+
+/**
+ * `copyOf` that says what is wrong when the text is not a valid record of sprint `number`.
+ * @param {string} text @param {string | number} number @returns {{record: AgileRecord, problem?: undefined} | {record?: undefined, problem: string}}
+ */
+export function copyRead(text, number) {
   let rec;
-  try { rec = JSON.parse(text); } catch { return null; }
-  if (!plain(rec)) return null;
+  try { rec = JSON.parse(text); } catch (e) { return { problem: `isn't JSON: ${/** @type {any} */ (e)?.message}` }; }
+  if (!plain(rec)) return { problem: 'is not a JSON object' };
   const whole = { ...SPRINT_FILL, ...rec };
-  return recordProblem(whole, SPRINT_FIELDS) === null && whole.number === Number(number) ? whole : null;
+  const bad = recordProblem(whole, SPRINT_FIELDS);
+  if (bad !== null) return { problem: `isn't a valid sprint record: ${bad}` };
+  return whole.number === Number(number) ? { record: whole } : { problem: `is sprint ${whole.number}'s record, not sprint ${number}'s` };
 }
 
 /** The branch a committed copy of sprint `number`'s record names, or null when the text is not a valid record of that sprint. @param {string} text @param {string | number} number @returns {string | null} */
@@ -1077,27 +1108,41 @@ export function copyStoryOf(text, id) {
 
 /**
  * What a send-back's landing carries onto the release branch (D-30): each file's whole text as the sprint's branch holds it, and each file the branch no
- * longer holds removed. `files` are paths relative to the agile folder; the writes go down as one journal, then the removals, all under the agile lock.
+ * longer holds removed. `files` are paths relative to the agile folder; the removals go first, then the writes as one journal, all under the agile lock.
  * A path that is the landing's working file or the redo journal is refused, since those are the script's own and never a branch's to bring.
  * @param {string} agile @param {{path: string, text: string | null}[]} files @returns {{ok: true} | Refused}
  */
 export function carryFiles(agile, files) {
-  const own = files.filter((f) => /^sprints\/[^/]+\/landing\.json$/.test(f.path) || f.path === 'pending.json').map((f) => f.path);
-  if (own.length) return { ...no(`the sprint's branch holds ${own.join(', ')}, which the script keeps for itself`, 'carry-reserved'), hint: 'remove them from the sprint\'s branch, then re-run; nothing was merged' };
+  const own = carryReserved(files);
+  if (own) return own;
   return underAgileLock(agile, () => {
+    // removals first: a file the sprint turned into a folder of the same name has to be gone before the folder's files can be written
+    for (const f of files.filter((x) => x.text === null)) {
+      const link = linkInside(agile, f.path);
+      if (link) return no(`${f.path} sits under ${link}, which is a link, so it was not removed`, 'invalid-record');
+      // a finish run again finds the file already gone
+      try { unlinkFile(join(agile, f.path)); } catch (e) {
+        const code = /** @type {any} */ (e)?.code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') return no(`${f.path} could not be removed: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
+      }
+    }
     const writes = files.filter((f) => f.text !== null).map((f) => ({ path: join(agile, f.path), text: /** @type {string} */ (f.text) }));
     if (writes.length) {
       const wrote = writeTogether(agile, writes);
       if (wrote.ok === false) return wrote;
     }
-    for (const f of files.filter((x) => x.text === null)) {
-      const link = linkInside(agile, f.path);
-      if (link) return no(`${f.path} sits under ${link}, which is a link, so it was not removed`, 'invalid-record');
-      // a finish run again finds the file already gone
-      try { unlinkFile(join(agile, f.path)); } catch (e) { if (/** @type {any} */ (e)?.code !== 'ENOENT') throw e; }
-    }
     return { ok: /** @type {const} */ (true) };
   });
+}
+
+/**
+ * The refusal for a carry that names the landing's working file or the redo journal, or null. The gate asks it before the merge, so the refusal is never made after one.
+ * @param {{path: string}[]} files @returns {Refused | null}
+ */
+export function carryReserved(files) {
+  const own = files.filter((f) => /^sprints\/[^/]+\/landing\.json$/.test(f.path) || f.path === 'pending.json').map((f) => f.path);
+  if (own.length === 0) return null;
+  return { ...no(`the sprint's branch holds ${own.join(', ')}, which the script keeps for itself`, 'carry-reserved'), hint: 'remove them from the sprint\'s branch, then re-run; nothing was merged' };
 }
 
 /**

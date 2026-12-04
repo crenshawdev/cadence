@@ -497,7 +497,8 @@ export function changedSince(root, { tip, dir }) {
 
 /**
  * The files under `dir` that both `tip` and HEAD changed since `tip` left the branch HEAD is on, and changed to different content (D-30): a change the
- * branch took back out, or made the same as `tip`'s, is no change. Paths relative to `dir`. Nothing is read from a blob and nothing is written.
+ * branch took back out, or made the same as `tip`'s, is no change. A path one side made that is a file where the other made a folder of the same name is listed too, both paths.
+ * Paths relative to `dir`. Nothing is read from a blob and nothing is written.
  * @param {string} root @param {{tip: string, dir: string}} what
  * @returns {{ok: true, files: string[]} | GitRefusal}
  */
@@ -508,8 +509,38 @@ export function changedByBoth(root, { tip, dir }) {
   if (theirs.ok === false) return theirs;
   const mine = dirDiff(root, left.base, 'HEAD', dir);
   if (mine.ok === false) return mine;
-  const here = new Map(mine.changes.map((c) => [c.path, c.id]));
-  return { ok: true, files: theirs.changes.filter((c) => here.has(c.path) && here.get(c.path) !== c.id).map((c) => c.path) };
+  // a file one side made and a folder of the same name the other made can't both be written, so a path that is the other's parent collides too
+  const under = (/** @type {string} */ path, /** @type {string} */ parent) => path.startsWith(`${parent}/`);
+  const files = new Set();
+  for (const c of theirs.changes) {
+    for (const m of mine.changes) {
+      if (m.path === c.path ? m.id !== c.id : !m.gone && !c.gone && (under(c.path, m.path) || under(m.path, c.path))) { files.add(c.path); files.add(m.path); }
+    }
+  }
+  return { ok: true, files: [...files] };
+}
+
+
+/**
+ * The files of a carry whose working copy under `dir` is neither what HEAD holds nor what the carry would write, so writing or removing them loses
+ * what no commit has. A file the carry already wrote, as an earlier run of the finish did, is not one.
+ * @param {string} root @param {{dir: string, files: {path: string, text: string | null}[], skip: string[]}} what `skip` paths are ones the finish itself changes after the carry
+ */
+export function unsavedAt(root, { dir, files, skip }) {
+  const clash = [];
+  for (const f of files) {
+    if (skip.includes(f.path)) continue;
+    let now = null;
+    try { now = readFileSync(resolve(root, dir, f.path), 'utf8'); } catch (e) {
+      const code = /** @type {any} */ (e)?.code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') { clash.push(f.path); continue; }
+    }
+    if (now === f.text) continue;
+    const held = readFileAt(root, 'HEAD', `${dir}/${f.path}`);
+    if (held.ok === false) return held;
+    if (now !== held.text) clash.push(f.path);
+  }
+  return { ok: /** @type {const} */ (true), files: clash };
 }
 
 /** HEAD is on `branch`, or the refusal naming the switch. @param {string} root @param {string} branch @param {string} call the landing call that needs it @param {string} did what it did not do @returns {{ok: true} | GitRefusal} */
