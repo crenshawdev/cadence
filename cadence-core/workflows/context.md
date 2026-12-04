@@ -432,6 +432,12 @@ Commit: {hash or "not committed (planning.commit_docs=false)"}
 "plan 0 of 0".
 
 One suggestion max: `/cad-plan {N}` - safe to `/clear` first.
+
+Then mark the safe point, a no-op unless the session asked:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/clear-point.mjs" '/cadence:cad-plan {N}'
+```
 </step>
 
 </process>

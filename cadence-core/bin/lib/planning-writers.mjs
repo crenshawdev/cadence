@@ -25,6 +25,11 @@ export const CODES = Object.freeze({
  */
 export const FS_WRITE_EXCEPTIONS = Object.freeze([
   Object.freeze({
+    path: 'cadence-core/bin/clear-point.mjs',
+    writes: 'the safe-point file HEADROOM_CLEAR_POINT names, and the no-progress fingerprint under the git directory',
+    reason: 'the first is the session\'s, beside its transcript, and the host deletes it; the second is one clone\'s state git never tracks',
+  }),
+  Object.freeze({
     path: 'cadence-core/bin/config.mjs',
     writes: 'a throwaway copy of the config layers for a preview, made and removed under the operating system temp directory',
     reason: 'the copy never touches the project tree, and the real config is written through the module',

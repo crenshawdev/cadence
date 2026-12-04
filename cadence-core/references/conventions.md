@@ -196,6 +196,6 @@ one-call-per-turn mandate.
 
 - The "safe to /clear first" closer: when a command's durable output is on
   disk (and committed where config says so), its done-report says so in one
-  line naming WHAT survives the clear.
+  line naming WHAT survives the clear, then marks it with `clear-point.mjs`.
 - Terse completion reports: what changed, commit hash(es), files touched.
 - No next-step menus unless the workflow genuinely forks. One suggestion max.
