@@ -94,7 +94,57 @@ decides whether to ask:
 </step>
 
 <step name="accepted">
-Step 5. On "Accepted": this step isn't written yet, so the run ends here with nothing more written.
+Step 5. On "Accepted", the sprint lands on the release branch. Make these calls,
+in this order, each after the one before it passed.
+
+1. Record the outcome:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint outcome --id <N> --to accepted
+   ```
+
+2. Read `planning.commit_docs`:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
+   ```
+
+   Unless it is false, stage and commit the sprint's folder and the stories
+   folder, by path, on the sprint's branch. The message is `docs: review sprint
+   <N>`, and the protected-branch guard applies (`references/git-guard.md`
+   rail 1). This commit holds the move to in-review as well as the outcome, and
+   the merge in call 4 reads the sprint's record from it:
+
+   ```
+   git add -- .planning/agile/sprints/<N>/ .planning/agile/stories/
+   git commit -m "docs: review sprint <N>" -- .planning/agile/sprints/<N>/ .planning/agile/stories/
+   ```
+
+3. Find the release branch and switch to it:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
+   ```
+
+   The answer's `branch` is the release branch. Run `git switch '<that branch>'`
+   with the branch single-quoted.
+
+4. Merge the sprint back:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint merge-back --id <N>
+   ```
+
+On `ok:false` from any call, or when git refuses the switch or the commit, print
+`detail` and `hint`, one line each (what git said, for git), and for a
+collision each path in `files`, and end. Retry nothing, abort nothing and
+resolve nothing.
+
+On `ok:true`, report: the sprint's number, that it was accepted, the release
+branch, the merge commit the merge-back answer names in `commit` (when it is
+null, that there was nothing left to merge), and that the retrospective is the
+sprint's next step. The sprint's branch is not deleted. The run ends here and
+starts no other step.
 </step>
 
 <step name="not-right">
