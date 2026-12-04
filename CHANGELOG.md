@@ -13,6 +13,26 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   the captures 4.5.0 and 4.5.1 kept in `.planning/agile/backlog.md` move into
   the backlog as rough items on the first `backlog show`, `backlog add`,
   `backlog move` or `backlog cut`, and the old file is removed. Tests: `tests/agile-backlog.test.mjs`.
+- **The agile path doesn't mark a safe point yet.** 4.6.0 marks one after each
+  `/cad-agile` step. Here `/cad-agile` only starts the path and `/cad-next`
+  takes the steps, so the agile mark comes with `/cad-next`. The old path's
+  commands mark theirs as 4.6.0 does.
+
+## [4.6.0] - 2026-12-04
+
+### Added
+
+- **Each safe point to `/clear` is marked for a host that clears on its own.**
+  Where a command's report says it's safe to `/clear` first, and after every
+  `/cad-agile` step that leaves a next step, the run now calls
+  `cadence-core/bin/clear-point.mjs` with the command that picks up from there.
+  It writes that command to the file `HEADROOM_CLEAR_POINT` names, which
+  [Headroom](https://github.com/crenshawdev/headroom)'s auto-clear sets, and
+  does nothing when the variable is unset, so without Headroom nothing changes.
+  It won't mark again with nothing moved since the last mark, the tree's
+  state on the old path and the release's next step on the agile path, so a
+  step that keeps stopping gets one retry at most. `/cad-new-project` and
+  `/cad-adopt` mark theirs too. Tests: `tests/clear-point.test.mjs`.
 
 ## [4.5.3] - 2026-12-02
 

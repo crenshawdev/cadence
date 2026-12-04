@@ -397,7 +397,11 @@ Next: /cad-context 1
 ```
 
 One suggestion, no menu. A `/clear` before it is safe - everything is on disk
-in `.planning/`.
+in `.planning/`. Then mark the safe point, a no-op unless the session asked:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/clear-point.mjs" '/cadence:cad-context 1'
+```
 </step>
 
 </process>

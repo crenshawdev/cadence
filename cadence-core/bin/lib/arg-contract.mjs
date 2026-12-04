@@ -954,6 +954,11 @@ export const CONTRACTS = {
       '--no-numbers': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
   },
+  // clear-point.mjs takes the next command as its positional argument, never a subcommand, and no flag
+  'clear-point.mjs': {
+    '*': {},
+    '': {},
+  },
   // check takes only --dir, and start adds --expect: a start needs no design, and it writes no release; the epic, story and sprint calls add their payload, id and story
   'agile.mjs': {
     '*': {
