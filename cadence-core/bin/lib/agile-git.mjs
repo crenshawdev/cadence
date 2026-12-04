@@ -443,6 +443,38 @@ export function headCommit(root) {
   return got.ok ? { ok: true, sha: got.stdout.trim() } : mergeFailed('read HEAD', got.timedOut);
 }
 
+/**
+ * What a branch changed under one folder since it left the branch HEAD is on (D-30): every file that differs between the merge base of HEAD and `tip` and
+ * `tip` itself, as `tip` holds it, with the paths relative to `dir`. A file `tip` no longer holds has `text` null. A file that is not a regular file there
+ * (a link, a submodule), or that isn't UTF-8 text, is refused, since it can't be written back as the bytes it has. Nothing is written.
+ * @param {string} root @param {{tip: string, dir: string}} what `dir` is the folder's path from `root`
+ * @returns {{ok: true, base: string, files: {path: string, text: string | null}[]} | GitRefusal}
+ */
+export function changedSince(root, { tip, dir }) {
+  const base = merging(root, ['merge-base', 'HEAD', tip]);
+  if (!base.ok || base.stdout.trim() === '') return mergeFailed('find where the sprint\'s branch left the release branch', base.timedOut);
+  const from = base.stdout.trim();
+  const raw = merging(root, ['--literal-pathspecs', 'diff', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '-z', `--relative=${dir}`, from, tip, '--', dir]);
+  if (!raw.ok) return mergeFailed('list what the sprint\'s branch changed', raw.timedOut);
+  const parts = raw.stdout.split('\0').filter((p) => p !== '');
+  /** @type {{path: string, text: string | null}[]} */
+  const files = [];
+  /** @param {string} detail */
+  const refused = (detail) => /** @type {GitRefusal} */ ({ ok: false, reason: 'carry-unsupported', detail, hint: `change that file on the sprint's branch, then re-run; nothing was merged` });
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const [, mode, , id, status] = parts[i].split(' ');
+    const path = parts[i + 1];
+    if (path.includes('\uFFFD')) return refused(`${dir} holds a path whose name isn't UTF-8 (${JSON.stringify(path)}), so it can't be carried`);
+    if (status === 'D') { files.push({ path, text: null }); continue; }
+    if (mode !== '100644' && mode !== '100755') return refused(`${path} is not a regular file where the sprint's branch has it (mode ${mode}), so it can't be carried`);
+    const blob = merging(root, ['cat-file', 'blob', id]);
+    if (!blob.ok) return mergeFailed(`read ${path} as the sprint's branch holds it`, blob.timedOut);
+    if (blob.stdout.includes('\uFFFD')) return refused(`${path} isn't UTF-8 text, so it can't be carried byte for byte`);
+    files.push({ path, text: blob.stdout });
+  }
+  return { ok: true, base: from, files };
+}
+
 /** HEAD is on `branch`, or the refusal naming the switch. @param {string} root @param {string} branch @param {string} call the landing call that needs it @param {string} did what it did not do @returns {{ok: true} | GitRefusal} */
 export function onLandingBranch(root, branch, call, did) {
   const on = readCurrentBranch(root);

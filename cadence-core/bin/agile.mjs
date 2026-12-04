@@ -57,13 +57,13 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite } from './lib/agile-git.mjs';
+import { changedSince, checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, buildOrder, copyBranchOf, copyOf, copyStoryOf, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { addBacklogItem, addStoryToSprint, buildOrder, carryFiles, copyBranchOf, copyOf, copyStoryOf, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -1177,15 +1177,19 @@ function landingFinishCall(dir, id) {
     const stop = (/** @type {string} */ reason, /** @type {string} */ detail, /** @type {string} */ hint) => ({ ok: false, reason, detail, hint: `${hint}; nothing was merged` });
     const on = readCurrentBranch(root);
     if (on !== release) return stop('wrong-branch', `HEAD is on ${on || 'no branch'}, and the landing's finish runs on ${release}`, `run git switch ${release}, then re-run`);
-    const listed = readSprint(agile, sprint);
+    // D-10: when the commit the start read holds the sprint's own copy of its record, that copy is what the finish judges and carries (D-30)
+    const copy = sprintAt(root, agile, sprint, had.sprint_branch, had.sprint_tip);
+    if (copy.ok === false) return copy;
+    const carry = copy.held !== null;
+    const listed = copy.held ? { ok: true, record: copy.held } : readSprint(agile, sprint);
     if (listed.ok === false) return listed;
     // the stories move back through a call that makes this check, so a landing whose stories it couldn't move is never merged
     for (const story of had.going_back) {
-      const refused = sendBackRefusal(agile, story, sprint);
+      const refused = copy.held ? sentBackRefusal(copy.held, story) : sendBackRefusal(agile, story, sprint);
       if (refused) return { ...refused, hint: refused.hint || 'a sprint in review with the outcome sent-back is what a landing finishes, so put the sprint back, then re-run; nothing was merged' };
     }
     const stories = listed.record.stories;
-    if (had.landing_branch === '') return { ok: true, was: had, sha: null, stories };
+    if (had.landing_branch === '') return { ok: true, was: had, sha: null, stories, carry };
     const at = readBranch(root, had.landing_branch);
     if (at.ok === false) return at;
     if (at.sha === null) return stop('landing-gone', `the start made ${had.landing_branch}, which doesn't exist`, `restore ${had.landing_branch} from a backup or a reflog, or start the landing again`);
@@ -1195,7 +1199,7 @@ function landingFinishCall(dir, id) {
     if (had.passed !== had.picked_tip || at.sha !== had.passed) {
       return stop('pass-stale', `${had.landing_branch} is at ${at.sha.slice(0, 10)}, the pick left it at ${had.picked_tip.slice(0, 10)} and the suite passed on ${had.passed.slice(0, 10)}`, redo);
     }
-    return { ok: true, was: had, sha: had.passed, stories };
+    return { ok: true, was: had, sha: had.passed, stories, carry };
   });
   if (gate.ok === false) return refuse({ reason: gate.reason, detail: gate.detail, hint: gate.hint || RECORD_HINTS[gate.reason] || 'fix what the detail names, then re-run; nothing was merged' });
   let merged = false;
@@ -1219,7 +1223,14 @@ function landingFinishCall(dir, id) {
   // the release branch is proved by its own ref, so HEAD is read again here: the records change on the branch the merge went into
   const onRelease = onLandingBranch(root, release, 'finish', 'moved');
   if (onRelease.ok === false) return refuse(onRelease);
-  // the only writes to tracked records the landing makes: after the merge, with HEAD on the release branch, in the order the sprint lists the stories; the caller commits them
+  // the only writes to tracked records the landing makes: after the merge, with HEAD on the release branch; the caller commits them
+  if (gate.carry) {
+    // D-30: every agile file the sprint's branch changed since it left the release branch comes as that branch committed it, before any story moves on those records
+    const changed = changedSince(root, { tip: gate.was.sprint_tip, dir: fromRoot(root, resolve(agile)) });
+    if (changed.ok === false) return refuse(changed);
+    const carried = carryFiles(agile, changed.files);
+    if (carried.ok === false) return refuse({ reason: carried.reason, detail: carried.detail, hint: carried.hint || RECORD_HINTS[carried.reason] || 'the merge is made; fix what the detail names, then re-run, which finishes the rest' });
+  }
   /** @type {string[]} */
   const moved = [];
   for (const story of gate.stories.filter((/** @type {string} */ s) => gate.was.going_back.includes(s))) {

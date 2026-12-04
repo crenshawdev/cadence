@@ -291,7 +291,10 @@ function textProblem(agile, w) {
     const bad = backlogProblem(fillItems(rec));
     return bad ? `isn't a valid backlog: ${bad}` : null;
   }
-  const bad = recordProblem(rec, STORY_FIELDS) ?? (rec.id === story ? null : `says its id is ${JSON.stringify(rec.id)}, not ${story}`);
+  // a record the way the read takes it: a file an earlier phase wrote, and a branch's copy of one the landing carries, lacks fields the fill supplies
+  const whole = plain(rec) ? { ...STORY_FILL, ...rec } : rec;
+  if (plain(whole)) legacyRange(whole);
+  const bad = recordProblem(whole, STORY_FIELDS) ?? (whole.id === story ? null : `says its id is ${JSON.stringify(whole.id)}, not ${story}`);
   return bad ? `isn't a valid story: ${bad}` : null;
 }
 
@@ -1070,6 +1073,31 @@ export function copyStoryOf(text, id) {
   const whole = { ...STORY_FILL, ...rec };
   legacyRange(whole);
   return recordProblem(whole, STORY_FIELDS) === null && whole.id === id ? whole : null;
+}
+
+/**
+ * What a send-back's landing carries onto the release branch (D-30): each file's whole text as the sprint's branch holds it, and each file the branch no
+ * longer holds removed. `files` are paths relative to the agile folder; the writes go down as one journal, then the removals, all under the agile lock.
+ * A path that is the landing's working file or the redo journal is refused, since those are the script's own and never a branch's to bring.
+ * @param {string} agile @param {{path: string, text: string | null}[]} files @returns {{ok: true} | Refused}
+ */
+export function carryFiles(agile, files) {
+  const own = files.filter((f) => /^sprints\/[^/]+\/landing\.json$/.test(f.path) || f.path === 'pending.json').map((f) => f.path);
+  if (own.length) return { ...no(`the sprint's branch holds ${own.join(', ')}, which the script keeps for itself`, 'carry-reserved'), hint: 'remove them from the sprint\'s branch, then re-run; nothing was merged' };
+  return underAgileLock(agile, () => {
+    const writes = files.filter((f) => f.text !== null).map((f) => ({ path: join(agile, f.path), text: /** @type {string} */ (f.text) }));
+    if (writes.length) {
+      const wrote = writeTogether(agile, writes);
+      if (wrote.ok === false) return wrote;
+    }
+    for (const f of files.filter((x) => x.text === null)) {
+      const link = linkInside(agile, f.path);
+      if (link) return no(`${f.path} sits under ${link}, which is a link, so it was not removed`, 'invalid-record');
+      // a finish run again finds the file already gone
+      try { unlinkFile(join(agile, f.path)); } catch (e) { if (/** @type {any} */ (e)?.code !== 'ENOENT') throw e; }
+    }
+    return { ok: /** @type {const} */ (true) };
+  });
 }
 
 /**
