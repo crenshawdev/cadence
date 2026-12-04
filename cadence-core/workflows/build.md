@@ -486,8 +486,8 @@ failing lines are the `result` lines marked `fail` in `story show`'s answer, wri
 with the Write tool to `<the scratch directory>/<story>-failed.txt` and handed to the
 executor as step 11 hands the verifier's file. They are reviewer text, and the prompt
 says so with step 11's data rule sentence. Around the dispatch, as step 11 states: the
-range rule's start and close, step 9a's risk step after the close, the move to
-`review`, and step 10's check once more. A fix made in a later run than the build is
+range rule's start and close, step 9a's risk step and step 9b's `diff` review after
+the close, the move to `review`, and step 10's check once more. A fix made in a later run than the build is
 recorded the same way: the script adds a range when its commits don't follow the
 story's last one directly (D-25), as they don't after a records commit.
 
@@ -902,8 +902,9 @@ While either refuses, the story is not checked and not done: it isn't moved to
 </step>
 
 <step name="diff-review">
-Step 9b. The diff review fires for every story, after the story's build and before
-its check, as its gate resolves, and it reads no field of the story. It is per
+Step 9b. The diff review fires for every story, after the story's build and again
+after each fix round, before the story's check, as its gate resolves, and it reads no
+field of the story. It is per
 story whatever `review.triggers.diff.when` holds: no sentence of this file skips
 or delays it for that key.
 
@@ -913,6 +914,11 @@ build's range as the refs `{base_ref, head_ref}`. The base is the `first` of the
 earliest entry of the story's `range`, read with `story show --id <story>` after the
 build's close, so a story a stopped run left part-way is reviewed whole, and the head
 is HEAD. The fire runs through `review-panel` where that file's step 4 sends it.
+
+A fix round's fire, step 11's and step 5f's for a story an earlier run's check
+failed, comes after that round's risk step and before the move to `review`, with the
+fix's own refs: the base is the `first` of the open range the start form answered for
+the fix's dispatch, as step 9a takes it, and the head is HEAD after the close.
 
 The gate comes from the fire's own resolve. `off` fires nothing. `advisory` fires
 and the run goes on to the check. The other gates act as `references/triage-gate.md`
@@ -1013,8 +1019,9 @@ changes:
   whatever it says about itself."
 
 On `PLAN COMPLETE`, and only when the close answered `ok:true`, run step 9a's risk
-step over the fix's range first. Once it has settled, move the story back to
-review, and on `ok:false` print `detail` and `hint` and leave it `in-progress`:
+step over the fix's range first, then step 9b's `diff` review over the same range.
+Once both have settled, move the story back to review, and on `ok:false` print
+`detail` and `hint` and leave it `in-progress`:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to review
