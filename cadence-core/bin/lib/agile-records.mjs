@@ -5,7 +5,7 @@
 'use strict';
 
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
   addItem, appendEntry, backlogProblem, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
@@ -17,7 +17,7 @@ import {
 import { CAPTURE_HEADINGS } from './capture-file.mjs';
 import { isBranchName } from './config-value.mjs';
 import { normalize, parseCaptureSnippets, sectionSpan } from './planning-files.mjs';
-import { atomicWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
+import { atomicWrite, makeDir, removeTree, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
 
 /** @typedef {Record<string, any>} AgileRecord */
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string, files?: string[]}} Refused */
@@ -1140,13 +1140,15 @@ export function carryFiles(agile, files) {
   });
 }
 
-/** The folder at `at` removed when nothing but empty folders is under it; anything else, or no folder, leaves it. @param {string} at */
+/** `at` is a folder holding nothing but folders, however deep. @param {string} at @returns {boolean} */
+function onlyFolders(at) {
+  try { return lstatSync(at).isDirectory() && readdirSync(at).every((name) => onlyFolders(join(at, name))); } catch { return false; }
+}
+
+/** The folder at `at` removed when it holds no file; a file or a link under it, or no folder, leaves it, and the write refuses it by name. @param {string} at */
 function emptyFolder(at) {
-  try {
-    if (!lstatSync(at).isDirectory()) return;
-    for (const name of readdirSync(at)) emptyFolder(join(at, name));
-    rmdirSync(at);
-  } catch { /* a folder that holds files stays, and the write refuses it by name */ }
+  if (!onlyFolders(at)) return;
+  try { removeTree(at); } catch { /* it stays, and the write refuses it */ }
 }
 
 /**
