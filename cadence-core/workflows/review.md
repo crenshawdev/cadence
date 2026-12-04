@@ -1,0 +1,81 @@
+<purpose>
+The agile path's sprint review, the body of `/cad-next`'s `review` arm. It is
+handed the sprint number the `step` call answered, written N below. The run
+switches to the sprint's branch, moves a building sprint to in-review once, and
+shows what the sprint delivered from one read-only call. Every call runs in the
+main tree on the sprint's branch, and a script makes every write.
+</purpose>
+
+<process>
+
+<step name="branch">
+Step 1. One call, which writes nothing:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint show --id <N>
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and end. The answer's
+`record.branch` is the sprint's branch. When it is empty, say in one line that
+sprint N records no branch, and end.
+
+Run `git branch --show-current`. When HEAD isn't on that branch, run
+`git switch '<branch>'` with the branch single-quoted, and if git refuses, print
+what git said and end. After a switch the records are the sprint branch's, so
+make the `sprint show` call again and read `record.status` from that answer.
+</step>
+
+<step name="move">
+Step 2. Act on the sprint's `record.status`:
+
+- `building`: move it, once:
+
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint move --id <N> --to in-review
+  ```
+
+  On `ok:false`, print `detail` and `hint`, one line each, and end.
+- `in-review`: make no move. A run started again after the move finds the sprint
+  here and goes on to step 3.
+- any other status: say in one line that sprint N is that status and has no
+  review to show, and end.
+</step>
+
+<step name="show">
+Step 3. One call, which writes nothing:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint review --id <N>
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and end. Print the
+sprint from this answer alone: the model opens no record file itself, and works
+nothing out from the backlog or the story files.
+
+- The sprint's number, its status and its review outcome.
+- The `done_when` lines, under the backlog item each entry names, in the
+  answer's order.
+- Each story in `stories`, in the answer's order: its ID, what it `delivers`
+  and its `status`. Under it, each line of `acceptance.lines` with its `ruling`
+  and what its check `showed`. A line with no ruling has no result yet, and when
+  `acceptance.result_text` isn't empty, print that text whole, since the lines
+  didn't pair with it. Then its `held` reason when it isn't empty, and that the
+  story has the no-commit mark when `no_commit` is true.
+- The stories in `not_done`, named together, as what the sprint doesn't deliver
+  as it stands.
+- Each story's `fires`, and `sprint_fires` for the sprint's own: the trigger,
+  discriminator and round, the `range`, and how many findings it `raised`. Under
+  each, every finding with its file and line, its severity and its claim, and
+  its `mark`. Beside `survived`, say so when the finding is `downgraded` or
+  `overridden`, and beside `fixed`, name its `fix_commit` or `fix_file`. A story
+  with no fires has no review record: say that, and never that it had no
+  findings.
+- Each entry of `unreadable`, with its story (the sprint's own when the story is
+  empty), its path and its detail, as something that could not be read.
+</step>
+
+<step name="end">
+Step 4. The run ends after the sprint is shown, and starts no other step.
+</step>
+
+</process>
