@@ -19,6 +19,7 @@
 //        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit>
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
 //        agile.mjs sprint move --id <sprint number> --to <state>
+//        agile.mjs sprint outcome --id <sprint number> --to <accepted|sent-back>   (the review's outcome, written to the sprint's file; only an in-review sprint takes one, and accepted only once every story is done)
 //        agile.mjs sprint ready [--set <story IDs, comma separated>]   (the ready stories in backlog order; with --set, the set's check; read-only)
 //        agile.mjs sprint wave --id <sprint number>   (the stories the sprint builds now, or the unfinished ones a stopped run left, and each story left out with why; read-only)
 //        agile.mjs sprint review --id <sprint number>   (what the sprint delivered: its done-when lines and each story's lines, checks and marks; read-only)
@@ -62,7 +63,7 @@ import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './l
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, buildOrder, copyBranchOf, recordSprintBranch, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { addBacklogItem, addStoryToSprint, buildOrder, copyBranchOf, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -470,7 +471,7 @@ function planningDir(given) {
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
   'epic add': ['--payload'], 'epic intake': ['--payload', '--brief'], 'epic show': ['--id'], 'epic close': ['--id'],
   'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story split': ['--id', '--payload'],
-  'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'],
+  'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'], 'sprint outcome': ['--id', '--to'],
   'backlog show': [], 'backlog add': ['--payload'], 'backlog move': ['--id', '--to', '--before', '--after'],
   'backlog cut': ['--id', '--payload'],
 });
@@ -610,7 +611,8 @@ function recordCall(key, dir, flags) {
             : key === 'story hold' ? holdStory(agile, id, why)
             : key === 'sprint add' ? makeSprint(agile, body)
               : key === 'sprint add-story' ? addStoryToSprint(agile, id, String(flags['--story']))
-                : key === 'sprint move' ? moveSprint(agile, id, String(flags['--to'])) : readSprint(agile, id);
+                : key === 'sprint move' ? moveSprint(agile, id, String(flags['--to']))
+                  : key === 'sprint outcome' ? recordSprintOutcome(agile, id, String(flags['--to'])) : readSprint(agile, id);
   if (done.ok === false) {
     return refuse({ reason: done.reason, detail: done.detail, ...('issues' in done ? { issues: /** @type {any} */ (done).issues } : {}), hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
   }
@@ -1254,7 +1256,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|show|move|ready|wave|review|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|show|move|outcome|ready|wave|review|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);

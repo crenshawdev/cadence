@@ -984,6 +984,28 @@ export function moveSprint(agile, number, to) {
   });
 }
 
+/**
+ * The review's outcome for one sprint (D-18), read, checked and written inside the agile lock: `accepted` or `sent-back`, on a sprint that is in review.
+ * Accepting is refused while a story the sprint lists isn't done (D-14). Only `review` changes, over whatever it held, and the sprint doesn't move.
+ * @param {string} agile @param {string | number} number @param {string} to
+ */
+export function recordSprintOutcome(agile, number, to) {
+  if (!validSprintNumber(number)) return no(`${JSON.stringify(number)} is not a sprint number like 1`, 'bad-id');
+  if (to === '' || !SPRINT_REVIEWS.includes(to)) return no(`${JSON.stringify(to)} is not an outcome: ${SPRINT_REVIEWS.filter(Boolean).join(', ')}`, 'bad-outcome');
+  return underAgileLock(agile, () => {
+    const had = readSprint(agile, number);
+    if (!had.ok) return had;
+    const rec = had.record;
+    if (rec.status !== 'in-review') return no(`sprint ${number} is ${rec.status}, and only a sprint in review takes an outcome`, 'sprint-status');
+    if (to === 'accepted') {
+      const open = notDone(agile, rec.stories);
+      if (open.length) return no(`sprint ${number} can't be accepted while ${open.join(', ')} ${open.length === 1 ? "isn't" : "aren't"} done`, 'not-done');
+    }
+    writeRecord(sprintFile(agile, number), { ...rec, review: to });
+    return readSprint(agile, number);
+  });
+}
+
 
 /**
  * A planned or building sprint's branch (D-15), under the agile lock. `step` gets the branch name the record holds, '' when none, and

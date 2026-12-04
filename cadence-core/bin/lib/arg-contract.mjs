@@ -1067,6 +1067,11 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the review's outcome, accepted or sent-back, written to the sprint's file; the sprint's number is --id
+    'sprint outcome': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the ready stories in backlog order with their sizes, epics and builds-on, read-only; sprint planning shows them. --set is story IDs, comma separated: the call then checks that set against the pick rules and writes nothing
     'sprint ready': {
       '--set': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
