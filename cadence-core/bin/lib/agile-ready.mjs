@@ -7,7 +7,7 @@ import { validItemId, validStoryId } from './agile-paths.mjs';
 import { notDone, notReadyRefusal, readBacklogOrSeed, readStory, setBuildsOnRefusal, storiesRefusal, underAgileLock } from './agile-records.mjs';
 
 /**
- * Every ready story in the backlog's order, a story below an uncut item included (D-18). `problem` names each story one builds on
+ * Every ready story in the backlog's order, a story below an uncut item included (D-18), a held one left out (D-12). `problem` names each story one builds on
  * that is neither done nor in this listing, with its status, and is empty when there is none. No total, no score, no cap.
  * A story in the order that doesn't read valid refuses with the reason and detail the read gave.
  * @param {string} agile
@@ -22,7 +22,7 @@ export function readyListing(agile) {
       if (validItemId(id)) continue;
       const got = readStory(agile, id);
       if (got.ok === false) return got;
-      if (got.record.status === 'ready') ready.push(got.record);
+      if (got.record.status === 'ready' && got.record.held === '') ready.push(got.record);
     }
     const listed = new Set(ready.map((r) => r.id));
     const stories = ready.map((r) => {

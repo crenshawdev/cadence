@@ -1,6 +1,6 @@
 // @ts-check
 // agile-step.mjs - names the agile path's next step (D-24) from its records and writes nothing: the open sprint's build, review or retrospective (a building sprint reaches its review by D-14's rule),
-// else sprint planning when a ready story waits, else refinement when an item or a backlog story waits, else nothing
+// else sprint planning when a ready story can be planned, else refinement when an item, a backlog story or a ready story that can't be planned waits (D-34), else nothing
 // it reads under the agile lock as `story show` does, so a half-finished write is finished first; it never moves the old capture file in
 'use strict';
 
@@ -42,12 +42,29 @@ export function nextStep(agile) {
     const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
     let uncut = oldCaptures(agile);
+    /** @type {Map<string, Record<string, any>>} */
+    const stories = new Map();
     for (const id of had.backlog.order) {
       if (validItemId(id)) { uncut = true; continue; }
       const story = readStory(agile, id);
       if (story.ok === false) return story;
-      if (story.record.status === 'ready') return { ok: true, step: 'sprint-planning' };
+      stories.set(id, story.record);
       if (story.record.status === 'backlog') uncut = true;
+    }
+    // D-34: a held ready story can't be planned, nor can a story that builds on one, directly or through any other story's builds-on
+    const stuck = new Set([...stories].filter(([, r]) => r.status === 'ready' && r.held !== '').map(([id]) => id));
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [id, r] of stories) {
+        if (stuck.has(id) || !r.builds_on.some((b) => stuck.has(b))) continue;
+        stuck.add(id);
+        grew = true;
+      }
+    }
+    for (const [id, r] of stories) {
+      if (r.status !== 'ready') continue;
+      if (!stuck.has(id)) return { ok: true, step: 'sprint-planning' };
+      uncut = true;
     }
     return { ok: true, step: uncut ? 'refinement' : 'nothing' };
   });
