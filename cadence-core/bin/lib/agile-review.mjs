@@ -8,7 +8,8 @@
 
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import { deriveCounts, recordName } from './adjudication-record.mjs';
+import { RULINGS, deriveCounts, fixFileIssue, recordName } from './adjudication-record.mjs';
+import { usableFixCommit } from './filing-decision.mjs';
 import { isQueueName, queueIdentity } from './deferred-queue.mjs';
 import { sprintFile, storyRecord, storyRecordsDir } from './agile-paths.mjs';
 import { readSprint, readStory, underAgileLock } from './agile-records.mjs';
@@ -54,10 +55,13 @@ function checks(acceptance, result) {
  */
 function ruledFinding(e) {
   const overridden = e.overridden === true;
-  const fixed = e.ruling === 'survived' && !overridden && (typeof e.fix_commit === 'string' || typeof e.fix_file === 'string');
+  // the same test the filing decision reads a stored entry by: a blank or malformed fix is no fix, so a blocker that stood never reads as fixed
+  const commit = usableFixCommit(e.fix_commit);
+  const file = e.fix_file !== undefined && fixFileIssue(e.fix_file) === '';
+  const fixed = e.ruling === 'survived' && !overridden && (commit || file);
   const mark = e.ruling === 'refuted' ? 'refuted' : fixed ? 'fixed' : 'survived';
   return { file: e.file, line: e.line, severity: e.severity, claim: e.claim, mark, downgraded: e.ruling === 'downgraded', overridden,
-    fix_commit: fixed && typeof e.fix_commit === 'string' ? e.fix_commit : '', fix_file: fixed && typeof e.fix_file === 'string' ? e.fix_file : '' };
+    fix_commit: fixed && commit ? e.fix_commit : '', fix_file: fixed && file ? e.fix_file : '' };
 }
 
 /** A finding a gate deferred: raised, with no ruling yet. @param {Record<string, any>} f */
@@ -101,19 +105,19 @@ function readFires(agile, home) {
       return null;
     }
   };
-  const answered = new Set();
+  // the record names that were read as a fire: only a regular file that reads supersedes a queue member, as `readQueue` has it
+  const filed = new Set();
   for (const name of names) {
     if (!name.endsWith('.json') || isQueueName(name)) continue;
     const got = parse(name);
-    if (!got) { answered.add(name); continue; }
+    if (!got) continue;
     const r = got.value;
     const spelled = isPlainObject(r) && typeof r.trigger === 'string' && typeof r.discriminator === 'string' && Number.isSafeInteger(r.round) ? recordName(r.trigger, r.discriminator, r.round) : '';
-    if (spelled !== name || !Array.isArray(r.entries) || !r.entries.every(isPlainObject)) {
-      unreadable.push({ path: at(join(home, name)), detail: spelled === '' ? 'not a review record' : spelled === name ? 'the record\'s entries are not a list of findings' : `a record filed as ${name} whose own fields spell ${spelled}` });
-      answered.add(name);
+    if (spelled !== name || !Array.isArray(r.entries) || !r.entries.every((e) => isPlainObject(e) && RULINGS.includes(e.ruling))) {
+      unreadable.push({ path: at(join(home, name)), detail: spelled === '' ? 'not a review record' : spelled === name ? 'the record\'s entries are not a list of ruled findings' : `a record filed as ${name} whose own fields spell ${spelled}` });
       continue;
     }
-    answered.add(name);
+    filed.add(name);
     fires.push({ trigger: r.trigger, discriminator: r.discriminator, round: r.round, range: rangeOf(r), raised: deriveCounts(r.entries).raised, source: 'record', findings: r.entries.map(ruledFinding) });
   }
   for (const name of names) {
@@ -122,7 +126,7 @@ function readFires(agile, home) {
     if (!got) continue;
     const id = queueIdentity(name, got.value);
     if (!id.ok) { unreadable.push({ path: at(join(home, name)), detail: id.detail }); continue; }
-    if (names.includes(recordName(id.trigger, id.discriminator, id.round))) continue;
+    if (filed.has(recordName(id.trigger, id.discriminator, id.round))) continue;
     fires.push({ trigger: id.trigger, discriminator: id.discriminator, round: id.round, range: rangeOf(got.value), raised: deriveCounts(got.value.findings).raised, source: 'queue', findings: got.value.findings.map(queuedFinding) });
   }
   return { fires, unreadable };
