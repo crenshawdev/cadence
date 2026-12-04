@@ -63,7 +63,9 @@ nothing out from the backlog or the story files.
   story has the no-commit mark when `no_commit` is true.
 - The stories in `not_done`, named together, as what the sprint doesn't deliver
   as it stands.
-- Each story's `fires`, and `sprint_fires` for the sprint's own: the trigger,
+- Each story's `fires`, and `sprint_fires` for the sprint's own: the `phase`
+  it names, which is the sprint it came from, since a story's records folder
+  holds the fires of every sprint the story passed through, then the trigger,
   discriminator and round, the `range`, and how many findings it `raised`. Under
   each, every finding with its file and line, its severity and its claim, and
   its `mark`. Beside `survived`, say so when the finding is `downgraded` or

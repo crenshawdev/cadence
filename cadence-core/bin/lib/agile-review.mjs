@@ -70,8 +70,11 @@ const queuedFinding = (f) => ({ file: f.file, line: f.line, severity: f.severity
 /** The range a fire covered, by the commit ids it resolved to and else the spellings it was called with. @param {Record<string, any>} r */
 const rangeOf = (r) => ({ base: String(r.base_id ?? r.base ?? ''), head: String(r.head_id ?? r.head ?? '') });
 
+/** The sprint a record names, as it spells it, so a review marks the fires another sprint's story passed through. @param {unknown} phase */
+const sprintOf = (phase) => (typeof phase === 'string' ? phase : '');
+
 /**
- * Every fire one records folder holds, each with its trigger, discriminator, round, range, the count raised and its findings. A fire with an adjudication record is
+ * Every fire one records folder holds, each with its phase (the sprint it names), its trigger, discriminator, round, range, the count raised and its findings. A fire with an adjudication record is
  * listed from the record, and a queue member with no record beside it as deferred. A folder that is a link or doesn't read, a file that isn't a plain one, one that
  * doesn't parse and one whose own fields don't spell its name are listed as unreadable, never as no findings. A folder that isn't there holds no fire.
  * An advisory fire writes no record, so it has nothing to list.
@@ -118,7 +121,7 @@ function readFires(agile, home, storyHome) {
       continue;
     }
     filed.set(name, r.phase);
-    fires.push({ trigger: r.trigger, discriminator: r.discriminator, round: r.round, range: rangeOf(r), raised: deriveCounts(r.entries).raised, source: 'record', findings: r.entries.map(ruledFinding) });
+    fires.push({ phase: sprintOf(r.phase), trigger: r.trigger, discriminator: r.discriminator, round: r.round, range: rangeOf(r), raised: deriveCounts(r.entries).raised, source: 'record', findings: r.entries.map(ruledFinding) });
   }
   for (const name of names) {
     if (!isQueueName(name)) continue;
@@ -129,7 +132,7 @@ function readFires(agile, home, storyHome) {
     const record = recordName(id.trigger, id.discriminator, id.round);
     // a story's folder is shared by every sprint it passes through, so only its own sprint's ruling clears the member
     if (filed.has(record) && (!storyHome || filed.get(record) === id.phase)) continue;
-    fires.push({ trigger: id.trigger, discriminator: id.discriminator, round: id.round, range: rangeOf(got.value), raised: deriveCounts(got.value.findings).raised, source: 'queue', findings: got.value.findings.map(queuedFinding) });
+    fires.push({ phase: sprintOf(id.phase), trigger: id.trigger, discriminator: id.discriminator, round: id.round, range: rangeOf(got.value), raised: deriveCounts(got.value.findings).raised, source: 'queue', findings: got.value.findings.map(queuedFinding) });
   }
   return { fires, unreadable };
 }

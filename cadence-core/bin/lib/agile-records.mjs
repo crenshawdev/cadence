@@ -576,6 +576,8 @@ export function editStory(agile, id, input) {
     const had = readStory(agile, id);
     if (!had.ok) return had;
     const rec = { ...had.record, ...given };
+    // a result was written for the acceptance lines as they stood, so new lines drop it unless the payload carries one: a stale check never pairs with an edited line
+    if ('acceptance' in given && !('result' in given) && JSON.stringify(given.acceptance) !== JSON.stringify(had.record.acceptance)) rec.result = '';
     const wrong = recordProblem(rec, STORY_FIELDS);
     if (wrong) return no(`the story ${wrong}`);
     const unbuilt = 'builds_on' in given ? buildsOnRefusal(agile, id, rec.builds_on) : null;
