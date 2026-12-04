@@ -1,9 +1,10 @@
 <purpose>
 The agile path's sprint review, the body of `/cad-next`'s `review` arm. It is
 handed the sprint number the `step` call answered, written N below. The run
-switches to the sprint's branch, moves a building sprint to in-review once, and
-shows what the sprint delivered from one read-only call. Every call runs in the
-main tree on the sprint's branch, and a script makes every write.
+switches to the sprint's branch, moves a building sprint to in-review once,
+shows what the sprint delivered from one read-only call and asks whether it is
+accepted. Every call runs in the main tree on the sprint's branch, and a script
+makes every write.
 </purpose>
 
 <process>
@@ -76,8 +77,28 @@ nothing out from the backlog or the story files.
   empty), its path and its detail, as something that could not be read.
 </step>
 
-<step name="end">
-Step 4. The run ends after the sprint is shown, and starts no other step.
+<step name="ask">
+Step 4. Ask once after the sprint is shown, through the ask-user seam
+(`references/seam-ask-user.md`), with no option recommended. Step 3's answer
+decides whether to ask:
+
+- When its `not_done` names any story, make no ask. Name those stories, say
+  sprint N can't be accepted as it stands, and go to "something isn't right"
+  in step 6.
+- Otherwise ask:
+  - header: "Review"
+  - question: "Is sprint {N} accepted, or is something not right? Nothing more is written until you answer."
+  - options:
+    - "Accepted - the sprint is what I wanted"
+    - "Something isn't right - I'll say what"
+</step>
+
+<step name="accepted">
+Step 5. On "Accepted": this step isn't written yet, so the run ends here with nothing more written.
+</step>
+
+<step name="not-right">
+Step 6. On "Something isn't right": this step isn't written yet, so the run ends here with nothing more written.
 </step>
 
 </process>
