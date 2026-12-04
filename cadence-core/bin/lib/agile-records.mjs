@@ -261,12 +261,18 @@ function journalProblem(agile, rec) {
     if (link) return `holds a write to ${JSON.stringify(w.path)} through ${link}, which is a link, so the write could land outside the agile folder`;
     const stuck = blockedBy(agile, w.path);
     if (stuck) return `holds a write to ${JSON.stringify(w.path)}, which ${stuck} stands in the way of: a file where a folder is needed, or a folder where the file goes`;
-    const twin = caseVariantOf(agile, w.path);
-    if (twin) return `holds a write to ${JSON.stringify(w.path)}, which differs from ${twin} only in letter case, so on a case-insensitive volume it would replace that record unchecked`;
-    const wrong = textProblem(agile, w);
-    if (wrong) return `holds a write to ${JSON.stringify(w.path)} whose text ${wrong}`;
+    const said = contentProblem(agile, w);
+    if (said) return said;
   }
   return null;
+}
+
+/** What a write's path and text hold wrong beyond where it lands (letter-case twin, invalid record text), as the journal says it, or null. @param {string} agile @param {{path: string, text: string}} w @returns {string | null} */
+function contentProblem(agile, w) {
+  const twin = caseVariantOf(agile, w.path);
+  if (twin) return `holds a write to ${JSON.stringify(w.path)}, which differs from ${twin} only in letter case, so on a case-insensitive volume it would replace that record unchecked`;
+  const wrong = textProblem(agile, w);
+  return wrong ? `holds a write to ${JSON.stringify(w.path)} whose text ${wrong}` : null;
 }
 
 
@@ -1178,6 +1184,20 @@ export function carryBlocked(agile, files) {
   const list = [...stuck].join(', ');
   return { ...no(`${list} in the release branch's working tree stands where the sprint's branch has a file or a folder, so the carry can't write it`, 'carry-blocked'),
     files: [...stuck], hint: 'move what stands there out of the way, then re-run; nothing was merged' };
+}
+
+/**
+ * The refusal, before the merge, for a carry whose texts the journal would refuse once they are written: a story or the backlog that isn't valid, or a
+ * name that differs from a record's only in letter case. Null when every write passes. The gate asks it so a refusal is never made after the merge.
+ * @param {string} agile @param {{path: string, text: string | null}[]} files @returns {Refused | null}
+ */
+export function carryUnwritable(agile, files) {
+  for (const f of files) {
+    if (f.text === null) continue;
+    const said = contentProblem(agile, { path: f.path, text: f.text });
+    if (said) return no(`the sprint's branch ${said}, so the carry can't write it`, 'carry-unwritable');
+  }
+  return null;
 }
 
 /**
