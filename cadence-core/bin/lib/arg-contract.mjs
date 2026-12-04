@@ -907,6 +907,13 @@ export const CONTRACTS = {
       '--no-numbers': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
   },
+  // clear-point.mjs takes the next command as its positional argument, never a subcommand; --agile works it out
+  'clear-point.mjs': {
+    '*': {},
+    '': {
+      '--agile': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+    },
+  },
   // --design has no default: a start never picks a design on its own
   'agile.mjs': {
     '*': {
