@@ -1096,6 +1096,10 @@ export const CONTRACTS = {
     'sprint merge-back': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // D-37: brings the release branch into an accepted sprint's branch, HEAD on the sprint's branch, with the backlog combined; the sprint's number is --id
+    'sprint catch-up': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // a sent-back sprint's landing, in four calls with the caller switching branches between them: the start settles what lands (--back names the stories
     // going back, comma separated) and makes cadence/sprint-<n>-landing; the pick cherry-picks onto it; the suite call runs the user-global test command on its tip; the finish merges it
     'sprint landing-start': {

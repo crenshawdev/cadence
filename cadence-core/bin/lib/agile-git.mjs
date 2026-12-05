@@ -137,7 +137,7 @@ export function makeFixBranch(root, name, at) {
   return now.sha === null ? failed(`make the branch ${name}`) : taken(now.sha);
 }
 
-/** @typedef {{ok: true, merged: boolean, commit: string | null} | GitRefusal | (GitRefusal & {files: string[]})} MergeAnswer */
+/** @typedef {{ok: true, merged: boolean, commit: string | null, open?: boolean, files?: string[]} | GitRefusal | (GitRefusal & {files: string[]})} MergeAnswer */
 
 /** @param {string} root @param {string[]} args @returns {{ok: boolean, stdout: string, timedOut: boolean}} */
 const merging = (root, args) => boundedRun('git', args, { cwd: root, timeout: MERGE_TIMEOUT_MS, maxBuffer: LIST_BYTES });
@@ -239,7 +239,8 @@ function landed(root, tip, sha) {
  * A caller that worked some files out itself hands them in `settled`, each a path from `root` with its whole text, with `at`, the commit of `into` they were worked
  * out against. The merge writes each over whatever git made of that path and stages it, and a collision in those paths alone is no collision. This file judges
  * none of the texts (D-21). A merge whose HEAD isn't at `at` is refused with nothing merged, `files` empty or not.
- * @param {string} root @param {{into: string, sha: string, name: string, settled?: {at: string, files: {path: string, text: string}[]}}} what the branch HEAD must be on, the commit to merge, that commit's branch name
+ * With `open`, a collision in files that aren't settled leaves the merge open, the settled texts staged and the rest as git left them, and answers those files (D-37).
+ * @param {string} root @param {{into: string, sha: string, name: string, open?: boolean, settled?: {at: string, files: {path: string, text: string}[]}}} what the branch HEAD must be on, the commit to merge, that commit's branch name
  * @returns {MergeAnswer}
  */
 export function mergeInto(root, what) {
@@ -258,8 +259,8 @@ function underMergeLock(root, fn, did) {
   return held.value;
 }
 
-/** @param {string} root @param {{into: string, sha: string, name: string, settled?: {at: string, files: {path: string, text: string}[]}}} what @returns {MergeAnswer} */
-function mergeLocked(root, { into, sha, name, settled }) {
+/** @param {string} root @param {{into: string, sha: string, name: string, open?: boolean, settled?: {at: string, files: {path: string, text: string}[]}}} what @returns {MergeAnswer} */
+function mergeLocked(root, { into, sha, name, settled, open }) {
   if (!/^[0-9a-f]{40,64}$/.test(sha)) return mergeFailed(`merge ${JSON.stringify(sha)}, which is not a commit id`, false);
   const on = readCurrentBranch(root);
   if (on !== into) {
@@ -297,6 +298,8 @@ function mergeLocked(root, { into, sha, name, settled }) {
   }
 
   // the branch's own mergeOptions are emptied, so a -s or -X there can't change what merges; directory renames are off so a file lands where the guard looked
+  /** @type {string[]} */
+  let left = [];
   const trial = merging(root, ['-c', `branch.${into}.mergeOptions=`, '-c', 'merge.directoryRenames=false', 'merge', '--no-ff', '--no-commit', sha]);
   if (!trial.ok) {
     // a conflict leaves this commit's merge open with unmerged paths; anything else - an untracked file in the way, a killed child - is not one
@@ -305,7 +308,7 @@ function mergeLocked(root, { into, sha, name, settled }) {
     const unmerged = listed?.ok ? listed.stdout.split('\0').filter((p) => p !== '') : [];
     const files = unmerged.filter((p) => !settledPaths.includes(p));
     // a collision in files the caller settled alone goes on: their texts are written over what git left
-    if (!(mine && unmerged.length && files.length === 0)) {
+    if (!(mine && unmerged.length && (files.length === 0 || open))) {
       const aborted = abortMerge(root, sha);
       if (!aborted) return mergeFailed(`abort the merge of ${name}`, trial.timedOut);
       if (mine && files.length) {
@@ -314,6 +317,7 @@ function mergeLocked(root, { into, sha, name, settled }) {
       }
       return mergeFailed(`merge ${name} into ${into}`, trial.timedOut);
     }
+    left = files;
   }
   const put = settled ? putSettled(root, settled.files) : /** @type {{ok: true}} */ ({ ok: true });
   if (put.ok === false) {
@@ -322,6 +326,7 @@ function mergeLocked(root, { into, sha, name, settled }) {
     for (const f of settled?.files ?? []) if (git(root, ['cat-file', '-e', `HEAD:${f.path}`]).ok) merging(root, ['--literal-pathspecs', 'checkout', '-q', 'HEAD', '--', f.path]);
     return mergeFailed(`write ${put.what}${back ? `, so the merge of ${name} was put back` : `, or abort the merge of ${name}`}`, false);
   }
+  if (left.length) return { ok: true, merged: false, commit: null, open: true, files: left };
   const made = merging(root, ['commit', '--no-edit', '-m', `Merge ${name} into ${into}`]);
   // a commit killed after it moved the branch (a slow post-commit hook) still landed: HEAD's parents say so, whatever the child answered
   const commit = landed(root, tip, sha);
