@@ -185,3 +185,48 @@ export function moveEntry(backlog, entry, where) {
   }
   return { ok: true, backlog: { order: [...rest.slice(0, at), entry, ...rest.slice(at)], items: backlog.items } };
 }
+
+/** Are the entries `a` and `b` list in the same relative order? Both are filtered to what the other holds first. @param {string[]} a @param {string[]} b */
+const sameRelativeOrder = (a, b) => {
+  const [x, y] = [a.filter((e) => b.includes(e)), b.filter((e) => a.includes(e))];
+  return x.every((e, i) => e === y[i]);
+};
+
+/**
+ * Two copies of a backlog that both changed the copy they started from, combined (D-32). Items: every item the release side holds, as it has it and under its number,
+ * then each item the sprint side holds and the base doesn't, under its number unless the release side holds that number, and then under the next free one past the
+ * highest either side holds. Order: the spine's order, less any base entry the other side took out, then the other side's new entries in its own order. The spine is the
+ * side that rearranged the base's entries, and the release side when both or neither did. Numbers decide, never content. The three backlogs are read as valid already.
+ * @param {Backlog} base @param {Backlog} release @param {Backlog} sprint
+ * @returns {{ok: true, backlog: Backlog, renumbered: {from: string, to: string}[]} | Refused}
+ */
+export function combineBacklogs(base, release, sprint) {
+  const inBase = new Set(base.items.map((it) => it.id));
+  const taken = new Set(release.items.map((it) => it.id));
+  let top = 0;
+  for (const it of [...base.items, ...release.items, ...sprint.items]) top = Math.max(top, itemIdNumber(it.id) ?? 0);
+  /** @type {Map<string, string>} */
+  const renamed = new Map();
+  const added = [];
+  for (const it of sprint.items.filter((x) => !inBase.has(x.id))) {
+    let id = it.id;
+    if (taken.has(id)) {
+      top += 1;
+      if (!Number.isSafeInteger(top)) return no('the backlog holds an item number too large to count past, so the sprint\'s new item can\'t be numbered', 'counter-exhausted');
+      id = itemId(top);
+      renamed.set(it.id, id);
+    }
+    added.push({ ...it, id });
+  }
+  const named = (/** @type {string} */ e) => renamed.get(e) ?? e;
+  const theirs = sprint.order.map(named);
+  const spineIsSprint = sameRelativeOrder(base.order, release.order) && !sameRelativeOrder(base.order, theirs);
+  const [spine, other] = spineIsSprint ? [theirs, release.order] : [release.order, theirs];
+  const out = new Set(base.order.filter((e) => !release.order.includes(e) || !theirs.includes(e)));
+  const order = spine.filter((e) => !out.has(e));
+  for (const e of other) if (!out.has(e) && !order.includes(e)) order.push(e);
+  const backlog = { order, items: [...release.items, ...added] };
+  const bad = backlogProblem(backlog);
+  if (bad) return no(`the combined backlog ${bad}`);
+  return { ok: true, backlog, renumbered: [...renamed].map(([from, to]) => ({ from, to })) };
+}
