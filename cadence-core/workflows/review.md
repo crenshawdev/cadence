@@ -410,12 +410,14 @@ files:
 - **Verify:** `git rev-parse -q --verify CHERRY_PICK_HEAD` prints nothing and `git status --porcelain --untracked-files=no` prints nothing.
 ```
 
-Resolve and bracket the executor with the sprint alone, relay each `warnings[]` entry
-once for the run, and dispatch the `agent_type` it returns as
-`references/seam-spawn-agent.md` states:
+Resolve the executor with the sprint alone, relay each `warnings[]` entry once for the
+run, and dispatch the `agent_type` it returns as `references/seam-spawn-agent.md`
+states. No bracket is opened for it: a close takes the story's file or `--plan`, and
+`--plan` is refused beside `--sprint`, so a dispatch made for a sprint alone has no
+worker key to close under.
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-executor --sprint <the sprint's file> --bracket-read "CLAUDE.md,<the scratch directory>/landing-plan.md"
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-executor --sprint <the sprint's file>
 ```
 
 The prompt follows build.md's executor prompt, with the sprint and no story, and it
@@ -426,13 +428,7 @@ active."; the plan by its absolute path, `<the scratch directory>/landing-plan.m
 sprint's file; the report path `<the scratch directory>/landing-report.md`; the commit
 scope `<N>-landing`; and the mode line "Sequential executor on the normal working tree."
 
-Close the bracket once it is back, whatever it returned:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint <the sprint's file> --role cad-executor --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
-```
-
-Then run `git rev-parse -q --verify CHERRY_PICK_HEAD`. A commit means a cherry-pick is
+Once it is back, run `git rev-parse -q --verify CHERRY_PICK_HEAD`. A commit means a cherry-pick is
 still open: run `git cherry-pick --abort`, say the collision is unresolved, print the
 user's lines below and end. Otherwise the agent's fix goes through the diff review
 before the landing goes on: fire the `diff` trigger as `references/review-triggers.md`
