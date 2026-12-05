@@ -471,8 +471,10 @@ git switch '<landing_branch>'
 git cherry-pick <each pick, in the order the start's answer gives them>
 ```
 
-Say to settle the listed files and commit them there, and that `/cad-next` then takes
-the landing up from the settled pick (D-26). The run prints no script call for the
+Say that where a pick stops, the user settles its files, `git add`s them and runs
+`git cherry-pick --continue`, and does the same at each pick that stops after it, until
+the sequence finishes. A plain `git commit` ends only the pick it stopped on and leaves
+the rest unpicked. Then `/cad-next` takes the landing up from the settled pick (D-26). The run prints no script call for the
 user to make: the settled pick, the suite call, the finish and the records commit are
 made by the next step.
 </step>
