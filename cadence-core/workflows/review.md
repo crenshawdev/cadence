@@ -44,12 +44,14 @@ file.
   switch, commit and report is step 7's and step 7a's as written, and the run calls
   `sprint outcome` nowhere. Where those steps read the start's answer, a resumed run
   reads this answer's `landing` (`landing_branch`, `landing_base`, `going_back`,
-  `accepted`) and its `release_branch`. By `next`:
-  - `landing-start`: no landing was started. Switch to the answer's `branch` when HEAD
-    isn't on it. Unless `planning.commit_docs` is false, run the `git status --porcelain`
-    line of the accepted arm, and make step 7's call 2 commit only when it prints
-    anything. Then ask which stories aren't right, as step 7's "Which stories" does,
-    since no file holds that answer, and go on from `landing-start`.
+  `accepted`) and its `release_branch`. Wherever the arm makes the suite call, an answer
+  of `suite-failed` or `suite-killed` goes to step 7b, as in any run (D-35). By `next`:
+  - `landing-start`: no landing is started, whether none ever was or one was dropped
+    (D-35), which read the same. Switch to the answer's `branch` when HEAD isn't on it.
+    Unless `planning.commit_docs` is false, run the `git status --porcelain` line of the
+    accepted arm, and make step 7's call 2 commit only when it prints anything. Then go to
+    step 7d's both-choices ask, since the user's choice after a drop is still owed, and
+    go on from there.
   - `landing-pick`: `git switch '<landing_branch>'` when HEAD isn't on it, then
     `landing-pick`, and on with the suite call and the calls after it. A pick that
     answers `collision` goes to step 7a, as in any run.
@@ -420,7 +422,8 @@ Make these calls, in this order, each after the one before it passed:
    ```
 
    A pick that answers `collision` goes to step 7a. When step 7a's fix ends in a
-   settled pick, the run goes on from this call's suite call.
+   settled pick, the run goes on from this call's suite call. A suite call that answers
+   `suite-failed` or `suite-killed` goes to step 7b (D-35).
 5. Switch to the release branch the answer names in `release_branch`, then finish:
 
    ```
@@ -444,10 +447,11 @@ Make these calls, in this order, each after the one before it passed:
    git commit -m "docs: send sprint <N> back" -- .planning/agile/
    ```
 
-**Refusals.** On `ok:false` from any call but a pick's collision, or when git refuses a
+**Refusals.** On `ok:false` from any call but a pick's collision and a suite call's
+`suite-failed` or `suite-killed`, or when git refuses a
 switch or the commit, print `detail` and `hint`, one line each, and each path in
 `files` when the answer lists them, as the finish does for a file both branches
-changed (D-30), and end. A suite that fails is one of them. Every ending of this step
+changed (D-30), and end. Every ending of this step
 that isn't its report says one more sentence: `/cad-next` takes the landing up from
 there once what the answer names is settled.
 
@@ -562,6 +566,72 @@ the sequence finishes. A plain `git commit` ends only the pick it stopped on and
 the rest unpicked. Then `/cad-next` takes the landing up from the settled pick (D-26). The run prints no script call for the
 user to make: the settled pick, the suite call, the finish and the records commit are
 made by the next step.
+</step>
+
+<step name="suite-failed">
+Step 7b. A landing's suite didn't pass (D-35). The suite call answered `suite-failed` or
+`suite-killed`, in a first run or in one taken up again, and HEAD is on the landing
+branch. Print the answer's `detail`, then the end of what the test command printed, with
+the answer's `output_file` single-quoted:
+
+```
+tail -n 40 '<the answer's output_file>'
+```
+
+Then ask once, through the ask-user seam, with no option recommended:
+
+- header: "Suite"
+- question: "The landing's suite didn't pass. Run it again, or drop the landing and choose again? Nothing is written until you answer."
+- options:
+  - "Run the suite again - the landing branch stays as it is"
+  - "Drop the landing - its branch and working files go, and you choose again between sending stories back and fixing inside the sprint"
+
+**Run it again.** Make the suite call once more, with HEAD still on the landing branch.
+When it passes, go on from step 7's call 5. When it fails again, print the same output
+and ask the same question.
+
+**Drop the landing.** The landing branch can't go while HEAD is on it, so switch to the
+sprint's branch first (step 1's `record.branch`, or the standing answer's `branch` in a
+run taken up again), single-quoted. When git refuses, print what git said and end. Then
+drop:
+
+```
+git switch '<the sprint's branch>'
+```
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-drop --id <N>
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and end. On `ok:true`, go to
+step 7d with the answer's `going_back`.
+
+The run commits nothing on the landing branch and fixes nothing there: a correction
+made there would land outside every story (D-35). Where this step ends the run, it says
+one more sentence: `/cad-next` takes the landing up from there once what was said is
+settled.
+</step>
+
+<step name="choose-again">
+Step 7d. Both choices again (D-35, D-19). The run gets here from step 7b after a drop,
+with the drop's `going_back`, and from step 0's `landing-start` arm, which has none. The
+sprint is already sent back, so the run makes no `sprint outcome` call. HEAD is on the
+sprint's branch.
+
+Ask once, through the ask-user seam, step 6's "Not right" ask: its header, its question
+and its two options, with no option recommended and no open question before it. Before
+the two options the question says the landing was dropped and names the stories it was
+sending back, when the run has them. The ask is made every time, as step 6 states, and
+the run never picks for the user.
+
+**Send it back from there.** Step 7 from its question for the stories: the user names a
+set, which may differ from the dropped landing's. The outcome is already recorded, so the
+run skips call 1. Call 2's commit is made only when this prints anything, and never when
+`planning.commit_docs` is false: `git status --porcelain -- .planning/agile/sprints/<N>/ .planning/agile/stories/`. Then `landing-start` with the set the user now names,
+and on from step 7's call 3.
+
+**Fix it inside from there.** Step 8 as written. Its move back to building is what
+clears the `sent-back` outcome (D-13), and the run clears nothing itself.
 </step>
 
 <step name="fix-inside">
