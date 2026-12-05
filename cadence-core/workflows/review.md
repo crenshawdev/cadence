@@ -404,11 +404,12 @@ with the Write tool:
 
 files:
   - <each path in the answer's files>
+  - any file a later pick stops on
 
 ### Task 1: Settle the landing's picks
 
-- **Files:** <each path in the answer's files>
-- **Action:** On the branch `<landing_branch>`, where HEAD is, cherry-pick these commits in this order, one per line: <each pick of step 7's start answer, taking its `accepted` entries in the answer's order>. The pick collides in the files above. Settle them so each side's change stands, `git add` them, continue the cherry-pick until every pick is in, and commit. Change nothing else.
+- **Files:** <each path in the answer's files>, and any file a later pick stops on
+- **Action:** On the branch `<landing_branch>`, where HEAD is, cherry-pick these commits in this order, one per line: <each pick of step 7's start answer, taking its `accepted` entries in the answer's order>. The pick collides in the files above, and a later pick may stop on other files: settling those is this task too. Settle them so each side's change stands, `git add` them, continue the cherry-pick until every pick is in, and commit. Change nothing else.
 - **Verify:** `git rev-parse -q --verify CHERRY_PICK_HEAD` prints nothing and `git status --porcelain --untracked-files=no` prints nothing.
 ```
 
