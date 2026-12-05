@@ -261,9 +261,11 @@ starts no other step.
 
 <step name="not-right">
 Step 6. The sprint can't be accepted as it stands. The run gets here from "Something
-isn't right" in step 4, from step 4's naming of stories that aren't done, from step
-4's naming of the findings the sprint's diff review holds, and on every later review
-of a sprint that came back from a fix. All of them go to the one ask below.
+isn't right" in step 4, from step 4's naming of stories that aren't done, and from
+step 4's naming of the findings the sprint's diff review holds. All of them go to the
+one ask below. Step 4 is the only way in: a later review of a sprint that came back
+from a fix is asked step 4's ask like any other, and comes here only by one of those
+three.
 
 What isn't right is the user's to say, in their own words. After "Something isn't
 right" the run asks what in one open question and ends the turn. Where step 4 sent the
