@@ -466,7 +466,75 @@ made by the next step.
 </step>
 
 <step name="fix-inside">
-Step 8. Fix it inside the sprint: this step isn't written yet, so the run ends here with nothing more written.
+Step 8. Fix it inside the sprint (D-13). The sprint goes back to building and takes a new
+fix story. No done story is reopened, edited or moved, and the sprint's "done when"
+lines are not touched (D-08).
+
+**The fix story is drafted before anything is written.** From what the user said isn't
+right, and from the findings the sprint's diff review holds when that is why the run is
+here (step 3 lists them under the sprint as `deferred`), propose one fix story: what it
+delivers, its acceptance lines with one check a line, the files it will change, the
+stories it builds on, and a size of S or M. Work that would be an L is proposed as more
+than one fix story. A fix story is standalone: it names no epic and comes from no
+backlog item.
+
+**The user approves it.** Show each proposed story, then ask once, through the ask-user
+seam, whether to write them at those sizes or change them:
+
+- header: "Fix"
+- question: "Write these fix stories at these sizes, or change them? Nothing is written until you approve."
+- options:
+  - "Write - the stories as shown, at those sizes"
+  - "Change - I'll say what changes"
+
+On "Change", redraft from what the user says and ask again. Nothing is written until the
+user approves, so a size in a record is always one the user approved.
+
+**Then the writes, in this order,** each after the one before it passed:
+
+1. Move the sprint, which clears its outcome:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint move --id <N> --to building
+   ```
+
+2. For each fix story, in order. Make the run's scratch directory with step 2a's `mktemp`
+   line, unless step 2a made one, and write the story to a file in it with the Write tool
+   as one JSON object, `delivers`, `acceptance`, `files`, `builds_on`, `epic` as an empty
+   string and `size`. Then make three calls, each with the story's ID from the `story add`
+   answer:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story add --payload <the story's file>
+   ```
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <its ID> --to ready
+   ```
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint add-story --id <N> --story <its ID>
+   ```
+
+**The records.** Read `planning.commit_docs` as step 5's call 2 does. Unless it is
+false, stage and commit, by path, the backlog's file, the sprint's folder and the
+stories folder on the sprint's branch, with the message `docs: review sprint <N>`,
+under the protected-branch guard (`references/git-guard.md` rail 1). Run the commit
+only when the `git diff --cached --quiet` line exits 1:
+
+```
+git add -- .planning/agile/backlog.json .planning/agile/sprints/<N>/ .planning/agile/stories/
+git diff --cached --quiet -- .planning/agile/backlog.json .planning/agile/sprints/<N>/ .planning/agile/stories/
+git commit -m "docs: review sprint <N>" -- .planning/agile/backlog.json .planning/agile/sprints/<N>/ .planning/agile/stories/
+```
+
+**Refusals.** On `ok:false` from any call, print `detail` and `hint`, one line each, go
+to the commit above so what was written is committed, and end. When git refuses the
+commit, print what git said and end.
+
+**The report.** Each fix story with its ID and size, that the sprint is building again
+and stays open until it's accepted, and that the build is the next step. The run ends
+here and starts no build (D-06).
 </step>
 
 </process>
