@@ -603,6 +603,14 @@ function usageOf(usage, input, output) {
   };
 }
 
+// every adapter reads a provider's /models list through here: a null or non-object entry, or a list that is no array,
+// is dropped instead of throwing, so detect-models still returns the valid ids
+function listedIds(list, pick) {
+  if (!Array.isArray(list)) return [];
+  return list.map((m) => (m && typeof m === 'object' ? pick(m) : undefined))
+    .filter((id) => typeof id === 'string');
+}
+
 // the Chat Completions json_object request DeepSeek and DeepInfra share: neither takes a schema, so it rides the system prompt
 // inject the bare schema, since a {name, schema} wrapper invites the model to echo the wrapper back
 function chatJsonRequest({ model, effort, system, user, schema }) {
@@ -665,7 +673,7 @@ export const ADAPTERS = {
       return usageOf(u, u?.input_tokens, u?.output_tokens);
     },
     detectRequest() { return { path: '/v1/models', method: 'GET' }; },
-    extractModels(json) { return (json.data || []).map((m) => m.id); },
+    extractModels(json) { return listedIds(json?.data, (m) => m.id); },
   },
 
   gemini: {
@@ -707,11 +715,12 @@ export const ADAPTERS = {
     },
     detectRequest() { return { path: '/v1beta/models', method: 'GET' }; },
     extractModels(json) {
-      return (json.models || [])
-        .filter((m) => !m.supportedGenerationMethods ||
-          m.supportedGenerationMethods.includes('generateContent'))
-        // model names come back as "models/<id>"; strip the prefix.
-        .map((m) => (m.name || '').replace(/^models\//, ''));
+      // model names come back as "models/<id>"; strip the prefix.
+      return listedIds(json?.models, (m) => {
+        const methods = m.supportedGenerationMethods;
+        if (Array.isArray(methods) && !methods.includes('generateContent')) return undefined;
+        return typeof m.name === 'string' ? m.name.replace(/^models\//, '') : undefined;
+      });
     },
   },
 
@@ -733,7 +742,7 @@ export const ADAPTERS = {
       return usageOf(u, u?.prompt_tokens, u?.completion_tokens);
     },
     detectRequest() { return { path: '/models', method: 'GET' }; },
-    extractModels(json) { return (json.data || []).map((m) => m.id); },
+    extractModels(json) { return listedIds(json?.data, (m) => m.id); },
   },
 
   deepinfra: {
@@ -753,7 +762,7 @@ export const ADAPTERS = {
       return usageOf(u, u?.prompt_tokens, u?.completion_tokens);
     },
     detectRequest() { return { path: '/models', method: 'GET' }; },
-    extractModels(json) { return (json.data || []).map((m) => m.id); },
+    extractModels(json) { return listedIds(json?.data, (m) => m.id); },
   },
 };
 
