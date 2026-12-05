@@ -1,13 +1,14 @@
 // @ts-check
-// agile-retro.mjs - what a sprint's retrospective shows (D-22): the Evidence a write would store; it writes nothing
+// agile-retro.mjs - what a sprint's retrospective shows (D-22): the Evidence a write would store, and once one is written the stored record rendered for people; it writes nothing
 // Evidence is the script's, never the model's (D-09): each story's results, marks, commit count and findings come from the readers the review uses (D-17), and the run record's dispatch figures from `renderTrace`
+// a written retrospective is answered from its stored copy and Evidence is never worked out again (D-10), since the run record is local, capped and rotated
 // no git child is run here: agile.mjs hands the two git reads over, as it hands `reviewStanding` its reads
 'use strict';
 
-import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { readSprintReview } from './agile-review.mjs';
-import { sprintFile } from './agile-paths.mjs';
+import { sprintFile, sprintRetroFile, validItemId } from './agile-paths.mjs';
 import { readSprint, readStory, underAgileLock } from './agile-records.mjs';
 import { fromRoot } from './project-homes.mjs';
 import { CYCLE, MAX_TRACE_BYTES, key, renderTrace, tracePath } from './trace.mjs';
@@ -19,6 +20,8 @@ import { isPlainObject } from './text-util.mjs';
  * `count` answers the commits one closed range holds, or why git can't read it.
  * @typedef {{planning: string, repo: () => string | null, count: (range: {first: string, last: string}) => {count: number} | {unread: string}}} Reads
  */
+
+const MARKS = /** @type {const} */ (['refuted', 'fixed', 'survived', 'deferred']);
 
 /** @param {Record<string, any>[]} fires the findings of these fires, counted by mark */
 function tally(fires) {
@@ -117,14 +120,96 @@ export function retroEvidence(agile, id, reads) {
     unreadable: review.unreadable, run_record: runRecord(reads.planning, sprintKey) } };
 }
 
+/** @param {string} detail @param {string} reason @returns {Refused} */
+const no = (detail, reason) => ({ ok: false, reason, detail });
+
+/** @param {unknown} v */
+const texts = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+/** What is wrong with a stored retrospective of sprint `n`, or null. @param {unknown} rec @param {number} n */
+function retroProblem(rec, n) {
+  if (!isPlainObject(rec)) return 'is not a JSON object';
+  const r = /** @type {Record<string, any>} */ (rec);
+  const fields = ['sprint', 'evidence', 'went_well', 'do_better', 'change_next'];
+  for (const k of Object.keys(r)) if (!fields.includes(k)) return `has a field it shouldn't: ${k}`;
+  for (const k of fields) if (!(k in r)) return `lacks the field ${k}`;
+  if (r.sprint !== n) return `says its sprint is ${JSON.stringify(r.sprint)}, not ${n}`;
+  if (!isPlainObject(r.evidence) || r.evidence.sprint !== n || !Array.isArray(r.evidence.stories)) return 'holds no Evidence of this sprint';
+  if (!texts(r.went_well)) return 'field went_well must be a list of text';
+  if (!texts(r.do_better)) return 'field do_better must be a list of text';
+  const entry = (/** @type {any} */ e) => isPlainObject(e) && Object.keys(e).length === 2 && typeof e.line === 'string' && e.line.trim() !== '' && validItemId(e.item);
+  if (!Array.isArray(r.change_next) || !r.change_next.every(entry)) return 'field change_next must be a list of {line, item}, a line of text and the item ID made from it';
+  return null;
+}
+
 /**
- * A sprint's retrospective, read-only: the Evidence a write would store now, for a sprint in any state. Refused for a missing or malformed sprint number and a sprint with no record.
+ * The stored retrospective of sprint `n`, read back and validated, or the refusal: `no-record` when there is no file, and `invalid-record` naming the file when what is there isn't a retrospective of this sprint.
+ * @param {string} agile @param {number} n @returns {{ok: true, record: Record<string, any>} | Refused}
+ */
+function readStored(agile, n) {
+  const file = sprintRetroFile(agile, n);
+  let st;
+  try { st = lstatSync(file); } catch (e) {
+    return /** @type {any} */ (e)?.code === 'ENOENT' ? no(`${file} is not there`, 'no-record') : no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
+  }
+  if (!st.isFile()) return no(`${file} is a link or folder, not a record`, 'invalid-record');
+  let rec;
+  try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { return no(`${file} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-record'); }
+  const bad = retroProblem(rec, n);
+  return bad ? no(`${file} ${bad}`, 'invalid-record') : { ok: true, record: rec };
+}
+
+/** @param {number} n a count @param {string} one @param {string} many */
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** @param {Record<string, number>} c */
+const countsLine = (c) => MARKS.map((m) => `${c[m]} ${m}`).join(', ');
+
+/** The Evidence as lines for people. @param {Record<string, any>} e @returns {string[]} */
+function evidenceLines(e) {
+  const out = [`Sprint ${e.sprint}, review outcome: ${e.outcome === '' ? 'none recorded' : e.outcome}.`];
+  for (const s of e.stories) {
+    const marks = [s.no_commit ? 'no commit' : '', s.held === '' ? '' : `held: ${s.held}`].filter((m) => m !== '');
+    const commits = s.commits === null ? `commits unread (${s.commits_unread})` : plural(s.commits, 'commit', 'commits');
+    const other = Object.values(s.findings.other_sprints).some((n) => n !== 0) ? `; filed for another sprint: ${countsLine(s.findings.other_sprints)}` : '';
+    out.push(`- ${s.id} (${s.status})${marks.length ? `, ${marks.join(', ')}` : ''}: ${commits}; findings ${countsLine(s.findings.own)}${other}`);
+    for (const l of s.acceptance.lines) out.push(`  - ${l.ruling === '' ? 'no ruling' : l.ruling}: ${l.line}${l.showed === '' ? '' : ` - ${l.showed}`}`);
+    if (s.acceptance.result_text !== '') out.push(`  - result, not paired with the lines: ${s.acceptance.result_text}`);
+  }
+  out.push(`Sprint findings: ${countsLine(e.sprint_findings)}.`);
+  if (e.sent_back) out.push(`Sent back: ${e.sent_back.went_back.join(', ') || 'no story'} went back; held: ${e.sent_back.held.join(', ') || 'none'}.`);
+  for (const u of e.unreadable) out.push(`Unreadable${u.story === '' ? '' : ` (${u.story})`}: ${u.path} - ${u.detail}`);
+  const run = e.run_record;
+  if (!run.present) out.push('Run record: absent, so there are no dispatch figures for this sprint.');
+  else {
+    const rows = Object.entries(run.roles).map(([role, r]) => `${role}: ${plural(r.dispatches, 'dispatch', 'dispatches')}${r.tokens === undefined ? '' : `, ${r.tokens} tokens`}${r.unrecorded ? `, ${r.unrecorded} returned no token figure` : ''}`);
+    out.push(`Run record: ${rows.length ? rows.join('; ') : 'no dispatch for this sprint'}.`);
+    for (const [flag, said] of [['capped', 'at its size bound'], ['rotated', 'rotated, so older events are gone'], ['cut', 'cut by a cycle boundary, so earlier dispatches are not counted']]) {
+      if (run[flag]) out.push(`The run record is ${said}, so the figures may fall short.`);
+    }
+  }
+  return out;
+}
+
+/** A stored retrospective for people: Evidence, What went well, What could we do better and Change next, each Change next line beside the ID of its item (D-07). @param {Record<string, any>} r */
+export function renderRetro(r) {
+  const list = (/** @type {string[]} */ items) => (items.length ? items.map((i) => `- ${i}`) : ['- nothing']);
+  return [`# Retrospective, sprint ${r.sprint}`, '', '## Evidence', ...evidenceLines(r.evidence), '', '## What went well', ...list(r.went_well), '',
+    '## What could we do better', ...list(r.do_better), '', '## Change next', ...list(r.change_next.map((/** @type {{line: string, item: string}} */ c) => `${c.line} (${c.item})`)), ''].join('\n');
+}
+
+/**
+ * A sprint's retrospective, read-only: written, the stored record and its text; else the Evidence a write would store now. A file that isn't a retrospective of this sprint is refused naming it,
+ * never answered as no file, since the workflow writes only on `written: false`.
  * @param {string} agile @param {string} id @param {Reads} reads
  */
 export function sprintRetro(agile, id, reads) {
   return underAgileLock(agile, () => {
     const had = readSprint(agile, id);
     if (had.ok === false) return had;
+    const stored = readStored(agile, had.record.number);
+    if (stored.ok === true) return { ok: /** @type {const} */ (true), written: /** @type {const} */ (true), record: stored.record, text: renderRetro(stored.record) };
+    if (stored.reason !== 'no-record') return stored;
     const got = retroEvidence(agile, id, reads);
     return got.ok === false ? got : { ok: /** @type {const} */ (true), written: /** @type {const} */ (false), evidence: got.evidence };
   });
