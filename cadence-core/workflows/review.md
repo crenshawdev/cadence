@@ -45,7 +45,8 @@ file.
   `sprint outcome` nowhere. Where those steps read the start's answer, a resumed run
   reads this answer's `landing` (`landing_branch`, `landing_base`, `going_back`,
   `accepted`) and its `release_branch`. Wherever the arm makes the suite call, an answer
-  of `suite-failed` or `suite-killed` goes to step 7b, as in any run (D-35). By `next`:
+  of `suite-failed` or `suite-killed` goes to step 7b, and a finish that answers
+  `collision` goes to step 7c, as in any run (D-35). By `next`:
   - `landing-start`: no landing is started, whether none ever was or one was dropped
     (D-35), which read the same. Switch to the answer's `branch` when HEAD isn't on it.
     Unless `planning.commit_docs` is false, run the `git status --porcelain` line of the
@@ -434,6 +435,10 @@ Make these calls, in this order, each after the one before it passed:
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-finish --id <N>
    ```
 
+   A finish that answers `collision` goes to step 7c (D-35). One that answers
+   `records-collision`, an agile file both branches changed (D-30), prints its `files` and
+   ends, as the refusals below say.
+
 6. The records. Unless `planning.commit_docs` is false, stage and commit the agile
    folder, by path, on the release branch, with the message `docs: send sprint <N>
    back`, under the protected-branch guard (`references/git-guard.md` rail 1). The
@@ -447,8 +452,8 @@ Make these calls, in this order, each after the one before it passed:
    git commit -m "docs: send sprint <N> back" -- .planning/agile/
    ```
 
-**Refusals.** On `ok:false` from any call but a pick's collision and a suite call's
-`suite-failed` or `suite-killed`, or when git refuses a
+**Refusals.** On `ok:false` from any call but a pick's collision, a suite call's
+`suite-failed` or `suite-killed` and a finish's `collision`, or when git refuses a
 switch or the commit, print `detail` and `hint`, one line each, and each path in
 `files` when the answer lists them, as the finish does for a file both branches
 changed (D-30), and end. Every ending of this step
@@ -610,6 +615,43 @@ The run commits nothing on the landing branch and fixes nothing there: a correct
 made there would land outside every story (D-35). Where this step ends the run, it says
 one more sentence: `/cad-next` takes the landing up from there once what was said is
 settled.
+</step>
+
+<step name="finish-collided">
+Step 7c. The finish collided (D-35). It answered `ok:false` with the reason `collision`:
+the release branch changed the same lines the landing's merge changes since the landing
+started, so nothing was merged and HEAD is on the release branch. The stop for an agile
+file both branches changed has a reason of its own, `records-collision`, and ends as
+step 7's refusals say.
+
+Print the answer's `files` and say that the release branch changed under the landing.
+Nothing is asked, since the stories are the ones the user already sent back. Then, with
+HEAD on the release branch:
+
+1. Drop the landing:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-drop --id <N>
+   ```
+
+2. Start it again on the release branch's tip, with the stories the drop answered in
+   `going_back`:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-start --id <N> --back <the going_back the drop answered, comma separated>
+   ```
+
+3. Go on as step 7 does from its call 4: the switch to the new landing branch, the pick,
+   the suite call, the finish and the records commit, with the same refusals and the
+   same report.
+
+A pick that collides in the new landing goes to step 7a, where an agent or the user fixes
+it. The release branch is never merged into a landing branch: the picks are replayed on
+a new one. A finish that collides again takes this arm again. On `ok:false` from the
+drop or the start, print `detail` and `hint`, one line each, and end with one more
+sentence: `/cad-next` takes the landing up from there once what the answer names is
+settled. A run that stops between the drop and the start is taken up as step 0's
+`landing-start` arm takes up a sprint with no landing.
 </step>
 
 <step name="choose-again">
