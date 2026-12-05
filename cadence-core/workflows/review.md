@@ -38,7 +38,41 @@ file.
      with its three lines and under its guard. When it prints nothing, make no commit.
   3. Make step 5's calls 3 and 4, the release-branch call and its switch and then
      `sprint merge-back --id <N>`, with that step's refusals and its report.
-- `sent-back-not-landed`: sprint N was sent back and its landing didn't finish; this step isn't written yet, so the run ends here with nothing more written.
+- `sent-back-not-landed`: say that sprint N was sent back and that its landing didn't
+  finish, name the answer's `next`, and go into step 7 from there. The user already
+  chose, so the run shows nothing again and doesn't ask which choice. Every later call,
+  switch, commit and report is step 7's and step 7a's as written, and the run calls
+  `sprint outcome` nowhere. Where those steps read the start's answer, a resumed run
+  reads this answer's `landing` (`landing_branch`, `landing_base`, `going_back`,
+  `accepted`) and its `release_branch`. By `next`:
+  - `landing-start`: no landing was started. Switch to the answer's `branch` when HEAD
+    isn't on it. Unless `planning.commit_docs` is false, run the `git status --porcelain`
+    line of the accepted arm, and make step 7's call 2 commit only when it prints
+    anything. Then ask which stories aren't right, as step 7's "Which stories" does,
+    since no file holds that answer, and go on from `landing-start`.
+  - `landing-pick`: `git switch '<landing_branch>'` when HEAD isn't on it, then
+    `landing-pick`, and on with the suite call and the calls after it. A pick that
+    answers `collision` goes to step 7a, as in any run.
+  - `landing-pick-settled`: `git switch '<landing_branch>'` when HEAD isn't on it. When
+    `git rev-parse -q --verify CHERRY_PICK_HEAD` prints a commit, a cherry-pick is open:
+    say the collision isn't settled yet and end, aborting nothing, since the open pick
+    may be the user's work. When HEAD is the `landing_base`, nothing is settled yet, as
+    a held fix and an open pick the agent left both put the branch back there: say so,
+    fire nothing, and make the plain `landing-pick`, whose `collision` answer goes to
+    step 7a as in any run. Otherwise fire the `diff` trigger as step 7a fires it for an
+    agent's fix, with its gate handling: a sprint's fire with `landing_base` as `base_ref`
+    and HEAD as `head_ref`, unless that fire's settled record for that base and head is
+    already in the sprint's records folder, tested as step 2a tests one. Then
+    `landing-pick --id <N> --settled`, the suite call, and on.
+  - `landing-suite`: `git switch '<landing_branch>'` when HEAD isn't on it, then
+    `landing-suite`, and on to step 7's call 5.
+  - `landing-finish`: `git switch '<release_branch>'` when HEAD isn't on it, then
+    `landing-finish`, step 7's records commit and its report.
+  - `records-commit` (D-33): the finish ran and what it carried isn't committed. `git
+    switch '<release_branch>'` when HEAD isn't on it, then step 7's call 6 as written, the
+    agile folder by path with the message `docs: send sprint <N> back` and under the same
+    guard, then its report without a merge commit, since no finish ran in this run. The
+    run makes no landing call here. A commit git refuses prints what git said and ends.
 
 The run settles no collision itself. It ends after the merge and starts no other step
 (D-06).
@@ -409,7 +443,9 @@ Make these calls, in this order, each after the one before it passed:
 **Refusals.** On `ok:false` from any call but a pick's collision, or when git refuses a
 switch or the commit, print `detail` and `hint`, one line each, and each path in
 `files` when the answer lists them, as the finish does for a file both branches
-changed (D-30), and end.
+changed (D-30), and end. A suite that fails is one of them. Every ending of this step
+that isn't its report says one more sentence: `/cad-next` takes the landing up from
+there once what the answer names is settled.
 
 **The report.** The stories that landed and the merge commit the finish names in
 `commit`. The stories that went back, and that they wait at the top of the backlog as
@@ -502,6 +538,10 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-pick --id
 On `ok:false`, print `detail` and `hint`, one line each, and end. On `ok:true`, go on
 as step 7 does from its suite call: the suite, the switch to the release branch, the
 finish and the records commit, with the same refusals and the same report.
+
+Where this arm ends the run, on an open pick, a gate that holds the landing, a refused
+switch or a refused settled pick, it says one more sentence: `/cad-next` takes the
+landing up from there once what was said is settled.
 
 **The user.** Print the lines that redo the pick by hand, and end the run:
 
