@@ -767,14 +767,15 @@ function pickLocked(root, { branch, base, done, picks }) {
 /**
  * Takes the tip of a landing branch whose picks were cherry-picked and settled by hand (D-28), under the lock a pick runs under. It takes it only when
  * HEAD is on the branch, no cherry-pick is open, no tracked file is changed, and the tip descends from `base` and isn't it; the answer's `picked` is the
- * commits the branch holds past `base`. Nothing is recorded here, and nothing is changed.
- * @param {string} root @param {{branch: string, base: string}} what
+ * commits the branch holds past `base`. It also takes it only when every one of the landing's `picks` is named there, in order (D-36).
+ * Nothing is recorded here, and nothing is changed.
+ * @param {string} root @param {{branch: string, base: string, picks: {sha: string, story: string}[]}} what
  */
 export function settledOnto(root, what) {
   return underMergeLock(root, () => settledLocked(root, what), 'recorded');
 }
 
-function settledLocked(root, { branch, base }) {
+function settledLocked(root, { branch, base, picks }) {
   const wrong = onLandingBranch(root, branch, 'pick', 'recorded');
   if (wrong.ok === false) return wrong;
   if (openPick(root) !== null) {
@@ -794,9 +795,31 @@ function settledLocked(root, { branch, base }) {
     return { ok: false, reason: 'landing-moved', detail: `${branch} is at ${at.sha.slice(0, 10)}, which doesn't descend from ${base.slice(0, 10)}, where the start made it`,
       hint: `with HEAD on ${branch}, run git reset --hard ${base}, settle the picks again, then re-run; nothing was recorded` };
   }
+  const held = picksHeld(root, { branch, base, tip: at.sha, picks });
+  if (held.ok === false) return held;
   const count = merging(root, ['rev-list', '--count', `${base}..${at.sha}`]);
   if (!count.ok) return mergeFailed('count the commits settled on the landing branch', count.timedOut);
   return { ok: true, picked: Number(count.stdout.trim()), tip: at.sha };
+}
+
+
+// D-36: every pick the landing recorded is named by a `(cherry picked from commit <id>)` line of a commit on the branch, in the landing's order. Patches and trees differ where a conflict was settled by hand, so neither is compared.
+function picksHeld(root, { branch, base, tip, picks }) {
+  if (!picks.length) return { ok: true };
+  const log = merging(root, ['log', '-z', '--reverse', '--format=%B', `${base}..${tip}`, '--']);
+  if (!log.ok) return mergeFailed('read the commits on the landing branch', log.timedOut);
+  const named = log.stdout.split('\0').map((m) => [...m.matchAll(/^\(cherry picked from commit ([0-9a-f]{40,64})\)$/gm)].map((x) => x[1]));
+  const at = picks.map((p) => named.findIndex((ids) => ids.includes(p.sha)));
+  const missing = picks.filter((_, i) => at[i] < 0);
+  const there = at.filter((i) => i >= 0);
+  const inOrder = there.every((i, k) => k === 0 || i > there[k - 1]);
+  if (!missing.length && inOrder) return { ok: true };
+  const id = (p) => `${p.sha.slice(0, 10)} (${p.story})`;
+  const lack = missing.length ? `${branch} lacks ${missing.length === 1 ? 'a pick' : `${missing.length} picks`} the landing recorded: ${missing.map(id).join(', ')}` : '';
+  const order = inOrder ? '' : `${lack ? '; and the picks it holds' : `${branch}'s picks`} are not in the landing's order`;
+  return { ok: false, reason: 'picks-missing', detail: `${lack}${order}, and a pick counts only when its commit's message names it with a (cherry picked from commit ...) line`,
+    hint: inOrder ? `replay what is missing on ${branch} with git cherry-pick -x, in the landing's order, then re-run; nothing was recorded`
+      : `with HEAD on ${branch}, run git reset --hard ${base}, replay every pick with git cherry-pick -x in the landing's order, then re-run; nothing was recorded` };
 }
 
 /** The suite's own bound: nine minutes, under the host's ten-minute hold on one Bash step. */

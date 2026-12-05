@@ -1215,7 +1215,7 @@ function landingPickCall(dir, id, settled) {
     }
     if (had.landing_branch === '') return { ok: true, picked: 0, tip: null, was: had };
     // a pick already recorded is answered as the plain call answers it
-    const got = settled && had.picked_tip === '' ? settledOnto(root, { branch: had.landing_branch, base: had.landing_base })
+    const got = settled && had.picked_tip === '' ? settledOnto(root, { branch: had.landing_branch, base: had.landing_base, picks: had.accepted.flatMap((a) => a.picks.map((sha) => ({ sha, story: a.story }))) })
       : pickOnto(root, { branch: had.landing_branch, base: had.landing_base, done: had.picked_tip, picks: had.accepted.flatMap((/** @type {{picks: string[]}} */ a) => a.picks) });
     if (got.ok === false) return got;
     return { ok: true, picked: got.picked, tip: got.tip, was: had, record: had.picked_tip === '' ? { ...had, picked_tip: got.tip } : undefined };
