@@ -126,6 +126,25 @@ const no = (detail, reason) => ({ ok: false, reason, detail });
 /** @param {unknown} v */
 const texts = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
 
+/** @param {unknown} c */
+const isTally = (c) => isPlainObject(c) && MARKS.every((m) => Number.isInteger(c[m]));
+
+/** What `evidenceLines` reads of a stored Evidence, so a damaged copy is refused and never thrown on. @param {Record<string, any>} e @returns {string|null} */
+function evidenceProblem(e) {
+  if (typeof e.outcome !== 'string') return 'lacks its review outcome';
+  if (!isTally(e.sprint_findings)) return 'lacks the sprint findings count';
+  if (!Array.isArray(e.unreadable) || !e.unreadable.every((u) => isPlainObject(u) && typeof u.path === 'string')) return 'lacks its unreadable list';
+  const run = e.run_record;
+  if (!isPlainObject(run) || typeof run.present !== 'boolean' || !isPlainObject(run.roles) || !Object.values(run.roles).every((x) => isPlainObject(x))) return 'lacks its run record figures';
+  const sb = e.sent_back;
+  if (sb !== null && (!isPlainObject(sb) || !Array.isArray(sb.went_back) || !Array.isArray(sb.held))) return 'lacks its sent-back stories';
+  for (const s of e.stories) {
+    if (!isPlainObject(s) || !isPlainObject(s.findings) || !isTally(s.findings.own) || !isTally(s.findings.other_sprints)) return 'has a story without its findings count';
+    if (!isPlainObject(s.acceptance) || !Array.isArray(s.acceptance.lines) || !s.acceptance.lines.every((l) => isPlainObject(l)) || typeof s.acceptance.result_text !== 'string') return 'has a story without its acceptance results';
+  }
+  return null;
+}
+
 /** What is wrong with a stored retrospective of sprint `n`, or null. @param {unknown} rec @param {number} n */
 function retroProblem(rec, n) {
   if (!isPlainObject(rec)) return 'is not a JSON object';
@@ -135,6 +154,8 @@ function retroProblem(rec, n) {
   for (const k of fields) if (!(k in r)) return `lacks the field ${k}`;
   if (r.sprint !== n) return `says its sprint is ${JSON.stringify(r.sprint)}, not ${n}`;
   if (!isPlainObject(r.evidence) || r.evidence.sprint !== n || !Array.isArray(r.evidence.stories)) return 'holds no Evidence of this sprint';
+  const shaped = evidenceProblem(r.evidence);
+  if (shaped) return `holds Evidence that ${shaped}`;
   if (!texts(r.went_well)) return 'field went_well must be a list of text';
   if (!texts(r.do_better)) return 'field do_better must be a list of text';
   const entry = (/** @type {any} */ e) => isPlainObject(e) && Object.keys(e).length === 2 && typeof e.line === 'string' && e.line.trim() !== '' && validItemId(e.item);
