@@ -25,6 +25,7 @@
 //        agile.mjs sprint wave --id <sprint number>   (the stories the sprint builds now, or the unfinished ones a stopped run left, and each story left out with why; read-only)
 //        agile.mjs sprint review --id <sprint number>   (what the sprint delivered: its done-when lines and each story's lines, checks and marks; read-only)
 //        agile.mjs sprint retro --id <sprint number>   (the Evidence a retrospective would store, or once written the stored retrospective rendered; read-only)
+//        agile.mjs sprint retro-write --id <sprint number> --payload <file>   (D-18: writes the retrospective and an item for each Change next line, in one journaled write; the Evidence is the script's, and a payload that holds it is refused)
 //        agile.mjs sprint standing --id <sprint number>   (where the sprint's review stands, and for a sent-back sprint whose landing hasn't finished, the call that comes next; read-only)
 //        agile.mjs sprint catch-up --id <sprint number>   (D-37: with HEAD on an accepted sprint's branch, brings the release branch in as a merge commit, the backlog combined by the script; files git can't merge stay for the user in an open merge, never the backlog)
 //        agile.mjs sprint landing-drop --id <sprint number>   (D-35: removes a started landing's branch and its working files and nothing else; refused once the landing's merge is made)
@@ -45,6 +46,7 @@
 // sprint review is D-16's one read of what a sprint delivered, in any state: its done-when lines as its file holds them, and each story with what it delivers, each acceptance line with its ruling and what its check showed, and its held and no-commit marks; it writes nothing and reads no config
 // sprint ready lists the ready stories sprint planning shows, in backlog order, and writes nothing; given --set it checks that set against the two pick rules instead
 // sprint retro is the retrospective's read (D-22): the Evidence a write would store now, from the readers the review uses and the run record, or once retro.json is there that file as stored and rendered; it writes nothing and reads no config
+// sprint retro-write is its one write (D-18): retro.json and a rough item for each Change next line go down together under the agile lock, once, for a sprint whose review has finished by the rule `step` answers from
 // sprint standing is D-26's read of a review that an outcome started: no outcome yet, accepted and not merged, sent back and not landed, or finished, by the same rule `step` answers from; it names the next landing call and never makes it, and writes nothing
 // the epic, story, sprint and backlog calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
 // read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
@@ -59,6 +61,7 @@ import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep, sprintStanding } from './lib/agile-step.mjs';
 import { sprintReview } from './lib/agile-review.mjs';
 import { sprintRetro } from './lib/agile-retro.mjs';
+import { writeRetro } from './lib/agile-retro-write.mjs';
 import { sprintWave } from './lib/agile-wave.mjs';
 import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
@@ -771,6 +774,26 @@ function retroCall(dir, id) {
   const got = sprintRetro(agileDir(dir), id, retroReads(dir));
   if (got.ok === false) return refuse({ reason: got.reason, detail: got.detail, hint: got.hint || RECORD_HINTS[got.reason] || 'fix what the detail names, then re-run; nothing was written' });
   emit(got);
+}
+
+/**
+ * The retrospective's write (D-18): the payload's three lists, the Evidence the script works out, and one backlog item for each Change next line, in one journaled write. The payload is read
+ * only after the project and the ID pass.
+ * @param {string} dir @param {string | undefined} id @param {string | undefined} payload
+ */
+function retroWriteCall(dir, id, payload) {
+  const lacking = id === undefined ? '--id' : payload === undefined ? '--payload' : '';
+  if (lacking) return refuse({ reason: 'missing-flag', detail: `sprint retro-write needs ${lacking}`, hint: `add ${lacking} with its value, then re-run; nothing was written` });
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  if (!validSprintNumber(/** @type {string} */ (id))) {
+    return refuse({ reason: 'bad-id', detail: `${JSON.stringify(id)} is not a sprint number like 1`, hint: 'give --id a sprint number like 1, then re-run; nothing was written' });
+  }
+  const read = readPayload(/** @type {string} */ (payload));
+  if (read.ok === false) return refuse(read.refusal);
+  const done = writeRetro(agileDir(dir), /** @type {string} */ (id), read.value, reviewReads(dir).gitFor, retroReads(dir));
+  if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
+  emit({ ok: true, record: done.record, items: done.items });
 }
 
 /**
@@ -1582,6 +1605,7 @@ try {
   } else if (key === 'sprint wave') waveCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint review') reviewCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint retro') retroCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
+  else if (key === 'sprint retro-write') retroWriteCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--payload'));
   else if (key === 'sprint standing') standingCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint branch') sprintBranchCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint merge-back') mergeBackCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
@@ -1596,7 +1620,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|retro-write|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);

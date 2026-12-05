@@ -1093,6 +1093,11 @@ export const CONTRACTS = {
     'sprint retro': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the retrospective's write (D-18): the sprint's number is --id and --payload the three lists the model writes
+    'sprint retro-write': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // where the sprint's review stands (D-26), read-only; the sprint's number is --id
     'sprint standing': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
