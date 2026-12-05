@@ -260,7 +260,43 @@ starts no other step.
 </step>
 
 <step name="not-right">
-Step 6. On "Something isn't right": this step isn't written yet, so the run ends here with nothing more written.
+Step 6. The sprint can't be accepted as it stands. The run gets here from "Something
+isn't right" in step 4, from step 4's naming of stories that aren't done, from step
+4's naming of the findings the sprint's diff review holds, and on every later review
+of a sprint that came back from a fix. All of them go to the one ask below.
+
+What isn't right is the user's to say, in their own words. After "Something isn't
+right" the run asks what in one open question and ends the turn. Where step 4 sent the
+run here with no ask, the stories or findings it named are already said, and the
+question asks what else, which may be nothing. The run takes those words as they are
+and decides nothing from them.
+
+Then ask once, through the ask-user seam, with no option recommended:
+
+- header: "Not right"
+- question: "Send sprint {N} back, or fix it inside the sprint? Nothing is written until you answer."
+- options:
+  - "Send it back - the stories you're satisfied with land on the release branch, the rest return to the backlog as ready, and the sprint ends"
+  - "Fix it inside the sprint - a fix story is added, and the sprint stays open until it's accepted"
+
+**A held story is named in the ask** (D-29). When a story in step 3's `stories` has a
+`held` reason, the question says, before the two options, which story is held, that it
+can't be built in this sprint, and that only a send-back takes it out of the sprint.
+Both options are still offered, and fixing inside stays a choice the user can make.
+
+**The ask is made every time** (D-19), at every way into this step, and the run never
+picks for the user. It asks even when the user's words already seem to name one of the
+two, and no setting, no earlier answer and no default answers for the user.
+
+"Send it back" goes to step 7 and "Fix it inside the sprint" goes to step 8.
+</step>
+
+<step name="send-back">
+Step 7. Send it back: this step isn't written yet, so the run ends here with nothing more written.
+</step>
+
+<step name="fix-inside">
+Step 8. Fix it inside the sprint: this step isn't written yet, so the run ends here with nothing more written.
 </step>
 
 </process>
