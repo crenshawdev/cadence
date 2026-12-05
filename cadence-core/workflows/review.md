@@ -52,9 +52,19 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.triggers.dif
 
 At `phase_end` the run fires one `diff` review over the sprint's branch now, before
 the sprint is shown. At any other value, `null` included, it fires nothing, says
-nothing and goes on to step 3: at `per_plan` the build fired each story's review.
-Risk reviews are not fired here, they stay per story in the build. The run makes no
-fix here either (D-13): a fix the review calls for is a fix story.
+nothing and goes on to step 3: at `per_plan` the build fired each story's review,
+unless the key was changed after the build (below). Risk reviews are not fired here,
+they stay per story in the build. The run makes no fix here either (D-13): a fix the
+review calls for is a fix story.
+
+**A key changed after the build.** At a value other than `phase_end`, with the gate
+read above at `deferred`, `blocking` or `adjudicated` (`off` and `advisory` leave no
+record to test), the run makes one more check before it skips. It makes step 3's call
+below, which writes nothing, and looks at each story in `stories` that isn't in
+`not_done` and whose `no_commit` is false. When any of them has no `diff` fire in its
+`fires`, it was built at `phase_end` and no review of its own covers it, so the run
+fires the sprint's review as at `phase_end`, over the same range, and says in one line
+which stories had none. When every one has a `diff` fire, it skips as above.
 
 **The range** is the sprint's start to its tip. The release branch's name:
 
@@ -121,9 +131,14 @@ fire holds the sprint, and the run does this before it goes on:
 2. It goes on to step 3. The read lists the member's findings under the sprint with
    the mark `deferred`, and step 4 names them as open.
 
-The next review fires again over the sprint's new range and settles what this one
-held. An override the user gives under a blocking gate is recorded as that gate's
-own file states, and the review goes on to its ask.
+The next review fires again over the sprint's new range and settles that range only.
+The member this fire wrote stays in the queue, and step 3 keeps listing it as
+`deferred`, until it is ruled: once the fix story is built, the user rules it through
+`planning.mjs adjudication --sprint <the sprint's file>` at the member's own trigger,
+discriminator and round, as `references/triage-gate-deferred.md` states for a queue
+member, and `/cad-land` stops on it until then. An override the user gives under a
+blocking gate is recorded as that gate's own file states, and the review goes on to
+its ask.
 </step>
 
 <step name="show">
@@ -170,10 +185,12 @@ diff review wrote. Step 3's answer and step 2a decide whether to ask:
 - When its `not_done` names any story, make no ask. Name those stories, say
   sprint N can't be accepted as it stands, and go to "something isn't right"
   in step 6.
-- When step 2a's fire held the sprint, or found the queue member an earlier fire
-  left for this range, make no ask. Name that member's findings as open, say sprint
-  N can't be accepted while they stand, and go to "something isn't right" in step 6,
-  where fixing them inside the sprint is a fix story.
+- When the gate is `blocking` or `adjudicated` and step 2a's fire held the sprint,
+  or found the queue member an earlier fire left for this range, make no ask. Name
+  that member's findings as open, say sprint N can't be accepted while they stand,
+  and go to "something isn't right" in step 6, where fixing them inside the sprint
+  is a fix story. At `deferred` a member found for this range means the fire settled,
+  and the ask goes ahead.
 - Otherwise ask:
   - header: "Review"
   - question: "Is sprint {N} accepted, or is something not right? Nothing more is written until you answer."
