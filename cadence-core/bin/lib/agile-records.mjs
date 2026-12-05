@@ -641,12 +641,10 @@ export function sprintNumbers(agile) {
 }
 
 /**
- * Whether these stories may sit in this sprint: each reads valid, each is in the sprint's epic or in none, and none is
- * listed by another sprint that isn't closed. Every sprint record is read, since a story holds no sprint (D-09), and one
- * that can't be read can't be ruled out, so it refuses. `self` is the sprint the stories join, or null when it is being made.
- * @param {string} agile @param {string} epic the sprint's epic, or '' @param {string[]} ids @param {number | null} self @returns {Refused | null}
+ * Every sprint record but `self`'s, read; one that can't be read can't be ruled out, so it refuses.
+ * @param {string} agile @param {number | null} self @returns {{ok: true, others: AgileRecord[]} | Refused}
  */
-export function storiesRefusal(agile, epic, ids, self) {
+function otherSprints(agile, self) {
   /** @type {AgileRecord[]} */
   const others = [];
   for (const n of sprintNumbers(agile)) {
@@ -655,6 +653,19 @@ export function storiesRefusal(agile, epic, ids, self) {
     if (got.ok === false) return got;
     others.push(got.record);
   }
+  return { ok: true, others };
+}
+
+/**
+ * Whether these stories may sit in this sprint: each reads valid, each is in the sprint's epic or in none, and none is
+ * listed by another sprint that isn't closed. Every sprint record is read, since a story holds no sprint (D-09), and one
+ * that can't be read can't be ruled out, so it refuses. `self` is the sprint the stories join, or null when it is being made.
+ * @param {string} agile @param {string} epic the sprint's epic, or '' @param {string[]} ids @param {number | null} self @returns {Refused | null}
+ */
+export function storiesRefusal(agile, epic, ids, self) {
+  const read = otherSprints(agile, self);
+  if (read.ok === false) return read;
+  const others = read.others;
   const where = self === null ? 'the sprint' : `sprint ${self}`;
   for (const id of ids) {
     const got = readStory(agile, id);
@@ -800,10 +811,12 @@ export function makeFixStory(agile, number, input) {
       const got = readStory(agile, id);
       if (got.ok === false) return no(`sprint ${number} lists ${id}, which doesn't read valid: ${got.detail}`, 'invalid-record');
     }
-    // the other sprints must read, as a story joining one does; the new story has no epic and no other sprint lists it yet
-    const refused = storiesRefusal(agile, sprint.epic, [], Number(number));
-    if (refused) return refused;
+    // the other sprints must read, as a story joining one does, and none may list the ID the story takes: nextStoryId reads story files only
+    const read = otherSprints(agile, Number(number));
+    if (read.ok === false) return read;
     const id = nextStoryId(agile);
+    const held = read.others.find((o) => o.status !== 'closed' && o.stories.includes(id));
+    if (held) return no(`${id} is already in sprint ${held.number}, which isn't closed`, 'story-taken');
     const rec = { id, delivers: content.delivers, acceptance: content.acceptance, files: content.files, builds_on: content.builds_on,
       epic: '', size: content.size, item: '', plan: content.plan, result: content.result, status: 'ready', ...freshBuild() };
     // the conditions a move to ready puts on a story, which also hold its builds-on links
