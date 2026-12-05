@@ -27,6 +27,14 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   `..` part and a third part are still refused. Tests:
   `tests/config.test.mjs`, `tests/route.test.mjs`, `tests/review-provider.test.mjs`.
 
+### Fixed
+
+- **One bad entry in a provider's model list no longer stops the listing.**
+  `detect-models` failed outright when one entry in the provider's list was
+  `null` or not an object, for openai, gemini, deepseek and deepinfra alike. It
+  now skips that entry and lists the rest. Tests:
+  `tests/review-provider.test.mjs`.
+
 ## [4.6.0] - 2026-12-04
 
 ### Added
