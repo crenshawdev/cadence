@@ -7,6 +7,8 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-04
+
 ### Added
 
 - **DeepInfra can be a cross-model reviewer.** `review.reviewers` accepts
