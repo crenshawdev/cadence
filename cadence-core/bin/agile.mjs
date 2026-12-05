@@ -632,9 +632,39 @@ function stepCall(dir) {
     return refuse({ reason: 'setup-open', detail: `these setup questions are unanswered: ${open.join(', ')}`,
       hint: 'run /cad-agile, which asks them once, then re-run; nothing was asked or written' });
   }
-  const got = nextStep(agileDir(dir));
+  const got = nextStep(agileDir(dir), reviewReads(dir).gitFor);
   if (got.ok === false) return refuse({ reason: got.reason, detail: got.detail, hint: got.hint || RECORD_HINTS[got.reason] || 'fix what the detail names, then re-run; nothing was written' });
   emit({ ...got, warnings });
+}
+
+/**
+ * The git reads D-26's rule makes (`reviewStanding`), made the first time the rule asks and no refusal of their own: a project that isn't in a repository, whose release
+ * branch isn't answered, is unusable or doesn't exist yet has no branch to find, and the rule answers from the working record. Only a git read that fails refuses.
+ * @param {string} dir
+ */
+function reviewReads(dir) {
+  const { config, layers } = readConfig(dir);
+  const name = answeredReleaseBranch({ layers });
+  const root = dirname(resolve(dir));
+  const agile = agileDir(dir);
+  /** @type {any} */
+  let made;
+  const gitFor = () => {
+    if (made !== undefined) return made;
+    made = null;
+    if (name === null || unusableReleaseBranch({ layers }) !== null) return made;
+    const repo = checkRepo(root);
+    if (repo.ok === false) return (made = repo.reason === 'not-git' ? null : repo);
+    const at = readBranch(root, name);
+    if (at.ok === false) return (made = at);
+    if (at.sha === null) return made;
+    const releaseTip = at.sha;
+    return (made = { release: name, releaseTip, commitDocs: config.planning?.commit_docs !== false,
+      tip: (/** @type {string} */ branch) => readBranch(root, branch),
+      copyAt: (/** @type {string} */ sha, /** @type {number} */ n) => readFileAt(root, sha, fromRoot(root, resolve(sprintFile(agile, n)))),
+      holds: (/** @type {string} */ sha) => branchHolds(root, name, sha) });
+  };
+  return { gitFor, release: name };
 }
 
 /**
