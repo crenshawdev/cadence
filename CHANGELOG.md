@@ -7,6 +7,26 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+### Added
+
+- **DeepInfra can be a cross-model reviewer.** `review.reviewers` accepts
+  `deepinfra`, and a review or consult goes to DeepInfra's OpenAI-compatible
+  Chat Completions endpoint with the schema in the system prompt, checked on
+  return the way DeepSeek's is. The key is `DEEPINFRA_API_KEY` (or
+  `review.key_file`), `detect-models --provider deepinfra` lists what DeepInfra
+  serves, and the tiers are
+  `review.providers.deepinfra.tiers.{flagship,balanced,cheap}`, `null` until
+  set. `/cad-config --review` names it beside the other providers. Tests:
+  `tests/review-provider.test.mjs`, `tests/config.test.mjs`.
+
+### Changed
+
+- **A model id may hold one `/`.** DeepInfra's ids are `org/name`
+  (`zai-org/GLM-5.3`), so the one rule every provider's model id passes now
+  allows a single `/` between two parts. A leading, trailing or doubled `/`, a
+  `..` part and a third part are still refused. Tests:
+  `tests/config.test.mjs`, `tests/route.test.mjs`, `tests/review-provider.test.mjs`.
+
 ## [4.6.0] - 2026-12-04
 
 ### Added
