@@ -292,7 +292,90 @@ two, and no setting, no earlier answer and no default answers for the user.
 </step>
 
 <step name="send-back">
-Step 7. Send it back: this step isn't written yet, so the run ends here with nothing more written.
+Step 7. Send it back (D-21). The sprint goes through the landing's four calls, in
+phase 5's order, and the run switches branches between them from each answer, since
+no call checks one out. The run moves no story and edits no record itself: the finish
+does both (D-01).
+
+**Which stories.** The user names the stories that aren't right, by their IDs from what
+step 3 showed. Every story in step 3's `not_done` is always among them. An ID the
+sprint doesn't list is named back to the user and asked for again, and nothing is
+written until the list stands.
+
+Make these calls, in this order, each after the one before it passed:
+
+1. Record the outcome:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint outcome --id <N> --to sent-back
+   ```
+
+2. Commit it as step 5's call 2 does, on the sprint's branch: read
+   `planning.commit_docs`, and unless it is false, stage and commit the sprint's
+   folder and the stories folder, by path, with the message `docs: review sprint
+   <N>`, under the protected-branch guard. The landing reads the committed record
+   (D-10), so this commit comes before the start.
+3. Start the landing, with every ID the user named and every story in `not_done`:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-start --id <N> --back <the IDs, comma separated>
+   ```
+
+   Print the answer's `going_back`, which holds the stories the script added because
+   they build on a named one, and its `accepted`.
+4. Unless the answer's `nothing_to_land` is true, pick and prove the landing branch.
+   With `nothing_to_land` true the run makes no pick and no suite call, and goes to
+   call 5. Switch to the landing branch the start's answer names in `landing_branch`,
+   with the branch single-quoted:
+
+   ```
+   git switch '<landing_branch>'
+   ```
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-pick --id <N>
+   ```
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-suite --id <N>
+   ```
+
+   A pick that answers `collision` prints its `files`, `detail` and `hint` and ends
+   the run, until its own step is written.
+5. Switch to the release branch the answer names in `release_branch`, then finish:
+
+   ```
+   git switch '<release_branch>'
+   ```
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-finish --id <N>
+   ```
+
+6. The records. Unless `planning.commit_docs` is false, stage and commit the agile
+   folder, by path, on the release branch, with the message `docs: send sprint <N>
+   back`, under the protected-branch guard (`references/git-guard.md` rail 1). The
+   finish carries every agile file the sprint's branch changed (D-30), so the
+   commit takes the whole folder and not only the sprint's and the stories' folders.
+   Run the commit only when the `git diff --cached --quiet` line exits 1:
+
+   ```
+   git add -- .planning/agile/
+   git diff --cached --quiet -- .planning/agile/
+   git commit -m "docs: send sprint <N> back" -- .planning/agile/
+   ```
+
+**Refusals.** On `ok:false` from any call but a pick's collision, or when git refuses a
+switch or the commit, print `detail` and `hint`, one line each, and each path in
+`files` when the answer lists them, as the finish does for a file both branches
+changed (D-30), and end.
+
+**The report.** The stories that landed and the merge commit the finish names in
+`commit`. The stories that went back, and that they wait at the top of the backlog as
+ready. A held story is named as held, with refinement as where it is split. That the
+sprint's branch is deleted. That the sprint stays in review as sent back until its
+retrospective, which isn't built yet (D-22). The run ends here and starts no other
+step (D-06).
 </step>
 
 <step name="fix-inside">
