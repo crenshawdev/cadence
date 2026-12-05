@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
-  addItem, appendEntry, backlogProblem, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
+  addItem, appendEntry, backlogProblem, combineBacklogs, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
 } from './agile-backlog.mjs';
 import {
   agileLockFile, backlogFile, epicFile, landingFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
@@ -1133,6 +1133,59 @@ export function copyStoryOf(text, id) {
   const whole = { ...STORY_FILL, ...rec };
   legacyRange(whole);
   return recordProblem(whole, STORY_FIELDS) === null && whole.id === id ? whole : null;
+}
+
+/**
+ * D-32: the backlog three commits hold, combined when both branches changed it since the first. The texts are what the commits hold (null for no file, read as an empty
+ * backlog); `labels` say which commit each came from, for a refusal that names the commit and the file. With one branch having changed it, `text` is null and nothing is
+ * read. This file runs no git child: the caller reads the commits.
+ * @param {{base: string | null, release: string | null, sprint: string | null}} texts @param {string} file @param {{base: string, release: string, sprint: string}} labels
+ * @returns {{ok: true, text: string | null, renumbered: {from: string, to: string}[]} | Refused}
+ */
+export function combineCopies(texts, file, labels) {
+  const { base, release, sprint } = texts;
+  if (release === base || sprint === base || release === sprint) return { ok: true, text: null, renumbered: [] };
+  const read = (/** @type {'base' | 'release' | 'sprint'} */ which) => {
+    const text = texts[which];
+    if (text === null) return { backlog: { order: [], items: [] } };
+    let rec;
+    try { rec = fillItems(JSON.parse(text)); } catch (e) { return { refusal: no(`${file} at ${labels[which]} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-record') }; }
+    const bad = backlogProblem(rec);
+    return bad ? { refusal: no(`${file} at ${labels[which]} ${bad}`, 'invalid-record') } : { backlog: rec };
+  };
+  const [b, r, s] = [read('base'), read('release'), read('sprint')];
+  for (const got of [b, r, s]) if (got.refusal) return got.refusal;
+  const done = combineBacklogs(b.backlog, r.backlog, s.backlog);
+  return done.ok === false ? done : { ok: true, text: recordText(done.backlog), renumbered: done.renumbered };
+}
+
+/** Whether a path from the agile folder is a story's record, a sprint's record, or neither. @param {string} agile @param {string} path @returns {'story' | 'sprint' | null} */
+export function recordKind(agile, path) {
+  const at = resolve(agile, path);
+  if (dirname(at) === resolve(storiesDir(agile)) && storyIdOfFile(basename(at)) !== null) return 'story';
+  return basename(at) === 'sprint.json' && dirname(dirname(at)) === resolve(sprintsDir(agile)) && validSprintNumber(basename(dirname(at))) ? 'sprint' : null;
+}
+
+/**
+ * A story's or a sprint's record text, with an item the combine renumbered named by its new number: a story's `item`, and the `item` of a sprint's `done_when` entry.
+ * Any other path, or a record naming none of them, comes back as it was, byte for byte. @param {string} agile @param {string} path from the agile folder
+ * @param {string} text @param {{from: string, to: string}[]} renumbered
+ */
+export function followRenumbering(agile, path, text, renumbered) {
+  const kind = recordKind(agile, path);
+  if (renumbered.length === 0 || kind === null) return text;
+  const [story, sprint] = [kind === 'story', kind === 'sprint'];
+  const to = new Map(renumbered.map((r) => [r.from, r.to]));
+  let rec;
+  try { rec = JSON.parse(text); } catch { return text; }
+  if (!plain(rec)) return text;
+  let changed = false;
+  if (story && to.has(rec.item)) { rec = { ...rec, item: to.get(rec.item) }; changed = true; }
+  if (sprint && Array.isArray(rec.done_when)) {
+    const entries = rec.done_when.map((/** @type {any} */ e) => (plain(e) && to.has(e.item) ? { ...e, item: to.get(e.item) } : e));
+    if (entries.some((/** @type {unknown} */ e, /** @type {number} */ i) => e !== rec.done_when[i])) { rec = { ...rec, done_when: entries }; changed = true; }
+  }
+  return changed ? recordText(rec) : text;
 }
 
 /**

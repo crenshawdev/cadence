@@ -461,9 +461,9 @@ function dirDiff(root, from, to, dir) {
   return { ok: true, changes };
 }
 
-/** The commit where `tip` left the branch HEAD is on. @param {string} root @param {string} tip */
-function leftAt(root, tip) {
-  const base = merging(root, ['merge-base', 'HEAD', tip]);
+/** The commit where `tip` left the branch `from` (HEAD unless a commit is named) is on. @param {string} root @param {string} tip @param {string} [from] */
+function leftAt(root, tip, from = 'HEAD') {
+  const base = merging(root, ['merge-base', from, tip]);
   return !base.ok || base.stdout.trim() === '' ? mergeFailed('find where the sprint\'s branch left the release branch', base.timedOut) : { ok: /** @type {const} */ (true), base: base.stdout.trim() };
 }
 
@@ -493,6 +493,26 @@ export function changedSince(root, { tip, dir }) {
     files.push({ path, text: blob.stdout });
   }
   return { ok: true, base: left.base, files };
+}
+
+/**
+ * One file's text as three commits hold it: the commit `tip` left `release` at, `release` itself (HEAD or a commit) and `tip`. A commit with no file there gives null.
+ * Nothing is written. @param {string} root @param {{release: string, tip: string, path: string}} what `path` is from `root`
+ * @returns {{ok: true, shas: {base: string, release: string, sprint: string}, texts: {base: string | null, release: string | null, sprint: string | null}} | GitRefusal}
+ */
+export function copiesAt(root, { release, tip, path }) {
+  const left = leftAt(root, tip, release);
+  if (left.ok === false) return left;
+  const there = git(root, ['rev-parse', `${release}^{commit}`]);
+  if (!there.ok) return failed(there.timedOut ? 'answer in time' : `read ${release}`);
+  const shas = { base: left.base, release: there.stdout.trim(), sprint: tip };
+  const texts = { base: null, release: null, sprint: null };
+  for (const k of /** @type {const} */ (['base', 'release', 'sprint'])) {
+    const got = readFileAt(root, shas[k], path);
+    if (got.ok === false) return got;
+    texts[k] = got.text;
+  }
+  return { ok: true, shas, texts };
 }
 
 /**

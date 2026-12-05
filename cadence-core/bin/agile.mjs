@@ -59,13 +59,13 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedByBoth, changedSince, checkRepo, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
+import { changedByBoth, changedSince, checkRepo, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, copyBranchOf, copyOf, copyRead, copyStoryOf, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { addBacklogItem, addStoryToSprint, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -880,6 +880,20 @@ function releaseTip(root, release) {
   return at;
 }
 
+/**
+ * D-32: the backlog combined when the release branch and the sprint's branch both changed it since the sprint's branch left it. Each copy is the one a commit holds, never
+ * the working file. `text` is null when only one changed it. @param {string} root @param {string} agile
+ * @param {{release: string, tip: string, releaseName: string, sprintName: string}} at `release` is a commit or HEAD
+ */
+function backlogCombine(root, agile, { release, tip, releaseName, sprintName }) {
+  const path = fromRoot(root, resolve(backlogFile(agile)));
+  const got = copiesAt(root, { release, tip, path });
+  if (got.ok === false) return got;
+  const [b, r, s] = [got.shas.base, got.shas.release, got.shas.sprint].map((x) => x.slice(0, 10));
+  const done = combineCopies(got.texts, path, { base: `${b}, where ${sprintName} left ${releaseName}`, release: `${releaseName} at ${r}`, sprint: `${sprintName} at ${s}` });
+  return done.ok === false ? { ...done, hint: `fix ${path} on the branch that holds it wrong and commit it there, then re-run; nothing was merged` } : done;
+}
+
 function mergeBackCall(dir, id) {
   if (id === undefined) return refuse({ reason: 'missing-flag', detail: 'sprint merge-back needs --id', hint: 'add --id with a sprint number, then re-run; nothing was merged' });
   if (!validSprintNumber(id)) return refuse({ reason: 'bad-id', detail: `${JSON.stringify(id)} is not a sprint number like 1`, hint: 'give --id a sprint number like 1, then re-run; nothing was merged' });
@@ -1252,22 +1266,29 @@ function landingFinishCall(dir, id) {
     }
     const stories = listed.record.stories;
     // D-30: the checks on the carry, all before the merge and before anything is written, so a refusal never leaves the merge made
+    const inAgile = (/** @type {string} */ file) => relative(resolve(agile), resolve(file)).split(sep).join('/');
     const open = (/** @type {string | null} */ sha) => {
-      if (!carry) return { ok: true, was: had, sha, stories, carry, changed: null };
+      if (!carry) return { ok: true, was: had, sha, stories, carry, changed: null, renumbered: [] };
       const both = changedByBoth(root, { tip: had.sprint_tip, dir: agileFrom });
       if (both.ok === false) return both;
-      if (both.files.length > 0) {
-        const files = both.files.map((f) => join(agileFrom, f));
+      // D-32: the backlog is the one file both branches may have changed; any other is D-30's stop
+      const backlogPath = inAgile(backlogFile(agile));
+      const others = both.files.filter((f) => f !== backlogPath);
+      if (others.length > 0) {
+        const files = others.map((f) => join(agileFrom, f));
         return { ok: false, reason: 'records-collision', files, detail: `${had.sprint_branch} and ${release} both changed ${files.join(', ')} since ${had.sprint_branch} left ${release}, and the landing would write over ${release}'s change`,
           hint: `${release} holds its own change to ${files.length === 1 ? 'that file' : 'those files'}: take it out of ${release} (git revert), then re-run, which goes on once ${release} no longer does; nothing was merged` };
       }
-      const changed = changedSince(root, { tip: had.sprint_tip, dir: agileFrom });
-      if (changed.ok === false) return pinned(changed);
+      const combined = both.files.includes(backlogPath) ? backlogCombine(root, agile, { release: 'HEAD', tip: had.sprint_tip, releaseName: release, sprintName: had.sprint_branch }) : { ok: /** @type {const} */ (true), text: null, renumbered: [] };
+      if (combined.ok === false) return combined;
+      const read = changedSince(root, { tip: had.sprint_tip, dir: agileFrom });
+      if (read.ok === false) return pinned(read);
+      // what the carry writes: the combined backlog in place of the sprint's copy of it, and each record naming a renumbered item naming its new number
+      const changed = { ...read, files: read.files.map((f) => (f.text === null ? f : { ...f, text: f.path === backlogPath && combined.text !== null ? combined.text : followRenumbering(agile, f.path, f.text, combined.renumbered) })) };
       const reserved = carryReserved(changed.files);
       if (reserved) return pinned(reserved);
       const unwritable = carryUnwritable(agile, changed.files);
       if (unwritable) return pinned(unwritable);
-      const inAgile = (/** @type {string} */ file) => relative(resolve(agile), resolve(file)).split(sep).join('/');
       const sprintPath = inAgile(sprintFile(agile, sprint));
       const theirs = changed.files.find((f) => f.path === sprintPath);
       // the stories move on the working record of the sprint: when the carry leaves it as it is, that is the record the send-back is judged on
@@ -1290,7 +1311,7 @@ function landingFinishCall(dir, id) {
       }
       const blocked = carryBlocked(agile, changed.files);
       if (blocked) return { ...blocked, files: (blocked.files ?? []).map((f) => join(agileFrom, f)) };
-      return { ok: true, was: had, sha, stories, carry, changed };
+      return { ok: true, was: had, sha, stories, carry, changed, renumbered: combined.renumbered };
     };
     if (had.landing_branch === '') return open(null);
     const at = readBranch(root, had.landing_branch);
@@ -1348,7 +1369,7 @@ function landingFinishCall(dir, id) {
   // last: the sprint's branch holds the commits of the stories that went back, and they leave with it (D-06)
   const gone = deleteBranchAt(root, gate.was.sprint_branch, gate.was.sprint_tip);
   if (gone.ok === false) return refuse(gone);
-  emit({ ok: true, ...landingAnswer(gate.was, warnings), merged, commit, moved, sprint_branch: gate.was.sprint_branch, sprint_branch_deleted: gone.deleted });
+  emit({ ok: true, ...landingAnswer(gate.was, warnings), merged, commit, moved, renumbered: gate.renumbered, sprint_branch: gate.was.sprint_branch, sprint_branch_deleted: gone.deleted });
 }
 
 const FIX_SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
