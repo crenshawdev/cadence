@@ -14,8 +14,8 @@ import { copyOf, notDone, readBacklogOrSeed, readLanding, readSprint, readStory,
 
 /**
  * The git reads D-26's rule makes, handed over by agile.mjs. Each answers its value or a refusal, and none writes.
- * `tip` is a branch's commit or null, `copyAt` the text of sprint `n`'s record as a commit holds it or null, `holds` whether the release branch holds a commit.
- * @typedef {{release: string, releaseTip: string, commitDocs: boolean,
+ * `releaseTip` is null when the release branch has no local ref. `tip` is a branch's commit or null, `copyAt` the text of sprint `n`'s record as a commit holds it or null, `holds` whether the release branch holds a commit.
+ * @typedef {{release: string, releaseTip: string | null, commitDocs: boolean,
  *   tip: (name: string) => {ok: true, sha: string | null} | Refused,
  *   copyAt: (sha: string, n: number) => {ok: true, text: string | null} | Refused,
  *   holds: (sha: string) => {ok: true, held: boolean} | Refused}} ReviewGit
@@ -61,7 +61,7 @@ export function reviewStanding(n, rec, gitFor) {
   }
   if (reads === null) return answer('finished');
   if (tip !== null) return answer('sent-back-not-landed');
-  if (!reads.commitDocs) return answer('finished');
+  if (!reads.commitDocs || reads.releaseTip === null) return answer('finished');
   const text = reads.copyAt(reads.releaseTip, n);
   if (text.ok === false) return text;
   if (text.text === null) return answer('finished');

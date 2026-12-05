@@ -641,7 +641,7 @@ function stepCall(dir) {
 
 /**
  * The git reads D-26's rule makes (`reviewStanding`), made the first time the rule asks and no refusal of their own: a project that isn't in a repository, whose release
- * branch isn't answered, is unusable or doesn't exist yet has no branch to find, and the rule answers from the working record. Only a git read that fails refuses.
+ * branch isn't answered or is unusable has no branch to find, and the rule answers from the working record. A release branch with no local ref still reads the sprint's branch, so an accepted sprint stays unmerged. Only a git read that fails refuses.
  * @param {string} dir
  */
 function reviewReads(dir) {
@@ -659,12 +659,12 @@ function reviewReads(dir) {
     if (repo.ok === false) return (made = repo.reason === 'not-git' ? null : repo);
     const at = readBranch(root, name);
     if (at.ok === false) return (made = at);
-    if (at.sha === null) return made;
     const releaseTip = at.sha;
     return (made = { release: name, releaseTip, commitDocs: config.planning?.commit_docs !== false,
       tip: (/** @type {string} */ branch) => readBranch(root, branch),
       copyAt: (/** @type {string} */ sha, /** @type {number} */ n) => readFileAt(root, sha, fromRoot(root, resolve(sprintFile(agile, n)))),
-      holds: (/** @type {string} */ sha) => branchHolds(root, name, sha) });
+      // a release branch with no local ref holds nothing, so an accepted sprint's branch still reads as not merged
+      holds: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), held: false } : branchHolds(root, name, sha) });
   };
   return { gitFor, release: name };
 }
