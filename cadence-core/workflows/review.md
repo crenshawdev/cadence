@@ -1,9 +1,10 @@
 <purpose>
 The agile path's sprint review, the body of `/cad-next`'s `review` arm. It is
 handed the sprint number the `step` call answered, written N below. The run
-switches to the sprint's branch, moves a building sprint to in-review once,
-shows what the sprint delivered from one read-only call and asks whether it is
-accepted. Every call runs in the main tree on the sprint's branch, and a script
+switches to the sprint's branch, moves a building sprint to in-review once, with
+`review.triggers.diff.when` at `phase_end` fires one diff review over the sprint's
+branch, shows what the sprint delivered from one read-only call and asks whether
+it is accepted. Every call runs in the main tree on the sprint's branch, and a script
 makes every write.
 </purpose>
 
@@ -40,6 +41,89 @@ Step 2. Act on the sprint's `record.status`:
   here and goes on to step 3.
 - any other status: say in one line that sprint N is that status and has no
   review to show, and end.
+</step>
+
+<step name="sprint-diff">
+Step 2a. The sprint's diff review (D-11). Read the key and its gate:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.triggers.diff.when review.triggers.diff.gate
+```
+
+At `phase_end` the run fires one `diff` review over the sprint's branch now, before
+the sprint is shown. At any other value, `null` included, it fires nothing, says
+nothing and goes on to step 3: at `per_plan` the build fired each story's review.
+Risk reviews are not fired here, they stay per story in the build. The run makes no
+fix here either (D-13): a fix the review calls for is a fix story.
+
+**The range** is the sprint's start to its tip. The release branch's name:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
+```
+
+The answer's `branch` is the release branch, and the sprint's branch is the
+`record.branch` step 1 read. Then, with both names single-quoted:
+
+```
+git merge-base '<release branch>' '<sprint branch>'
+git rev-parse '<sprint branch>'
+```
+
+The first line prints the base, the commit the sprint's branch was made at, and the
+second the head, the sprint branch's tip. The discriminator is `<short base>-<short
+head>`, each as `git rev-parse --short` prints it.
+
+**A review that already settled** isn't fired a second time over the same range. A
+run started again tests, before the fire, that the fire's settled record for that
+base and head is in the sprint's records folder,
+`.planning/agile/sprints/<N>/sprint.json.records/`, and reads nothing in it:
+
+- `blocking` and `adjudicated`: `ADJUDICATION-diff-<short base>-<short head>.json`.
+- `deferred`: the fire's queue member, `DEFERRED-diff-<short base>-<short head>.json`.
+
+The gate for this test is the `review.triggers.diff.gate` read above, and `off`
+fires nothing. `advisory` leaves no record, so it fires again. At `blocking` and
+`adjudicated` the queue member a fire that held the sprint left for that base and
+head (below) stops a second fire too: the sprint is still held by what it lists, so
+the run goes on to step 3, and then to "something isn't right".
+
+**The fire** is the `diff` trigger as `references/review-triggers.md` states it, a
+sprint's fire: `--sprint <the sprint's file>` alone wherever a call takes a scope,
+with no `--story`, and the sprint's file is
+`.planning/agile/sprints/<N>/sprint.json`. The refs `{base_ref, head_ref}` are the
+base and head above. The gate comes from the fire's own resolve, and `off` fires
+nothing. Its records go to the sprint's own records folder, and step 3's read lists
+them under the sprint (D-17).
+
+**A gate that asks for a fix.** The gate acts as `references/triage-gate.md` routes
+it, with one difference: the review run never makes the fix itself (D-13, D-31). When
+a blocking fire fails, or the user picks findings to fix under `adjudicated`, the
+fire holds the sprint, and the run does this before it goes on:
+
+1. It writes the findings that hold the sprint to the sprint's records (D-38), as
+   the fire's queue member. Make the run's scratch directory, keep the printed path
+   as a literal, and write the findings to a file in it as their reviewers returned
+   them, `{ "findings": [...] }`:
+
+   ```
+   D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "scratch dir: $D"
+   ```
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" deferred record --sprint <the sprint's file> --trigger diff --discriminator <short base>-<short head> --base <base> --head <head> --payload <the scratch directory>/sprint-diff-findings.json
+   ```
+
+   It is a queue member and no adjudication record, because that record refuses a
+   surviving `blocker` or `high` that has no fix commit, fix file or override, and
+   none of the three exists until the fix story is built. On `ok:false`, print
+   `detail` and `hint`, one line each, and end.
+2. It goes on to step 3. The read lists the member's findings under the sprint with
+   the mark `deferred`, and step 4 names them as open.
+
+The next review fires again over the sprint's new range and settles what this one
+held. An override the user gives under a blocking gate is recorded as that gate's
+own file states, and the review goes on to its ask.
 </step>
 
 <step name="show">
@@ -79,12 +163,17 @@ nothing out from the backlog or the story files.
 
 <step name="ask">
 Step 4. Ask once after the sprint is shown, through the ask-user seam
-(`references/seam-ask-user.md`), with no option recommended. Step 3's answer
-decides whether to ask:
+(`references/seam-ask-user.md`), with no option recommended. Before the ask,
+nothing has been written but the move to in-review and the records the sprint's own
+diff review wrote. Step 3's answer and step 2a decide whether to ask:
 
 - When its `not_done` names any story, make no ask. Name those stories, say
   sprint N can't be accepted as it stands, and go to "something isn't right"
   in step 6.
+- When step 2a's fire held the sprint, or found the queue member an earlier fire
+  left for this range, make no ask. Name that member's findings as open, say sprint
+  N can't be accepted while they stand, and go to "something isn't right" in step 6,
+  where fixing them inside the sprint is a fix story.
 - Otherwise ask:
   - header: "Review"
   - question: "Is sprint {N} accepted, or is something not right? Nothing more is written until you answer."
