@@ -45,8 +45,8 @@ story in `left_out` with its `reason`, and end with nothing written.
 - A story marked `held` is named as held, with why, and the run says the sprint's
   review is where it goes back to be split. It is never planned again here: the
   wave leaves it out. When every story left is held or builds on a held one
-  (`held_on`), also say that `/cad-next` keeps answering the build step for this
-  sprint until the sprint's review is built.
+  (`held_on`), also say that nothing more builds in this sprint, that the sprint's
+  review is next, and to run `/cad-next` again.
 - With no story left out, every story is done: say the sprint's review is next and
   to run `/cad-next` again.
 </step>
@@ -1099,9 +1099,8 @@ Step 13. Report, in this order:
 - The commit.
 - What is next: `/cad-next` again while a story that isn't held is still to be
   built, and the sprint's review once every story is done. When the only stories
-  left are held or build on a held one, say nothing more builds in this sprint
-  before its review, and that `/cad-next` keeps answering the build step for this
-  sprint until the sprint's review is built.
+  left are held or build on a held one, say nothing more builds in this sprint, that
+  the sprint's review is next, and to run `/cad-next` again.
 
 The run ends here. It builds one wave and starts no second wave and no review.
 </step>
