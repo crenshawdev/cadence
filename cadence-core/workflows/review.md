@@ -300,9 +300,13 @@ no call checks one out. The run moves no story and edits no record itself: the f
 does both (D-01).
 
 **Which stories.** The user names the stories that aren't right, by their IDs from what
-step 3 showed. Every story in step 3's `not_done` is always among them. An ID the
-sprint doesn't list is named back to the user and asked for again, and nothing is
-written until the list stands.
+step 3 showed. The run asks for them in one open question and ends the turn. The
+question lists by ID each story in step 3's `stories` that isn't in `not_done`, asks
+which of those aren't right, and says that every story in `not_done` goes back
+whatever the answer. None is an answer only when `not_done` names a story, since a
+send-back needs one story going back. Every story in step 3's `not_done` is always
+among them. An ID the sprint doesn't list is named back to the user and asked for
+again, and nothing is written until the list stands.
 
 Make these calls, in this order, each after the one before it passed:
 
