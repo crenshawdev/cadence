@@ -31,6 +31,12 @@
       { "match": "v4-flash", "tier": "balanced", "high_effort": true },
       { "match": "chat",     "tier": "cheap",    "high_effort": false,
         "note": "legacy non-thinking model (retires 2026-07-24) - reasoning_effort is a no-op, so high_effort is false" }
+    ],
+    "deepinfra": [
+      { "match": "glm-5.3-flash", "tier": "balanced", "high_effort": false,
+        "note": "MUST precede 'glm-5.3'; absent from DeepInfra's reasoning-model list (docs.deepinfra.com/chat/reasoning), so no high_effort claim" },
+      { "match": "glm-5.3",       "tier": "flagship", "high_effort": true,
+        "note": "zai-org/GLM-5.3, a reasoning model per DeepInfra's catalog; DeepInfra hosts many families, so only ids confirmed in its live /models list are ruled here" }
     ]
   }
 }

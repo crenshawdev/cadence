@@ -11,7 +11,7 @@ Model ids are never hardcoded; they come from the provider.
 ### 1. Detect all providers (one concurrent batch)
 
 Fire `detect-models` for every provider under `review.providers` (openai,
-gemini, deepseek) in ONE message, before any step runs per provider. This is
+gemini, deepseek, deepinfra) in ONE message, before any step runs per provider. This is
 the only place a provider call happens:
 
 ```
@@ -25,7 +25,7 @@ one at a time, over these already-gathered results.
 ### 2. Handle the result
 
 - `ok:false, reason:"no-key"`: report where to set the key (the `detail` field
-  names `env $OPENAI_API_KEY` / `$GEMINI_API_KEY` or the providers.env path).
+  names `env $OPENAI_API_KEY` / `$GEMINI_API_KEY` / `$DEEPSEEK_API_KEY` / `$DEEPINFRA_API_KEY` or the providers.env path).
   Mark this provider unconfigured and move to the next - never block.
 - `ok:false, reason:"transport"|"http"|"over-response"`: report `detail`. Offer
   (ask-user seam) `[Retry detection | Enter model ids manually | Skip this

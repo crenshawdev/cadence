@@ -2,7 +2,7 @@
   "name": "cadence",
   "displayName": "Cadence",
   "description": "A Claude Code plugin that brings engineering practices to software you'll keep running after the session ends. It works from a written spec, plans before it writes code, commits once per task, has a subagent review the work in a fresh context, and verifies the result against acceptance checks set before the build. Reviews are adversarial, and an OpenAI, Gemini or DeepSeek model can add a second opinion. Its records live in your repository, so a new session picks up where the last one stopped.",
-  "version": "4.6.0",
+  "version": "4.7.0",
   "author": {
     "name": "John Crenshaw"
   },
