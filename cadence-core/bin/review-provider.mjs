@@ -747,7 +747,7 @@ export const ADAPTERS = {
       const content = json?.choices?.[0]?.message?.content;
       return typeof content === 'string' ? content : undefined;
     },
-    // completion_tokens already includes the reasoning tokens
+    // DeepInfra's docs name prompt_tokens and completion_tokens, and nothing about reasoning tokens, so they are read as reported
     extractUsage(json) {
       const u = json?.usage;
       return usageOf(u, u?.prompt_tokens, u?.completion_tokens);
