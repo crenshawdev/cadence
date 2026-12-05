@@ -501,10 +501,19 @@ function dirDiff(root, from, to, dir) {
   return { ok: true, changes };
 }
 
-/** The commit where `tip` left the branch `from` (HEAD unless a commit is named) is on. @param {string} root @param {string} tip @param {string} [from] */
+/**
+ * The commit where `tip` left the branch `from` (HEAD unless a commit is named) is on. A history where the two have more than one best common ancestor (each merged
+ * the other's side branch) has no one commit they left at, and the files each changed since depend on which is taken, so it is refused. @param {string} root @param {string} tip @param {string} [from]
+ */
 function leftAt(root, tip, from = 'HEAD') {
-  const base = merging(root, ['merge-base', from, tip]);
-  return !base.ok || base.stdout.trim() === '' ? mergeFailed('find where the sprint\'s branch left the release branch', base.timedOut) : { ok: /** @type {const} */ (true), base: base.stdout.trim() };
+  const base = merging(root, ['merge-base', '--all', from, tip]);
+  if (!base.ok || base.stdout.trim() === '') return mergeFailed('find where the sprint\'s branch left the release branch', base.timedOut);
+  const bases = lines(base.stdout);
+  if (bases.length > 1) {
+    return { ok: /** @type {const} */ (false), reason: 'ambiguous-base', detail: `the sprint's branch and the release branch have ${bases.length} best common ancestors (${bases.map((b) => b.slice(0, 10)).join(', ')}), so there is no one commit the sprint's branch left at`,
+      hint: 'merge the release branch into the sprint\'s branch so the two share one, then re-run (a landing starts over); nothing was merged' };
+  }
+  return { ok: /** @type {const} */ (true), base: bases[0] };
 }
 
 /**
