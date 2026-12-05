@@ -632,6 +632,26 @@ function chatJsonRequest({ model, effort, system, user, schema }) {
   return { path: '/chat/completions', method: 'POST', body };
 }
 
+// the Chat Completions adapter DeepSeek and DeepInfra share: same wire, same reply shape, only the base differs
+// completion_tokens is read as reported: DeepSeek counts reasoning in it, and DeepInfra's docs don't say either way
+function chatCompletionsAdapter(base) {
+  return {
+    base,
+    authHeaders: (key) => ({ authorization: `Bearer ${key}` }),
+    structuredRequest: chatJsonRequest,
+    extractText(json) {
+      const content = json?.choices?.[0]?.message?.content;
+      return typeof content === 'string' ? content : undefined;
+    },
+    extractUsage(json) {
+      const u = json?.usage;
+      return usageOf(u, u?.prompt_tokens, u?.completion_tokens);
+    },
+    detectRequest() { return { path: '/models', method: 'GET' }; },
+    extractModels(json) { return listedIds(json?.data, (m) => m.id); },
+  };
+}
+
 // provider adapters: the only provider-specific bytes live here; wire details are pinned in references/provider-api.md
 export const ADAPTERS = {
   openai: {
@@ -729,40 +749,14 @@ export const ADAPTERS = {
     // so the schema is injected into the system prompt and validateFindings/validateConsult assert the shape on return
     // json_object mode needs the word "json" in the prompt, which the injected schema supplies
     // reasoning_effort is honored by thinking models and ignored by others
-    base: 'https://api.deepseek.com',
-    authHeaders: (key) => ({ authorization: `Bearer ${key}` }),
-    structuredRequest: chatJsonRequest,
-    extractText(json) {
-      const content = json?.choices?.[0]?.message?.content;
-      return typeof content === 'string' ? content : undefined;
-    },
-    // like OpenAI's, completion_tokens already includes the reasoning tokens
-    extractUsage(json) {
-      const u = json?.usage;
-      return usageOf(u, u?.prompt_tokens, u?.completion_tokens);
-    },
-    detectRequest() { return { path: '/models', method: 'GET' }; },
-    extractModels(json) { return listedIds(json?.data, (m) => m.id); },
+    ...chatCompletionsAdapter('https://api.deepseek.com'),
   },
 
   deepinfra: {
     // DeepInfra's OpenAI-compatible Chat Completions, under /v1/openai: the DeepSeek wire shape, so json_object with the
     // schema in the system prompt, and validateFindings/validateConsult assert the shape on return
     // reasoning_effort is honored by reasoning models and ignored by others
-    base: 'https://api.deepinfra.com/v1/openai',
-    authHeaders: (key) => ({ authorization: `Bearer ${key}` }),
-    structuredRequest: chatJsonRequest,
-    extractText(json) {
-      const content = json?.choices?.[0]?.message?.content;
-      return typeof content === 'string' ? content : undefined;
-    },
-    // DeepInfra's docs name prompt_tokens and completion_tokens, and nothing about reasoning tokens, so they are read as reported
-    extractUsage(json) {
-      const u = json?.usage;
-      return usageOf(u, u?.prompt_tokens, u?.completion_tokens);
-    },
-    detectRequest() { return { path: '/models', method: 'GET' }; },
-    extractModels(json) { return listedIds(json?.data, (m) => m.id); },
+    ...chatCompletionsAdapter('https://api.deepinfra.com/v1/openai'),
   },
 };
 
