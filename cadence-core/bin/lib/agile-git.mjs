@@ -4,7 +4,7 @@
 'use strict';
 
 import { spawn } from 'node:child_process';
-import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve, sep } from 'node:path';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
@@ -803,12 +803,16 @@ function settledLocked(root, { branch, base }) {
 const SUITE_TIMEOUT_MS = 540000;
 /** What a suite gets between the first signal and the SIGKILL. */
 const SUITE_GRACE_MS = 5000;
+/** How much of what a suite printed the file keeps: its tail, which is where a failure shows. A suite stuck printing can't fill the disk. */
+const SUITE_KEEP_BYTES = 256 * 1024;
+/** How long the call waits, after the command exits, for its output pipes to close before it answers anyway. */
+const SUITE_DRAIN_MS = 1000;
 
 /**
  * Runs the project's test command through the platform's shell at the top of the repository, in a process group of its own. At the bound the whole
  * group gets SIGTERM, and after the grace the whole group gets SIGKILL, so a runner or a worker that ignores the first can't hold the call or go on
- * writing once it answered. Its stdout and stderr go to the file `out` names, which the child writes itself and each run starts again, so no buffer
- * limit can kill a loud suite and nothing reaches this call's stdout.
+ * writing once it answered. Its stdout and stderr are read through pipes, so no buffer limit can kill a loud suite, and only the last
+ * SUITE_KEEP_BYTES of them are held and written to the file `out` names, which each run starts again. Nothing reaches this call's stdout.
  * @param {string} root @param {string} command @param {string} out
  * @returns {Promise<{ran: false, detail: string} | {ran: true, killed: boolean, code: number | null, signal: string | null, bound: number}>}
  */
@@ -820,12 +824,29 @@ export function runSuite(root, command, out) {
     try {
       // never through a link: the file is the call's own, and a link there would send the output somewhere else
       fd = openSync(out, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0), 0o600);
-      child = spawn(command, { cwd: root, shell: true, detached: true, stdio: ['ignore', fd, fd] });
+      child = spawn(command, { cwd: root, shell: true, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
-      return done({ ran: false, detail: e instanceof Error ? e.message : String(e) });
-    } finally {
       if (fd >= 0) closeSync(fd);
+      return done({ ran: false, detail: e instanceof Error ? e.message : String(e) });
     }
+    /** @type {Buffer[]} */
+    let kept = [];
+    let size = 0;
+    const keep = (/** @type {Buffer} */ chunk) => {
+      kept.push(chunk);
+      size += chunk.length;
+      // drop whole chunks from the front while the rest still holds the limit
+      while (kept.length > 1 && size - kept[0].length >= SUITE_KEEP_BYTES) size -= /** @type {Buffer} */ (kept.shift()).length;
+    };
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    const flush = () => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      try { writeFileSync(fd, Buffer.concat(kept).subarray(-SUITE_KEEP_BYTES)); } catch { /* the file stays as far as it got */ }
+      kept = [];
+      closeSync(fd);
+    };
     let killed = false;
     let over = false;
     /** @type {ReturnType<typeof setTimeout>[]} */
@@ -837,10 +858,16 @@ export function runSuite(root, command, out) {
       if (over) return;
       over = true;
       for (const t of timers) clearTimeout(t);
+      flush();
       done({ ran: true, killed, code, signal, bound });
     };
-    child.once('error', (e) => { if (!over) { over = true; for (const t of timers) clearTimeout(t); done({ ran: false, detail: e.message }); } });
-    child.once('exit', (code, signal) => { if (!killed) end(code, signal); });
+    child.once('error', (e) => { if (!over) { over = true; for (const t of timers) clearTimeout(t); flush(); done({ ran: false, detail: e.message }); } });
+    child.once('exit', (code, signal) => {
+      if (killed) return;
+      // the pipes may still hold the command's last lines, so the answer waits for them, and not for a worker that kept them open
+      child.once('close', () => end(code, signal));
+      timers.push(setTimeout(() => end(code, signal), SUITE_DRAIN_MS));
+    });
     timers.push(setTimeout(() => {
       killed = true;
       group('SIGTERM');
