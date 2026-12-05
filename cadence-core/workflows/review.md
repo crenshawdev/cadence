@@ -432,8 +432,9 @@ sprint's file; the report path `<the scratch directory>/landing-report.md`; the 
 scope `<N>-landing`; and the mode line "Sequential executor on the normal working tree."
 
 Once it is back, run `git rev-parse -q --verify CHERRY_PICK_HEAD`. A commit means a cherry-pick is
-still open: run `git cherry-pick --abort`, say the collision is unresolved, print the
-user's lines below and end. Otherwise the agent's fix goes through the diff review
+still open: run `git cherry-pick --abort`, which leaves any pick the agent finished on
+the branch, put the landing branch back at its base as below, say the collision is
+unresolved, print the user's lines below and end. Otherwise the agent's fix goes through the diff review
 before the landing goes on: fire the `diff` trigger as `references/review-triggers.md`
 states it, a sprint's fire as step 2a's is, with the landing's base noted above as
 `base_ref` and `git rev-parse HEAD` as `head_ref`, and the gate as the fire's own
