@@ -1063,6 +1063,11 @@ export const CONTRACTS = {
     'sprint show': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // fix-inside in one write (D-39): the sprint's number is --id and --payload the fix story, as `story add` takes it without an epic
+    'sprint fix-story': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     'sprint move': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--to': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

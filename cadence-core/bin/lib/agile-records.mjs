@@ -771,6 +771,58 @@ export function addStoryToSprint(agile, number, story) {
   });
 }
 
+/**
+ * Fix-inside as one write (D-39): a ready standalone story is made, put last in a sprint that is in review or building, and a sprint in review goes back to
+ * building with its outcome cleared. Every check `makeStory`, `moveStory`'s move to ready, `addStoryToSprint` and `moveSprint` make comes before the write, so a
+ * refusal leaves every file as it was. A sprint in review takes the story only through here, because the move to building is made in the same write (see
+ * `addStoryToSprint`). No done story is read for writing and the sprint's done_when stays as planned (D-08, D-13).
+ * @param {string} agile @param {string | number} number @param {unknown} input what `makeStory` takes, without an epic
+ * @returns {{ok: true, record: AgileRecord, sprint: AgileRecord} | Refused}
+ */
+export function makeFixStory(agile, number, input) {
+  if (!validSprintNumber(number)) return no(`${JSON.stringify(number)} is not a sprint number like 1`, 'bad-id');
+  const bad = inputProblem(input, STORY_CONTENT, ['delivers', 'acceptance', 'files', 'builds_on']);
+  if (bad) return no(bad);
+  const given = /** @type {AgileRecord} */ (input);
+  /** @type {AgileRecord} */
+  const content = { size: '', plan: '', result: '' };
+  for (const k of STORY_CONTENT) if (k in given) content[k] = given[k];
+  const wrong = recordProblem({ id: 'ST-1', status: 'ready', item: '', epic: '', ...freshBuild(), ...content }, STORY_FIELDS);
+  if (wrong) return no(`the story ${wrong}`);
+  return underAgileLock(agile, () => {
+    const had = readSprint(agile, number);
+    if (had.ok === false) return had;
+    const sprint = had.record;
+    if (sprint.status !== 'in-review' && sprint.status !== 'building') {
+      return no(`sprint ${number} is ${sprint.status}, and a fix story goes only into a sprint in review or building`, 'sprint-shut');
+    }
+    for (const id of sprint.stories) {
+      const got = readStory(agile, id);
+      if (got.ok === false) return no(`sprint ${number} lists ${id}, which doesn't read valid: ${got.detail}`, 'invalid-record');
+    }
+    // the other sprints must read, as a story joining one does; the new story has no epic and no other sprint lists it yet
+    const refused = storiesRefusal(agile, sprint.epic, [], Number(number));
+    if (refused) return refused;
+    const id = nextStoryId(agile);
+    const rec = { id, delivers: content.delivers, acceptance: content.acceptance, files: content.files, builds_on: content.builds_on,
+      epic: '', size: content.size, item: '', plan: content.plan, result: content.result, status: 'ready', ...freshBuild() };
+    // the conditions a move to ready puts on a story, which also hold its builds-on links
+    const unrefined = refinedRefusal(agile, rec);
+    if (unrefined) return unrefined;
+    const listed = readBacklogOrSeed(agile);
+    if (listed.ok === false) return listed;
+    const wrote = writeTogether(agile, [{ path: storyRecord(agile, id), text: recordText(rec) },
+      { path: sprintFile(agile, number), text: recordText({ ...sprint, status: 'building', review: '', stories: [...sprint.stories, id] }) },
+      { path: backlogFile(agile), text: recordText(removeEntries(listed.backlog, [id])) }]);
+    if (wrote.ok === false) return wrote;
+    const story = readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
+    if (story.ok === false) return story;
+    const now = readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', Number(number), SPRINT_FILL);
+    if (now.ok === false) return now;
+    return { ok: true, record: story.record, sprint: now.record };
+  });
+}
+
 
 /** The story moves the table allows, each state to the states it may go to (D-16). `done` is no entry's: only `recordStoryResult` writes it (D-27). The send-back arm is `moveStory`'s own rule. */
 export const STORY_MOVES = Object.freeze({
