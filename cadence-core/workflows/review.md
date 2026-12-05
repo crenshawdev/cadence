@@ -71,8 +71,10 @@ file.
   - `records-commit` (D-33): the finish ran and what it carried isn't committed. `git
     switch '<release_branch>'` when HEAD isn't on it, then step 7's call 6 as written, the
     agile folder by path with the message `docs: send sprint <N> back` and under the same
-    guard, then its report without a merge commit, since no finish ran in this run. The
-    run makes no landing call here. A commit git refuses prints what git said and ends.
+    guard, then a report of what the answer holds: that the records are committed and the
+    sprint's branch is deleted, with no story lists and no merge commit, since no finish
+    ran in this run. The run makes no landing call here and reads no landing file. A
+    commit git refuses prints what git said and ends.
 
 The run settles no collision itself. It ends after the merge and starts no other step
 (D-06).
