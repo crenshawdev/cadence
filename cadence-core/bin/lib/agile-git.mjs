@@ -4,7 +4,7 @@
 'use strict';
 
 import { spawn } from 'node:child_process';
-import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute, resolve, sep } from 'node:path';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
@@ -843,7 +843,10 @@ export function runSuite(root, command, out) {
     const flush = () => {
       child.stdout?.destroy();
       child.stderr?.destroy();
-      try { writeFileSync(fd, Buffer.concat(kept).subarray(-SUITE_KEEP_BYTES)); } catch { /* the file stays as far as it got */ }
+      try {
+        const tail = Buffer.concat(kept).subarray(-SUITE_KEEP_BYTES);
+        for (let at = 0; at < tail.length;) at += writeSync(fd, tail, at);
+      } catch { /* the file stays as far as it got */ }
       kept = [];
       closeSync(fd);
     };
