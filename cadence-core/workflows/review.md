@@ -5,10 +5,44 @@ switches to the sprint's branch, moves a building sprint to in-review once, with
 `review.triggers.diff.when` at `phase_end` fires one diff review over the sprint's
 branch, shows what the sprint delivered from one read-only call and asks whether
 it is accepted. Every call runs in the main tree on the sprint's branch, and a script
-makes every write.
+makes every write. It starts by asking where the sprint's review stands, so a run that
+stopped after the outcome was recorded is taken up again from where it stopped.
 </purpose>
 
 <process>
+
+<step name="standing">
+Step 0. Where the review stands (D-26). The first call, which writes nothing:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint standing --id <N>
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and end. The run acts on the
+answer's `standing` and never on its own reading of a record, a branch or the landing
+file.
+
+- `no-outcome`: go on to step 1, with nothing changed there.
+- `finished`: say that sprint N's review has finished and that the retrospective is
+  next, and end with nothing written.
+- `accepted-not-merged`: say that sprint N was accepted and that its merge didn't
+  finish. The user already accepted, so the run doesn't show the sprint again, fires
+  no review, asks nothing and doesn't call `sprint outcome` again. Then make these, in
+  this order, each after the one before it passed:
+  1. Run `git branch --show-current`. When HEAD isn't on the answer's `branch`, run
+     `git switch '<branch>'` with the branch single-quoted, and if git refuses, print
+     what git said and end.
+  2. Read `planning.commit_docs` as step 5's call 2 does. Unless it is false, run
+     `git status --porcelain -- .planning/agile/sprints/<N>/ .planning/agile/stories/`.
+     When it prints anything, make step 5's call 2 commit, `docs: review sprint <N>`,
+     with its three lines and under its guard. When it prints nothing, make no commit.
+  3. Make step 5's calls 3 and 4, the release-branch call and its switch and then
+     `sprint merge-back --id <N>`, with that step's refusals and its report.
+- `sent-back-not-landed`: sprint N was sent back and its landing didn't finish; this step isn't written yet, so the run ends here with nothing more written.
+
+The run settles no collision itself. It ends after the merge and starts no other step
+(D-06).
+</step>
 
 <step name="branch">
 Step 1. One call, which writes nothing:
@@ -250,7 +284,8 @@ in this order, each after the one before it passed.
 On `ok:false` from any call, or when git refuses the switch or the commit, print
 `detail` and `hint`, one line each (what git said, for git), and for a
 collision each path in `files`, and end. Retry nothing, abort nothing and
-resolve nothing.
+resolve nothing. Once what the answer names is settled, `/cad-next` takes the sprint
+up again.
 
 On `ok:true`, report: the sprint's number, that it was accepted, the release
 branch, the merge commit the merge-back answer names in `commit` (when it is
