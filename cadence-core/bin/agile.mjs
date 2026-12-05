@@ -59,13 +59,13 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedByBoth, changedSince, checkRepo, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
+import { changedByBoth, changedPaths, changedSince, checkRepo, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { addBacklogItem, addStoryToSprint, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -874,7 +874,7 @@ function releaseTip(root, release) {
   const at = readBranch(root, release);
   if (at.ok === false) return at;
   if (at.sha === null) {
-    return { ok: false, reason: 'no-release-branch', detail: `the release branch ${release} doesn't exist yet, and this call doesn't make it`,
+    return { ok: /** @type {const} */ (false), reason: 'no-release-branch', detail: `the release branch ${release} doesn't exist yet, and this call doesn't make it`,
       hint: 'run agile.mjs release-branch, which /cad-next does before refinement, then re-run; nothing was written' };
   }
   return at;
@@ -892,6 +892,33 @@ function backlogCombine(root, agile, { release, tip, releaseName, sprintName }) 
   const [b, r, s] = [got.shas.base, got.shas.release, got.shas.sprint].map((x) => x.slice(0, 10));
   const done = combineCopies(got.texts, path, { base: `${b}, where ${sprintName} left ${releaseName}`, release: `${releaseName} at ${r}`, sprint: `${sprintName} at ${s}` });
   return done.ok === false ? { ...done, hint: `fix ${path} on the branch that holds it wrong and commit it there, then re-run; nothing was merged` } : done;
+}
+
+/**
+ * D-32: what an accept's merge settles itself when both branches changed the backlog: the combined backlog, and each record of the sprint's branch that names a renumbered
+ * item, written naming its new number. A record the release branch changed as well is left to git's merge. @param {string} root @param {string} agile
+ * @param {{release: string, tip: string, releaseName: string, sprintName: string}} at `release` is the release branch's commit
+ */
+function backlogSettle(root, agile, at) {
+  const combined = backlogCombine(root, agile, at);
+  if (combined.ok === false) return combined;
+  if (combined.text === null) return { ok: /** @type {const} */ (true), settled: undefined, renumbered: [] };
+  const dir = fromRoot(root, resolve(agile));
+  const files = [{ path: fromRoot(root, resolve(backlogFile(agile))), text: combined.text }];
+  if (combined.renumbered.length > 0) {
+    const diff = changedPaths(root, { release: at.release, tip: at.tip, dir });
+    if (diff.ok === false) return diff;
+    for (const p of diff.paths.filter((x) => !x.gone && recordKind(agile, x.path) !== null)) {
+      const [mine, was, theirs] = [at.tip, diff.base, at.release].map((sha) => readFileAt(root, sha, `${dir}/${p.path}`));
+      if (mine.ok === false) return mine;
+      if (was.ok === false) return was;
+      if (theirs.ok === false) return theirs;
+      if (mine.text === null || was.text !== theirs.text) continue;
+      const text = followRenumbering(agile, p.path, mine.text, combined.renumbered);
+      if (text !== mine.text) files.push({ path: `${dir}/${p.path}`, text });
+    }
+  }
+  return { ok: /** @type {const} */ (true), settled: { at: at.release, files }, renumbered: combined.renumbered };
 }
 
 function mergeBackCall(dir, id) {
@@ -933,7 +960,11 @@ function mergeBackCall(dir, id) {
     return refuse({ reason: 'branch-gone', detail: `sprint ${id}'s record names the branch ${sprint.branch}, which doesn't exist`,
       hint: `restore ${sprint.branch} from a backup or a reflog, then re-run; nothing was merged` });
   }
-  mergeAnswer(mergeInto(root, { into: release, sha: from.sha, name: sprint.branch }), { sprint: Number(id), branch: sprint.branch, release_branch: release }, warnings);
+  // D-32: with the records committed and both branches having changed the backlog, the merge commit holds the combined one; the texts are for the release branch's commit read here
+  const agile = agileDir(dir);
+  const combined = committed ? backlogSettle(root, agile, { release: at.sha, tip: from.sha, releaseName: release, sprintName: sprint.branch }) : { ok: /** @type {const} */ (true), settled: undefined, renumbered: [] };
+  if (combined.ok === false) return refuse(combined);
+  mergeAnswer(mergeInto(root, { into: release, sha: from.sha, name: sprint.branch, settled: combined.settled }), { sprint: Number(id), branch: sprint.branch, release_branch: release, renumbered: combined.renumbered }, warnings);
 }
 
 

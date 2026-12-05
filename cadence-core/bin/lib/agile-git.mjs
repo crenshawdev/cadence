@@ -4,12 +4,12 @@
 'use strict';
 
 import { spawn } from 'node:child_process';
-import { lstatSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, resolve, sep } from 'node:path';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
 import { readCurrentBranch } from './git-head.mjs';
-import { appendFile, makeDir, withPlanningFileLock } from './planning-store.mjs';
+import { appendFile, atomicWrite, makeDir, withPlanningFileLock } from './planning-store.mjs';
 import { suiteBounds } from './test-seam.mjs';
 import { sleep } from './text-util.mjs';
 
@@ -236,7 +236,10 @@ function landed(root, tip, sha) {
  * resolves a branch to its commit once and hands it here with the branch's name; the merge never reads the ref again. A collision aborts
  * the trial and answers the conflicted files, with HEAD, the index and the working tree as they were. Nothing here checks out a branch (D-14).
  * One merge runs at a time per repository: a second call waits, then refuses.
- * @param {string} root @param {{into: string, sha: string, name: string}} what the branch HEAD must be on, the commit to merge, that commit's branch name
+ * A caller that worked some files out itself hands them in `settled`, each a path from `root` with its whole text, with `at`, the commit of `into` they were worked
+ * out against. The merge writes each over whatever git made of that path and stages it, and a collision in those paths alone is no collision. This file judges
+ * none of the texts (D-21). A merge whose HEAD isn't at `at` is refused with nothing merged.
+ * @param {string} root @param {{into: string, sha: string, name: string, settled?: {at: string, files: {path: string, text: string}[]}}} what the branch HEAD must be on, the commit to merge, that commit's branch name
  * @returns {MergeAnswer}
  */
 export function mergeInto(root, what) {
@@ -255,8 +258,8 @@ function underMergeLock(root, fn, did) {
   return held.value;
 }
 
-/** @param {string} root @param {{into: string, sha: string, name: string}} what @returns {MergeAnswer} */
-function mergeLocked(root, { into, sha, name }) {
+/** @param {string} root @param {{into: string, sha: string, name: string, settled?: {at: string, files: {path: string, text: string}[]}}} what @returns {MergeAnswer} */
+function mergeLocked(root, { into, sha, name, settled }) {
   if (!/^[0-9a-f]{40,64}$/.test(sha)) return mergeFailed(`merge ${JSON.stringify(sha)}, which is not a commit id`, false);
   const on = readCurrentBranch(root);
   if (on !== into) {
@@ -269,6 +272,13 @@ function mergeLocked(root, { into, sha, name }) {
   const unseen = merging(root, ['rev-list', '--max-count=1', sha, '^HEAD']);
   if (!unseen.ok) return mergeFailed(`tell whether ${name} is already in ${into}`, unseen.timedOut);
   if (unseen.stdout.trim() === '') return { ok: true, merged: false, commit: null };
+  if (settled && settled.at !== tip) {
+    return { ok: false, reason: 'release-moved', detail: `${into} is at ${tip.slice(0, 10)}, and the files were worked out against ${settled.at.slice(0, 10)}`,
+      hint: 'run the call again, which works them out again; nothing was merged' };
+  }
+  const settledPaths = settled ? settled.files.map((f) => f.path) : [];
+  const outside = settledPaths.find((p) => p === '' || isAbsolute(p) || p.split('/').includes('..'));
+  if (outside !== undefined) return mergeFailed(`write ${JSON.stringify(outside)}, which is not a path inside the repository`, false);
 
   if (openMerge(root) !== null) {
     return { ok: false, reason: 'merge-open', detail: 'a merge is already in progress in this repository', hint: 'finish it or run git merge --abort, then re-run; nothing was merged' };
@@ -292,14 +302,25 @@ function mergeLocked(root, { into, sha, name }) {
     // a conflict leaves this commit's merge open with unmerged paths; anything else - an untracked file in the way, a killed child - is not one
     const mine = openMerge(root) === sha;
     const listed = mine ? merging(root, ['diff', '--name-only', '--diff-filter=U', '-z']) : null;
-    const files = listed?.ok ? listed.stdout.split('\0').filter((p) => p !== '') : [];
-    const aborted = abortMerge(root, sha);
-    if (!aborted) return mergeFailed(`abort the merge of ${name}`, trial.timedOut);
-    if (mine && files.length) {
-      return { ok: false, reason: 'collision', files, detail: `${name} and ${into} changed the same lines: ${files.join(', ')}`,
-        hint: 'fix the collision on a branch of its own, or have an agent fix it and go through the diff review; nothing was merged' };
+    const unmerged = listed?.ok ? listed.stdout.split('\0').filter((p) => p !== '') : [];
+    const files = unmerged.filter((p) => !settledPaths.includes(p));
+    // a collision in files the caller settled alone goes on: their texts are written over what git left
+    if (!(mine && unmerged.length && files.length === 0)) {
+      const aborted = abortMerge(root, sha);
+      if (!aborted) return mergeFailed(`abort the merge of ${name}`, trial.timedOut);
+      if (mine && files.length) {
+        return { ok: false, reason: 'collision', files, detail: `${name} and ${into} changed the same lines: ${files.join(', ')}`,
+          hint: 'fix the collision on a branch of its own, or have an agent fix it and go through the diff review; nothing was merged' };
+      }
+      return mergeFailed(`merge ${name} into ${into}`, trial.timedOut);
     }
-    return mergeFailed(`merge ${name} into ${into}`, trial.timedOut);
+  }
+  const put = settled ? putSettled(root, settled.files) : /** @type {{ok: true}} */ ({ ok: true });
+  if (put.ok === false) {
+    const back = abortMerge(root, sha);
+    // the abort keeps a file that differs between the index and the working tree, so a settled file a failed stage left written is taken back from HEAD
+    for (const f of settled?.files ?? []) if (git(root, ['cat-file', '-e', `HEAD:${f.path}`]).ok) merging(root, ['--literal-pathspecs', 'checkout', '-q', 'HEAD', '--', f.path]);
+    return mergeFailed(`write ${put.what}${back ? `, so the merge of ${name} was put back` : `, or abort the merge of ${name}`}`, false);
   }
   const made = merging(root, ['commit', '--no-edit', '-m', `Merge ${name} into ${into}`]);
   // a commit killed after it moved the branch (a slow post-commit hook) still landed: HEAD's parents say so, whatever the child answered
@@ -309,6 +330,25 @@ function mergeLocked(root, { into, sha, name }) {
   return abortMerge(root, sha) ? mergeFailed(`commit the merge of ${name}`, made.timedOut) : mergeFailed(`commit the merge of ${name}, or abort it`, made.timedOut);
 }
 
+/**
+ * The settled files written into the open trial merge and staged, each over what git made of its path. A path that is, or sits under, a link is refused: the
+ * write would leave the tree. @param {string} root @param {{path: string, text: string}[]} files @returns {{ok: true} | {ok: false, what: string}}
+ */
+function putSettled(root, files) {
+  for (const f of files) {
+    const at = resolve(root, f.path);
+    try {
+      makeDir(dirname(at));
+      const home = realpathSync(root);
+      const under = realpathSync(dirname(at));
+      if (under !== home && !under.startsWith(`${home}${sep}`)) return { ok: false, what: f.path };
+      if (lstatOrNull(at)?.isSymbolicLink()) return { ok: false, what: f.path };
+      atomicWrite(at, f.text);
+    } catch { return { ok: false, what: f.path }; }
+    if (!merging(root, ['--literal-pathspecs', 'add', '--', f.path]).ok) return { ok: false, what: f.path };
+  }
+  return { ok: true };
+}
 
 // --- the landing of a sent-back sprint (D-06): a start settles what lands, a pick cherry-picks it, a suite call proves the tip ---
 
@@ -493,6 +533,19 @@ export function changedSince(root, { tip, dir }) {
     files.push({ path, text: blob.stdout });
   }
   return { ok: true, base: left.base, files };
+}
+
+/**
+ * The paths under `dir` that `tip` changed since it left the commit `release`, each with whether `tip` no longer holds it, and the commit it left at. Nothing is read from a blob.
+ * @param {string} root @param {{release: string, tip: string, dir: string}} what `dir` is the folder's path from `root`
+ * @returns {{ok: true, base: string, paths: {path: string, gone: boolean}[]} | GitRefusal}
+ */
+export function changedPaths(root, { release, tip, dir }) {
+  const left = leftAt(root, tip, release);
+  if (left.ok === false) return left;
+  const diff = dirDiff(root, left.base, tip, dir);
+  if (diff.ok === false) return diff;
+  return { ok: true, base: left.base, paths: diff.changes.map(({ path, gone }) => ({ path, gone })) };
 }
 
 /**
