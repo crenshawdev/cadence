@@ -29,14 +29,19 @@ file.
   finish. The user already accepted, so the run doesn't show the sprint again, fires
   no review, asks nothing and doesn't call `sprint outcome` again. Then make these, in
   this order, each after the one before it passed:
-  1. Run `git branch --show-current`. When HEAD isn't on the answer's `branch`, run
+  1. Test for an open merge before anything else, with `git rev-parse -q --verify
+     MERGE_HEAD`. When it prints a commit, step 5's catch-up merge is still open: say the
+     collision isn't settled yet, print what `git diff --name-only --diff-filter=U` lists,
+     and end. The run aborts nothing and commits nothing, since the open merge holds the
+     script's backlog and may hold the user's work.
+  2. Run `git branch --show-current`. When HEAD isn't on the answer's `branch`, run
      `git switch '<branch>'` with the branch single-quoted, and if git refuses, print
      what git said and end.
-  2. Read `planning.commit_docs` as step 5's call 2 does. Unless it is false, run
+  3. Read `planning.commit_docs` as step 5's call 2 does. Unless it is false, run
      `git status --porcelain -- .planning/agile/sprints/<N>/ .planning/agile/stories/`.
      When it prints anything, make step 5's call 2 commit, `docs: review sprint <N>`,
      with its three lines and under its guard. When it prints nothing, make no commit.
-  3. Make step 5's calls 3 and 4, the release-branch call and its switch and then
+  4. Make step 5's calls 3 and 4, the release-branch call and its switch and then
      `sprint merge-back --id <N>`, with that step's refusals and its report.
 - `sent-back-not-landed`: say that sprint N was sent back and that its landing didn't
   finish, name the answer's `next`, and go into step 7 from there. The user already
@@ -322,9 +327,39 @@ in this order, each after the one before it passed.
 
 On `ok:false` from any call, or when git refuses the switch or the commit, print
 `detail` and `hint`, one line each (what git said, for git), and for a
-collision each path in `files`, and end. Retry nothing, abort nothing and
+collision each path in `files`, and end, unless the answer is merge-back's `collision`,
+which goes on to the route below after that print. Retry nothing, abort nothing and
 resolve nothing. Once what the answer names is settled, `/cad-next` takes the sprint
 up again.
+
+**A merge-back that answers `collision`** (D-37). The collision is settled on the sprint's
+branch, where the script supplies the backlog and no one else touches it. The route puts no
+question to the user, settles no file itself (D-20) and makes no `sprint outcome` call,
+since the outcome is recorded. Make these, in this order, each after the one before it
+passed:
+
+1. Switch to the sprint's branch, `record.branch` from step 1 or the standing answer's
+   `branch` in a run taken up again, single-quoted:
+
+   ```
+   git switch '<the sprint's branch>'
+   ```
+
+2. Bring the release branch in:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint catch-up --id <N>
+   ```
+
+On `ok:false`, or when git refuses the switch, print `detail` and `hint`, one line each
+(what git said, for git), and end. On `ok:true` with `open` true the merge is open: print
+each path in the answer's `files`, and for each item in `renumbered` the line `BL-<old> is
+now BL-<new>` (D-32). Say that the backlog is already settled and staged and isn't to be
+edited, that the listed files are settled, staged and committed with `git commit`, and
+that `/cad-next` then takes the sprint up again. On `ok:true` with `merged` true nothing
+else collided and the merge is made: print the same `renumbered` lines, and say that
+`/cad-next` takes the sprint up again. With neither, print the answer's `detail`. The run
+ends here, aborts nothing and starts no other step.
 
 On `ok:true`, report: the sprint's number, that it was accepted, the release
 branch, the merge commit the merge-back answer names in `commit` (when it is
