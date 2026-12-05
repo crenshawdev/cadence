@@ -211,12 +211,45 @@ fire holds the sprint, and the run does this before it goes on:
 
 The next review fires again over the sprint's new range and settles that range only.
 The member this fire wrote stays in the queue, and step 3 keeps listing it as
-`deferred`, until it is ruled: once the fix story is built, the user rules it through
-`planning.mjs adjudication --sprint <the sprint's file>` at the member's own trigger,
-discriminator and round, as `references/triage-gate-deferred.md` states for a queue
-member, and `/cad-land` stops on it until then. An override the user gives under a
-blocking gate is recorded as that gate's own file states, and the review goes on to
-its ask.
+`deferred`, until a later fire rules it (below), and `/cad-land` stops on it until then.
+An override the user gives under a blocking gate is recorded as that gate's own file
+states, and the review goes on to its ask.
+
+**A later fire rules what an earlier one held** (D-38). At `blocking` and `adjudicated`,
+once the fire over the sprint's present range has settled without holding the sprint,
+because its gate passed or the user picked nothing to fix, the run rules the members
+earlier fires left, before step 3's call. At any other gate, or when the present fire
+held the sprint, it rules none.
+
+1. Name them:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" deferred list
+   ```
+
+   Each entry of `members` whose `path` is in the sprint's records folder and whose
+   discriminator is not the present range's is one. The run opens its file for the
+   findings it rules, as the queue's triage does.
+2. Rule each one at the member's own trigger, discriminator, round, base and head:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" adjudication --sprint <the sprint's file> --trigger diff --discriminator <the member's discriminator> --base <the member's base> --head <the member's head> --payload <the scratch directory>/sprint-diff-ruled.json
+   ```
+
+   Pass `--round <the member's round>` when it is not 1. This is the later triage of a
+   queue member that step 5 of `references/review-triggers.md` names, with the payload
+   and the receipts as `references/review-record.md` states them, and `--sprint` alone,
+   with no `--story`. The record supersedes its member.
+
+A finding the fix story closed is ruled `survived` with `fix_commit` naming the commit on
+the sprint's branch, made after the held fire's head, that closed it. A finding that
+proved wrong is ruled `refuted` with its counter-evidence. When the run can name neither
+for a finding, it writes no record for that member, says which finding is still unruled,
+and goes on: the member stays in the queue. The run makes no fix here: the narrowed round
+and the fix dispatch a queue's triage can lead to are never taken in the review run
+(D-13, D-31), and a finding that still stands is the present fire's to hold. Step 3's
+read then lists a settled finding once, from its record, as `fixed` with its commit.
+On `ok:false` from either call, print `detail` and `hint`, one line each, and end.
 </step>
 
 <step name="show">
@@ -247,7 +280,9 @@ nothing out from the backlog or the story files.
   discriminator and round, the `range`, and how many findings it `raised`. Under
   each, every finding with its file and line, its severity and its claim, and
   its `mark`. Beside `survived`, say so when the finding is `downgraded` or
-  `overridden`, and beside `fixed`, name its `fix_commit` or `fix_file`. A story
+  `overridden`, and beside `fixed`, name its `fix_commit` or `fix_file`. A finding of
+  `sprint_fires` marked `deferred` is printed as open, with the `range` of the fire
+  that raised it. A story
   with no fires has no review record: say that, and never that it had no
   findings.
 - Each entry of `unreadable`, with its story (the sprint's own when the story is
