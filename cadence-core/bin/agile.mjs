@@ -23,6 +23,7 @@
 //        agile.mjs sprint ready [--set <story IDs, comma separated>]   (the ready stories in backlog order; with --set, the set's check; read-only)
 //        agile.mjs sprint wave --id <sprint number>   (the stories the sprint builds now, or the unfinished ones a stopped run left, and each story left out with why; read-only)
 //        agile.mjs sprint review --id <sprint number>   (what the sprint delivered: its done-when lines and each story's lines, checks and marks; read-only)
+//        agile.mjs sprint standing --id <sprint number>   (where the sprint's review stands, and for a sent-back sprint whose landing hasn't finished, the call that comes next; read-only)
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
 //        agile.mjs backlog cut --id <item ID> --payload <file> | story split --id <story ID> --payload <file>
 //        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one)
@@ -39,6 +40,7 @@
 // sprint wave is D-20's wave and plan-overlap's story form in one call: the ready stories that build on nothing unfinished, are not held and share no file, or the unfinished ones; it writes nothing and reads no config; either answer names each held story and each other story left out
 // sprint review is D-16's one read of what a sprint delivered, in any state: its done-when lines as its file holds them, and each story with what it delivers, each acceptance line with its ruling and what its check showed, and its held and no-commit marks; it writes nothing and reads no config
 // sprint ready lists the ready stories sprint planning shows, in backlog order, and writes nothing; given --set it checks that set against the two pick rules instead
+// sprint standing is D-26's read of a review that an outcome started: no outcome yet, accepted and not merged, sent back and not landed, or finished, by the same rule `step` answers from; it names the next landing call and never makes it, and writes nothing
 // the epic, story, sprint and backlog calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
 // read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
 'use strict';
@@ -49,7 +51,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, backlogFile, landingFile, landingGlob, oldPathArchive, sprintFile, storyRecord, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
-import { nextStep } from './lib/agile-step.mjs';
+import { nextStep, sprintStanding } from './lib/agile-step.mjs';
 import { sprintReview } from './lib/agile-review.mjs';
 import { sprintWave } from './lib/agile-wave.mjs';
 import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
@@ -665,6 +667,23 @@ function reviewReads(dir) {
       holds: (/** @type {string} */ sha) => branchHolds(root, name, sha) });
   };
   return { gitFor, release: name };
+}
+
+/**
+ * Where a sprint's review stands, read-only (D-26): refused as `sprint wave` is for a missing or malformed --id, a sprint with no record and a project off the agile path.
+ * @param {string} dir @param {string | undefined} id
+ */
+function standingCall(dir, id) {
+  if (id === undefined) return refuse({ reason: 'missing-flag', detail: 'sprint standing needs --id', hint: 'add --id with the sprint number, then re-run; nothing was written' });
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  const { gitFor, release } = reviewReads(dir);
+  const got = sprintStanding(agileDir(dir), id, gitFor);
+  if (got.ok === false) return refuse({ reason: got.reason, detail: got.detail, hint: got.hint || RECORD_HINTS[got.reason] || 'fix what the detail names, then re-run; nothing was written' });
+  const { ok, outcome, branch, standing, next, landing } = got;
+  const { warnings: _none, ...fields } = landing === null ? { warnings: [] } : landingAnswer(landing, []);
+  emit({ ok, sprint: Number(id), branch, release_branch: release, outcome, standing, next,
+    landing: landing === null ? null : { ...fields, landing_base: landing.landing_base }, warnings: readConfig(dir).warnings });
 }
 
 /**
@@ -1382,6 +1401,7 @@ try {
     storyBriefCall(planningDir(arg(key, '--dir')), Object.fromEntries(['--id', '--sprint', '--role', '--out-dir', '--main-root'].map((flag) => [flag, arg(key, flag)])));
   } else if (key === 'sprint wave') waveCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint review') reviewCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
+  else if (key === 'sprint standing') standingCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint branch') sprintBranchCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint merge-back') mergeBackCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint landing-start') landingStartCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--back'));
@@ -1393,7 +1413,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|show|move|outcome|ready|wave|review|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|show|move|outcome|ready|wave|review|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish | backlog show|add|move|cut' });
   }
 } catch (e) {
   emitCaught(e);

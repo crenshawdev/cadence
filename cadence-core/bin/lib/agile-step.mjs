@@ -7,7 +7,7 @@
 
 import { lstatSync } from 'node:fs';
 import { oldCaptureFile, validItemId } from './agile-paths.mjs';
-import { copyOf, notDone, readBacklogOrSeed, readSprint, readStory, reviewBlockers, sprintNumbers, underAgileLock } from './agile-records.mjs';
+import { copyOf, notDone, readBacklogOrSeed, readLanding, readSprint, readStory, reviewBlockers, sprintNumbers, underAgileLock } from './agile-records.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
 /** @typedef {{ok: true, step: 'build' | 'review' | 'retrospective', sprint: number} | {ok: true, step: 'sprint-planning' | 'refinement' | 'nothing'}} Step */
@@ -88,6 +88,33 @@ function sprintStep(agile, gitFor) {
     return { ok: true, step: 'review', sprint: n };
   }
   return null;
+}
+
+/**
+ * What a sprint's review stands at, and for a sent-back sprint that isn't landed, the call that comes next (D-26, D-33). Names, never does: it judges nothing a landing call judges. Writes nothing.
+ * @param {string} agile @param {string | number} id @param {() => ReviewGit | null | Refused} gitFor
+ */
+export function sprintStanding(agile, id, gitFor) {
+  return underAgileLock(agile, () => {
+    const got = readSprint(agile, id);
+    if (got.ok === false) return got;
+    const n = Number(id);
+    const held = reviewStanding(n, got.record, gitFor);
+    if (held.ok === false) return held;
+    if (held.standing !== 'sent-back-not-landed') return { ok: true, ...held, next: null, landing: null };
+    /** @param {string} next @param {Record<string, any> | null} landing */
+    const named = (next, landing) => ({ ok: /** @type {const} */ (true), ...held, next, landing });
+    if (held.tip === null) return named('records-commit', null);
+    const file = readLanding(agile, n);
+    if (file.ok === false) return file.reason === 'no-record' ? named('landing-start', null) : file;
+    const rec = file.record;
+    if (rec.landing_branch === '' || rec.passed !== '') return named('landing-finish', rec);
+    if (rec.picked_tip !== '') return named('landing-suite', rec);
+    const git = /** @type {ReviewGit} */ (gitFor());
+    const at = git.tip(rec.landing_branch);
+    if (at.ok === false) return at;
+    return named(at.sha !== null && at.sha !== rec.landing_base ? 'landing-pick-settled' : 'landing-pick', rec);
+  });
 }
 
 /** An old capture file still there holds items nobody has moved into the backlog yet. @param {string} agile */

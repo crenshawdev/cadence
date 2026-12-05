@@ -1084,6 +1084,10 @@ export const CONTRACTS = {
     'sprint review': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // where the sprint's review stands (D-26), read-only; the sprint's number is --id
+    'sprint standing': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // makes the sprint's branch at the release branch's commit and records its name; the sprint's number is --id
     'sprint branch': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
