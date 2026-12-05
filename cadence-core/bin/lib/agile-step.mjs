@@ -26,13 +26,14 @@ import { copyOf, notDone, readBacklogOrSeed, readLanding, readSprint, readStory,
 /**
  * Where a sprint's review stands, the one rule `step` and `sprint standing` share (D-26). Read from git and stored nowhere.
  * The outcome is the working record's, else the one the sprint's branch committed (D-10); the sprint's branch is the one the record names, else cadence/sprint-<n>.
- * An accepted sprint has finished when the release branch holds the branch's tip, or the branch doesn't exist. A sent-back sprint has finished when its branch is gone
+ * A closed sprint has finished, answered before any git read. An accepted sprint has finished when the release branch holds the branch's tip, or the branch doesn't exist. A sent-back sprint has finished when its branch is gone
  * and, with the records committed and a copy at the release branch's tip, that copy reads in review and sent back (D-33).
  * @param {number} n @param {Record<string, any>} rec the working record @param {() => ReviewGit | null | Refused} gitFor null when no branch can be found
  * @returns {Standing | Refused}
  */
 export function reviewStanding(n, rec, gitFor) {
   const branch = rec.branch || `cadence/sprint-${n}`;
+  if (rec.status === 'closed') return { ok: true, outcome: rec.review, branch, tip: null, standing: 'finished' };
   const git = gitFor();
   if (git !== null && 'ok' in git) return git;
   const reads = /** @type {ReviewGit | null} */ (git);
@@ -52,7 +53,6 @@ export function reviewStanding(n, rec, gitFor) {
   }
   /** @param {Standing['standing']} standing @returns {Standing} */
   const answer = (standing) => ({ ok: true, outcome, branch, tip, standing });
-  if (rec.status === 'closed') return answer('finished');
   if (outcome === '') return answer('no-outcome');
   if (outcome === 'accepted') {
     if (reads === null || tip === null) return answer('finished');
