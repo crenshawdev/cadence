@@ -4,7 +4,7 @@
 'use strict';
 
 import { spawn } from 'node:child_process';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, resolve, sep } from 'node:path';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
@@ -752,16 +752,24 @@ const SUITE_GRACE_MS = 5000;
 /**
  * Runs the project's test command through the platform's shell at the top of the repository, in a process group of its own. At the bound the whole
  * group gets SIGTERM, and after the grace the whole group gets SIGKILL, so a runner or a worker that ignores the first can't hold the call or go on
- * writing once it answered. Its output goes nowhere, so no buffer limit can kill a loud suite and nothing reaches this call's stdout.
- * @param {string} root @param {string} command
+ * writing once it answered. Its stdout and stderr go to the file `out` names, which the child writes itself and each run starts again, so no buffer
+ * limit can kill a loud suite and nothing reaches this call's stdout.
+ * @param {string} root @param {string} command @param {string} out
  * @returns {Promise<{ran: false, detail: string} | {ran: true, killed: boolean, code: number | null, signal: string | null, bound: number}>}
  */
-export function runSuite(root, command) {
+export function runSuite(root, command, out) {
   const { bound, grace } = suiteBounds(SUITE_TIMEOUT_MS, SUITE_GRACE_MS);
   return new Promise((done) => {
     let child;
-    try { child = spawn(command, { cwd: root, shell: true, detached: true, stdio: 'ignore' }); } catch (e) {
+    let fd = -1;
+    try {
+      // never through a link: the file is the call's own, and a link there would send the output somewhere else
+      fd = openSync(out, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0), 0o600);
+      child = spawn(command, { cwd: root, shell: true, detached: true, stdio: ['ignore', fd, fd] });
+    } catch (e) {
       return done({ ran: false, detail: e instanceof Error ? e.message : String(e) });
+    } finally {
+      if (fd >= 0) closeSync(fd);
     }
     let killed = false;
     let over = false;

@@ -211,6 +211,15 @@ export function landingGlob(agile) {
   return join(sprintsDir(agile), '*', `landing${RECORD}`);
 }
 
+/** What the last run of a landing's test command printed, beside the landing file, and ignored the way it is. @param {string} agile @param {string | number} sprint */
+export function landingOutFile(agile, sprint) {
+  return join(sprintsDir(agile), String(sprint), 'landing-suite.log');
+}
+
+/** Every sprint's suite output as one glob, spelled as `landingGlob` is. @param {string} agile */
+export function landingOutGlob(agile) {
+  return join(sprintsDir(agile), '*', 'landing-suite.log');
+}
 
 /** A sprint's retrospective, beside its record. @param {string} agile @param {string | number} sprint */
 export function sprintRetroFile(agile, sprint) {

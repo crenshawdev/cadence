@@ -49,7 +49,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
-import { OLD_PATH_ARCHIVED, agileDir, backlogFile, landingFile, landingGlob, oldPathArchive, sprintFile, storyRecord, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { OLD_PATH_ARCHIVED, agileDir, backlogFile, landingFile, landingGlob, landingOutFile, landingOutGlob, oldPathArchive, sprintFile, storyRecord, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep, sprintStanding } from './lib/agile-step.mjs';
 import { sprintReview } from './lib/agile-review.mjs';
@@ -77,7 +77,7 @@ import { convertingRefusal, fromRoot, missingRelease, onAgilePath } from './lib/
 import { REBUILDABLE, emptyState, markAgile, readState, recordsReady, statePath } from './lib/project-state.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 
-/** @typedef {{reason: string, detail: string, hint: string, issues?: unknown[], files?: string[]}} Refusal */
+/** @typedef {{reason: string, detail: string, hint: string, issues?: unknown[], files?: string[], output_file?: string}} Refusal */
 
 /** The identity and signing calls are local reads, so this only guards a wedged filesystem. */
 const CHILD_TIMEOUT_MS = 10000;
@@ -89,7 +89,7 @@ function lstatOf(path) {
 
 /** @param {Refusal} r */
 function refuse(r) {
-  emit({ ok: false, reason: r.reason, detail: r.detail, ...(r.issues ? { issues: r.issues } : {}), ...(r.files ? { files: r.files } : {}), hint: r.hint });
+  emit({ ok: false, reason: r.reason, detail: r.detail, ...(r.issues ? { issues: r.issues } : {}), ...(r.files ? { files: r.files } : {}), ...(r.output_file ? { output_file: r.output_file } : {}), hint: r.hint });
 }
 
 /** @param {string} dir @returns {Refusal} */
@@ -1256,16 +1256,20 @@ async function landingSuiteCall(dir, id) {
   if (gate.ok === false) return refuse({ reason: gate.reason, detail: gate.detail, hint: gate.hint || RECORD_HINTS[gate.reason] || 'fix what the detail names, then re-run; nothing was run' });
   if (gate.command === null) return emit({ ok: true, ...landingAnswer(gate.was, warnings), commit: null });
   const branch = gate.was.landing_branch;
-  const ran = await runSuite(root, gate.command);
+  // D-35: what the command printed stays in a file of the landing's own, so the review can show a failure; the ignore line goes in before the file is made
+  const ignored = ignoreLandingFiles(root, fromRoot(root, landingOutGlob(resolve(agile))));
+  if ('reason' in ignored) return refuse(ignored);
+  const ran = await runSuite(root, gate.command, landingOutFile(agile, sprint));
   if (ran.ran === false) {
     return refuse({ reason: 'suite-not-run', detail: `the test command couldn't be started: ${ran.detail}`, hint: `check workflow.test_command, then run it on ${branch}; no pass was recorded` });
   }
+  const output_file = fromRoot(root, resolve(landingOutFile(agile, sprint)));
   if (ran.killed) {
-    return refuse({ reason: 'suite-killed', detail: `the test command ran past its ${ran.bound / 1000} s bound and was stopped`,
+    return refuse({ reason: 'suite-killed', detail: `the test command ran past its ${ran.bound / 1000} s bound and was stopped`, output_file,
       hint: `run the command on ${branch} to see why it runs so long; no pass was recorded` });
   }
   if (ran.code !== 0) {
-    return refuse({ reason: 'suite-failed', detail: `the test command ${ran.code === null ? `was stopped by ${ran.signal}` : `exited ${ran.code}`}`,
+    return refuse({ reason: 'suite-failed', detail: `the test command ${ran.code === null ? `was stopped by ${ran.signal}` : `exited ${ran.code}`}`, output_file,
       hint: `run the command on ${branch} to see what failed; no pass was recorded` });
   }
   // the suite ran outside every lock, so the landing may have been reset and picked again meanwhile: a pass is written only for the tip it ran on
