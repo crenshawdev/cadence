@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 // the only place a direct provider HTTPS call happens: review, consult (angles when stuck) and detect-models
-// output is provider-enforced, never scraped; DeepSeek only has json_object, so its schema rides the prompt
+// output is provider-enforced, never scraped; DeepSeek and DeepInfra only have json_object, so their schema rides the prompt
 // review and consult over the prompt cap are refused before any request, never truncated
 // every outbound string crosses fence() before the cap, so what's measured is what's sent
 //
 // Usage:
-//   review-provider.mjs review  --provider <openai|gemini|deepseek> --model <id>
+//   review-provider.mjs review  --provider <openai|gemini|deepseek|deepinfra> --model <id>
 //                               [--effort <level>] [--payload <file>|-]
 //                               [--key-file <path>] [--trigger <name>]
 //                               [--sprint <file> [--story <file>]]
 //       payload (stdin/file): {instruction, artifact} -> {ok, findings[]}
 //       --trigger names the review trigger this call fired for; it rides the provider trace event. Optional.
-//   review-provider.mjs consult --provider <openai|gemini|deepseek> --model <id>
+//   review-provider.mjs consult --provider <openai|gemini|deepseek|deepinfra> --model <id>
 //                               [--effort <level>] [--payload <file>|-]
 //                               [--key-file <path>] [--sprint <file> [--story <file>]]
 //       payload (stdin/file): {situation} -> {ok, angles[]}  (dead-end help)
-//   review-provider.mjs detect-models --provider <openai|gemini|deepseek> [--key-file <path>]
+//   review-provider.mjs detect-models --provider <openai|gemini|deepseek|deepinfra> [--key-file <path>]
 // --sprint and --story name the agile path's sprint and story files, which an agile call records under; on an agile
 // project with neither the call records nothing
 // --key-file overrides the shared env-file path (config review.key_file); an
@@ -94,7 +94,7 @@ process.on('uncaughtException', unwind);
 
 /** What each flag needs after it, in this bin's own wording. */
 const NEEDS = {
-  '--provider': 'a provider name after it: --provider <openai|gemini|deepseek>',
+  '--provider': 'a provider name after it: --provider <openai|gemini|deepseek|deepinfra>',
   '--model': 'a model id after it: --model <id>',
   '--effort': 'a reasoning effort after it: --effort <name>',
   '--payload': 'a payload file after it: --payload <file> (or omit it for stdin)',
@@ -121,7 +121,8 @@ export function parseArgs(argv) {
 }
 
 // env var first, then one shared env file at ${XDG_CONFIG_HOME:-~/.config}/cadence/providers.env; config holds the path
-const ENV_VAR = { openai: 'OPENAI_API_KEY', gemini: 'GEMINI_API_KEY', deepseek: 'DEEPSEEK_API_KEY' };
+const ENV_VAR = { openai: 'OPENAI_API_KEY', gemini: 'GEMINI_API_KEY', deepseek: 'DEEPSEEK_API_KEY',
+  deepinfra: 'DEEPINFRA_API_KEY' };
 
 function providersEnvPath(override) {
   if (override) return override.replace(/^~(?=\/|$)/, os.homedir());
@@ -609,6 +610,55 @@ function usageOf(usage, input, output) {
   };
 }
 
+// every adapter reads a provider's /models list through here: a null or non-object entry, or a list that is no array,
+// is dropped instead of throwing, so detect-models still returns the valid ids
+function listedIds(list, pick) {
+  if (!Array.isArray(list)) return [];
+  return list.map((m) => (m && typeof m === 'object' ? pick(m) : undefined))
+    .filter((id) => typeof id === 'string');
+}
+
+// the Chat Completions json_object request DeepSeek and DeepInfra share: neither takes a schema, so it rides the system prompt
+// inject the bare schema, since a {name, schema} wrapper invites the model to echo the wrapper back
+function chatJsonRequest({ model, effort, system, user, schema }) {
+  const sys = `${system}\n\nRespond with ONLY a single JSON object that` +
+    ` conforms to this JSON schema - the object itself is the result, not` +
+    ` the schema; no prose, no markdown fences:\n` + JSON.stringify(schema);
+  const body = {
+    model,
+    messages: [
+      { role: 'system', content: sys },
+      { role: 'user', content: user },
+    ],
+    response_format: { type: 'json_object' },
+  };
+  // DeepSeek takes reasoning_effort low|medium|high and 400s on minimal and xhigh; DeepInfra documents none|low|medium|high
+  // so clamp both to the nearest instead of dropping the reviewer, and let none through
+  const eff = effort === 'minimal' ? 'low' : effort === 'xhigh' ? 'high' : effort;
+  if (eff) body.reasoning_effort = eff;
+  return { path: '/chat/completions', method: 'POST', body };
+}
+
+// the Chat Completions adapter DeepSeek and DeepInfra share: same wire, same reply shape, only the base differs
+// completion_tokens is read as reported: DeepSeek counts reasoning in it, and DeepInfra's docs don't say either way
+function chatCompletionsAdapter(base) {
+  return {
+    base,
+    authHeaders: (key) => ({ authorization: `Bearer ${key}` }),
+    structuredRequest: chatJsonRequest,
+    extractText(json) {
+      const content = json?.choices?.[0]?.message?.content;
+      return typeof content === 'string' ? content : undefined;
+    },
+    extractUsage(json) {
+      const u = json?.usage;
+      return usageOf(u, u?.prompt_tokens, u?.completion_tokens);
+    },
+    detectRequest() { return { path: '/models', method: 'GET' }; },
+    extractModels(json) { return listedIds(json?.data, (m) => m.id); },
+  };
+}
+
 // provider adapters: the only provider-specific bytes live here; wire details are pinned in references/provider-api.md
 export const ADAPTERS = {
   openai: {
@@ -650,7 +700,7 @@ export const ADAPTERS = {
       return usageOf(u, u?.input_tokens, u?.output_tokens);
     },
     detectRequest() { return { path: '/v1/models', method: 'GET' }; },
-    extractModels(json) { return (json.data || []).map((m) => m.id); },
+    extractModels(json) { return listedIds(json?.data, (m) => m.id); },
   },
 
   gemini: {
@@ -692,11 +742,12 @@ export const ADAPTERS = {
     },
     detectRequest() { return { path: '/v1beta/models', method: 'GET' }; },
     extractModels(json) {
-      return (json.models || [])
-        .filter((m) => !m.supportedGenerationMethods ||
-          m.supportedGenerationMethods.includes('generateContent'))
-        // model names come back as "models/<id>"; strip the prefix.
-        .map((m) => (m.name || '').replace(/^models\//, ''));
+      // model names come back as "models/<id>"; strip the prefix.
+      return listedIds(json?.models, (m) => {
+        const methods = m.supportedGenerationMethods;
+        if (Array.isArray(methods) && !methods.includes('generateContent')) return undefined;
+        return typeof m.name === 'string' ? m.name.replace(/^models\//, '') : undefined;
+      });
     },
   },
 
@@ -705,38 +756,14 @@ export const ADAPTERS = {
     // so the schema is injected into the system prompt and validateFindings/validateConsult assert the shape on return
     // json_object mode needs the word "json" in the prompt, which the injected schema supplies
     // reasoning_effort is honored by thinking models and ignored by others
-    base: 'https://api.deepseek.com',
-    authHeaders: (key) => ({ authorization: `Bearer ${key}` }),
-    structuredRequest({ model, effort, system, user, schema }) {
-      // inject the bare schema, since a {name, schema} wrapper invites the model to echo the wrapper back
-      const sys = `${system}\n\nRespond with ONLY a single JSON object that` +
-        ` conforms to this JSON schema - the object itself is the result, not` +
-        ` the schema; no prose, no markdown fences:\n` + JSON.stringify(schema);
-      const body = {
-        model,
-        messages: [
-          { role: 'system', content: sys },
-          { role: 'user', content: user },
-        ],
-        response_format: { type: 'json_object' },
-      };
-      // reasoning_effort takes low|medium|high only, and DeepSeek 400s on minimal and xhigh,
-      // so clamp to the nearest instead of dropping the reviewer
-      const eff = effort === 'minimal' ? 'low' : effort === 'xhigh' ? 'high' : effort;
-      if (eff) body.reasoning_effort = eff;
-      return { path: '/chat/completions', method: 'POST', body };
-    },
-    extractText(json) {
-      const content = json?.choices?.[0]?.message?.content;
-      return typeof content === 'string' ? content : undefined;
-    },
-    // like OpenAI's, completion_tokens already includes the reasoning tokens
-    extractUsage(json) {
-      const u = json?.usage;
-      return usageOf(u, u?.prompt_tokens, u?.completion_tokens);
-    },
-    detectRequest() { return { path: '/models', method: 'GET' }; },
-    extractModels(json) { return (json.data || []).map((m) => m.id); },
+    ...chatCompletionsAdapter('https://api.deepseek.com'),
+  },
+
+  deepinfra: {
+    // DeepInfra's OpenAI-compatible Chat Completions, under /v1/openai: the DeepSeek wire shape, so json_object with the
+    // schema in the system prompt, and validateFindings/validateConsult assert the shape on return
+    // reasoning_effort is honored by reasoning models and ignored by others
+    ...chatCompletionsAdapter('https://api.deepinfra.com/v1/openai'),
   },
 };
 

@@ -10,7 +10,7 @@ the branch is taken, and nothing else in the review subsystem reads it.
 
 ## The cross-model arm
 
-- **any cross-model provider** (`openai` / `gemini` / `deepseek`, ...): an API
+- **any cross-model provider** (`openai` / `gemini` / `deepseek` / `deepinfra`, ...): an API
   call runs nothing, so this is the one backend that cannot resolve a reference
   itself. The workflow path composes the payload the same way and hands the
   seam call to a wrapper agent (`references/review-workflow.md`). Compose the

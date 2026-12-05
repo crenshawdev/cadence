@@ -6,7 +6,7 @@ reviewer loop. Two backends, one finding schema:
 - `claude-subagent` (default, zero-dep): spawn the `cad-reviewer` agent via the
   spawn-agent seam, prompted to REFUTE the artifact. Bounded by that seam's turn
   cap, `maxTurns: 200`.
-- cross-model (`openai` / `gemini` / `deepseek`, ... - any provider with an
+- cross-model (`openai` / `gemini` / `deepseek` / `deepinfra`, ... - any provider with an
   adapter): the call-review-provider seam (`bin/review-provider.mjs`), a
   provider API call.
 
@@ -130,7 +130,7 @@ Otherwise start no workflow, Read
 dispatches the reviewers by hand, and keep the bullet below for any cross-model
 provider in the set.
 
-- **any cross-model provider** (`openai` / `gemini` / `deepseek`, ...): an API
+- **any cross-model provider** (`openai` / `gemini` / `deepseek` / `deepinfra`, ...): an API
   call runs nothing, so this is the one backend that cannot resolve a reference
   itself. These rules bind whether or not you read the procedure below.
   **This arm gets NO lifecycle bracket, deliberately**: the seam reads the

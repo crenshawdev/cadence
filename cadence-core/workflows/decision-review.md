@@ -67,7 +67,7 @@ The reviewer set is `review.reviewers[]`, filtered as the two arms below state:
   the effort its agent file pins, and `review.decision_review.tier` and
   `.effort` reach the cross-model arm below only.
 - **cross-model** (any provider in `review.reviewers` - `openai`, `gemini`,
-  `deepseek`, ...), only when `review.reviewers` names it AND the user-global
+  `deepseek`, `deepinfra`, ...), only when `review.reviewers` names it AND the user-global
   config names it too - the `reviewers_global` list
   `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-reviewer`
   returns (relay its `warnings[]`, seam-spawn-agent.md), never a raw read of
