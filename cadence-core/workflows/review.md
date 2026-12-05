@@ -340,8 +340,8 @@ Make these calls, in this order, each after the one before it passed:
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-suite --id <N>
    ```
 
-   A pick that answers `collision` prints its `files`, `detail` and `hint` and ends
-   the run, until its own step is written.
+   A pick that answers `collision` goes to step 7a. When step 7a's fix ends in a
+   settled pick, the run goes on from this call's suite call.
 5. Switch to the release branch the answer names in `release_branch`, then finish:
 
    ```
@@ -376,6 +376,93 @@ ready. A held story is named as held, with refinement as where it is split. That
 sprint's branch is deleted. That the sprint stays in review as sent back until its
 retrospective, which isn't built yet (D-22). The run ends here and starts no other
 step (D-06).
+</step>
+
+<step name="collision">
+Step 7a. A pick answered `collision` (D-21). The pick has aborted, so the landing
+branch is at its base and HEAD is on it. Print the answer's `files`, then ask once,
+through the ask-user seam, with no option recommended:
+
+- header: "Collision"
+- question: "The landing's picks and the release branch both changed the same lines in these files. Who fixes it?"
+- options:
+  - "An agent - it cherry-picks the landing's picks, settles those files and commits"
+  - "I will - you get the git lines to redo the picks by hand"
+
+The run settles no file itself and never resolves a conflict in the main session. It
+offers no third option, such as sending the colliding story back.
+
+**An agent.** Note `git rev-parse HEAD`, the landing's base. Make the run's scratch
+directory with step 2a's `mktemp` line, unless step 2a made one, and keep the printed
+path as a literal. Write a plan of one task to `<the scratch directory>/landing-plan.md`
+with the Write tool:
+
+```markdown
+# Landing collision: sprint <N>
+
+files:
+  - <each path in the answer's files>
+
+### Task 1: Settle the landing's picks
+
+- **Files:** <each path in the answer's files>
+- **Action:** On the branch `<landing_branch>`, where HEAD is, cherry-pick these commits in this order, one per line: <each pick of step 7's start answer, taking its `accepted` entries in the answer's order>. The pick collides in the files above. Settle them so each side's change stands, `git add` them, continue the cherry-pick until every pick is in, and commit. Change nothing else.
+- **Verify:** `git rev-parse -q --verify CHERRY_PICK_HEAD` prints nothing and `git status --porcelain --untracked-files=no` prints nothing.
+```
+
+Resolve and bracket the executor with the sprint alone, relay each `warnings[]` entry
+once for the run, and dispatch the `agent_type` it returns as
+`references/seam-spawn-agent.md` states:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-executor --sprint <the sprint's file> --bracket-read "CLAUDE.md,<the scratch directory>/landing-plan.md"
+```
+
+The prompt follows build.md's executor prompt, with the sprint and no story, and it
+opens by saying what it is, a landing-collision dispatch. In this order:
+"Landing-collision dispatch: sprint <N>, no story."; project `CLAUDE.md` if present; the `surfaces` the
+resolve answered, verbatim; with `testing.scope` set, the line "A testing policy is
+active."; the plan by its absolute path, `<the scratch directory>/landing-plan.md`; the
+sprint's file; the report path `<the scratch directory>/landing-report.md`; the commit
+scope `<N>-landing`; and the mode line "Sequential executor on the normal working tree."
+
+Close the bracket once it is back, whatever it returned:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint <the sprint's file> --role cad-executor --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
+```
+
+Then run `git rev-parse -q --verify CHERRY_PICK_HEAD`. A commit means a cherry-pick is
+still open: run `git cherry-pick --abort`, say the collision is unresolved, print the
+user's lines below and end. Otherwise the agent's fix goes through the diff review
+before the landing goes on: fire the `diff` trigger as `references/review-triggers.md`
+states it, a sprint's fire as step 2a's is, with the landing's base noted above as
+`base_ref` and `git rev-parse HEAD` as `head_ref`, and the gate as the fire's own
+resolve gives it. At `off` it fires nothing. When the gate holds the landing, because a
+blocking fire fails or the user picks findings to fix under `adjudicated`, print those
+findings, say the landing isn't going on, and end: the pick stays unsettled.
+
+Then the landing goes on. Make the settled pick, which takes the landing branch's tip:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-pick --id <N> --settled
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and end. On `ok:true`, go on
+as step 7 does from its suite call: the suite, the switch to the release branch, the
+finish and the records commit, with the same refusals and the same report.
+
+**The user.** Print the lines that redo the pick by hand, and end the run:
+
+```
+git switch '<landing_branch>'
+git cherry-pick <each pick, in the order the start's answer gives them>
+```
+
+Say to settle the listed files and commit them there, and that `/cad-next` then takes
+the landing up from the settled pick (D-26). The run prints no script call for the
+user to make: the settled pick, the suite call, the finish and the records commit are
+made by the next step.
 </step>
 
 <step name="fix-inside">
