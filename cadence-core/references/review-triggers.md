@@ -25,16 +25,19 @@ to `adjudication`, `deferred record` and `review-file`, a task's passes
 re-arm is counted and recorded under its sprint and story, and its other
 receipts pass the same two flags. A task's `plan` fire's re-arm is counted and
 recorded with `<slug>` as its `<k>`, and its other receipts pass no `--plan`.
+A sprint's own fire, the sprint review's, passes `--sprint <sprint>` alone
+wherever a story's fire passes both, and keeps its records in the folder beside
+the sprint's file.
 
 ### 1. Gate
 Resolve the bundle ONCE through the routing seam:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-reviewer [--sprint <sprint> --story <story>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-reviewer [--sprint <sprint> [--story <story>]]
 ```
 
-A story's fire passes its sprint and story: a resolve given neither records
-nothing on an agile project.
+A story's fire passes its sprint and story, and a sprint's own fire its sprint: a
+resolve given neither records nothing on an agile project.
 
 **ONE resolve per FIRE, owed before any backend is chosen.** This call appends
 the `routing/resolve` for the reviewer role, so a fire that skips it leaves no

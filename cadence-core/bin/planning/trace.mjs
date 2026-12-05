@@ -388,6 +388,8 @@ function cmdTrace(dir, sub, opts) {
     // an agile call names its sprint and story by file, in the phase and plan slots: the file judge answers for them, not phaseGuard
     let parsedPhase;
     let story;
+    // the file whose records folder holds the fire a receipt settles: a story's, or the sprint's when the fire is its own
+    let recordsFile;
     if (opts.sprint !== undefined || opts.story !== undefined) {
       for (const flag of ['phase', 'plan']) {
         if (opts[flag] !== undefined) {
@@ -403,6 +405,7 @@ function cmdTrace(dir, sub, opts) {
       }
       parsedPhase = { raw: judged.sprint };
       story = judged.story;
+      recordsFile = story ?? judged.sprint;
     } else {
       parsedPhase = phaseGuard(`trace ${sub}`, dir, opts.phase, `trace ${sub} needs --phase <N>`,
         `pass --phase <N> for the phase this event belongs to, then re-run the ${sub} - nothing was`
@@ -597,7 +600,7 @@ function cmdTrace(dir, sub, opts) {
     // an absent record skips the check (an old fire, an advisory arm), or those fires would be unrecordable here too
     // one lookup and one parse of the fire's record, shared by both checks and made only if one of them needs it
     const loadRecord = fireRecordLoader(dir, parsedPhase.raw, {
-      trigger, plan, sha: flags['--sha'], base: flags['--base'], round, story,
+      trigger, plan, sha: flags['--sha'], base: flags['--base'], round, recordsFile,
     });
     const recount = recountReceipt(loadRecord, { round, settled });
     if (!recount.ok) return fail(recount.reason, recount.detail, recount.hint);
@@ -804,19 +807,20 @@ const RANGE_DISCRIMINATOR = /^([0-9a-f]{7,40})-([0-9a-f]{7,40})$/;
  * Two candidates answer '', not a guess: a check that might read another fire's rulings refuses a correct receipt.
  * Homes by phase: `phases/<N>/records/`, or every folder under `tasksHome` for a task's 0, since a receipt carries no slug.
  * A story's receipt looks in that story's own records folder, and its `plan` is the story's file, so no `plan-<k>` name is tried.
+ * A sprint's own receipt looks in the folder beside the sprint's file, and tries no `plan-<k>` name either.
  * `deferred/<N>/` is deliberately left out (see fireHome); `trigger` goes through RECORD_TOKEN before `join`.
  * @param {string} dir @param {string|number} phaseRaw
  * @param {string|undefined} trigger @param {any} plan @param {any} sha
- * @param {number} round @param {any} [base] @param {string} [story] a story's file from the planning root
+ * @param {number} round @param {any} [base] @param {string} [recordsFile] the story's file from the planning root, or the sprint's for its own fire
  * @returns {string}
  */
-function recordForFire(dir, phaseRaw, trigger, plan, sha, round, base, story) {
+function recordForFire(dir, phaseRaw, trigger, plan, sha, round, base, recordsFile) {
   if (typeof trigger !== 'string' || !RECORD_TOKEN.test(trigger)) return '';
   /** @type {string[]} */
   let homes = [];
-  if (story !== undefined) {
+  if (recordsFile !== undefined) {
     // a real folder first, as the tasks arm judges its own: a link to one is never walked, and one not made yet holds nothing
-    const sdir = storyRecordsDir(join(dir, story));
+    const sdir = storyRecordsDir(join(dir, recordsFile));
     if (realChain(dir, fromRoot(dir, sdir))) homes = [sdir];
   } else if (String(phaseRaw) !== '0') {
     homes = [phaseRecordsDir(join(dir, 'phases', String(phaseRaw)))];
@@ -867,7 +871,7 @@ function recordForFire(dir, phaseRaw, trigger, plan, sha, round, base, story) {
     if (hits.length === 1) return regular(hits[0].home, hits[0].name);
   }
 
-  const planKey = story !== undefined || plan === undefined || plan === null ? '' : String(plan).trim();
+  const planKey = recordsFile !== undefined || plan === undefined || plan === null ? '' : String(plan).trim();
   if (planKey) {
     const discriminator = `plan-${planKey}`;
     // refused as the writer refuses it: a discriminator outside this grammar names no record it could have written
@@ -909,7 +913,7 @@ function recordForFire(dir, phaseRaw, trigger, plan, sha, round, base, story) {
  * `null` is an absent record. An unreadable one comes back with `record: undefined` and the file's name, so each check
  * words its own refusal; the parse error isn't quoted back, since the redaction census counts echoes.
  * @param {string} dir @param {string|number} phaseRaw
- * @param {{trigger: string|undefined, plan: any, sha: any, base?: any, round: number, story?: string}} fire
+ * @param {{trigger: string|undefined, plan: any, sha: any, base?: any, round: number, recordsFile?: string}} fire
  * @returns {() => {rel: string, record: any, readable: boolean}|null}
  */
 function fireRecordLoader(dir, phaseRaw, fire) {
@@ -917,7 +921,7 @@ function fireRecordLoader(dir, phaseRaw, fire) {
   let loaded;
   return () => {
     if (loaded !== undefined) return loaded;
-    const file = recordForFire(dir, phaseRaw, fire.trigger, fire.plan, fire.sha, fire.round, fire.base, fire.story);
+    const file = recordForFire(dir, phaseRaw, fire.trigger, fire.plan, fire.sha, fire.round, fire.base, fire.recordsFile);
     if (!file) return (loaded = null);
     const rel = relative(dir, file);
     try {

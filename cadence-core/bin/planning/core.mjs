@@ -494,11 +494,11 @@ const RECORD_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
  * A fire's sprint and story, judged, or null when it named neither: they stand where --phase and --task do, so each is
- * refused beside them. A sprint with no story is refused too, since a sprint has no records home of its own here.
- * A refusal is emitted here and answers `refused`; the one home of these sentences. One shape, as resolveRange has: strict
- * is off in CI, where a JSDoc union doesn't narrow.
+ * refused beside them. A sprint with no story is the sprint's own fire, the sprint review's, and its records are beside the
+ * sprint's file; a story with no sprint is refused. A refusal is emitted here and answers `refused`; the one home of these
+ * sentences. One shape, as resolveRange has: strict is off in CI, where a JSDoc union doesn't narrow.
  * @param {string} face @param {string} dir @param {any} opts
- * @returns {{refused: boolean, sprint: string, story: string} | null}
+ * @returns {{refused: boolean, sprint: string, story?: string} | null}
  */
 function fireStory(face, dir, opts) {
   if (opts.sprint === undefined && opts.story === undefined) return null;
@@ -510,10 +510,10 @@ function fireStory(face, dir, opts) {
     }
   }
   const judged = judgeSprintStory(dir, opts.sprint, opts.story);
-  if (judged.ok === false || judged.story === undefined) {
-    fail('bad-args', `${face} ${judged.ok === false ? judged.reason : '--sprint needs --story, the story the fire belongs to'}`,
-      'name a plain file inside the agile folder for each, with no space or comma in its path, and give --story with'
-      + ' --sprint - nothing was written');
+  if (judged.ok === false) {
+    fail('bad-args', `${face} ${judged.reason}`,
+      'name a plain file inside the agile folder for each, with no space or comma in its path, and give --story only'
+      + ' with --sprint - nothing was written');
     return { refused: true, sprint: '', story: '' };
   }
   return { refused: false, sprint: judged.sprint ?? '', story: judged.story };
@@ -528,7 +528,8 @@ function fireStory(face, dir, opts) {
  * @param {any} opts
  * @returns {{n: string, trigger: string, discriminator: string, round: number,
  *            base: string, head: string, task?: string, story?: string} | null}
- *   `task` is only there when the fire named one. A story's fire carries `n` as its sprint's file and `story` as its own.
+ *   `task` is only there when the fire named one. An agile fire carries `n` as its sprint's file, and `story` as its own
+ *   when it is a story's: a sprint's fire has none, and `fireHome` reads `n` as the sprint's file.
  */
 function fireIdentity(face, dir, opts) {
   // an agile fire names a sprint and a story, each a file, where a phase fire names --phase and a task fire --task
@@ -632,9 +633,11 @@ function fireIdentity(face, dir, opts) {
  * @returns {string|null}
  */
 function fireHome(dir, n, what, task, story) {
-  if (story) {
+  // a sprint's own fire names no story or task, and `n` is its sprint's file, which no phase spelling can be on this path
+  const file = story || (!task && onAgilePath(dir) && agileFileJudge(dir, join(dir, String(n))).ok ? String(n) : '');
+  if (file) {
     // like a phase's records folder: the writer makes it on its first write, and one already there must be real
-    const sdir = storyRecordsDir(join(dir, story));
+    const sdir = storyRecordsDir(join(dir, file));
     const rel = fromRoot(dir, sdir);
     let sstat = null;
     if (realChain(dir, dirname(rel))) {
