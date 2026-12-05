@@ -499,7 +499,7 @@ files:
 ### Task 1: Settle the landing's picks
 
 - **Files:** <each path in the answer's files>, and any file a later pick stops on
-- **Action:** On the branch `<landing_branch>`, where HEAD is, cherry-pick these commits in this order, one per line: <each pick of step 7's start answer, taking its `accepted` entries in the answer's order>. The pick collides in the files above, and a later pick may stop on other files: settling those is this task too. Settle them so each side's change stands, `git add` them, continue the cherry-pick until every pick is in, and commit. Change nothing else.
+- **Action:** On the branch `<landing_branch>`, where HEAD is, cherry-pick these commits in this order with `git cherry-pick -x`, pick by pick, one per line: <each pick of step 7's start answer, taking its `accepted` entries in the answer's order>. Every pick has to end up on the branch: a pick that leaves nothing to commit is still committed, as an empty commit with `git commit --allow-empty --no-edit`, and never skipped. The pick collides in the files above, and a later pick may stop on other files: settling those is this task too. Settle them so each side's change stands, `git add` them, continue the cherry-pick until every pick is in, and commit. Change nothing else.
 - **Verify:** `git rev-parse -q --verify CHERRY_PICK_HEAD` prints nothing and `git status --porcelain --untracked-files=no` prints nothing.
 ```
 
@@ -562,10 +562,10 @@ landing up from there once what was said is settled.
 
 ```
 git switch '<landing_branch>'
-git cherry-pick <each pick, in the order the start's answer gives them>
+git cherry-pick -x <each pick, in the order the start's answer gives them>
 ```
 
-Say that where a pick stops, the user settles its files, `git add`s them and runs
+Say that every pick has to be there, and that a pick replayed without `-x`, skipped or left out is refused when `/cad-next` takes the landing up. Say that where a pick stops, the user settles its files, `git add`s them and runs
 `git cherry-pick --continue`, and does the same at each pick that stops after it, until
 the sequence finishes. A plain `git commit` ends only the pick it stopped on and leaves
 the rest unpicked. Then `/cad-next` takes the landing up from the settled pick (D-26). The run prints no script call for the
