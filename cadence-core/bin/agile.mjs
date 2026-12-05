@@ -891,7 +891,13 @@ function backlogCombine(root, agile, { release, tip, releaseName, sprintName }) 
   if (got.ok === false) return got;
   const [b, r, s] = [got.shas.base, got.shas.release, got.shas.sprint].map((x) => x.slice(0, 10));
   const done = combineCopies(got.texts, path, { base: `${b}, where ${sprintName} left ${releaseName}`, release: `${releaseName} at ${r}`, sprint: `${sprintName} at ${s}` });
-  return done.ok === false ? { ...done, hint: `fix ${path} on the branch that holds it wrong and commit it there, then re-run; nothing was merged` } : done;
+  if (done.ok === false) return { ...done, hint: `fix ${path} on the branch that holds it wrong and commit it there, then re-run; nothing was merged` };
+  // a sprint that deleted the backlog holds no order to combine with release's, and a combine would carry on as if it had emptied it
+  if (done.text !== null && got.texts.sprint === null) {
+    return { ok: /** @type {const} */ (false), reason: 'records-collision', files: [path], detail: `${sprintName} deleted ${path} and ${releaseName} changed it since ${sprintName} left ${releaseName}, so there is no backlog on ${sprintName} to combine with`,
+      hint: `put ${path} back on ${sprintName} and commit it there, then re-run; nothing was merged` };
+  }
+  return done;
 }
 
 /**
