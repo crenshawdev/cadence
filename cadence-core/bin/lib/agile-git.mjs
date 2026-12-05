@@ -238,7 +238,7 @@ function landed(root, tip, sha) {
  * One merge runs at a time per repository: a second call waits, then refuses.
  * A caller that worked some files out itself hands them in `settled`, each a path from `root` with its whole text, with `at`, the commit of `into` they were worked
  * out against. The merge writes each over whatever git made of that path and stages it, and a collision in those paths alone is no collision. This file judges
- * none of the texts (D-21). A merge whose HEAD isn't at `at` is refused with nothing merged.
+ * none of the texts (D-21). A merge whose HEAD isn't at `at` is refused with nothing merged, `files` empty or not.
  * @param {string} root @param {{into: string, sha: string, name: string, settled?: {at: string, files: {path: string, text: string}[]}}} what the branch HEAD must be on, the commit to merge, that commit's branch name
  * @returns {MergeAnswer}
  */

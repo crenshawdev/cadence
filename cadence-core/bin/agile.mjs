@@ -902,15 +902,18 @@ function backlogCombine(root, agile, { release, tip, releaseName, sprintName }) 
 
 /**
  * D-32: what an accept's merge settles itself when both branches changed the backlog: the combined backlog, and each record of the sprint's branch that names a renumbered
- * item, written naming its new number. A record the release branch changed as well is left to git's merge. @param {string} root @param {string} agile
+ * item, written naming its new number. A record the release branch changed as well can't be: git's merge would keep the old number in it, so the call is refused. The answer
+ * always names `at`, so a release branch that moves before the merge is refused even when nothing was settled. @param {string} root @param {string} agile
  * @param {{release: string, tip: string, releaseName: string, sprintName: string}} at `release` is the release branch's commit
  */
 function backlogSettle(root, agile, at) {
   const combined = backlogCombine(root, agile, at);
   if (combined.ok === false) return combined;
-  if (combined.text === null) return { ok: /** @type {const} */ (true), settled: undefined, renumbered: [] };
+  if (combined.text === null) return { ok: /** @type {const} */ (true), settled: { at: at.release, files: [] }, renumbered: [] };
   const dir = fromRoot(root, resolve(agile));
   const files = [{ path: fromRoot(root, resolve(backlogFile(agile))), text: combined.text }];
+  /** @type {string[]} */
+  const stale = [];
   if (combined.renumbered.length > 0) {
     const diff = changedPaths(root, { release: at.release, tip: at.tip, dir });
     if (diff.ok === false) return diff;
@@ -919,10 +922,16 @@ function backlogSettle(root, agile, at) {
       if (mine.ok === false) return mine;
       if (was.ok === false) return was;
       if (theirs.ok === false) return theirs;
-      if (mine.text === null || was.text !== theirs.text) continue;
+      if (mine.text === null) continue;
       const text = followRenumbering(agile, p.path, mine.text, combined.renumbered);
-      if (text !== mine.text) files.push({ path: `${dir}/${p.path}`, text });
+      if (text === mine.text) continue;
+      if (was.text !== theirs.text) stale.push(`${dir}/${p.path}`);
+      else files.push({ path: `${dir}/${p.path}`, text });
     }
+  }
+  if (stale.length > 0) {
+    return { ok: /** @type {const} */ (false), reason: 'records-collision', files: stale, detail: `${at.sprintName} and ${at.releaseName} both changed ${stale.join(', ')} since ${at.sprintName} left ${at.releaseName}, and ${at.sprintName}'s copy names a backlog item the merge renumbers, which git's own merge would leave under its old number`,
+      hint: `${at.releaseName} holds its own change to ${stale.length === 1 ? 'that file' : 'those files'}: take it out of ${at.releaseName} (git revert), then re-run; nothing was merged` };
   }
   return { ok: /** @type {const} */ (true), settled: { at: at.release, files }, renumbered: combined.renumbered };
 }
