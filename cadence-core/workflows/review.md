@@ -438,7 +438,19 @@ states it, a sprint's fire as step 2a's is, with the landing's base noted above 
 `base_ref` and `git rev-parse HEAD` as `head_ref`, and the gate as the fire's own
 resolve gives it. At `off` it fires nothing. When the gate holds the landing, because a
 blocking fire fails or the user picks findings to fix under `adjudicated`, print those
-findings, say the landing isn't going on, and end: the pick stays unsettled.
+findings, say the landing isn't going on, put the landing branch back at its base as
+below, and end. A later `landing-pick --settled` then refuses `not-settled` rather than
+take the held tip.
+
+**Back at the base.** Print the tip the agent left, `git rev-parse HEAD`, as the commit
+its work can be recovered from, then move the landing branch to the base noted above,
+with HEAD on it:
+
+```
+git switch -C '<landing_branch>' '<the landing's base>'
+```
+
+When git refuses, print what git said and end.
 
 Then the landing goes on. Make the settled pick, which takes the landing branch's tip:
 
