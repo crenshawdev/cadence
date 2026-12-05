@@ -1089,6 +1089,10 @@ export const CONTRACTS = {
     'sprint review': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the sprint's retrospective (D-22), read-only: the Evidence a write would store, or the stored record once written; the sprint's number is --id
+    'sprint retro': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // where the sprint's review stands (D-26), read-only; the sprint's number is --id
     'sprint standing': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

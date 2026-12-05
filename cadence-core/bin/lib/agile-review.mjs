@@ -141,26 +141,30 @@ function readFires(agile, home, storyHome) {
  * Everything the review of one sprint shows, for a sprint in any state: its number, status and outcome, its `done_when` entries exactly as its file holds them (D-08), and one
  * entry for each story in the sprint's order. `not_done` names the stories that aren't done, so a workflow never works that out itself. Each story carries its review fires,
  * `sprint_fires` the sprint's own, and `unreadable` names what couldn't be read, each with its story ('' for the sprint's own folder).
+ * Takes no lock: the caller holds the agile one (`sprintReview` does, and so does the retrospective's write, which works Evidence out inside its own).
  * @param {string} agile @param {string} sprint a sprint's number as the call spelled it
  */
+export function readSprintReview(agile, sprint) {
+  const had = readSprint(agile, sprint);
+  if (had.ok === false) return had;
+  const { number, status, review, done_when, stories: ids } = had.record;
+  /** @type {(Unreadable & {story: string})[]} */
+  const unreadable = [];
+  const stories = [];
+  for (const id of ids) {
+    const got = readStory(agile, id);
+    if (got.ok === false) return got;
+    const r = got.record;
+    const found = readFires(agile, storyRecordsDir(storyRecord(agile, id)), true);
+    unreadable.push(...found.unreadable.map((u) => ({ story: id, ...u })));
+    stories.push({ id, delivers: r.delivers, status: r.status, held: r.held, no_commit: r.no_commit, acceptance: checks(r.acceptance, r.result), fires: found.fires });
+  }
+  const own = readFires(agile, storyRecordsDir(sprintFile(agile, number)), false);
+  unreadable.push(...own.unreadable.map((u) => ({ story: '', ...u })));
+  return { ok: /** @type {const} */ (true), sprint: number, status, review, done_when, stories, not_done: stories.filter((s) => s.status !== 'done').map((s) => s.id), sprint_fires: own.fires, unreadable };
+}
+
+/** The review of one sprint under the agile lock. @param {string} agile @param {string} sprint a sprint's number as the call spelled it */
 export function sprintReview(agile, sprint) {
-  return underAgileLock(agile, () => {
-    const had = readSprint(agile, sprint);
-    if (had.ok === false) return had;
-    const { number, status, review, done_when, stories: ids } = had.record;
-    /** @type {(Unreadable & {story: string})[]} */
-    const unreadable = [];
-    const stories = [];
-    for (const id of ids) {
-      const got = readStory(agile, id);
-      if (got.ok === false) return got;
-      const r = got.record;
-      const found = readFires(agile, storyRecordsDir(storyRecord(agile, id)), true);
-      unreadable.push(...found.unreadable.map((u) => ({ story: id, ...u })));
-      stories.push({ id, delivers: r.delivers, status: r.status, held: r.held, no_commit: r.no_commit, acceptance: checks(r.acceptance, r.result), fires: found.fires });
-    }
-    const own = readFires(agile, storyRecordsDir(sprintFile(agile, number)), false);
-    unreadable.push(...own.unreadable.map((u) => ({ story: '', ...u })));
-    return { ok: /** @type {const} */ (true), sprint: number, status, review, done_when, stories, not_done: stories.filter((s) => s.status !== 'done').map((s) => s.id), sprint_fires: own.fires, unreadable };
-  });
+  return underAgileLock(agile, () => readSprintReview(agile, sprint));
 }
