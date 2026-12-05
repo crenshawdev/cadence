@@ -326,8 +326,10 @@ up again.
 On `ok:true`, report: the sprint's number, that it was accepted, the release
 branch, the merge commit the merge-back answer names in `commit` (when it is
 null, that there was nothing left to merge), and that the retrospective is the
-sprint's next step. The sprint's branch is not deleted. The run ends here and
-starts no other step.
+sprint's next step. When the answer's `renumbered` lists items, print one line for
+each: `BL-<old> is now BL-<new>`, its number on the sprint's branch and its new
+one. When it lists none, print nothing about it. The sprint's branch is not
+deleted. The run ends here and starts no other step.
 </step>
 
 <step name="not-right">
@@ -451,8 +453,10 @@ there once what the answer names is settled.
 
 **The report.** The stories that landed and the merge commit the finish names in
 `commit`. The stories that went back, and that they wait at the top of the backlog as
-ready. A held story is named as held, with refinement as where it is split. That the
-sprint's branch is deleted. That the sprint stays in review as sent back until its
+ready. A held story is named as held, with refinement as where it is split. When the
+answer's `renumbered` lists items, print one line for each: `BL-<old> is now
+BL-<new>`, its number on the sprint's branch and its new one. When it lists none,
+print nothing about it. That the sprint's branch is deleted. That the sprint stays in review as sent back until its
 retrospective, which isn't built yet (D-22). The run ends here and starts no other
 step (D-06).
 </step>
