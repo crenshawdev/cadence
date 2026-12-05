@@ -477,6 +477,61 @@ export function deleteBranchAt(root, name, at) {
   return { ok: /** @type {const} */ (true), deleted: true };
 }
 
+/**
+ * D-35: drops a started landing's branch, under the lock a pick and a merge take, so it never runs while one does. Every check comes first and
+ * `remove` (the landing's working files) runs only once they have passed, then the branch goes last, at the commit this call read for it, so a ref that
+ * moved since is kept. A call that stops between the two leaves a branch and no landing file, never a file naming a branch that is gone. Nothing is
+ * checked out (D-14). `branch` is '' for a landing that had nothing to land. The answer's `deleted` says whether a branch went.
+ * @param {string} root @param {{branch: string, release: string, picked: string, sprintBranch: string}} what @param {() => void} remove
+ */
+export function dropLandingBranch(root, what, remove) {
+  return underMergeLock(root, () => dropLocked(root, what, remove), 'dropped');
+}
+
+function dropLocked(root, { branch, release, picked, sprintBranch }, remove) {
+  const stay = (reason, detail, hint) => ({ ok: /** @type {const} */ (false), reason, detail, hint: `${hint}; nothing was dropped` });
+  const on = readCurrentBranch(root);
+  if (branch !== '' && on === branch) {
+    return stay('on-landing-branch', `HEAD is on ${branch}, which can't be deleted while it is checked out`, `run git switch ${sprintBranch}, then re-run`);
+  }
+  // the finish deletes the sprint's branch last, so a branch that is gone says the finish has run
+  const sprint = readBranch(root, sprintBranch);
+  if (sprint.ok === false) return sprint;
+  if (sprint.sha === null) {
+    return stay('landing-merged', `${sprintBranch} doesn't exist, so the landing's finish has run`, 'the finish is what is left: re-run agile.mjs sprint landing-finish with HEAD on the release branch');
+  }
+  if (picked !== '') {
+    const held = branchHolds(root, release, picked);
+    if (held.ok === false) return held;
+    if (held.held) {
+      return stay('landing-merged', `${release} already holds ${picked.slice(0, 10)}, the commit the landing's pick made, so the finish has made its merge`, `the finish is what is left: re-run agile.mjs sprint landing-finish with HEAD on ${release}`);
+    }
+  }
+  /** @type {string | null} */
+  let at = null;
+  if (branch !== '') {
+    const had = readBranch(root, branch);
+    if (had.ok === false) return had;
+    at = had.sha;
+    if (at !== null) {
+      const trees = git(root, ['worktree', 'list', '--porcelain']);
+      if (!trees.ok) return failed('list the worktrees');
+      if (trees.stdout.split('\n').includes(`branch refs/heads/${branch}`)) {
+        return stay('landing-checked-out', `${branch} is checked out in another worktree of this repository`, `switch that worktree to another branch, then re-run`);
+      }
+    }
+  }
+  remove();
+  if (at === null) return { ok: true, deleted: false };
+  const gone = git(root, ['update-ref', '-d', `refs/heads/${branch}`, at]);
+  if (!gone.ok) {
+    return { ok: false, reason: 'landing-branch-moved', detail: `${branch} moved off ${at.slice(0, 10)} while the landing was dropped, so it was kept`,
+      hint: `the landing's files are gone: look at what ${branch} holds, delete it with git branch -D ${branch} if it can go, then start the landing again` };
+  }
+  git(root, ['config', '--remove-section', `branch.${branch}`]);
+  return { ok: true, deleted: true };
+}
+
 
 export function headCommit(root) {
   const got = git(root, ['rev-parse', 'HEAD']);

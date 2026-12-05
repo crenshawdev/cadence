@@ -11,7 +11,7 @@ import {
   addItem, appendEntry, backlogProblem, combineBacklogs, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
 } from './agile-backlog.mjs';
 import {
-  agileLockFile, backlogFile, epicFile, landingFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, backlogFile, epicFile, landingFile, landingOutFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
 import { CAPTURE_HEADINGS } from './capture-file.mjs';
@@ -1461,6 +1461,27 @@ export function updateLanding(agile, number, step) {
     if (got.ok === false || got.record === undefined) return got;
     writeRecord(landingFile(agile, number), got.record);
     return got;
+  });
+}
+
+/**
+ * D-35: one step that drops a sprint's landing, inside the agile lock. `step` gets the file's record, or null when none was made, and `remove`, which
+ * takes away the landing's working files: the suite's output first and the landing file last. `step` makes every check before it calls `remove`, so a
+ * refusal leaves both files as they were. No sprint or story record changes here, and this file runs no git child.
+ * @param {string} agile @param {string | number} number
+ * @param {(had: AgileRecord | null, remove: () => void) => LandingStep} step
+ * @returns {LandingStep}
+ */
+export function dropLanding(agile, number, step) {
+  if (!validSprintNumber(number)) return no(`${JSON.stringify(number)} is not a sprint number like 1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const had = readLanding(agile, number);
+    if (had.ok === false && had.reason !== 'no-record') return had;
+    return step(had.ok ? had.record : null, () => {
+      for (const file of [landingOutFile(agile, number), landingFile(agile, number)]) {
+        try { unlinkFile(file); } catch (e) { if (/** @type {any} */ (e)?.code !== 'ENOENT') throw e; }
+      }
+    });
   });
 }
 

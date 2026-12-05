@@ -1114,6 +1114,10 @@ export const CONTRACTS = {
     'sprint landing-finish': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // D-35: drops a started landing, its branch and its working files and nothing else, so it can be started again; it takes the sprint's number and nothing else
+    'sprint landing-drop': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // makes a fix's branch cadence/fix-<slug> at main's commit, without checking it out
     'fix-branch': {
       '--slug': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
