@@ -827,6 +827,21 @@ function picksHeld(root, { branch, base, tip, picks }) {
       : `with HEAD on ${branch}, run git reset --hard ${base}, replay every pick with git cherry-pick -x in the landing's order, then re-run; nothing was recorded` };
 }
 
+/**
+ * The commits a landing branch holds past `base` up to `tip`, on its first-parent line, each with the originals it is the copy of (D-15): a commit that names originals in `(cherry picked from commit <id>)` lines, as a pick settled by hand does,
+ * when every one of the landing's `picks` is named so; else the one pick that sits at its position, which is what the script's own pick (`pickOnto`, one commit for each pick in the landing's order, no -x) leaves, when the counts agree. A branch that is neither gives no copy.
+ * Nothing is written. @param {string} root @param {{base: string, tip: string, picks: string[]}} what
+ */
+export function landedCopies(root, { base, tip, picks }) {
+  const log = merging(root, ['log', '-z', '--reverse', '--first-parent', '--no-merges', '--format=%H%n%B', `${base}..${tip}`, '--']);
+  if (!log.ok) return mergeFailed('read the commits on the landing branch', log.timedOut);
+  const commits = log.stdout.split('\0').filter((m) => m !== '').map((m) => ({ sha: m.slice(0, m.indexOf('\n')),
+    names: [...m.matchAll(/^\(cherry picked from commit ([0-9a-f]{40,64})\)$/gm)].map((x) => x[1]).filter((id) => picks.includes(id)) }));
+  if (picks.every((p) => commits.some((c) => c.names.includes(p)))) return { ok: /** @type {const} */ (true), copies: commits.map((c) => ({ copy: c.sha, originals: c.names })) };
+  if (commits.length === picks.length) return { ok: /** @type {const} */ (true), copies: commits.map((c, i) => ({ copy: c.sha, originals: [picks[i]] })) };
+  return { ok: /** @type {const} */ (true), copies: [] };
+}
+
 /** The suite's own bound: nine minutes, under the host's ten-minute hold on one Bash step. */
 const SUITE_TIMEOUT_MS = 540000;
 /** What a suite gets between the first signal and the SIGKILL. */

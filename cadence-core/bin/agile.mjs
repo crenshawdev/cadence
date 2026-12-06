@@ -72,7 +72,7 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedByBoth, changedPaths, changedSince, checkRepo, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
+import { changedByBoth, changedPaths, changedSince, checkRepo, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
@@ -831,6 +831,7 @@ function promoteCall(dir, f) {
   const done = promoteLesson(agileDir(dir), id, /** @type {string} */ (f['--lesson']), /** @type {string} */ (f['--commit']), {
     commit: (value) => readCommit(root, value),
     own: (range) => readRange(root, range.last, range),
+    copies: (landing) => landedCopies(root, landing),
   });
   if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
   emit({ ok: true, added: done.added, rule: done.rule });

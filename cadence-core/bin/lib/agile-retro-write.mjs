@@ -7,9 +7,9 @@
 
 import { lstatSync, readFileSync } from 'node:fs';
 import { addItem } from './agile-backlog.mjs';
-import { backlogFile, rulesFile, sprintRetroFile, validSprintNumber } from './agile-paths.mjs';
+import { backlogFile, landingFile, rulesFile, sprintRetroFile, validSprintNumber } from './agile-paths.mjs';
 import { readStored, retroEvidence, validLink } from './agile-retro.mjs';
-import { moveOldCaptures, readBacklogOrSeed, readSprint, readStory, underAgileLock, writeTogether } from './agile-records.mjs';
+import { moveOldCaptures, readBacklogOrSeed, readLanding, readSprint, readStory, underAgileLock, writeTogether } from './agile-records.mjs';
 import { reviewStanding } from './agile-step.mjs';
 import { isPlainObject } from './text-util.mjs';
 
@@ -119,8 +119,9 @@ function readRules(agile) {
 
 /**
  * The git reads a promotion makes, handed over so this file runs no git child (D-15): `commit` answers `{ok: true, sha}` for the commit a value names, `{ok: false, why}` when it names none and a refusal when git can't answer;
- * `own` answers `{ok: true, picks}` for the commits a closed range holds past its first, with the same two failures.
- * @typedef {{commit: (value: string) => any, own: (range: {first: string, last: string}) => any}} PromoteReads
+ * `own` answers `{ok: true, picks}` for the commits a closed range holds past its first, with the same two failures, and `copies` answers `{ok: true, copies: {copy, originals}[]}` for the commits a landing branch
+ * holds past its base, each with the originals it is the copy of, or a refusal when git can't answer.
+ * @typedef {{commit: (value: string) => any, own: (range: {first: string, last: string}) => any, copies: (landing: {base: string, tip: string, picks: string[]}) => any}} PromoteReads
  */
 
 /**
@@ -159,6 +160,32 @@ function inRanges(agile, sprintRec, sha, reads) {
 }
 
 /**
+ * Whether `sha` is the landed copy of an own commit of the sent-back sprint's stories (D-15), told by the landing's working file and the landing branch's commits. A file that isn't there or doesn't read tells nothing, so the answer
+ * says the file is what is missing and never passes the commit unchecked.
+ * @param {string} agile @param {Record<string, any>} sprintRec @param {string} sha @param {PromoteReads} reads
+ * @returns {{ok: true, held: boolean, why: string} | Refused}
+ */
+function copyHeld(agile, sprintRec, sha, reads) {
+  const landing = readLanding(agile, sprintRec.number);
+  if (landing.ok === false) {
+    const file = landingFile(agile, sprintRec.number);
+    return { ok: true, held: false, why: landing.reason === 'no-record' ? `, and the landing's file ${file} is missing, so a landed copy can't be told from any other commit`
+      : `, and the landing's file ${file} doesn't read, so a landed copy can't be told from any other commit: ${landing.detail}` };
+  }
+  const { landing_base: base, picked_tip: tip, accepted } = landing.record;
+  if (tip === '' || base === '') return { ok: true, held: false, why: '' };
+  const got = reads.copies({ base, tip, picks: accepted.flatMap((/** @type {{picks: string[]}} */ a) => a.picks) });
+  if (got.ok === false) return got;
+  const copy = got.copies.find((/** @type {{copy: string}} */ c) => c.copy === sha);
+  if (copy === undefined) return { ok: true, held: false, why: '' };
+  for (const original of copy.originals) {
+    const held = inRanges(agile, sprintRec, original, reads);
+    if (held.ok === false || held.held) return held.ok === false ? held : { ok: true, held: true, why: '' };
+  }
+  return { ok: true, held: false, why: '' };
+}
+
+/**
  * Promote lesson `lesson` of sprint `id`'s stored retrospective to a standing rule in `rules.json`, citing `commit` (D-14, D-15). Both tests are made before anything is written: the lesson's link names a lesson in another sprint's retrospective,
  * and the commit is one of the own commits of a closed range of the sprint's stories. A promotion that fails either is refused naming which, and one that fails both names both. A lesson already promoted answers ok and leaves the file as it is.
  * @param {string} agile @param {string} id @param {string} lesson the position counted from 1 @param {string} commit @param {PromoteReads} reads
@@ -187,7 +214,12 @@ export function promoteLesson(agile, id, lesson, commit, reads) {
     } else {
       const held = inRanges(agile, had.record, named.sha, reads);
       if (held.ok === false) return held;
-      if (!held.held) diff = `commit ${named.sha.slice(0, 10)} is none of the own commits of a closed range recorded for sprint ${n}'s stories${held.unread.length ? ` (unread: ${held.unread.join('; ')})` : ''}`;
+      if (!held.held) {
+        // a sent-back sprint's accepted stories reached the release branch as copies the landing picked, and the ranges still name the originals (D-15)
+        const copy = had.record.review === 'sent-back' ? copyHeld(agile, had.record, named.sha, reads) : { ok: /** @type {const} */ (true), held: false, why: '' };
+        if (copy.ok === false) return copy;
+        if (!copy.held) diff = `commit ${named.sha.slice(0, 10)} is none of the own commits of a closed range recorded for sprint ${n}'s stories${held.unread.length ? ` (unread: ${held.unread.join('; ')})` : ''}${copy.why}`;
+      }
     }
     if (link !== null || diff !== null) {
       const reason = link !== null && diff !== null ? 'no-link-commit-outside' : link !== null ? 'no-link' : 'commit-outside';
