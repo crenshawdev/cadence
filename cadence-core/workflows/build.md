@@ -952,11 +952,19 @@ and the unfinished arm. The risk step stays per story and blocking, as step 9a
 states it. A build never fires the sprint's review itself.
 
 Fire the `diff` trigger as `references/review-triggers.md` states, a story's fire,
-with the sprint and the story where it names the phase and the plan, and the
-build's range as the refs `{base_ref, head_ref}`. The base is the `first` of the
-earliest entry of the story's `range`, read with `story show --id <story>` after the
-build's close, so a story a stopped run left part-way is reviewed whole, and the head
-is HEAD. The fire runs through `review-panel` where that file's step 4 sends it.
+with the sprint and the story where it names the phase and the plan, and the refs
+`{base_ref, head_ref}`. After a build's or a continuation's dispatch:
+
+- A dispatch that landed no commit, told the way step 9a tells it, fires no diff
+  review. The run says so in one line and goes on.
+- Otherwise the refs are the `first` and the `last` of the final entry of the story's
+  `range`, read with `story show --id <story>` after the close. That is the entry this
+  dispatch's close wrote or extended, so a build a checkpoint split is still reviewed
+  whole.
+- An earlier entry is not this fire's. Step 5f's gate already owes each closed range
+  its own review before any dispatch.
+
+The fire runs through `review-panel` where that file's step 4 sends it.
 
 A fix round's fire, step 11's and step 5f's for a story an earlier run's check
 failed, comes after that round's risk step and before the move to `review`, with the
