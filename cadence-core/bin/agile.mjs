@@ -1476,6 +1476,11 @@ function landingFinishCall(dir, id) {
   const gate = updateLanding(agile, sprint, (had) => {
     if (had === null) return noLanding(sprint);
     const stop = (/** @type {string} */ reason, /** @type {string} */ detail, /** @type {string} */ hint) => ({ ok: false, reason, detail, hint: `${hint}; nothing was merged` });
+    // the config is a tracked file and can differ by branch: the merge goes only into the branch the start was made for
+    if (had.release_branch !== release) {
+      return stop('wrong-release-branch', `the landing was started for ${had.release_branch}, and git.release_branch_name here is ${release}`,
+        `run the finish where git.release_branch_name is ${had.release_branch}, or drop the landing with agile.mjs sprint landing-drop --id ${sprint} and start it again`);
+    }
     const on = readCurrentBranch(root);
     if (on !== release) return stop('wrong-branch', `HEAD is on ${on || 'no branch'}, and the landing's finish runs on ${release}`, `run git switch ${release}, then re-run`);
     // the finish reads the commit the start pinned, so a fix made on the sprint's branch since is seen only by a landing started again
