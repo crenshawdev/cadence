@@ -4,7 +4,7 @@
 'use strict';
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, writeSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, realpathSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
@@ -166,25 +166,36 @@ function abortMerge(root, sha) {
  * @param {string} root @returns {{ok: true, top: string, prefix: string} | GitRefusal}
  */
 function place(root) {
-  const got = git(root, ['rev-parse', '--show-toplevel', '--show-prefix']);
-  const [top, prefix = ''] = got.ok ? got.stdout.split('\n') : [];
-  if (!top) return failed(got.timedOut ? 'answer in time' : 'find the project inside its repository');
-  return { ok: true, top, prefix: prefix.trim() };
+  // one call each, and only the final line feed is git's: a name may hold a line feed or start with a space
+  const got = git(root, ['rev-parse', '--show-toplevel']);
+  const pre = got.ok ? git(root, ['rev-parse', '--show-prefix']) : got;
+  const top = got.ok ? got.stdout.replace(/\n$/, '') : '';
+  if (!top || !pre.ok) return failed(got.timedOut || pre.timedOut ? 'answer in time' : 'find the project inside its repository');
+  return { ok: true, top, prefix: pre.stdout.replace(/\n$/, '') };
 }
 
 /**
  * The paths an ignored file would be lost under: every path the incoming side added or changed since the merge base, and any leading part of one
  * that an ignored file holds where the merge needs a folder. Git treats an ignored file as expendable: a trial merge would overwrite it, and the
  * abort would then remove the path with the bytes gone. The trial runs with directory renames off (see mergeInto), so a file lands where the
- * incoming side put it and these are all the places a merge writes. A name that isn't UTF-8 can't be read back from git's text, so it is refused.
+ * incoming side put it. A file/directory conflict moves a file to `<path>~HEAD` or `<path>~<commit>` (and a `_0`, `_1`... after it when that name is taken), and git's merge
+ * overwrites an ignored file there too, with or without --no-overwrite-ignore, so those names are guarded for every path and every folder above one. A history with more than one best
+ * common ancestor merges on a virtual base, so a path is guarded when it differs from any of them. A name that isn't UTF-8 can't be read back from git's text, so it is refused.
  * @param {string} root @param {string} sha @returns {{ok: true, paths: string[], sub: boolean} | GitRefusal}
  */
 function ignoredInTheWay(root, sha) {
-  const base = merging(root, ['merge-base', 'HEAD', sha]);
+  const base = merging(root, ['merge-base', '--all', 'HEAD', sha]);
   if (!base.ok || base.stdout.trim() === '') return mergeFailed('find the commit HEAD and the incoming commit share', base.timedOut);
-  const added = merging(root, ['diff', '--name-only', '--no-renames', '--diff-filter=d', '-z', base.stdout.split('\n')[0], sha, '--']);
-  if (!added.ok) return mergeFailed('list what the merge would write', added.timedOut);
-  return ignoredAmong(root, added.stdout.split('\0').filter((p) => p !== ''));
+  const wanted = new Set();
+  for (const b of lines(base.stdout)) {
+    // --no-relative: a user's diff.relative would print these from the project's folder, and they are read from the top
+    const added = merging(root, ['diff', '--name-only', '--no-relative', '--no-renames', '--diff-filter=d', '-z', b, sha, '--']);
+    if (!added.ok) return mergeFailed('list what the merge would write', added.timedOut);
+    for (const p of added.stdout.split('\0')) if (p !== '') wanted.add(p);
+  }
+  const folders = new Set([...wanted].flatMap((p) => p.split('/').map((_, n, parts) => parts.slice(0, n + 1).join('/'))));
+  const moved = [...folders].flatMap((q) => [`HEAD`, sha].flatMap((label) => [`${q}~${label}`, ...Array.from({ length: 10 }, (_, n) => `${q}~${label}_${n}`)]));
+  return ignoredAmong(root, [...wanted, ...moved]);
 }
 
 
@@ -206,7 +217,10 @@ function ignoredAmong(root, wanted, untracked = false) {
   const at = place(root);
   if (at.ok === false) return at;
   const { top, prefix } = at;
-  const there = [...new Set(wanted.flatMap((p) => occupants(top, p)))];
+  // a volume that folds case finds Build.cache for build.cache, and git's pathspec doesn't, so each name is looked up as the volume holds it
+  const folds = git(root, ['config', '--type=bool', '--get', 'core.ignorecase']);
+  const fold = folds.ok && folds.stdout.trim() === 'true';
+  const there = [...new Set(wanted.flatMap((p) => occupants(top, p, fold)))];
   const found = [];
   for (let i = 0; i < there.length; i += 200) {
     const chunk = there.slice(i, i + 200);
@@ -220,11 +234,16 @@ function ignoredAmong(root, wanted, untracked = false) {
   return { ok: true, paths: prefix === '' ? found : found.map((q) => posix.relative(prefix.replace(/\/$/, ''), q)), sub: prefix !== '' };
 }
 
-/** What the working tree holds at `p` or at a leading part of it: the path itself, or the first part that isn't a folder, where the merge needs one. @param {string} root @param {string} p */
-function occupants(root, p) {
+/**
+ * What the working tree holds at `p` or at a leading part of it: the path itself, or the first part that isn't a folder, where the merge needs one.
+ * With `fold`, each part is the spelling the folder holds when it differs from `p`'s only in case, so the answer names the file that is there.
+ * @param {string} root @param {string} p @param {boolean} [fold]
+ */
+function occupants(root, p, fold = false) {
   const parts = p.split('/');
   /** @type {string[]} */ const held = [];
   for (let n = 1; n <= parts.length; n++) {
+    if (fold) parts[n - 1] = heldAs(`${root}/${parts.slice(0, n - 1).join('/')}`, parts[n - 1]);
     const q = parts.slice(0, n).join('/');
     const at = lstatOrNull(`${root}/${q}`);
     if (at === null) break;
@@ -232,6 +251,14 @@ function occupants(root, p) {
     if (!at.isDirectory()) break;
   }
   return held;
+}
+
+/** The name `dir` holds that is `name` or differs from it only in case, else `name`. @param {string} dir @param {string} name */
+function heldAs(dir, name) {
+  try {
+    const names = readdirSync(dir);
+    return names.includes(name) ? name : names.find((n) => n.toLowerCase() === name.toLowerCase()) ?? name;
+  } catch { return name; }
 }
 
 /** @param {string} path */
@@ -323,7 +350,7 @@ function mergeLocked(root, { into, sha, name, settled, open }) {
   if (!trial.ok) {
     // a conflict leaves this commit's merge open with unmerged paths; anything else - an untracked file in the way, a killed child - is not one
     const mine = openMerge(root) === sha;
-    const listed = mine ? merging(root, ['diff', '--name-only', '--diff-filter=U', '-z']) : null;
+    const listed = mine ? merging(root, ['diff', '--name-only', '--no-relative', '--diff-filter=U', '-z']) : null;
     const at = mine ? place(root) : null;
     // git prints these from the repository's top, and the settled paths are from the project's folder
     const unmerged = listed?.ok && at?.ok ? listed.stdout.split('\0').filter((p) => p !== '').map((p) => (at.prefix === '' ? p : posix.relative(at.prefix.replace(/\/$/, ''), p))) : [];
@@ -844,7 +871,7 @@ function pickLocked(root, { branch, base, done, picks }) {
     return now.ok === false ? now : { ok: true, picked: picks.length, tip: now.sha };
   }
   const mine = openPick(root) !== null;
-  const listed = mine ? merging(root, ['diff', '--name-only', '--diff-filter=U', '-z']) : null;
+  const listed = mine ? merging(root, ['diff', '--name-only', '--no-relative', '--diff-filter=U', '-z']) : null;
   const files = listed?.ok ? listed.stdout.split('\0').filter((p) => p !== '') : [];
   if (mine && !merging(root, ['cherry-pick', '--abort']).ok) return pickFailed(`abort the pick onto ${branch}`, run.timedOut);
   const back = headCommit(root);
@@ -940,7 +967,8 @@ const SUITE_DRAIN_MS = 1000;
 
 /**
  * What ends everything the suite's shell started, for a platform: Windows has no process group to signal and a signal there ends only the one process, so it takes
- * `taskkill` over the shell's whole tree; elsewhere the shell leads a group of its own and the signal goes to the group (a negative id).
+ * `taskkill` over the shell's tree, which it walks by each process's parent id, so a worker whose parent already exited is no longer in it and isn't ended; elsewhere the
+ * shell leads a group of its own and the signal goes to the group (a negative id), which every process in it is.
  * @param {string} platform @param {number} pid @param {NodeJS.Signals} sig
  * @returns {{command: string, args: string[]} | {pid: number, signal: NodeJS.Signals}}
  */
@@ -950,8 +978,8 @@ export function treeEnd(platform, pid, sig) {
 
 /**
  * Runs the project's test command through the platform's shell at the top of the repository, in a process group of its own. At the bound the whole
- * group gets SIGTERM, and after the grace the whole group gets SIGKILL (on Windows, `taskkill /T /F` takes the shell's whole tree each time; see treeEnd), so a runner or a worker that ignores the first can't hold the call or go on
- * writing once it answered. Its stdout and stderr are read through pipes, so no buffer limit can kill a loud suite, and only the last
+ * group gets SIGTERM, and after the grace the whole group gets SIGKILL, so a runner or a worker that ignores the first can't hold the call or go on
+ * writing once it answered. On Windows that holds for the shell's tree as `taskkill /T /F` walks it (see treeEnd), not for a worker detached from it: the call still answers. Its stdout and stderr are read through pipes, so no buffer limit can kill a loud suite, and only the last
  * SUITE_KEEP_BYTES of them are held and written to the file `out` names, which each run starts again. Nothing reaches this call's stdout.
  * @param {string} root @param {string} command @param {string} out
  * @returns {Promise<{ran: false, detail: string} | {ran: true, killed: boolean, code: number | null, signal: string | null, bound: number}>}
