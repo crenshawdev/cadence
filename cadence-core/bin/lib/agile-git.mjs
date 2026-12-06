@@ -3,7 +3,7 @@
 // no call here checks out a branch: HEAD is where it was when the call came in (D-14)
 'use strict';
 
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { isBranchName } from './config-value.mjs';
@@ -939,8 +939,18 @@ const SUITE_KEEP_BYTES = 256 * 1024;
 const SUITE_DRAIN_MS = 1000;
 
 /**
+ * What ends everything the suite's shell started, for a platform: Windows has no process group to signal and a signal there ends only the one process, so it takes
+ * `taskkill` over the shell's whole tree; elsewhere the shell leads a group of its own and the signal goes to the group (a negative id).
+ * @param {string} platform @param {number} pid @param {NodeJS.Signals} sig
+ * @returns {{command: string, args: string[]} | {pid: number, signal: NodeJS.Signals}}
+ */
+export function treeEnd(platform, pid, sig) {
+  return platform === 'win32' ? { command: 'taskkill', args: ['/pid', String(pid), '/T', '/F'] } : { pid: -pid, signal: sig };
+}
+
+/**
  * Runs the project's test command through the platform's shell at the top of the repository, in a process group of its own. At the bound the whole
- * group gets SIGTERM, and after the grace the whole group gets SIGKILL, so a runner or a worker that ignores the first can't hold the call or go on
+ * group gets SIGTERM, and after the grace the whole group gets SIGKILL (on Windows, `taskkill /T /F` takes the shell's whole tree each time; see treeEnd), so a runner or a worker that ignores the first can't hold the call or go on
  * writing once it answered. Its stdout and stderr are read through pipes, so no buffer limit can kill a loud suite, and only the last
  * SUITE_KEEP_BYTES of them are held and written to the file `out` names, which each run starts again. Nothing reaches this call's stdout.
  * @param {string} root @param {string} command @param {string} out
@@ -985,7 +995,11 @@ export function runSuite(root, command, out) {
     /** @type {ReturnType<typeof setTimeout>[]} */
     const timers = [];
     const group = (/** @type {NodeJS.Signals} */ sig) => {
-      try { process.kill(process.platform === 'win32' ? Number(child.pid) : -Number(child.pid), sig); } catch { /* the group is gone */ }
+      const how = treeEnd(process.platform, Number(child.pid), sig);
+      try {
+        if ('command' in how) spawnSync(how.command, how.args, { stdio: 'ignore', timeout: CHILD_TIMEOUT_MS, windowsHide: true });
+        else process.kill(how.pid, how.signal);
+      } catch { /* the tree is gone */ }
     };
     const end = (/** @type {number | null} */ code, /** @type {string | null} */ signal) => {
       if (over) return;
