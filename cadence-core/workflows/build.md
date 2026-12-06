@@ -27,10 +27,10 @@ switch follows and the run goes on from that branch's records. Nothing else tell
 the cases apart, and this step never deletes or renames a branch.
 
 **An open merge stops the run here**, after the switch and before step 2's wave call.
-Run `git rev-parse -q --verify MERGE_HEAD`. When it prints a commit, or `git diff
---name-only --diff-filter=U` lists a path (`git merge --quit` drops MERGE_HEAD and leaves
-the unmerged entries), a merge is still open on the sprint's branch: say so, print
-those paths, and end. The run aborts nothing and settles nothing, makes no script call after
+Run `git rev-parse -q --verify MERGE_HEAD`. When it prints a commit, or
+`git diff --name-only --diff-filter=U` lists a path (`git merge --quit` drops MERGE_HEAD
+and leaves the unmerged entries), a merge is still open on the sprint's branch: say so,
+print those paths, and end. The run aborts nothing and settles nothing, makes no script call after
 this and no records commit, since a commit would conclude the merge. Without this, a run taken
 up again answers `unfinished`, goes to step 5f and dispatches an executor into a tree
 with conflict markers in it, as step 5d never runs for it.
