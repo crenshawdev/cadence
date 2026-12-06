@@ -25,6 +25,14 @@ A run started from the release branch after the sprint's first build gets the
 sprint's own branch from this call like any other, with `on_branch` false, so the
 switch follows and the run goes on from that branch's records. Nothing else tells
 the cases apart, and this step never deletes or renames a branch.
+
+**An open merge stops the run here**, after the switch and before step 2's wave call.
+Run `git rev-parse -q --verify MERGE_HEAD`. When it prints a commit, a merge is still
+open on the sprint's branch: say so, print what `git diff --name-only --diff-filter=U`
+lists, and end. The run aborts nothing and settles nothing, makes no script call after
+this and no records commit, since a commit would conclude the merge. Without this, a run taken
+up again answers `unfinished`, goes to step 5f and dispatches an executor into a tree
+with conflict markers in it, as step 5d never runs for it.
 </step>
 
 <step name="wave">
@@ -1118,8 +1126,8 @@ Step 12. The run's records go in one commit before the report, and every arm tha
 ends the run after a script wrote something comes here first. The arms that
 don't are step 1's refused `git switch`: HEAD is still on the release branch, so
 it makes no records commit and ends with the sprint's record left uncommitted for
-the next run, and step 5d's merge conflict, where a commit would conclude the
-conflicted merge.
+the next run, step 1's open merge, which ends the run before any call, and step 5d's
+merge conflict, where a commit would conclude the conflicted merge.
 
 **Open ranges first.** Before anything is staged, each story this run made a
 start for with no close after it gets the close, with HEAD as `last`, which drops
