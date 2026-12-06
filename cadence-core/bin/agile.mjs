@@ -72,7 +72,7 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedByBoth, changedPaths, changedSince, checkRepo, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
+import { changedByBoth, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
@@ -559,6 +559,19 @@ const RECORD_HINTS = /** @type {Record<string, string>} */ ({
 });
 
 /**
+ * The reads a story result call hands `recordStoryResult`, made only when the built commit is past the story's last. A project with no repository answers
+ * that `built` holds nothing, so the result is refused as it was before.
+ * @param {string} dir
+ */
+function resultGit(dir) {
+  const root = dirname(resolve(dir));
+  return {
+    past: (/** @type {{last: string, built: string}} */ w) => (checkRepo(root).ok === false ? { ok: true, holds: false, commits: [] } : commitsPast(root, { ...w, agile: agileDir(dir) })),
+    line: (/** @type {{first: string, last: string}} */ range) => rangeLine(root, range),
+  };
+}
+
+/**
  * One epic, story or sprint call. A flag is read only when the call takes it, and a payload file only after the project and
  * every ID pass.
  * @param {string} key @param {string} dir @param {Record<string, string | undefined>} flags
@@ -622,7 +635,7 @@ function recordCall(key, dir, flags) {
           : key === 'story show' ? showStory(agile, id)
             : key === 'story split' ? splitBacklogStory(agile, id, body)
             : key === 'story move' ? moveStory(agile, id, String(flags['--to']), flags['--sprint'])
-            : key === 'story result' ? recordStoryResult(agile, id, body)
+            : key === 'story result' ? recordStoryResult(agile, id, body, resultGit(dir))
             : key === 'story hold' ? holdStory(agile, id, why)
             : key === 'sprint add' ? makeSprint(agile, body)
               : key === 'sprint add-story' ? addStoryToSprint(agile, id, String(flags['--story']))

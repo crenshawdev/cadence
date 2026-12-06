@@ -1012,13 +1012,49 @@ export function putBackStory(agile, id, sprint) {
 
 
 /**
+ * The git reads a story's result call needs, handed in so this file runs no git child. `past` answers the commits a `built` holds past the story's last, each
+ * `plain` when its own tree adds no product content (a merge's resolution or an agile-folder commit), and `line` the commits a range's first-parent line holds.
+ * @typedef {{past: (what: {last: string, built: string}) => any, line: (range: {first: string, last: string}) => any}} ResultGit
+ */
+
+/**
+ * Null when every commit between the story's last commit and `built` is a plain one or one a closed range of a story of the sprint holds, else the refusal. A commit
+ * made past the build that no story's range holds would be ruled on and then left out of the landing, so the first one is named.
+ * @param {string} agile @param {string} id @param {{last: string, built: string, stale: string}} what @param {ResultGit} git
+ * @returns {Refused | null}
+ */
+function pastBuild(agile, id, { last, built, stale }, git) {
+  const got = git.past({ last, built });
+  if (got.ok === false) return got;
+  if (!got.holds) return no(stale, 'bad-result');
+  const loose = /** @type {{id: string, plain: boolean}[]} */ (got.commits).filter((c) => !c.plain);
+  if (loose.length === 0) return null;
+  const sprint = openSprintOf(agile, id);
+  if (sprint.ok === false) return no(sprint.detail, 'bad-result');
+  const held = new Set();
+  for (const other of sprint.record.stories) {
+    const theirs = readStory(agile, other);
+    if (theirs.ok === false) return no(`sprint ${sprint.record.number} lists ${other}, which doesn't read valid: ${theirs.detail}`, 'invalid-record');
+    for (const r of theirs.record.range) {
+      if (r.last === '') continue;
+      const line = git.line(r);
+      if (line.ok === false) return line;
+      for (const c of line.ids.slice(0, -1)) held.add(c);
+    }
+  }
+  const stray = loose.find((c) => !held.has(c.id));
+  return stray ? no(`${stray.id.slice(0, 10)} sits past ${id}'s build at ${last.slice(0, 10)} and no story's range holds it, so a ruling at ${built.slice(0, 10)} would cover a commit the landing never takes`, 'bad-result') : null;
+}
+
+/**
  * A verifier's result for a story in review (D-11, D-27): the one writer of `result`, and with `moveStory` unable to reach `done` (D-27) the only call that
  * moves a story there. `input` is `{lines: [{line, ruling, showed}]}`, one entry for each acceptance line in the record's order. Every check and the one write run
  * inside the agile lock, so two calls for one story can't both land. The story goes to `done` when every ruling is pass and back to `in-progress` when any is fail.
- * @param {string} agile @param {string} id @param {unknown} input
+ * A `built` past the story's last commit is taken when `git` (handed in, since this file runs no git child) finds every commit between them accounted for: see `pastBuild`.
+ * @param {string} agile @param {string} id @param {unknown} input @param {ResultGit} [git]
  * @returns {{ok: true, record: AgileRecord, before?: string, failed?: number[]} | Refused}
  */
-export function recordStoryResult(agile, id, input) {
+export function recordStoryResult(agile, id, input, git) {
   if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
   const bad = (/** @type {string} */ detail) => no(detail, 'bad-result');
   return underAgileLock(agile, () => {
@@ -1031,7 +1067,11 @@ export function recordStoryResult(agile, id, input) {
     const given = /** @type {AgileRecord} */ (input);
     if (!plain(given) || !onlyKeys(given, ['built', 'lines']) || typeof given.built !== 'string' || !Array.isArray(given.lines)) return bad('the result is not one JSON object holding built, the commit the story was built to, and a lines list');
     const built = last ? last.last : '';
-    if (given.built !== built) return bad(`the result was written for ${given.built === '' ? 'no commit' : `the build ending at ${given.built.slice(0, 10)}`}, and ${id}'s last build ends at ${built === '' ? 'no commit' : built.slice(0, 10)}, so it is not this build's result`);
+    if (given.built !== built) {
+      const stale = `the result was written for ${given.built === '' ? 'no commit' : `the build ending at ${given.built.slice(0, 10)}`}, and ${id}'s last build ends at ${built === '' ? 'no commit' : built.slice(0, 10)}, so it is not this build's result`;
+      const refused = built === '' || given.built === '' || !git ? bad(stale) : pastBuild(agile, id, { last: built, built: given.built, stale }, git);
+      if (refused) return refused;
+    }
     const lines = /** @type {AgileRecord[]} */ (given.lines);
     const entries = lines.filter((e) => plain(e) && onlyKeys(e, ['line', 'ruling', 'showed']) && typeof e.line === 'string' && typeof e.showed === 'string' && e.showed.trim() !== '');
     if (entries.length !== lines.length) return bad('an entry is not {line, ruling, showed} with the line and what the check showed as text, the second not empty');

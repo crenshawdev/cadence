@@ -5,7 +5,7 @@
 
 import { spawn } from 'node:child_process';
 import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, writeSync } from 'node:fs';
-import { dirname, isAbsolute, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
 import { readCurrentBranch } from './git-head.mjs';
@@ -406,6 +406,40 @@ export function rangeLine(root, { first, last }) {
   const ids = lines(got.stdout);
   const at = ids.indexOf(first.toLowerCase());
   return { ok: true, ids: at < 0 ? [] : ids.slice(0, at + 1) };
+}
+
+const FULL_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * The commits `built` holds past a story's `last`, oldest first, for a result ruled at a commit past the story's own last. `holds` is false when `built` isn't a
+ * full commit ID, names no commit, or doesn't hold `last`. Each commit says whether it is `plain`: a merge whose tree differs from `git merge-tree --write-tree` of
+ * its two parents only under the agile folder, or a commit that changes only paths there. A merge with no clean tree of its own is never plain.
+ * @param {string} root @param {{last: string, built: string, agile: string}} what `agile` is the agile folder's path
+ */
+export function commitsPast(root, { last, built, agile }) {
+  if (!FULL_ID.test(built) || !FULL_ID.test(last)) return { ok: true, holds: false, commits: [] };
+  const held = merging(root, ['merge-base', '--is-ancestor', last, built]);
+  if (held.timedOut) return mergeFailed('read the sprint branch\'s history', true);
+  if (!held.ok) return { ok: true, holds: false, commits: [] };
+  const list = merging(root, ['rev-list', '--topo-order', '--reverse', '--parents', built, `^${last}`, '--']);
+  if (!list.ok) return mergeFailed('list the commits past a story\'s build', list.timedOut);
+  const top = merging(root, ['rev-parse', '--show-prefix']);
+  if (!top.ok) return mergeFailed('find the project inside its repository', top.timedOut);
+  const folder = `${top.stdout.trim()}${relative(root, agile).split(sep).join('/')}/`;
+  /** @param {string[]} args */
+  const under = (args) => {
+    const got = merging(root, ['diff-tree', '-r', '--name-only', '-z', '--no-commit-id', '--root', ...args]);
+    return got.ok && got.stdout.split('\0').every((p) => p === '' || p.startsWith(folder));
+  };
+  const commits = lines(list.stdout).map((l) => {
+    const [id, ...parents] = l.split(' ');
+    if (parents.length === 2) {
+      const tree = merging(root, ['merge-tree', '--write-tree', parents[0], parents[1]]);
+      return { id, plain: tree.ok && under([tree.stdout.split('\n')[0], `${id}^{tree}`]) };
+    }
+    return { id, plain: parents.length < 2 && under([id]) };
+  });
+  return { ok: true, holds: true, commits };
 }
 
 /** Where each commit of `sha`'s history sits, oldest first, so two ranges' last commits can be put in order. @param {string} root @param {string} sha */
