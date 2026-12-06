@@ -1212,9 +1212,19 @@ function storyAt(root, agile, sha, branch, story) {
   return { ok: /** @type {const} */ (true), record: held };
 }
 
-/** @param {{id: string, named: string[], root: string, release: string, relTip: string, agile: string}} c @param {Record<string, any> | null} had */
+/**
+ * The finish force-deletes the sprint's branch, so a landing takes only the one Cadence makes for it, `cadence/sprint-<n>` as sprintBranchCall spells it, and never a protected branch.
+ * @param {string | number} id @param {string} name @param {string[]} protectedNames @param {string} when what the call has not done yet
+ */
+function ownBranchRefusal(id, name, protectedNames, when) {
+  if (name === `cadence/sprint-${Number(id)}` && !protectedNames.includes(name)) return null;
+  return { ok: /** @type {const} */ (false), reason: 'not-sprint-branch', detail: `the landing's sprint branch is ${name}, and a landing takes only the sprint's own branch, cadence/sprint-${Number(id)}, which is not a protected branch`,
+    hint: `fix the branch the sprint's record names, or remove the landing, then re-run; nothing was ${when}` };
+}
+
+/** @param {{id: string, named: string[], root: string, release: string, relTip: string, agile: string, protectedNames: string[]}} c @param {Record<string, any> | null} had */
 function landingStart(c, had) {
-  const { id, named, root, release, relTip, agile } = c;
+  const { id, named, root, release, relTip, agile, protectedNames } = c;
   // a record that isn't in this worktree may be on the sprint's branch alone, so only that one refusal waits for the branch's copy
   const read = readSprint(agile, id);
   if (read.ok === false && read.reason !== 'no-record') return read;
@@ -1234,6 +1244,8 @@ function landingStart(c, had) {
     if (refused) return committed ? { ...refused, hint: `record the outcome with agile.mjs sprint outcome on ${branch} and commit it there first, then re-run; nothing was written` } : refused;
   }
   if (rec.branch === '') return { ok: false, reason: 'no-sprint-branch', detail: `sprint ${id}'s record names no branch`, hint: 'run agile.mjs sprint branch --id, then re-run; nothing was written' };
+  const foreign = ownBranchRefusal(id, rec.branch, protectedNames, 'written');
+  if (foreign) return foreign;
   if (from.sha === null) {
     return { ok: false, reason: 'branch-gone', detail: `sprint ${id}'s record names the branch ${rec.branch}, which doesn't exist`,
       hint: `restore ${rec.branch} from a backup or a reflog, then re-run; nothing was written` };
@@ -1368,11 +1380,12 @@ function landingStartCall(dir, id, back) {
   if (wrong !== undefined) return refuse({ reason: 'bad-id', detail: `${JSON.stringify(wrong)} is not a story ID like ST-1`, hint: 'give --back story IDs like ST-1,ST-2, then re-run; nothing was written' });
   const ground = branchGround(dir);
   if ('refusal' in ground) return refuse(ground.refusal);
-  const { release, root, warnings } = ground;
+  const { release, root, git, warnings } = ground;
   const at = releaseTip(root, release);
   if (at.ok === false) return refuse(at);
   const agile = agileDir(dir);
-  const done = updateLanding(agile, /** @type {string} */ (id), (had) => landingStart({ id: /** @type {string} */ (id), named, root, release, relTip: String(/** @type {{sha?: string}} */ (at).sha), agile }, had));
+  const protectedNames = resolveProtectedBranches(git);
+  const done = updateLanding(agile, /** @type {string} */ (id), (had) => landingStart({ id: /** @type {string} */ (id), named, root, release, relTip: String(/** @type {{sha?: string}} */ (at).sha), agile, protectedNames }, had));
   if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, ...(done.files ? { files: done.files } : {}), hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
   emit({ ok: true, ...landingAnswer(done.was, warnings) });
 }
@@ -1479,7 +1492,8 @@ function landingFinishCall(dir, id) {
   if (bad) return refuse(bad);
   const ground = branchGround(dir);
   if ('refusal' in ground) return refuse(ground.refusal);
-  const { release, root, warnings } = ground;
+  const { release, root, git, warnings } = ground;
+  const protectedNames = resolveProtectedBranches(git);
   const agile = agileDir(dir);
   const agileFrom = fromRoot(root, resolve(agile));
   const sprint = /** @type {string} */ (id);
@@ -1492,6 +1506,9 @@ function landingFinishCall(dir, id) {
       return stop('wrong-release-branch', `the landing was started for ${had.release_branch}, and git.release_branch_name here is ${release}`,
         `run the finish where git.release_branch_name is ${had.release_branch}, or drop the landing with agile.mjs sprint landing-drop --id ${sprint} and start it again`);
     }
+    // a landing file that holds another name never reaches the delete at the end
+    const foreign = ownBranchRefusal(sprint, had.sprint_branch, protectedNames, 'merged');
+    if (foreign) return foreign;
     const on = readCurrentBranch(root);
     if (on !== release) return stop('wrong-branch', `HEAD is on ${on || 'no branch'}, and the landing's finish runs on ${release}`, `run git switch ${release}, then re-run`);
     // the finish reads the commit the start pinned, so a fix made on the sprint's branch since is seen only by a landing started again
