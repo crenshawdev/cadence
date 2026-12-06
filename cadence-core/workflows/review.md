@@ -212,7 +212,8 @@ fire holds the sprint, and the run does this before it goes on:
 
 The next review fires again over the sprint's new range and settles that range only.
 The member this fire wrote stays in the queue, and step 3 keeps listing it as
-`deferred`, until a later fire rules it (below), and `/cad-land` stops on it until then.
+`deferred`, until a later fire rules it (below) or the sprint is sent back, and `/cad-land`
+stops on it until then.
 An override the user gives under a blocking gate is recorded as that gate's own file
 states, and the review goes on to its ask.
 
@@ -536,7 +537,9 @@ there once what the answer names is settled.
 ready. A held story is named as held, with refinement as where it is split. When the
 answer's `renumbered` lists items, print one line for each: `BL-<old> is now
 BL-<new>`, its number on the sprint's branch and its new one. When it lists none,
-print nothing about it. That the sprint's branch is deleted. That the sprint stays in review as sent back until its
+print nothing about it. When the answer's `left_behind` names members, print one line for
+each: those findings were about the sprint's branch, which is gone, and didn't come onto
+the release branch. That the sprint's branch is deleted. That the sprint stays in review as sent back until its
 retrospective, which isn't built yet (D-22). The run ends here and starts no other
 step (D-06).
 </step>
