@@ -8,7 +8,7 @@
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { readSprintReview } from './agile-review.mjs';
-import { sprintFile, sprintRetroFile, validItemId, validSprintNumber } from './agile-paths.mjs';
+import { rulesFile, sprintFile, sprintRetroFile, validItemId, validSprintNumber } from './agile-paths.mjs';
 import { readSprint, readStory, sprintNumbers, underAgileLock } from './agile-records.mjs';
 import { fromRoot } from './project-homes.mjs';
 import { CYCLE, MAX_TRACE_BYTES, key, renderTrace, tracePath } from './trace.mjs';
@@ -137,6 +137,44 @@ export function validLink(v) {
   if (!isPlainObject(v)) return false;
   const l = /** @type {Record<string, any>} */ (v);
   return Object.keys(l).length === 2 && typeof l.sprint === 'number' && validSprintNumber(l.sprint) && Number.isSafeInteger(l.lesson) && l.lesson >= 1;
+}
+
+const RULE_KEYS = ['text', 'sprint', 'lesson', 'repeats', 'commit'];
+
+/** What a rules file holds wrong, or null: `{rules: [...]}`, each rule exactly its five fields and none twice for one lesson. Kept in step with the check `sprint promote` makes before it writes. @param {unknown} rec */
+function rulesProblem(rec) {
+  if (!isPlainObject(rec) || Object.keys(rec).length !== 1 || !Array.isArray(rec.rules)) return 'is not {rules: [...]}';
+  /** @type {Set<string>} */
+  const seen = new Set();
+  for (const [i, r] of rec.rules.entries()) {
+    const at = `rule ${i + 1}`;
+    if (!isPlainObject(r) || Object.keys(r).length !== RULE_KEYS.length || !RULE_KEYS.every((k) => k in r)) return `${at} is not an object of exactly ${RULE_KEYS.join(', ')}`;
+    if (typeof r.text !== 'string' || r.text.trim() === '') return `${at} holds no text`;
+    if (typeof r.sprint !== 'number' || !validSprintNumber(r.sprint) || !Number.isSafeInteger(r.lesson) || r.lesson < 1) return `${at} names no sprint and position`;
+    if (!validLink(r.repeats)) return `${at} holds no link to the lesson it repeats`;
+    if (typeof r.commit !== 'string' || !/^[0-9a-f]{40,64}$/.test(r.commit)) return `${at} holds no full commit ID`;
+    const lesson = `${r.sprint}/${r.lesson}`;
+    if (seen.has(lesson)) return `${at} is a second rule for sprint ${r.sprint} lesson ${r.lesson}`;
+    seen.add(lesson);
+  }
+  return null;
+}
+
+/**
+ * The standing rules, read and checked: none yet when the file isn't there. A link, a folder or a file that doesn't read valid is refused naming it, so a story is never briefed as if no rule stood.
+ * @param {string} agile @returns {{ok: true, rules: Record<string, any>[]} | {ok: false, reason: string, detail: string}}
+ */
+export function readRules(agile) {
+  const file = rulesFile(agile);
+  let st;
+  try { st = lstatSync(file); } catch (e) {
+    return /** @type {any} */ (e)?.code === 'ENOENT' ? { ok: true, rules: [] } : no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
+  }
+  if (!st.isFile()) return no(`${file} is a link or folder, not a record`, 'invalid-record');
+  let rec;
+  try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { return no(`${file} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-record'); }
+  const bad = rulesProblem(rec);
+  return bad ? no(`${file} ${bad}`, 'invalid-record') : { ok: true, rules: rec.rules };
 }
 
 /** What `evidenceLines` reads of a stored Evidence, so a damaged copy is refused and never thrown on. @param {Record<string, any>} e @returns {string|null} */

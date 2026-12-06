@@ -64,6 +64,7 @@ const ROWS_LEFT_OUT = 'The code map rows were left out: the brief had no room fo
  * @property {string[]} lease the record's `files`: the lease, whatever the plan's own frontmatter names
  * @property {Map<string, string>} decisions the spine decisions the story's item holds, each one's lines by id
  * @property {string} source where those decisions are held, as a refusal names it
+ * @property {string[]} [standing] the standing rules' section, heading to last line, when the project holds a rule; it is counted against the ceiling like every other part
  */
 
 /**
@@ -234,6 +235,7 @@ export function composeBrief({ planFile, planRel, planText, projectText, context
     if (s !== null) out.push(s, '');
   }
   if (cited.lines.length) out.push('## Decisions the tasks name', '', ...cited.lines, '');
+  if (story?.standing?.length) out.push(...story.standing, '');
   const c = constraintsOf(projectText);
   if (c !== null) out.push(c, '');
   // rows come before the Reads report, so the report's count line is the last line when it is cut

@@ -7,6 +7,7 @@
 
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { backlogFile, epicFile, sprintFile, storyRecord } from './agile-paths.mjs';
+import { readRules } from './agile-retro.mjs';
 import { readBacklogOrSeed, readEpic, readSprint, readStory, underAgileLock } from './agile-records.mjs';
 import { composeBrief, planTruths } from './plan-brief.mjs';
 
@@ -32,6 +33,9 @@ function finish(out) {
 const numbered = (lines) => (lines.length ? lines.map((l, i) => `${i + 1}. ${l}`) : ['No acceptance line is recorded.']);
 
 /** A spine decision as the decision sections of a brief lay one out. @param {{id: string, title: string, text: string}} d */
+/** The standing rules' section for the role that reads them: the rules in the file's order, or no lines when none stands. @param {Record<string, any>[]} rules @param {string} binds what they bind */
+const standingRules = (rules, binds) => (rules.length ? ['## Standing rules', '', `These standing rules bind ${binds}: follow each one.`, '', ...rules.map((r) => `- ${r.text}`)] : []);
+
 const decisionLine = (d) => `- ${d.id} (${d.title}): ${d.text}`;
 
 /**
@@ -71,12 +75,21 @@ export function composeStoryInput(agile, id, sprint, role, mainRoot) {
       epic = got.record;
     }
 
+    // the planner and the executor read the rules; a file that doesn't read valid refuses both, so no brief is made as if no rule stood (D-13)
+    /** @type {Record<string, any>[]} */
+    let rules = [];
+    if (role !== 'verifier') {
+      const stood = readRules(agile);
+      if (stood.ok === false) return stood;
+      rules = stood.rules;
+    }
+
     if (role === 'executor') {
       if (story.plan.trim() === '') return no(`${id} has no plan to brief`, 'no-plan', `write ${id}'s plan with story edit, then re-run; nothing was written`);
       const decisions = new Map((item?.spine_decisions ?? []).map((d) => [d.id, decisionLine(d)]));
       const brief = composeBrief({
         planFile: `${id}'s plan`, planRel: rel(storyRecord(agile, id)), planText: story.plan, projectText: null, contextText: null, mainRoot,
-        story: { lease: story.files, decisions, source: item === null ? `a spine decision of its item, and ${id} has none` : `the spine decisions of ${item.id}` },
+        story: { lease: story.files, standing: standingRules(rules, 'the build'), decisions, source: item === null ? `a spine decision of its item, and ${id} has none` : `the spine decisions of ${item.id}` },
       });
       return brief.ok === false ? no(brief.detail, 'bad-plan', brief.hint) : brief;
     }
@@ -122,6 +135,8 @@ export function composeStoryInput(agile, id, sprint, role, mainRoot) {
       if (lines) out.push(`### Done when, as sprint ${sprintRec.record.number} holds it`, '', ...lines.map((/** @type {string} */ l) => `- ${l}`), '');
     }
     if (epic !== null) out.push(`## Epic ${epic.id}: ${epic.name}`, '', `Outcome: ${epic.outcome}`, '');
+    const standing = standingRules(rules, 'the plan');
+    if (standing.length) out.push(...standing, '');
     return finish(out);
   });
 }
