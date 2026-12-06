@@ -672,22 +672,38 @@ function stepCall(dir) {
 const readFailed = (what) => ({ ok: /** @type {const} */ (false), reason: 'git-failed', detail: `git couldn't ${what}`, hint: 'look at the repository with git status, then re-run; nothing was written' });
 
 /**
- * Whether the release branch took `sha` in a merge, read from git's history whatever the records say. Merge-back always makes a `--no-ff` merge, so afterward the commit where the two meet is the sprint commit
- * that merge took in, which is off the release branch's first-parent line. Before it, they meet where the sprint's branch left the release branch, which is on that line.
- * @param {string} root @param {string} release @param {string} sha
+ * Whether the release branch took the sprint's branch in a merge-back whose commit `sha` still holds, read from git's history whatever the records say. Merge-back always makes a `--no-ff` merge titled `Merge <branch> into <release>`,
+ * so a first-parent merge of the release branch so titled, whose second parent is `sha` or below it, is the sprint's own commits coming in. A shared commit off the first-parent line says nothing of the kind: a branch both sides merged
+ * leaves one. `releaseTip` is the commit the caller read the release branch at, and every command here is asked about it, never the branch's name.
+ * @param {string} root @param {string} release @param {string} releaseTip @param {string} branch @param {string} sha
  */
-function tookInMerge(root, release, sha) {
-  const ref = `refs/heads/${release}`;
-  const base = boundedRun('git', ['merge-base', ref, sha], { cwd: root, timeout: CHILD_TIMEOUT_MS });
-  // no common commit exits non-zero too, and then nothing of the sprint's is in the release branch
-  if (!base.ok) return base.timedOut ? readFailed('find where the release branch and the sprint branch meet in time') : { ok: /** @type {const} */ (true), merged: false };
-  const line = boundedRun('git', ['rev-list', '--first-parent', ref, '--'], { cwd: root, timeout: CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
-  if (!line.ok) return readFailed('read the release branch\'s first-parent history');
-  return { ok: /** @type {const} */ (true), merged: !line.stdout.split('\n').includes(base.stdout.trim()) };
+function tookInMerge(root, release, releaseTip, branch, sha) {
+  const title = `Merge ${branch} into ${release}`;
+  const log = boundedRun('git', ['log', '--first-parent', '--merges', '--fixed-strings', `--grep=${title}`, '--format=%P%x09%s', releaseTip, '--'], { cwd: root, timeout: CHILD_TIMEOUT_MS });
+  if (!log.ok) return readFailed('read the release branch\'s merges');
+  for (const line of log.stdout.split('\n')) {
+    const [parents, subject] = line.split('\t');
+    const taken = subject === title ? parents.split(' ')[1] : undefined;
+    if (taken === undefined) continue;
+    const below = boundedRun('git', ['merge-base', '--is-ancestor', taken, sha], { cwd: root, timeout: CHILD_TIMEOUT_MS });
+    // exit 1 is not an ancestor, and it reads as failed like any other non-zero exit: only a timeout is a read that didn't finish
+    if (below.timedOut) return readFailed('tell whether the merged commit is in the sprint branch');
+    if (below.ok) return { ok: /** @type {const} */ (true), merged: true };
+  }
+  return { ok: /** @type {const} */ (true), merged: false };
 }
 
-/** Whether git would commit a file: tracked with a change, staged, or untracked and not ignored. An ignored or absent file has nothing to commit. @param {string} root @param {string} rel the path from the project's folder */
-function wouldCommit(root, rel) {
+/**
+ * Whether git would commit a file on the release branch: tracked with a change, staged, or untracked and not ignored. An ignored or absent file has nothing to commit.
+ * The answer is the checkout's, so it is made only with HEAD on the release branch, where that is the release branch's own; anywhere else it is refused.
+ * @param {string} root @param {string} release @param {string} rel the path from the project's folder
+ */
+function wouldCommit(root, release, rel) {
+  const on = readCurrentBranch(root);
+  if (on !== release) {
+    return { ok: /** @type {const} */ (false), reason: 'wrong-branch', detail: `HEAD is on ${on || 'no branch'}, and whether the sprint's record has a commit owed is read from ${release}'s checkout`,
+      hint: `run git switch ${release}, then re-run; nothing was written` };
+  }
   const got = boundedRun('git', ['--no-optional-locks', '--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', rel], { cwd: root, timeout: CHILD_TIMEOUT_MS });
   return got.ok ? { ok: /** @type {const} */ (true), owed: got.stdout.trim() !== '' } : readFailed('ask git whether the sprint\'s record has a commit owed');
 }
@@ -720,8 +736,8 @@ function reviewReads(dir) {
       holds: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), held: false } : branchHolds(root, name, sha),
       // on the sprint's own branch the working record is that branch's with what isn't committed yet, so it is the newer of the two
       onBranch: (/** @type {string} */ branch) => readCurrentBranch(root) === branch,
-      mergedBack: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), merged: false } : tookInMerge(root, name, sha),
-      owed: (/** @type {number} */ n) => wouldCommit(root, fromRoot(root, resolve(sprintFile(agile, n)))) });
+      mergedBack: (/** @type {string} */ branch, /** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), merged: false } : tookInMerge(root, name, releaseTip, branch, sha),
+      owed: (/** @type {number} */ n) => wouldCommit(root, name, fromRoot(root, resolve(sprintFile(agile, n)))) });
   };
   return { gitFor, release: name };
 }
