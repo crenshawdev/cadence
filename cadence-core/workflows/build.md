@@ -779,8 +779,14 @@ The script keeps the start a stopped build left, extends the story's last range 
 adds one, and drops a start no commit followed, so the run never notes a commit
 itself and no commit made for a story is left out of its record. A start refused
 with the reason `range-open` names in `detail` the story that holds the open
-range: close that story at HEAD with the close above, then make this start again.
-Any other `ok:false` prints `detail` and `hint`, and the dispatch isn't made.
+range. That story's executor may still be running in another session, and a close
+at HEAD would cut its range short for this story's to claim, so the run says which
+story holds the range and that a build of it may still be running, and asks, through
+the ask-user seam (`references/seam-ask-user.md`), whether another session is still
+building it. On the answer that one is, nothing is closed, this story isn't built,
+and the run goes to step 12 naming both stories. Otherwise it closes that story at
+HEAD with the close form above and makes this start again. Any other `ok:false`
+prints `detail` and `hint`, and the dispatch isn't made.
 
 **The risk rule.** Every `cad-executor` dispatch made for a story in the main tree
 whose close recorded a commit is followed by step 9a's risk step over what that
