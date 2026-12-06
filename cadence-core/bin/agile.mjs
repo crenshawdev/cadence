@@ -1456,10 +1456,10 @@ async function landingSuiteCall(dir, id) {
   const after = onLandingBranch(root, branch, 'suite', 'recorded');
   if (after.ok === false) return stale(`HEAD left ${branch}`);
   const now = headCommit(root);
-  if (now.ok === false) return refuse(now);
+  if (now.ok === false) return refuse(/** @type {any} */ (now));
   if (now.sha !== gate.was.picked_tip) return stale(`HEAD moved to ${now.sha.slice(0, 10)}`);
   const changed = dirtyTracked(root, 'recorded');
-  if (changed.ok === false) return changed.reason === 'dirty-tree' ? stale('a tracked file changed') : refuse(changed);
+  if (changed.ok === false) return changed.reason === 'dirty-tree' ? stale('a tracked file changed') : refuse(/** @type {any} */ (changed));
   // the suite ran outside every lock, so the landing may have been reset and picked again meanwhile: a pass is written only for the tip it ran on
   const written = updateLanding(agile, sprint, (had) => {
     if (had === null) return { ok: true };
