@@ -142,12 +142,25 @@ export function readMain(root, main, use) {
 }
 
 /**
+ * Is a fix branch's work already in main's commit `at`: its tip is an ancestor of `at`, and not a commit on main's own line, so the commits came in through a merge.
+ * A branch with no commit of its own sits on main's line (it was made there), and so does one main took by a fast-forward, which can't be told from it; both read as not held.
+ * @param {string} root @param {string} tip @param {string} at @returns {boolean}
+ */
+function heldByMain(root, tip, at) {
+  if (!git(root, ['merge-base', '--is-ancestor', tip, at]).ok) return false;
+  const line = merging(root, ['rev-list', '--first-parent', at]);
+  return line.ok && !line.stdout.split('\n').includes(tip);
+}
+
+/**
  * A fix's branch at a commit, without checking it out. A fix's branch is new every time: one already there is refused, never reused or moved.
  * @param {string} root @param {string} name @param {string} at @returns {{ok: true} | GitRefusal}
  */
 export function makeFixBranch(root, name, at) {
   const taken = (/** @type {string} */ sha) => /** @type {GitRefusal} */ ({ ok: false, reason: 'branch-taken', detail: `the branch ${name} is already there, at ${sha.slice(0, 10)}`,
-    hint: `finish that fix, or give the task another name, then re-run; nothing was made` });
+    hint: heldByMain(root, sha, at)
+      ? `the fix's commits are on main already: run agile.mjs pull-in with HEAD on the release branch to bring them into it, delete the branch ${name} after, then re-run; nothing was made`
+      : `finish that fix, or give the task another name, then re-run; nothing was made` });
   const had = readBranch(root, name);
   if (had.ok === false) return had;
   if (had.sha !== null) return taken(had.sha);
