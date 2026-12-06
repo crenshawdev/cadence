@@ -1098,6 +1098,10 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the lessons of every other sprint's retrospective (D-14), read-only; the sprint's number is --id
+    'sprint lessons': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // where the sprint's review stands (D-26), read-only; the sprint's number is --id
     'sprint standing': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

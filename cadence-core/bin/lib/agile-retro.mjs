@@ -1,5 +1,5 @@
 // @ts-check
-// agile-retro.mjs - what a sprint's retrospective shows (D-22): the Evidence a write would store, and once one is written the stored record rendered for people; it writes nothing
+// agile-retro.mjs - what a sprint's retrospective shows (D-22): the Evidence a write would store, and once one is written the stored record rendered for people, and the lessons of the other sprints' retrospectives; it writes nothing
 // Evidence is the script's, never the model's (D-09): each story's results, marks, commit count and findings come from the readers the review uses (D-17), and the run record's dispatch figures from `renderTrace`
 // a written retrospective is answered from its stored copy and Evidence is never worked out again (D-10), since the run record is local, capped and rotated
 // no git child is run here: agile.mjs hands the two git reads over, as it hands `reviewStanding` its reads
@@ -9,7 +9,7 @@ import { closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync, stat
 import { resolve } from 'node:path';
 import { readSprintReview } from './agile-review.mjs';
 import { sprintFile, sprintRetroFile, validItemId } from './agile-paths.mjs';
-import { readSprint, readStory, underAgileLock } from './agile-records.mjs';
+import { readSprint, readStory, sprintNumbers, underAgileLock } from './agile-records.mjs';
 import { fromRoot } from './project-homes.mjs';
 import { CYCLE, MAX_TRACE_BYTES, key, renderTrace, tracePath } from './trace.mjs';
 import { isPlainObject } from './text-util.mjs';
@@ -167,7 +167,7 @@ function retroProblem(rec, n) {
  * The stored retrospective of sprint `n`, read back and validated, or the refusal: `no-record` when there is no file, and `invalid-record` naming the file when what is there isn't a retrospective of this sprint.
  * @param {string} agile @param {number} n @returns {{ok: true, record: Record<string, any>} | Refused}
  */
-function readStored(agile, n) {
+export function readStored(agile, n) {
   const file = sprintRetroFile(agile, n);
   let st;
   try { st = lstatSync(file); } catch (e) {
@@ -233,5 +233,28 @@ export function sprintRetro(agile, id, reads) {
     if (stored.reason !== 'no-record') return stored;
     const got = retroEvidence(agile, id, reads);
     return got.ok === false ? got : { ok: /** @type {const} */ (true), written: /** @type {const} */ (false), evidence: got.evidence };
+  });
+}
+
+/**
+ * The lessons of every other sprint's retrospective, read-only (D-14): each Change next line of a stored `retro.json`, as its sprint, its position there counted from 1 and its line. Only the stored copy is read (D-10).
+ * A sprint with no retrospective holds no lesson, and one whose `retro.json` doesn't read as a retrospective is listed as unreadable, never as a sprint with no lessons.
+ * @param {string} agile @param {string} id the sprint whose retrospective is being written, which is left out
+ */
+export function sprintLessons(agile, id) {
+  return underAgileLock(agile, () => {
+    const had = readSprint(agile, id);
+    if (had.ok === false) return had;
+    /** @type {{sprint: number, lesson: number, line: string}[]} */
+    const lessons = [];
+    /** @type {{sprint: number, detail: string}[]} */
+    const unreadable = [];
+    for (const n of sprintNumbers(agile)) {
+      if (n === had.record.number) continue;
+      const stored = readStored(agile, n);
+      if (stored.ok === false) { if (stored.reason !== 'no-record') unreadable.push({ sprint: n, detail: stored.detail }); continue; }
+      for (const [i, c] of stored.record.change_next.entries()) lessons.push({ sprint: n, lesson: i + 1, line: c.line });
+    }
+    return { ok: /** @type {const} */ (true), lessons, unreadable };
   });
 }
