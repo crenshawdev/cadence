@@ -1548,6 +1548,10 @@ function setAsideHeld(agile, sprint) {
   const from = storyRecordsDir(sprintFile(agile, sprint));
   const to = leftBehindDir(sprintFile(agile, sprint));
   const done = { ok: /** @type {const} */ (true), members: /** @type {string[]} */ ([]), reviews: /** @type {string[]} */ ([]) };
+  // a link or a file where the folder should be is not followed: its members aren't this sprint's (as `readFires` has it)
+  const folder = lstatOf(from);
+  if (folder === null) return done;
+  if (!folder.isDirectory()) return { ok: false, reason: 'held-not-moved', detail: `${from} is a link or a file where the sprint's records folder should be, so nothing in it was set aside`, hint: 'the merge is made; make it a folder or move it out of the way, then re-run, which finishes the rest' };
   let names;
   try { names = readdirSync(from).filter(isQueueName).sort(); } catch { return done; }
   for (const name of names) {
