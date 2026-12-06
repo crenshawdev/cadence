@@ -546,7 +546,8 @@ estimate of the work, and nothing in this file reads it to decide a step.
   once and put the testing scope in each task's `Verify:`. The plan is text for
   step 7, written to no file here, and a plan that passes the task ceiling is
   written as it comes and held by step 7's size call. No planner is resolved or
-  dispatched, and the rest of this step is skipped.
+  dispatched, and the rest of this step is skipped. The plan follows the `## Standing
+  rules` of the story input read above; an input with no such section has none.
 - **Over it:** the planner agent plans the story, as the rest of this step states.
 - **A threshold of 0** sends every story to the agent, since no estimate is under 1.
 
@@ -577,6 +578,8 @@ Read before planning:
 - {the story input, by its absolute path}
 - The actual source files your tasks will touch
 - ${CLAUDE_PLUGIN_ROOT}/cadence-core/references/plan-graph.md, once, for its task fields section only
+
+The story input's `## Standing rules` bind the plan; an input with no such section has none.
 
 Return the plan and write no file. The plan's `files:` names no path outside the
 story's `files`, and a task's `Decisions` names spine decisions from the story input.
@@ -812,7 +815,9 @@ Then, for the story:
    sprint file and the story's file, which the executor's lease check takes as
    `--sprint` and `--story`; the report path `<the scratch directory>/<story>-report.md`;
    the commit scope `{sprint}-{story ID}` spelled whole, as in `feat(2-ST-4): ...`;
-   and the mode line "Sequential executor on the normal working tree."
+   and the mode line "Sequential executor on the normal working tree." The prompt says
+   the brief's `## Standing rules` bind the build, and that a brief with no such section
+   has none.
 5. Close the bracket, then the range rule's close:
 
    ```
