@@ -973,7 +973,11 @@ function sprintBranchCall(dir, id) {
       const copy = readFileAt(root, had.sha, fromRoot(root, resolve(sprintFile(agileDir(dir), id))));
       if (copy.ok === false) return copy;
       if (copy.text !== null && copyBranchOf(copy.text, id) === sprintBranch) return { ok: true, branch: sprintBranch, created: false, keep: true };
-      return had.sha === base.sha ? { ok: true, branch: sprintBranch, created: false } : taken(had.sha);
+      if (had.sha === base.sha) return { ok: true, branch: sprintBranch, created: false };
+      // the release branch may be the only one that committed the name (the branch was made, the record written and committed there): its tip's copy is the third place to look
+      const above = readFileAt(root, String(base.sha), fromRoot(root, resolve(sprintFile(agileDir(dir), id))));
+      if (above.ok === false) return above;
+      return above.text !== null && copyBranchOf(above.text, id) === sprintBranch ? { ok: true, branch: sprintBranch, created: false } : taken(had.sha);
     }
     const made = makeBranch(root, sprintBranch, String(base.sha));
     if (made.ok === false) return made;
