@@ -57,7 +57,7 @@
 'use strict';
 
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, backlogFile, landingFile, landingGlob, landingOutFile, landingOutGlob, leftBehindDir, oldPathArchive, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
@@ -1557,8 +1557,8 @@ function setAsideHeld(agile, sprint) {
     const review = reviewOfMember(text, name)[0];
     const move = (/** @type {string} */ file) => {
       if (lstatOf(join(to, file)) !== null) return { ok: /** @type {const} */ (false), reason: 'held-not-moved', detail: `${join(to, file)} is already there, so ${join(from, file)} can't be moved onto it`, hint: 'the merge is made; move one of the two out of the way, then re-run, which finishes the rest' };
-      mkdirSync(to, { recursive: true });
-      renameSync(join(from, file), join(to, file));
+      makeDir(to);
+      movePath(join(from, file), join(to, file));
       return null;
     };
     const refused = move(name);
