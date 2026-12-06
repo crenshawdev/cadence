@@ -1248,9 +1248,12 @@ function landingStart(c, had) {
   const back = storiesGoingBack(byId, named);
   const accepted = rec.stories.filter((/** @type {string} */ s) => !back.includes(s));
   const name = `cadence/sprint-${Number(id)}-landing`;
-  // the same stories again answer as the first start did and write nothing
-  if (had !== null && JSON.stringify(had.going_back) === JSON.stringify(back)) return { ok: true, record: undefined, was: had };
-  if (had !== null && had.landing_branch !== '') {
+  // the same stories again answer as the first start did and write nothing, once the branch and the picks are still the ones that start read
+  const again = had !== null && JSON.stringify(had.going_back) === JSON.stringify(back);
+  const startOver = (/** @type {string} */ what) => ({ ok: false, reason: 'landing-moved', detail: `${what} since the first landing-start for these stories read it, so what it saved is no longer what would land`,
+    hint: `drop the landing with agile.mjs sprint landing-drop --id ${id} and start it again with agile.mjs sprint landing-start --id ${id} --back ${back.join(',')}; nothing was written` });
+  if (again && from.sha !== had.sprint_tip) return startOver(`${rec.branch} is at ${from.sha.slice(0, 10)}, and it was at ${had.sprint_tip.slice(0, 10)}`);
+  if (!again && had !== null && had.landing_branch !== '') {
     const at = readBranch(root, had.landing_branch);
     if (at.ok === false) return at;
     if (at.sha !== null && at.sha !== had.landing_base) {
@@ -1293,6 +1296,11 @@ function landingStart(c, had) {
         hint: 'fix the range the story recorded, or send the story back, then re-run; nothing was written' };
     }
   }
+  const order = buildOrder(landable, byId, rank).map((story) => ({ story, picks: picks[story] }));
+  if (again && JSON.stringify(order.map((a) => [a.story, a.picks])) !== JSON.stringify(had.accepted.map((/** @type {{story: string, picks: string[]}} */ a) => [a.story, a.picks]))) {
+    return startOver(`the commits the stories to land would pick have changed`);
+  }
+  if (again) return { ok: true, record: undefined, was: had };
   const made = { sprint: Number(id), release_branch: release, landing_branch: '', landing_base: '', sprint_branch: rec.branch, sprint_tip: from.sha,
     going_back: back, accepted: /** @type {{story: string, picks: string[]}[]} */ ([]), picked_tip: '', passed: '' };
   // the ignore line goes in before the file is made, so the file is never there unignored
@@ -1315,7 +1323,7 @@ function landingStart(c, had) {
     }
     made.landing_branch = name;
     made.landing_base = base;
-    made.accepted = buildOrder(landable, byId, rank).map((story) => ({ story, picks: picks[story] }));
+    made.accepted = order;
   }
   return { ok: true, record: made, was: made };
 }
