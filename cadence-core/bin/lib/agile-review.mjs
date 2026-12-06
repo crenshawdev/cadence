@@ -28,7 +28,7 @@ const flat = (s) => s.replace(/\s+/g, ' ').trim();
  * @param {string[]} acceptance @param {string} result
  * @returns {{lines: Line[], paired: boolean, result_text: string}}
  */
-function checks(acceptance, result) {
+export function checks(acceptance, result) {
   const bare = acceptance.map((line) => ({ line, ruling: '', showed: '' }));
   if (result === '') return { lines: bare, paired: false, result_text: '' };
   const written = result.split('\n');

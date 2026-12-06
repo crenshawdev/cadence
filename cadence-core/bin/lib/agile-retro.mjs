@@ -7,7 +7,7 @@
 
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { readSprintReview } from './agile-review.mjs';
+import { checks, readSprintReview } from './agile-review.mjs';
 import { rulesFile, sprintFile, sprintRetroFile, validItemId, validSprintNumber } from './agile-paths.mjs';
 import { readSprint, readStory, sprintNumbers, underAgileLock } from './agile-records.mjs';
 import { fromRoot } from './project-homes.mjs';
@@ -110,7 +110,10 @@ export function retroEvidence(agile, id, reads) {
     const got = readStory(agile, s.id);
     if (got.ok === false) return got;
     const mine = s.fires.filter((f) => f.phase === sprintKey);
-    stories.push({ id: s.id, status: s.status, held: s.held, no_commit: s.no_commit, acceptance: s.acceptance, ...commitsOf(got.record.range, reads, noRepo),
+    // a send-back cleared the live build off the record and kept it in `went_back`: the Evidence shows what this sprint built and checked
+    const gone = got.record.went_back.find((w) => w.sprint === review.sprint);
+    const [no_commit, acceptance, range] = gone === undefined ? [s.no_commit, s.acceptance, got.record.range] : [gone.no_commit, checks(got.record.acceptance, gone.result), gone.range];
+    stories.push({ id: s.id, status: s.status, held: s.held, no_commit, acceptance, ...commitsOf(range, reads, noRepo),
       findings: { own: tally(mine), other_sprints: tally(s.fires.filter((f) => !mine.includes(f))) } });
   }
   const back = review.not_done;
