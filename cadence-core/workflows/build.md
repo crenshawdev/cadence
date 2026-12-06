@@ -509,8 +509,8 @@ scope is its own earlier work, to continue from and never redo. The range rule h
 as for any dispatch. The start form comes before it and keeps the open range the stopped
 build left, so the close records the stopped build's commits with the continuation's;
 when the stopped build left no open range, the start opens one at the tip. The risk
-step's base is the `first` in the start form's answer, as step 9a states it for a
-continuation, so for a kept open range it is the stopped build's start and those
+step's base is the one step 9a states for a continuation of a dispatch that got no
+risk step, so for a kept open range it is the stopped build's start and those
 commits are in the range the risk step and the `diff` review read (D-13). A range the
 stopped run had already closed is the gate's: it passed, or got its risk step, before
 this dispatch. Then it goes on as a built story does: the move to `review`, step 10's
@@ -857,7 +857,11 @@ Then, for the story:
    arm `execute.md` states in `execute_sequential` and `handle_checkpoint`, with
    the story where they name the plan and its report at the path the dispatch
    named. A continuation is a fresh dispatch in the main tree, under the story's
-   key, and the range rule holds for it.
+   key, and the range rule holds for it. The dispatch it continues got no risk step,
+   so the continuation's risk step covers the commits of the dispatch it continues:
+   its base is read as step 9a reads a build's, from `story show` after the close, and
+   its `risk-check status` call is made over that same base and head, never over the
+   continuation's own start.
 </step>
 
 <step name="risk">
@@ -865,17 +869,22 @@ Step 9a. The risk step follows every dispatch the risk rule names. A story whose
 range touches an answered risk surface gets a blocking risk review whatever the
 settings say, and it isn't checked or done while the status call below refuses.
 
-**Its range.** The head is HEAD. For a continuation, a fix an adjudicated diff
-review asked for and step 11's fix round, the base is the `first` of the open range
-the start form answered for that dispatch. A continued build that had stopped takes
-the start its open range kept, so the stopped build's commits are in the range.
+**Its range.** The head is HEAD. For a fix an adjudicated diff review asked for and
+step 11's fix round, the base is the `first` of the open range the start form
+answered for that dispatch, since each follows a dispatch whose risk step ran.
 
-For the build's dispatch the start form's answer is not the base. A run that stopped
-after the close and before this step leaves the build's commits in a closed range,
-and the replay's start opens at HEAD, past them. So after the close, run
+For the build's dispatch, and for a continuation of a dispatch that got no risk step,
+the start form's answer is not the base. A run that stopped after the close and before
+this step leaves the build's commits in a closed range, and the replay's start opens
+at HEAD, past them. A dispatch that ended in a checkpoint, a `PLAN PARTIAL`, a turn cap
+or an unusable return did the same: its range is closed and no risk step ran, so its
+continuation's start opens at HEAD, past those commits. So after the close, run
 `story show --id <story>` and take its `range` in order: the base is the `first` of
 the earliest entry whose own pair the status call below, given that entry's `first`
-and `last` as its base and head, still refuses, and HEAD when none refuses.
+and `last` as its base and head, still refuses, and HEAD when none refuses. The close
+extends the range the earlier dispatch left, so for a continuation that entry starts
+where the earlier dispatch started. A continued build that had stopped takes the
+start its open range kept, so the stopped build's commits are in the range.
 
 A dispatch that landed no commit, HEAD still printing that base, gets the skip, and
 no run call:
