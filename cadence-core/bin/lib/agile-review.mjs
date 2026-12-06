@@ -111,20 +111,29 @@ function readFires(agile, home, storyHome, sprintKey) {
   /** @type {string[]} */
   let names;
   try { names = readdirSync(home).sort((a, b) => a.localeCompare(b)); } catch (e) { return { fires, unreadable: [{ path: at(home), detail: why(e) }] }; }
-  /** @param {string} name @returns {{ok: true, value: any} | null} null once the file is listed as unreadable */
-  const parse = (name) => {
+  /** @param {string} name @returns {string | null} the file's text, or null once it is listed as unreadable (a link, a FIFO or a folder is never opened) */
+  const read = (name) => {
     const file = join(home, name);
     try {
       if (!lstatSync(file).isFile()) throw new Error('not a regular file - a link wearing a record\'s name is not a record');
-      return { ok: true, value: JSON.parse(readFileSync(file, 'utf8')) };
+      return readFileSync(file, 'utf8');
     } catch (e) {
       unreadable.push({ path: at(file), detail: why(e) });
       return null;
     }
   };
+  /** @param {string} name @returns {{ok: true, value: any} | null} null once the file is listed as unreadable */
+  const parse = (name) => {
+    const text = read(name);
+    if (text === null) return null;
+    try { return { ok: true, value: JSON.parse(text) }; } catch (e) {
+      unreadable.push({ path: at(join(home, name)), detail: why(e) });
+      return null;
+    }
+  };
   // the record names that were read as a fire, each with the phase it names: only a regular file that reads supersedes a queue member, as `readQueue` has it
   const filed = new Map();
-  // the same for each queue member that read
+  // the same for each queue member that read, a superseded one included, so its phase still tells whose it was
   const queued = new Map();
   for (const name of names) {
     if (!name.endsWith('.json') || isQueueName(name)) continue;
@@ -146,9 +155,9 @@ function readFires(agile, home, storyHome, sprintKey) {
     const id = queueIdentity(name, got.value);
     if (!id.ok) { unreadable.push({ path: at(join(home, name)), detail: id.detail }); continue; }
     const record = recordName(id.trigger, id.discriminator, id.round);
+    queued.set(name, id.phase);
     // a story's folder is shared by every sprint it passes through, so only its own sprint's ruling clears the member
     if (filed.has(record) && (!storyHome || filed.get(record) === id.phase)) continue;
-    queued.set(name, id.phase);
     fires.push({ phase: sprintOf(id.phase), trigger: id.trigger, discriminator: id.discriminator, round: id.round, range: rangeOf(got.value), raised: deriveCounts(got.value.findings).raised, source: 'queue', findings: got.value.findings.map(queuedFinding) });
   }
   // an advisory reviewer's findings file: a fire of its own only when no record or member of its name sits beside it
@@ -159,13 +168,15 @@ function readFires(agile, home, storyHome, sprintKey) {
     // a file that didn't read names no sprint and still pairs, as before; one that read pairs only when it is this sprint's
     const phaseOf = (/** @type {string} */ n) => (filed.has(n) ? filed.get(n) : queued.get(n));
     if (beside.some((n) => !storyHome || phaseOf(n) === undefined || phaseOf(n) === sprintKey)) continue;
-    // another sprint's record of the stem: a Markdown review is that sprint's adjudicated one, and only a findings object is this sprint's advisory file
-    if (beside.length > 0) {
-      try { JSON.parse(readFileSync(join(home, name), 'utf8')); } catch { continue; }
+    const text = read(name);
+    if (text === null) continue;
+    /** @type {any} */
+    let r;
+    try { r = JSON.parse(text); } catch (e) {
+      // another sprint's record of the stem: a Markdown review that read cleanly is that sprint's adjudicated one, and only a findings object is this sprint's advisory file
+      if (beside.length === 0) unreadable.push({ path: at(join(home, name)), detail: why(e) });
+      continue;
     }
-    const got = parse(name);
-    if (!got) continue;
-    const r = got.value;
     if (!isPlainObject(r) || !Array.isArray(r.findings) || !r.findings.every(isPlainObject)) {
       unreadable.push({ path: at(join(home, name)), detail: 'not the findings object a reviewer returns' });
       continue;
