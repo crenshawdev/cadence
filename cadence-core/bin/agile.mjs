@@ -57,10 +57,10 @@
 'use strict';
 
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
-import { OLD_PATH_ARCHIVED, agileDir, backlogFile, landingFile, landingGlob, landingOutFile, landingOutGlob, oldPathArchive, sprintFile, storyRecord, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { OLD_PATH_ARCHIVED, agileDir, backlogFile, landingFile, landingGlob, landingOutFile, landingOutGlob, leftBehindDir, oldPathArchive, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep, sprintStanding } from './lib/agile-step.mjs';
 import { sprintReview } from './lib/agile-review.mjs';
@@ -74,6 +74,8 @@ import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
 import { changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeBaseOf, mergeInto, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
+import { isQueueName, queueIdentity } from './lib/deferred-queue.mjs';
+import { reviewFileName } from './lib/review-file.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
@@ -1512,6 +1514,65 @@ function underFinishLock(dir, sprint, call, fn) {
   }
 }
 
+/** A path under the agile folder, as the carry names it. @param {string} agile @param {string} file */
+const inAgileOf = (agile, file) => relative(resolve(agile), resolve(file)).split(sep).join('/');
+
+/** The review file a queue member's fire wrote, by the member's own fields; none when the member doesn't read. @param {string | null} text @param {string} name */
+function reviewOfMember(text, name) {
+  if (text === null) return [];
+  try {
+    const id = queueIdentity(name, JSON.parse(text));
+    return id.ok ? [reviewFileName(id.trigger, id.discriminator, id.round)] : [];
+  } catch { return []; }
+}
+
+/**
+ * The carry without the queue members in the sprint's own records folder and the review file each one's fire wrote. A member in a story's folder, an adjudication record
+ * and a review file whose fire held nothing stay. Paths are from the agile folder.
+ * @param {string} own the sprint's records folder @param {{path: string, text: string | null}[]} files
+ */
+function ownHeld(own, files) {
+  const nameOf = (/** @type {{path: string}} */ f) => (f.path.startsWith(`${own}/`) && !f.path.slice(own.length + 1).includes('/') ? f.path.slice(own.length + 1) : '');
+  const members = files.filter((f) => isQueueName(nameOf(f)));
+  const reviews = new Set(members.flatMap((m) => reviewOfMember(m.text, nameOf(m))));
+  const isReview = (/** @type {{path: string}} */ f) => reviews.has(nameOf(f));
+  return { kept: files.filter((f) => !members.includes(f) && !isReview(f)), members: members.map((f) => f.path), reviews: files.filter(isReview).map((f) => f.path) };
+}
+
+/**
+ * Moves the queue members in the sprint's own records folder, and the review file of each one's fire, into the folder beside it. Nothing is deleted, and a run again finds them moved.
+ * @param {string} agile @param {string} sprint
+ * @returns {{ok: true, members: string[], reviews: string[]} | {ok: false, reason: string, detail: string, hint: string}}
+ */
+function setAsideHeld(agile, sprint) {
+  const from = storyRecordsDir(sprintFile(agile, sprint));
+  const to = leftBehindDir(sprintFile(agile, sprint));
+  const done = { ok: /** @type {const} */ (true), members: /** @type {string[]} */ ([]), reviews: /** @type {string[]} */ ([]) };
+  let names;
+  try { names = readdirSync(from).filter(isQueueName).sort(); } catch { return done; }
+  for (const name of names) {
+    if (!lstatOf(join(from, name))?.isFile()) continue;
+    let text = null;
+    try { text = readFileSync(join(from, name), 'utf8'); } catch { /* moved whole, with no review file named */ }
+    const review = reviewOfMember(text, name)[0];
+    const move = (/** @type {string} */ file) => {
+      if (lstatOf(join(to, file)) !== null) return { ok: /** @type {const} */ (false), reason: 'held-not-moved', detail: `${join(to, file)} is already there, so ${join(from, file)} can't be moved onto it`, hint: 'the merge is made; move one of the two out of the way, then re-run, which finishes the rest' };
+      mkdirSync(to, { recursive: true });
+      renameSync(join(from, file), join(to, file));
+      return null;
+    };
+    const refused = move(name);
+    if (refused) return refused;
+    done.members.push(name);
+    if (review !== undefined && lstatOf(join(from, review))?.isFile()) {
+      const again = move(review);
+      if (again) return again;
+      done.reviews.push(review);
+    }
+  }
+  return done;
+}
+
 /** @param {string} dir @param {string | undefined} id @param {any} ground what `branchGround` answered, without a refusal */
 function finishWriting(dir, id, ground) {
   const { release, root, git, warnings } = ground;
@@ -1549,8 +1610,10 @@ function finishWriting(dir, id, ground) {
     const stories = listed.record.stories;
     // D-30: the checks on the carry, all before the merge and before anything is written, so a refusal never leaves the merge made
     const inAgile = (/** @type {string} */ file) => relative(resolve(agile), resolve(file)).split(sep).join('/');
+    /** @type {{kept: {path: string, text: string | null}[], members: string[], reviews: string[]}} */
+    let left = { kept: [], members: [], reviews: [] };
     const open = (/** @type {string | null} */ sha) => {
-      if (!carry) return { ok: true, was: had, sha, stories, carry, changed: null, renumbered: [] };
+      if (!carry) return { ok: true, was: had, sha, stories, carry, changed: null, renumbered: [], left };
       const both = changedByBoth(root, { tip: had.sprint_tip, dir: agileFrom });
       if (both.ok === false) return both;
       // D-32: the backlog is the one file both branches may have changed; any other is D-30's stop
@@ -1565,8 +1628,10 @@ function finishWriting(dir, id, ground) {
       if (combined.ok === false) return combined;
       const read = changedSince(root, { tip: had.sprint_tip, dir: agileFrom });
       if (read.ok === false) return pinned(read);
+      // the sprint's own held findings are about the branch this finish deletes, so the carry leaves them out
+      left = ownHeld(inAgile(storyRecordsDir(sprintFile(agile, sprint))), read.files);
       // what the carry writes: the combined backlog in place of the sprint's copy of it, and each record naming a renumbered item naming its new number
-      const changed = { ...read, files: read.files.map((f) => (f.text === null ? f : { ...f, text: f.path === backlogPath && combined.text !== null ? combined.text : followRenumbering(agile, f.path, f.text, combined.renumbered) })) };
+      const changed = { ...read, files: left.kept.map((f) => (f.text === null ? f : { ...f, text: f.path === backlogPath && combined.text !== null ? combined.text : followRenumbering(agile, f.path, f.text, combined.renumbered) })) };
       const reserved = carryReserved(changed.files);
       if (reserved) return pinned(reserved);
       const unwritable = carryUnwritable(agile, changed.files);
@@ -1593,7 +1658,7 @@ function finishWriting(dir, id, ground) {
       }
       const blocked = carryBlocked(agile, changed.files);
       if (blocked) return { ...blocked, files: (blocked.files ?? []).map((f) => join(agileFrom, f)) };
-      return { ok: true, was: had, sha, stories, carry, changed, kept: skip, renumbered: combined.renumbered };
+      return { ok: true, was: had, sha, stories, carry, changed, kept: skip, renumbered: combined.renumbered, left };
     };
     if (had.landing_branch === '') return open(null);
     const at = readBranch(root, had.landing_branch);
@@ -1669,6 +1734,14 @@ function finishWriting(dir, id, ground) {
     const carried = carryFiles(agile, gate.changed.files.filter((/** @type {{path: string}} */ f) => !gate.kept.includes(f.path)));
     if (carried.ok === false) return refuse({ reason: carried.reason, detail: carried.detail, hint: carried.hint || RECORD_HINTS[carried.reason] || 'the merge is made; fix what the detail names, then re-run, which finishes the rest' });
   }
+  // whatever `planning.commit_docs` says, the sprint's own held findings in the working tree go beside its records, so no queue read lists them
+  const aside = setAsideHeld(agile, sprint);
+  if (aside.ok === false) return refuse(aside);
+  const own = inAgileOf(agile, storyRecordsDir(sprintFile(agile, sprint)));
+  const leftBehind = {
+    members: [...new Set([...gate.left.members, ...aside.members.map((n) => `${own}/${n}`)])].sort().map((f) => join(agileFrom, f)),
+    review_files: [...new Set([...gate.left.reviews, ...aside.reviews.map((n) => `${own}/${n}`)])].sort().map((f) => join(agileFrom, f)),
+  };
   /** @type {string[]} */
   const moved = [];
   for (const story of gate.stories.filter((/** @type {string} */ s) => gate.was.going_back.includes(s))) {
@@ -1685,7 +1758,7 @@ function finishWriting(dir, id, ground) {
   // last: the sprint's branch holds the commits of the stories that went back, and they leave with it (D-06)
   const gone = deleteBranchAt(root, gate.was.sprint_branch, gate.was.sprint_tip);
   if (gone.ok === false) return refuse(gone);
-  emit({ ok: true, ...landingAnswer(gate.was, warnings), merged, commit, moved, renumbered: gate.renumbered, sprint_branch: gate.was.sprint_branch, sprint_branch_deleted: gone.deleted });
+  emit({ ok: true, ...landingAnswer(gate.was, warnings), merged, commit, moved, renumbered: gate.renumbered, left_behind: leftBehind, sprint_branch: gate.was.sprint_branch, sprint_branch_deleted: gone.deleted });
 }
 
 /**

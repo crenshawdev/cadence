@@ -243,6 +243,16 @@ export function storyRecordsDir(file) {
   return join(dirname(file), `${basename(file)}${STORY_RECORDS}`);
 }
 
+const LEFT_BEHIND = '.left-behind';
+
+/**
+ * Where a send-back puts a sprint's own held findings, beside its records folder: a name `storyRecordsDirs` doesn't walk, so no queue read lists what is in it.
+ * @param {string} file the record the folder sits beside
+ */
+export function leftBehindDir(file) {
+  return join(dirname(file), `${basename(file)}${LEFT_BEHIND}`);
+}
+
 /**
  * Every story records folder under the agile folder, and what couldn't be read on the way. Nothing is followed: a link
  * is listed as the folder it stands in for, so its reader refuses it, and a link to a folder is never walked.
