@@ -56,7 +56,11 @@ file.
   - `landing-start`: no landing is started, whether none ever was or one was dropped
     (D-35), which read the same. Switch to the answer's `branch` when HEAD isn't on it.
     Unless `planning.commit_docs` is false, run the `git status --porcelain` line of the
-    accepted arm, and make step 7's call 2 commit only when it prints anything. Then go to
+    accepted arm, and make step 7's call 2 commit only when it prints anything. Then make
+    step 3's `sprint review --id <N>` call, which this run never made, and print nothing
+    from it, since the user has seen the sprint. Keep its answer's `stories`, `not_done`
+    and each story's `held`: step 7d's ask and step 7's question for the stories read them.
+    On `ok:false`, print `detail` and `hint`, one line each, and end. Then go to
     step 7d's both-choices ask, since the user's choice after a drop is still owed, and
     go on from there.
   - `landing-pick`: `git switch '<landing_branch>'` when HEAD isn't on it, then
