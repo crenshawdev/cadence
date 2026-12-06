@@ -316,6 +316,13 @@ diff review wrote. Step 3's answer and step 2a decide whether to ask:
   and go to "something isn't right" in step 6, where fixing them inside the sprint
   is a fix story. At `deferred` a member found for this range means the fire settled,
   and the ask goes ahead.
+- When the gate is `blocking` or `adjudicated` and step 3's `unreadable` names the
+  settled record step 2a's test found for this base and head, make no ask. Name that
+  file and its detail, say the review of that range has no ruling that reads, so sprint
+  N can't be accepted yet, and say that repairing or removing the file lets the next
+  run fire the review again. End with nothing written. This doesn't go to "something
+  isn't right", since there is no finding to send back or fix. At `deferred`,
+  `advisory` and `off` the ask goes ahead.
 - Otherwise ask:
   - header: "Review"
   - question: "Is sprint {N} accepted, or is something not right? Nothing more is written until you answer."
