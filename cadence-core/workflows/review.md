@@ -144,10 +144,14 @@ review calls for is a fix story.
 read above at `deferred`, `blocking` or `adjudicated` (`off` and `advisory` leave no
 record to test), the run makes one more check before it skips. It makes step 3's call
 below, which writes nothing, and looks at each story in `stories` that isn't in
-`not_done` and whose `no_commit` is false. When any of them has no `diff` fire in its
+`not_done` and whose `no_commit` is false. When any of them has no `diff` fire of this sprint in its
 `fires`, it was built at `phase_end` and no review of its own covers it, so the run
 fires the sprint's review as at `phase_end`, over the same range, and says in one line
-which stories had none. When every one has a `diff` fire, it skips as above.
+which stories had none. A story's records folder holds the fires of every sprint it
+passed through, so a `diff` fire counts only when its `phase` is
+`agile/sprints/<N>/sprint.json`, and a story rebuilt here whose `diff` fires name
+another sprint or none has none. When every one has a `diff` fire of this sprint, it
+skips as above.
 
 **The range** is the sprint's start to its tip. The release branch's name:
 
