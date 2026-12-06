@@ -35,8 +35,10 @@ file.
      and end. The run aborts nothing and commits nothing, since the open merge holds the
      script's backlog and may hold the user's work.
   2. Run `git branch --show-current`. When HEAD isn't on the answer's `branch`, run
-     `git switch '<branch>'` with the branch single-quoted, and if git refuses, print
-     what git said and end.
+     `git switch --no-overwrite-ignore '<branch>'` with the branch single-quoted, and if
+     git refuses, print what git said and end. Every `git switch` in this file carries
+     the flag, since git's default writes over an ignored local file the target branch
+     tracks.
   3. Read `planning.commit_docs` as step 5's call 2 does. Unless it is false, run
      `git status --porcelain -- .planning/agile/sprints/<N>/ .planning/agile/stories/`.
      When it prints anything, make step 5's call 2 commit, `docs: review sprint <N>`,
@@ -63,10 +65,10 @@ file.
     On `ok:false`, print `detail` and `hint`, one line each, and end. Then go to
     step 7d's both-choices ask, since the user's choice after a drop is still owed, and
     go on from there.
-  - `landing-pick`: `git switch '<landing_branch>'` when HEAD isn't on it, then
+  - `landing-pick`: `git switch --no-overwrite-ignore '<landing_branch>'` when HEAD isn't on it, then
     `landing-pick`, and on with the suite call and the calls after it. A pick that
     answers `collision` goes to step 7a, as in any run.
-  - `landing-pick-settled`: `git switch '<landing_branch>'` when HEAD isn't on it. When
+  - `landing-pick-settled`: `git switch --no-overwrite-ignore '<landing_branch>'` when HEAD isn't on it. When
     `git rev-parse -q --verify CHERRY_PICK_HEAD` prints a commit, a cherry-pick is open:
     say the collision isn't settled yet and end, aborting nothing, since the open pick
     may be the user's work. When HEAD is the `landing_base`, nothing is settled yet, as
@@ -77,13 +79,13 @@ file.
     and HEAD as `head_ref`, unless that fire's settled record for that base and head is
     already in the sprint's records folder, tested as step 2a tests one. Then
     `landing-pick --id <N> --settled`, the suite call, and on.
-  - `landing-suite`: `git switch '<landing_branch>'` when HEAD isn't on it, then
+  - `landing-suite`: `git switch --no-overwrite-ignore '<landing_branch>'` when HEAD isn't on it, then
     `landing-suite`, and on to step 7's call 5.
-  - `landing-finish`: `git switch '<release_branch>'` when HEAD isn't on it, then
+  - `landing-finish`: `git switch --no-overwrite-ignore '<release_branch>'` when HEAD isn't on it, then
     `landing-finish`, step 7's records commit and its report.
   - `records-commit` (D-33): the finish ran and what it carried isn't committed. `git
-    switch '<release_branch>'` when HEAD isn't on it, then step 7's call 6 as written, the
-    agile folder by path with the message `docs: send sprint <N> back` and under the same
+    switch --no-overwrite-ignore '<release_branch>'` when HEAD isn't on it, then step 7's
+    call 6 as written, the agile folder by path with the message `docs: send sprint <N> back` and under the same
     guard, then a report of what the answer holds: that the records are committed and the
     sprint's branch is deleted, with no story lists and no merge commit, since no finish
     ran in this run. The run makes no landing call here and reads no landing file. A
@@ -105,7 +107,7 @@ On `ok:false`, print `detail` and `hint`, one line each, and end. The answer's
 sprint N records no branch, and end.
 
 Run `git branch --show-current`. When HEAD isn't on that branch, run
-`git switch '<branch>'` with the branch single-quoted, and if git refuses, print
+`git switch --no-overwrite-ignore '<branch>'` with the branch single-quoted, and if git refuses, print
 what git said and end. After a switch the records are the sprint branch's, so
 make the `sprint show` call again and read `record.status` from that answer.
 </step>
@@ -370,7 +372,7 @@ in this order, each after the one before it passed.
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
    ```
 
-   The answer's `branch` is the release branch. Run `git switch '<that branch>'`
+   The answer's `branch` is the release branch. Run `git switch --no-overwrite-ignore '<that branch>'`
    with the branch single-quoted.
 
 4. Merge the sprint back:
@@ -396,7 +398,7 @@ passed:
    `branch` in a run taken up again, single-quoted:
 
    ```
-   git switch '<the sprint's branch>'
+   git switch --no-overwrite-ignore '<the sprint's branch>'
    ```
 
 2. Bring the release branch in:
@@ -500,7 +502,7 @@ Make these calls, in this order, each after the one before it passed:
    with the branch single-quoted:
 
    ```
-   git switch '<landing_branch>'
+   git switch --no-overwrite-ignore '<landing_branch>'
    ```
 
    ```
@@ -517,7 +519,7 @@ Make these calls, in this order, each after the one before it passed:
 5. Switch to the release branch the answer names in `release_branch`, then finish:
 
    ```
-   git switch '<release_branch>'
+   git switch --no-overwrite-ignore '<release_branch>'
    ```
 
    ```
@@ -630,7 +632,7 @@ its work can be recovered from, then move the landing branch to the base noted a
 with HEAD on it:
 
 ```
-git switch -C '<landing_branch>' '<the landing's base>'
+git switch --no-overwrite-ignore -C '<landing_branch>' '<the landing's base>'
 ```
 
 When git refuses, print what git said and end.
@@ -652,7 +654,7 @@ landing up from there once what was said is settled.
 **The user.** Print the lines that redo the pick by hand, and end the run:
 
 ```
-git switch '<landing_branch>'
+git switch --no-overwrite-ignore '<landing_branch>'
 git cherry-pick -x <each pick, in the order the start's answer gives them>
 ```
 
@@ -692,7 +694,7 @@ run taken up again), single-quoted. When git refuses, print what git said and en
 drop:
 
 ```
-git switch '<the sprint's branch>'
+git switch --no-overwrite-ignore '<the sprint's branch>'
 ```
 
 ```

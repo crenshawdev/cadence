@@ -18,8 +18,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint branch --id <N>
 
 On `ok:false`, print `detail` and `hint`, one line each, and end, having written
 nothing. Switch only when the answer's `on_branch` is false: run
-`git switch '<branch>'` with the answer's `branch` single-quoted, and if git
-refuses, print what git said and end.
+`git switch --no-overwrite-ignore '<branch>'` with the answer's `branch` single-quoted,
+since git's default writes over an ignored local file the target branch tracks, and if
+git refuses, print what git said and end.
 
 A run started from the release branch after the sprint's first build gets the
 sprint's own branch from this call like any other, with `on_branch` false, so the
