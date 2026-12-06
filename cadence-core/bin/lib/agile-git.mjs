@@ -5,7 +5,7 @@
 
 import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, writeSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
 import { readCurrentBranch } from './git-head.mjs';
@@ -160,11 +160,23 @@ function abortMerge(root, sha) {
 }
 
 /**
+ * Where the project's folder sits in its repository: the repository's top folder, and the project's path from there with its trailing slash ('' at the top).
+ * Git prints paths from the top and reads a bare `<rev>:<path>` from the top, while every caller names paths from the project's folder.
+ * @param {string} root @returns {{ok: true, top: string, prefix: string} | GitRefusal}
+ */
+function place(root) {
+  const got = git(root, ['rev-parse', '--show-toplevel', '--show-prefix']);
+  const [top, prefix = ''] = got.ok ? got.stdout.split('\n') : [];
+  if (!top) return failed(got.timedOut ? 'answer in time' : 'find the project inside its repository');
+  return { ok: true, top, prefix: prefix.trim() };
+}
+
+/**
  * The paths an ignored file would be lost under: every path the incoming side added or changed since the merge base, and any leading part of one
  * that an ignored file holds where the merge needs a folder. Git treats an ignored file as expendable: a trial merge would overwrite it, and the
  * abort would then remove the path with the bytes gone. The trial runs with directory renames off (see mergeInto), so a file lands where the
  * incoming side put it and these are all the places a merge writes. A name that isn't UTF-8 can't be read back from git's text, so it is refused.
- * @param {string} root @param {string} sha @returns {{ok: true, paths: string[]} | GitRefusal}
+ * @param {string} root @param {string} sha @returns {{ok: true, paths: string[], sub: boolean} | GitRefusal}
  */
 function ignoredInTheWay(root, sha) {
   const base = merging(root, ['merge-base', 'HEAD', sha]);
@@ -180,7 +192,9 @@ function ignoredInTheWay(root, sha) {
  * asks for `untracked` too: its commits run in one git call, and an earlier one that ignores a path makes git treat an untracked file there as
  * expendable for the next, so the file is guarded from the start, and so is one inside a folder where a pick writes a file. A path the incoming side adds as a file
  * where the working tree has a folder holding an ignored file is guarded too: git lists the leaf under it, which is neither the path nor a folder above it.
- * @param {string} root @param {string[]} wanted @param {boolean} [untracked] @returns {{ok: true, paths: string[]} | GitRefusal}
+ * `wanted` is as git prints it, from the repository's top: each is looked up there, git's status is asked about it there, and what it prints is compared there. The paths
+ * answered are from the project's folder (`../` for one above it), and `sub` says the project is below the top, so a refusal can say which paths it names.
+ * @param {string} root @param {string[]} wanted @param {boolean} [untracked] @returns {{ok: true, paths: string[], sub: boolean} | GitRefusal}
  */
 function ignoredAmong(root, wanted, untracked = false) {
   const odd = wanted.find((p) => p.includes('\uFFFD'));
@@ -188,18 +202,21 @@ function ignoredAmong(root, wanted, untracked = false) {
     return /** @type {GitRefusal} */ ({ ok: false, reason: 'unreadable-path', detail: `the incoming commit tracks a path whose name isn't UTF-8 (${JSON.stringify(odd)}), so the merge can't check what it would overwrite`,
       hint: 'rename that file on its branch, then re-run; nothing was merged' });
   }
-  const there = [...new Set(wanted.flatMap((p) => occupants(root, p)))];
+  const at = place(root);
+  if (at.ok === false) return at;
+  const { top, prefix } = at;
+  const there = [...new Set(wanted.flatMap((p) => occupants(top, p)))];
   const found = [];
   for (let i = 0; i < there.length; i += 200) {
     const chunk = there.slice(i, i + 200);
     // status exits 0 whatever it finds, so a failure can't pass for "nothing ignored"; an ignored folder is listed as itself with a trailing slash
-    const seen = merging(root, ['--literal-pathspecs', 'status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all', '--', ...chunk]);
+    const seen = merging(top, ['--literal-pathspecs', 'status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=all', '--', ...chunk]);
     if (!seen.ok) return mergeFailed('read which files the working tree ignores', seen.timedOut);
     const ignored = seen.stdout.split('\0').filter((entry) => entry.startsWith('!! ')).map((entry) => entry.slice(3));
     const loose = untracked ? seen.stdout.split('\0').filter((entry) => entry.startsWith('?? ')).map((entry) => entry.slice(3)) : [];
     for (const q of chunk) if (ignored.some((i) => i.replace(/\/$/, '') === q || (i.endsWith('/') && q.startsWith(i)) || i.startsWith(`${q}/`)) || loose.some((u) => u === q || u.startsWith(`${q}/`))) found.push(q);
   }
-  return { ok: true, paths: found };
+  return { ok: true, paths: prefix === '' ? found : found.map((q) => posix.relative(prefix.replace(/\/$/, ''), q)), sub: prefix !== '' };
 }
 
 /** What the working tree holds at `p` or at a leading part of it: the path itself, or the first part that isn't a folder, where the merge needs one. @param {string} root @param {string} p */
@@ -294,7 +311,7 @@ function mergeLocked(root, { into, sha, name, settled, open }) {
   const way = ignoredInTheWay(root, sha);
   if (way.ok === false) return way;
   if (way.paths.length) {
-    return { ok: false, reason: 'ignored-in-the-way', detail: `a merge of ${name} would write over ${way.paths.join(', ')}, where this working tree holds an ignored file`,
+    return { ok: false, reason: 'ignored-in-the-way', detail: `a merge of ${name} would write over ${way.paths.join(', ')}, where this working tree holds an ignored file${way.sub ? ' (paths from the project\'s folder)' : ''}`,
       hint: 'move or keep that file somewhere else, then re-run; nothing was merged' };
   }
 
@@ -810,7 +827,7 @@ function pickLocked(root, { branch, base, done, picks }) {
   const way = ignoredAmong(root, [...new Set(added)], true);
   if (way.ok === false) return way;
   if (way.paths.length) {
-    return { ok: false, reason: 'ignored-in-the-way', detail: `the picks would write over ${way.paths.join(', ')}, where this working tree holds an ignored or an untracked file`,
+    return { ok: false, reason: 'ignored-in-the-way', detail: `the picks would write over ${way.paths.join(', ')}, where this working tree holds an ignored or an untracked file${way.sub ? ' (paths from the project\'s folder)' : ''}`,
       hint: 'move or keep that file somewhere else, then re-run; nothing was picked' };
   }
   if (!picks.length) return { ok: true, picked: 0, tip: start };
