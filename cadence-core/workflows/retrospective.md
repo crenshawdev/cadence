@@ -109,9 +109,19 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_doc
 Unless it is false, stage and commit the backlog and the sprint's `retro.json`,
 by path, on the release branch. The message is `docs: retrospective for sprint
 <N>`, and the protected-branch guard applies (`references/git-guard.md` rail 1).
-When `git ls-files --deleted -- .planning/agile/backlog.md` prints that path,
-the write moved the old capture file: add it to all three commands, so its
-removal lands with the backlog. The commands:
+When `git status --porcelain -- .planning/agile/backlog.md` prints a line that
+starts `D ` (an earlier run staged the removal) or ` D` (not staged yet), the
+write moved the old capture file: add the path to the commands below, so its
+removal lands with the backlog, and stage the removal with this one beside the
+`git add` (`git add` refuses a path gone from both the index and the tree, as it
+is on a resumed run; this does nothing then). Run it only on that line, since it
+untracks a file still on disk:
+
+```
+git rm --cached --quiet --ignore-unmatch -- .planning/agile/backlog.md
+```
+
+The commands:
 
 ```
 git add -- .planning/agile/backlog.json .planning/agile/sprints/<N>/retro.json
