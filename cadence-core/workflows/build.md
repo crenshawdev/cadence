@@ -515,6 +515,18 @@ commits are in the range the risk step and the `diff` review read (D-13). A rang
 stopped run had already closed is the gate's: it passed, or got its risk step, before
 this dispatch. Then it goes on as a built story does: the move to `review`, step 10's
 check, and step 11's fix round on a failing line.
+
+**A story never dispatched** is not a build that stopped. Step 5a moves every story of
+a wave to `in-progress` before the launch, so a refused launch or a failed brief that
+then ends the run on a failing story leaves one that no executor ever ran for. Once
+the question about a build that may still be running has been answered no, it is the
+`in-progress` story whose `range` is empty, whose `no_commit` is false, whose `result`
+holds no failed line and which has no branch `cadence/sprint-<N>-<story ID>`. It is
+taken last, after every other unfinished story of the answer, and is built only when
+none of those is left `in-progress` on a failing line or held back by its gate.
+Otherwise it keeps its status and the report names it as not built, since no new story
+starts while one waits. When it is built, it starts at step 9's item 2, as a refused
+launch's story does: it is already planned and already `in-progress`.
 </step>
 
 <step name="plan">
