@@ -397,10 +397,11 @@ unfinished story's `story show --id <story>` answer, the open range's ask first.
   range until its merge, so a wave still running leaves exactly this), before anything
   is done for any story, the run says an earlier build of that story never came back
   and asks, through the ask-user seam (`references/seam-ask-user.md`), whether another
-  session is still building it. On the answer that one is, the run ends with nothing
-  changed. Otherwise a story in `review` gets its open range closed at HEAD with step
-  9's close form, so the commits a stopped review fix made join its ranges and meet
-  the gate, and a story `in-progress` keeps its open range for the dispatch below.
+  session is still building it. On the answer that one is, or any answer that doesn't
+  say plainly that none is, the run ends with nothing changed. Otherwise a story in
+  `review` gets its open range closed at HEAD with step 9's close form, so the commits
+  a stopped review fix made join its ranges and meet the gate, and a story
+  `in-progress` keeps its open range for the dispatch below.
 - **A merged branch with no range** (D-23). When the story's branch
   `cadence/sprint-<N>-<story ID>` is still there, its record holds no range,
   `git merge-base --is-ancestor '<branch>' HEAD` holds, and the first line of
@@ -783,8 +784,9 @@ range. That story's executor may still be running in another session, and a clos
 at HEAD would cut its range short for this story's to claim, so the run says which
 story holds the range and that a build of it may still be running, and asks, through
 the ask-user seam (`references/seam-ask-user.md`), whether another session is still
-building it. On the answer that one is, nothing is closed, this story isn't built,
-and the run goes to step 12 naming both stories. Otherwise it closes that story at
+building it. On the answer that one is, or any answer that doesn't say plainly that
+none is, nothing is closed, this story isn't built, and the run goes to step 12
+naming both stories. Otherwise it closes that story at
 HEAD with the close form above and makes this start again. Any other `ok:false`
 prints `detail` and `hint`, and the dispatch isn't made.
 
