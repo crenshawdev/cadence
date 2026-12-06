@@ -8,7 +8,7 @@
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { readSprintReview } from './agile-review.mjs';
-import { sprintFile, sprintRetroFile, validItemId } from './agile-paths.mjs';
+import { sprintFile, sprintRetroFile, validItemId, validSprintNumber } from './agile-paths.mjs';
 import { readSprint, readStory, sprintNumbers, underAgileLock } from './agile-records.mjs';
 import { fromRoot } from './project-homes.mjs';
 import { CYCLE, MAX_TRACE_BYTES, key, renderTrace, tracePath } from './trace.mjs';
@@ -129,6 +129,16 @@ const texts = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
 /** @param {unknown} c */
 const isTally = (c) => isPlainObject(c) && MARKS.every((m) => Number.isInteger(c[m]));
 
+/**
+ * Whether a Change next entry's `repeats` is shaped as a link to an earlier lesson (D-14): exactly a sprint number and a position counted from 1. Whether it names a lesson that exists is the promotion's test.
+ * @param {unknown} v
+ */
+export function validLink(v) {
+  if (!isPlainObject(v)) return false;
+  const l = /** @type {Record<string, any>} */ (v);
+  return Object.keys(l).length === 2 && typeof l.sprint === 'number' && validSprintNumber(l.sprint) && Number.isSafeInteger(l.lesson) && l.lesson >= 1;
+}
+
 /** What `evidenceLines` reads of a stored Evidence, so a damaged copy is refused and never thrown on. @param {Record<string, any>} e @returns {string|null} */
 function evidenceProblem(e) {
   if (typeof e.outcome !== 'string') return 'lacks its review outcome';
@@ -158,8 +168,9 @@ function retroProblem(rec, n) {
   if (shaped) return `holds Evidence that ${shaped}`;
   if (!texts(r.went_well)) return 'field went_well must be a list of text';
   if (!texts(r.do_better)) return 'field do_better must be a list of text';
-  const entry = (/** @type {any} */ e) => isPlainObject(e) && Object.keys(e).length === 2 && typeof e.line === 'string' && e.line.trim() !== '' && validItemId(e.item);
-  if (!Array.isArray(r.change_next) || !r.change_next.every(entry)) return 'field change_next must be a list of {line, item}, a line of text and the item ID made from it';
+  const entry = (/** @type {any} */ e) => isPlainObject(e) && Object.keys(e).every((k) => ['line', 'item', 'repeats'].includes(k)) && typeof e.line === 'string' && e.line.trim() !== '' && validItemId(e.item)
+    && (!('repeats' in e) || validLink(e.repeats));
+  if (!Array.isArray(r.change_next) || !r.change_next.every(entry)) return 'field change_next must be a list of {line, item}, a line of text and the item ID made from it, and at most the repeats link';
   return null;
 }
 
@@ -216,7 +227,7 @@ function evidenceLines(e) {
 export function renderRetro(r) {
   const list = (/** @type {string[]} */ items) => (items.length ? items.map((i) => `- ${i}`) : ['- nothing']);
   return [`# Retrospective, sprint ${r.sprint}`, '', '## Evidence', ...evidenceLines(r.evidence), '', '## What went well', ...list(r.went_well), '',
-    '## What could we do better', ...list(r.do_better), '', '## Change next', ...list(r.change_next.map((/** @type {{line: string, item: string}} */ c) => `${c.line} (${c.item})`)), ''].join('\n');
+    '## What could we do better', ...list(r.do_better), '', '## Change next', ...list(r.change_next.map((/** @type {{line: string, item: string, repeats?: {sprint: number, lesson: number}}} */ c) => `${c.line} (${c.item})${c.repeats ? `, repeats sprint ${c.repeats.sprint} lesson ${c.repeats.lesson}` : ''}`)), ''].join('\n');
 }
 
 /**

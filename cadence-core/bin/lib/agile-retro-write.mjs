@@ -7,7 +7,7 @@
 import { lstatSync } from 'node:fs';
 import { addItem } from './agile-backlog.mjs';
 import { backlogFile, sprintRetroFile } from './agile-paths.mjs';
-import { retroEvidence } from './agile-retro.mjs';
+import { retroEvidence, validLink } from './agile-retro.mjs';
 import { moveOldCaptures, readBacklogOrSeed, readSprint, underAgileLock, writeTogether } from './agile-records.mjs';
 import { reviewStanding } from './agile-step.mjs';
 import { isPlainObject } from './text-util.mjs';
@@ -29,15 +29,16 @@ function payloadProblem(input) {
   for (const k of ['went_well', 'do_better']) if (!Array.isArray(top[k]) || !top[k].every((/** @type {unknown} */ x) => typeof x === 'string')) return `${k} must be a list of text`;
   if (!Array.isArray(top.change_next)) return 'change_next must be a list of entries';
   for (const [i, e] of top.change_next.entries()) {
-    if (!isPlainObject(e) || Object.keys(e).length !== 1 || !('line' in e)) return `change_next entry ${i + 1} must be an object holding only a line`;
+    if (!isPlainObject(e) || !('line' in e) || Object.keys(e).some((k) => k !== 'line' && k !== 'repeats')) return `change_next entry ${i + 1} must be an object holding a line and, if it repeats one, repeats`;
     if (typeof e.line !== 'string' || e.line.trim() === '') return `change_next entry ${i + 1} must hold a line of text that is not empty`;
+    if ('repeats' in e && !validLink(e.repeats)) return `change_next entry ${i + 1}'s repeats must be an object holding only sprint, a sprint number, and lesson, a position counted from 1`;
   }
   return null;
 }
 
 /**
  * Write sprint `id`'s retrospective: `retro.json` holding the sprint's number, the Evidence worked out here, the two lists, and each Change next line with the ID of the backlog item made from it.
- * Each line becomes a rough item named by its text, with no epic and no "done when" lines, at the bottom of the backlog in payload order (D-11, D-19). Every check comes before the first write: the sprint's review has
+ * A line may carry `repeats`, the link to the earlier lesson it repeats (D-14), stored beside it. Each line becomes a rough item named by its text, with no epic and no "done when" lines, at the bottom of the backlog in payload order (D-11, D-19). Every check comes before the first write: the sprint's review has
  * finished by the rule `step` answers from, and no `retro.json` is there, whatever a file at that path holds, so a retrospective is never written twice and no item is added twice (D-16, D-18).
  * @param {string} agile @param {string} id @param {unknown} input
  * @param {() => any} gitFor the git reads `reviewStanding` makes @param {import('./agile-retro.mjs').Reads} reads
@@ -45,7 +46,7 @@ function payloadProblem(input) {
 export function writeRetro(agile, id, input, gitFor, reads) {
   const bad = payloadProblem(input);
   if (bad) return no(bad);
-  const given = /** @type {{went_well: string[], do_better: string[], change_next: {line: string}[]}} */ (input);
+  const given = /** @type {{went_well: string[], do_better: string[], change_next: {line: string, repeats?: {sprint: number, lesson: number}}[]}} */ (input);
   return underAgileLock(agile, () => {
     const had = readSprint(agile, id);
     if (had.ok === false) return had;
@@ -73,7 +74,7 @@ export function writeRetro(agile, id, input, gitFor, reads) {
       items.push(made.item);
     }
     const record = { sprint: n, evidence: got.evidence, went_well: given.went_well, do_better: given.do_better,
-      change_next: given.change_next.map((e, i) => ({ line: e.line, item: items[i].id })) };
+      change_next: given.change_next.map((e, i) => ({ line: e.line, item: items[i].id, ...(e.repeats ? { repeats: { sprint: e.repeats.sprint, lesson: e.repeats.lesson } } : {}) })) };
     const text = (/** @type {unknown} */ v) => `${JSON.stringify(v, null, 2)}\n`;
     const written = writeTogether(agile, [{ path: file, text: text(record) }, ...(items.length ? [{ path: backlogFile(agile), text: text(backlog) }] : [])]);
     return written.ok === false ? written : { ok: /** @type {const} */ (true), record, items };
