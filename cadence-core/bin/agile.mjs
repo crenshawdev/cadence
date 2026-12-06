@@ -72,7 +72,7 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedByBoth, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
+import { changedByBoth, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
@@ -1337,10 +1337,10 @@ function storyRangeCall(dir, f) {
   if (repo.ok === false) return refuse(repo);
   const done = recordStoryRange(agileDir(dir), f.id, { start: f.start, first: f.first, last: f.last }, {
     tip: (branch) => readBranch(root, branch), commit: (value) => readCommit(root, value),
-    read: (tip, range) => readRange(root, tip, range), line: (range) => rangeLine(root, range),
+    read: (tip, range) => readRange(root, tip, range), line: (range) => rangeLine(root, range), subjects: (tip, range) => rangeSubjects(root, tip, range),
   });
   if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || `fix what the detail names, ${nothing}` });
-  emit({ ok: true, record: done.record });
+  emit({ ok: true, record: done.record, unmarked: done.unmarked });
 }
 
 /** @param {string} dir @param {string | undefined} id @param {string | undefined} back */

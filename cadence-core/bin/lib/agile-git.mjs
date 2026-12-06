@@ -385,6 +385,20 @@ export function readRange(root, sprintSha, { first, last }) {
 }
 
 /**
+ * The commits a range's pick reads (`readRange`'s, oldest first) with their subjects, or what `readRange` answers when the range can't be read.
+ * @param {string} root @param {string} sprintSha the sprint branch's commit @param {{first: string, last: string}} range
+ */
+export function rangeSubjects(root, sprintSha, range) {
+  const read = readRange(root, sprintSha, range);
+  if (read.ok === false) return read;
+  if (read.picks.length === 0) return { ok: true, commits: /** @type {{id: string, subject: string}[]} */ ([]) };
+  const got = git(root, ['log', '--no-walk=unsorted', '--format=%H%x00%s', ...read.picks, '--']);
+  if (!got.ok) return failed(got.timedOut ? 'answer in time' : 'read the subjects of a range');
+  const commits = lines(got.stdout).map((l) => { const [id, ...rest] = l.split('\0'); return { id, subject: rest.join('\0') }; });
+  return { ok: true, commits };
+}
+
+/**
  * The full ID of the commit a value names, or why it names none. A value that starts with a dash or holds a control character is never handed to git.
  * @param {string} root @param {string} value
  */

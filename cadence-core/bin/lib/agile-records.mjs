@@ -1393,9 +1393,10 @@ export function carryReserved(files) {
 
 /**
  * The git reads a story's range call needs, handed in so this file runs no git child. `tip` answers `{ok, sha}` for a branch (`sha` null when there is none),
- * `commit` the full ID a value names, `read` the landing's own read of a range against the branch's tip, and `line` the commits a range's first-parent line holds.
+ * `commit` the full ID a value names, `read` the landing's own read of a range against the branch's tip, `line` the commits a range's first-parent line holds,
+ * and `subjects` the commits the landing would pick for a range, each with its subject.
  * A read that can't be made answers `{ok: false, why}` for the caller's value, or a refusal for git itself.
- * @typedef {{tip: (branch: string) => any, commit: (value: string) => any, read: (tip: string, range: {first: string, last: string}) => any, line: (range: {first: string, last: string}) => any}} StoryGit
+ * @typedef {{tip: (branch: string) => any, commit: (value: string) => any, read: (tip: string, range: {first: string, last: string}) => any, line: (range: {first: string, last: string}) => any, subjects: (tip: string, range: {first: string, last: string}) => any}} StoryGit
  */
 
 /** The sprint that isn't closed and lists the story, or the refusal. @param {string} agile @param {string} id */
@@ -1412,9 +1413,10 @@ function openSprintOf(agile, id) {
  * Record the commits made for a story (D-23, D-25, D-30, D-33), under the agile lock. The form is one of three:
  * `{start: true}` opens a range at the tip of the story's sprint branch, `{last}` closes the open range at that commit, and `{first, last}` records a pair.
  * A pair extends the story's last range when its `first` is that range's `last`, and joins the list otherwise. A range the landing couldn't read is refused,
- * judged against the sprint branch's tip as passed and as stored, and a call that adds nothing new writes nothing. The answer is the record.
+ * judged against the sprint branch's tip as passed and as stored, and a call that adds nothing new writes nothing. The answer is the record, and `unmarked`:
+ * the commits a range it wrote took in whose subject doesn't carry the story's commit scope `{sprint}-{story ID}` (named, never refused), none when it wrote no range.
  * @param {string} agile @param {string} id @param {{start?: boolean, first?: string, last?: string}} form @param {StoryGit} git
- * @returns {{ok: true, record: AgileRecord} | Refused}
+ * @returns {{ok: true, record: AgileRecord, unmarked: {id: string, subject: string}[]} | Refused}
  */
 export function recordStoryRange(agile, id, form, git) {
   if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
@@ -1435,12 +1437,21 @@ export function recordStoryRange(agile, id, form, git) {
     const list = rec.range;
     const open = list.length && list[list.length - 1].last === '' ? list[list.length - 1] : null;
     const closed = open ? list.slice(0, -1) : list;
-    const same = { ok: /** @type {const} */ (true), record: rec };
+    const same = { ok: /** @type {const} */ (true), record: rec, unmarked: /** @type {{id: string, subject: string}[]} */ ([]) };
     /** @param {{first: string, last: string}[]} range @param {boolean} mark */
     const write = (range, mark) => {
       writeRecord(storyRecord(agile, id), { ...rec, range, no_commit: mark });
       const now = readStory(agile, id);
-      return now.ok ? { ok: /** @type {const} */ (true), record: now.record } : now;
+      return now.ok ? { ok: /** @type {const} */ (true), record: now.record, unmarked: /** @type {{id: string, subject: string}[]} */ ([]) } : now;
+    };
+    /** Write a closed range, answering the commits it holds that aren't marked as this story's. @param {{first: string, last: string}[]} range @param {{first: string, last: string}} added */
+    const writeClosed = (range, added) => {
+      const got = git.subjects(tip.sha, added);
+      if ('why' in got) return no(`${id}: ${got.why}`, 'bad-range');
+      if (got.ok === false) return got;
+      const scope = `(${number}-${id})`;
+      const wrote = write(range, false);
+      return wrote.ok ? { ...wrote, unmarked: /** @type {{id: string, subject: string}[]} */ (got.commits).filter((c) => !c.subject.includes(scope)) } : wrote;
     };
     /** @param {string} value */
     const named = (value) => {
@@ -1525,9 +1536,9 @@ export function recordStoryRange(agile, id, form, git) {
       const stored = { first: before.first, last: pair.last };
       const wrong = judged(stored);
       if (wrong) return wrong;
-      return write([...closed.slice(0, -1), stored], false);
+      return writeClosed([...closed.slice(0, -1), stored], pair);
     }
-    return write([...closed, pair], false);
+    return writeClosed([...closed, pair], pair);
   });
 }
 
