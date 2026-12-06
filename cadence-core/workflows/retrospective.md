@@ -94,8 +94,38 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint retro-write --id 
 
 On `ok:false`, print `detail` and `hint`, one line each, and end: that call
 wrote nothing. On `ok:true`, print each item the answer says was made.
+</step>
 
-The run ends after the write.
+<step name="records">
+Step 5. The sprint is still in review here, so a stop before or during this
+commit is taken up by the next `/cad-next`: `step` still answers
+`retrospective`, step 2 skips the write, and this commit runs again. Read
+`planning.commit_docs`:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
+```
+
+Unless it is false, stage and commit the backlog and the sprint's `retro.json`,
+by path, on the release branch. The message is `docs: retrospective for sprint
+<N>`, and the protected-branch guard applies (`references/git-guard.md` rail 1).
+When `git ls-files --deleted -- .planning/agile/backlog.md` prints that path,
+the write moved the old capture file: add it to all three commands, so its
+removal lands with the backlog. The commands:
+
+```
+git add -- .planning/agile/backlog.json .planning/agile/sprints/<N>/retro.json
+git diff --cached --quiet -- .planning/agile/backlog.json .planning/agile/sprints/<N>/retro.json
+git commit -m "docs: retrospective for sprint <N>" -- .planning/agile/backlog.json .planning/agile/sprints/<N>/retro.json
+```
+
+Run the commit only when the `git diff --cached --quiet` line exits 1, which
+means there is something staged. When it exits 0 there is nothing to commit: an
+earlier run already committed the records, so make no commit. Any other exit is
+git refusing, and so is a refused `git add` or `git commit`: print what git said
+and end.
+
+The run ends after the records commit.
 </step>
 
 </process>
