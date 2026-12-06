@@ -57,12 +57,26 @@ answer doesn't hold:
 - the dispatch figures in `run_record`, and what the answer says about a record
   that is absent, capped, rotated or cut
 
+Before the draft is shown, read the lessons of the other sprints' retrospectives:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint lessons --id <N>
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and end: that call wrote
+nothing. On `ok:true`, print each lesson with its `sprint`, its `lesson` position
+and its `line`, and whatever the answer names as `unreadable`.
+
 Then draft the three sections from that Evidence:
 
 - What went well, a list of lines
 - What could we do better, a list of lines
 - Change next: each line is one change to how the work is done, worded to stand
   alone as a backlog item's name. No line at all is a valid draft.
+
+For each Change next line, propose which earlier lesson it repeats, naming that
+lesson's `sprint` and `lesson` from the answer above, or propose none. Show the
+proposals with the draft.
 
 Show the draft and ask once (`references/seam-ask-user.md`):
 
@@ -72,18 +86,29 @@ Show the draft and ask once (`references/seam-ask-user.md`):
   - "Write it as shown (recommended) - write the retrospective and its items"
   - "Change - I'll say what to change"
 
-A change is applied and the draft shown again, then the same ask. Nothing is
-written until the user says to write it.
+The same ask takes the user's yes or no on each proposed match, one question for
+each, batched into the call within the seam's cap of four questions. Only a match
+the user confirms rides the payload. A change to the draft or to a proposal is
+applied and the draft shown again, then the same ask. Nothing is written until the
+user says to write it.
 </step>
 
 <step name="write">
 Step 4. Write the payload to a scratch file with the Write tool: one JSON object
 holding `went_well`, `do_better` and `change_next`, each Change next entry an
-object with its `line`. Evidence is the script's, worked out and stored by the
-write, and never rides the payload:
+object with its `line`. An entry whose match the user confirmed also holds
+`repeats`, the `sprint` and `lesson` of the lesson it repeats as step 3's answer
+gave them, and an entry with no confirmed match holds none. Evidence is the
+script's, worked out and stored by the write, and never rides the payload:
 
 ```
 {"went_well": ["<line>"], "do_better": ["<line>"], "change_next": [{"line": "<one change>"}]}
+```
+
+An entry with a confirmed match:
+
+```
+{"line": "<one change>", "repeats": {"sprint": <its sprint>, "lesson": <its lesson>}}
 ```
 
 Then:
