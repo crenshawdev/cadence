@@ -686,6 +686,12 @@ function tookInMerge(root, release, sha) {
   return { ok: /** @type {const} */ (true), merged: !line.stdout.split('\n').includes(base.stdout.trim()) };
 }
 
+/** Whether git would commit a file: tracked with a change, staged, or untracked and not ignored. An ignored or absent file has nothing to commit. @param {string} root @param {string} rel the path from the project's folder */
+function wouldCommit(root, rel) {
+  const got = boundedRun('git', ['--no-optional-locks', '--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', rel], { cwd: root, timeout: CHILD_TIMEOUT_MS });
+  return got.ok ? { ok: /** @type {const} */ (true), owed: got.stdout.trim() !== '' } : readFailed('ask git whether the sprint\'s record has a commit owed');
+}
+
 /**
  * The git reads D-26's rule makes (`reviewStanding`), made the first time the rule asks and no refusal of their own: a project that isn't in a repository, whose release
  * branch isn't answered or is unusable has no branch to find, and the rule answers from the working record. A release branch with no local ref still reads the sprint's branch, so an accepted sprint stays unmerged. Only a git read that fails refuses.
@@ -714,7 +720,8 @@ function reviewReads(dir) {
       holds: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), held: false } : branchHolds(root, name, sha),
       // on the sprint's own branch the working record is that branch's with what isn't committed yet, so it is the newer of the two
       onBranch: (/** @type {string} */ branch) => readCurrentBranch(root) === branch,
-      mergedBack: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), merged: false } : tookInMerge(root, name, sha) });
+      mergedBack: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), merged: false } : tookInMerge(root, name, sha),
+      owed: (/** @type {number} */ n) => wouldCommit(root, fromRoot(root, resolve(sprintFile(agile, n)))) });
   };
   return { gitFor, release: name };
 }
