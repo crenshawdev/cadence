@@ -992,6 +992,8 @@ export function moveStory(agile, id, to, sprint) {
       if (waiting.length) return no(`${id} builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done`, 'waiting');
     }
     const moved = { ...had.record, status: to };
+    // a ready story holding a range is one an older send-back left with its build; the record doesn't name the sprint, so the build is dropped as the next one starts
+    if (from === 'ready' && to === 'in-progress' && (had.record.range.length || had.record.no_commit)) Object.assign(moved, { range: noRanges(), no_commit: false, result: '' });
     if (sentBack) {
       // the build goes into the record's `went_back` under this sprint, and the story starts its next build with none (D-06)
       const { range, no_commit, result } = had.record;
