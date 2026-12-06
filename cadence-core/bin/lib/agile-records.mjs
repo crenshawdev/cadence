@@ -853,12 +853,14 @@ export function makeFixStory(agile, number, input) {
       /** @param {Refused} r @returns {Refused} */
       const at = (r) => (set ? { ...r, detail: `story ${i + 1}: ${r.detail}` } : r);
       const builds_on = e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b));
+      // only a place (checked earlier by `cutProblem`) links inside the set: a string naming an ID this call allocates, a later story or the story itself, is read as any other ID and finds no record
+      const placed = e.builds_on.filter((/** @type {unknown} */ b) => typeof b === 'number').map((/** @type {number} */ b) => ids[b - 1]);
       const rec = { id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files, builds_on,
         epic: '', size: e.size ?? '', item: '', plan: e.plan ?? '', result: e.result ?? '', status: 'ready', ...freshBuild() };
       // the conditions a move to ready puts on a story, which also hold its builds-on links; an earlier place of the set has no record yet, so only the links already on disk are read
-      const unrefined = refinedRefusal(agile, { ...rec, builds_on: builds_on.filter((/** @type {string} */ b) => !ids.includes(b)) });
+      const unrefined = refinedRefusal(agile, { ...rec, builds_on: builds_on.filter((/** @type {string} */ b) => !placed.includes(b)) });
       if (unrefined) return at(unrefined);
-      const outside = builds_on.filter((/** @type {string} */ b) => !sprint.stories.includes(b) && !ids.includes(b));
+      const outside = builds_on.filter((/** @type {string} */ b) => !sprint.stories.includes(b) && !placed.includes(b));
       const waiting = notDone(agile, outside);
       if (waiting.length) return at(no(`${rec.id} builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done or in sprint ${number}`, 'waiting'));
       records.push(rec);
