@@ -693,7 +693,9 @@ function reviewReads(dir) {
       tip: (/** @type {string} */ branch) => readBranch(root, branch),
       copyAt: (/** @type {string} */ sha, /** @type {number} */ n) => readFileAt(root, sha, fromRoot(root, resolve(sprintFile(agile, n)))),
       // a release branch with no local ref holds nothing, so an accepted sprint's branch still reads as not merged
-      holds: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), held: false } : branchHolds(root, name, sha) });
+      holds: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), held: false } : branchHolds(root, name, sha),
+      // on the sprint's own branch the working record is that branch's with what isn't committed yet, so it is the newer of the two
+      onBranch: (/** @type {string} */ branch) => readCurrentBranch(root) === branch });
   };
   return { gitFor, release: name };
 }
