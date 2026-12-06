@@ -288,7 +288,9 @@ nothing out from the backlog or the story files.
   its `mark`. Beside `survived`, say so when the finding is `downgraded` or
   `overridden`, and beside `fixed`, name its `fix_commit` or `fix_file`. A finding of
   `sprint_fires` marked `deferred` is printed as open, with the `range` of the fire
-  that raised it. A story
+  that raised it. A fire whose `source` is `advisory` is an advisory review's: it has
+  no ruling and no range, so print its findings as raised and not ruled on, and never
+  call them open or fixed. A story
   with no fires has no review record: say that, and never that it had no
   findings.
 - Each entry of `unreadable`, with its story (the sprint's own when the story is

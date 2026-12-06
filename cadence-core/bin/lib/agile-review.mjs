@@ -67,6 +67,17 @@ function ruledFinding(e) {
 /** A finding a gate deferred: raised, with no ruling yet. @param {Record<string, any>} f */
 const queuedFinding = (f) => ({ file: f.file, line: f.line, severity: f.severity, claim: f.claim, mark: 'deferred', downgraded: false, overridden: false, fix_commit: '', fix_file: '' });
 
+/** A finding an advisory reviewer raised: no ruling exists, so its mark is none of the four a ruled or queued finding takes. @param {Record<string, any>} f */
+const raisedFinding = (f) => ({ file: f.file, line: f.line, severity: f.severity, claim: f.claim, mark: 'raised', downgraded: false, overridden: false, fix_commit: '', fix_file: '' });
+
+/** The trigger, discriminator and round a findings file's name spells, as `reviewFileName` builds it; a name with no discriminator (`REVIEW-plan.md`) has ''. @param {string} stem the name without `REVIEW-` and `.md` */
+function reviewIdentity(stem) {
+  const again = /^(.*)-r(\d+)$/.exec(stem);
+  const [rest, round] = again && Number(again[2]) > 1 ? [again[1], Number(again[2])] : [stem, 1];
+  const dash = rest.indexOf('-');
+  return dash < 0 ? { trigger: rest, discriminator: '', round } : { trigger: rest.slice(0, dash), discriminator: rest.slice(dash + 1), round };
+}
+
 /** The range a fire covered, by the commit ids it resolved to and else the spellings it was called with. @param {Record<string, any>} r */
 const rangeOf = (r) => ({ base: String(r.base_id ?? r.base ?? ''), head: String(r.head_id ?? r.head ?? '') });
 
@@ -77,7 +88,8 @@ const sprintOf = (phase) => (typeof phase === 'string' ? phase : '');
  * Every fire one records folder holds, each with its phase (the sprint it names), its trigger, discriminator, round, range, the count raised and its findings. A fire with an adjudication record is
  * listed from the record, and a queue member with no record beside it as deferred. A folder that is a link or doesn't read, a file that isn't a plain one, one that
  * doesn't parse and one whose own fields don't spell its name are listed as unreadable, never as no findings. A folder that isn't there holds no fire.
- * An advisory fire writes no record, so it has nothing to list.
+ * An advisory fire writes no record, so it is listed from the findings file its reviewer left, a `REVIEW-` file with neither a record nor a queue member of its name beside it: its findings
+ * are marked `raised` and carry no ruling, and one that doesn't hold the reviewer's object is unreadable.
  * @param {string} agile @param {string} home a story's or the sprint's records folder @param {boolean} storyHome whether `home` is a story's, shared by every sprint it passes through
  * @returns {{fires: Record<string, any>[], unreadable: Unreadable[]}}
  */
@@ -133,6 +145,20 @@ function readFires(agile, home, storyHome) {
     // a story's folder is shared by every sprint it passes through, so only its own sprint's ruling clears the member
     if (filed.has(record) && (!storyHome || filed.get(record) === id.phase)) continue;
     fires.push({ phase: sprintOf(id.phase), trigger: id.trigger, discriminator: id.discriminator, round: id.round, range: rangeOf(got.value), raised: deriveCounts(got.value.findings).raised, source: 'queue', findings: got.value.findings.map(queuedFinding) });
+  }
+  // an advisory reviewer's findings file: a fire of its own only when no record or member of its name sits beside it
+  for (const name of names) {
+    if (!name.startsWith('REVIEW-') || !name.endsWith('.md') || name.length <= 'REVIEW-.md'.length) continue;
+    const stem = name.slice('REVIEW-'.length, -'.md'.length);
+    if (names.includes(`ADJUDICATION-${stem}.json`) || names.includes(`DEFERRED-${stem}.json`)) continue;
+    const got = parse(name);
+    if (!got) continue;
+    const r = got.value;
+    if (!isPlainObject(r) || !Array.isArray(r.findings) || !r.findings.every(isPlainObject)) {
+      unreadable.push({ path: at(join(home, name)), detail: 'not the findings object a reviewer returns' });
+      continue;
+    }
+    fires.push({ phase: '', ...reviewIdentity(stem), range: { base: '', head: '' }, raised: r.findings.length, source: 'advisory', findings: r.findings.map(raisedFinding) });
   }
   return { fires, unreadable };
 }

@@ -23,11 +23,11 @@ import { isPlainObject } from './text-util.mjs';
 
 const MARKS = /** @type {const} */ (['refuted', 'fixed', 'survived', 'deferred']);
 
-/** @param {Record<string, any>[]} fires the findings of these fires, counted by mark */
+/** @param {Record<string, any>[]} fires the findings of these fires, counted by mark; a finding with no ruling (an advisory review's) is none of the four and is left out */
 function tally(fires) {
   /** @type {Record<string, number>} */
   const counts = { refuted: 0, fixed: 0, survived: 0, deferred: 0 };
-  for (const f of fires) for (const x of f.findings) counts[x.mark]++;
+  for (const f of fires) for (const x of f.findings) if (MARKS.includes(x.mark)) counts[x.mark]++;
   return counts;
 }
 
