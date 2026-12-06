@@ -82,7 +82,20 @@ export function makeBranch(root, name, at) {
 }
 
 /**
- * The release branch: reused as it is when it exists, else made at the commit of `main` (the first protected branch) and never checked out.
+ * The first of `records` (paths from `root`) that HEAD tracks and the commit `rev` doesn't, null when `rev` holds every one HEAD does.
+ * @param {string} root @param {string} rev @param {string[] | undefined} records @returns {{ok: true, path: string | null} | GitRefusal}
+ */
+function recordsLacking(root, rev, records) {
+  for (const path of records || []) {
+    const [here, there] = ['HEAD', rev].map((r) => git(root, ['cat-file', '-e', `${r}:./${path}`]));
+    if (here.timedOut || there.timedOut) return failed('answer in time');
+    if (here.ok && !there.ok) return { ok: true, path };
+  }
+  return { ok: true, path: null };
+}
+
+/**
+ * The release branch: reused as it is when it exists (never moved, but refused when it lacks a record HEAD tracks), else made at the commit of `main` (the first protected branch) and never checked out.
  * A new one is refused when HEAD tracks one of `records` (paths from `root`: the agile folder and the project's state file) and main doesn't: the
  * switch onto it would take that path away, and the step call after it would say the project isn't on the agile path.
  * @param {string} root @param {string} name the release branch @param {string | undefined} main the first protected branch, if any @param {string[]} [records]
@@ -91,16 +104,23 @@ export function makeBranch(root, name, at) {
 export function ensureReleaseBranch(root, name, main, records) {
   const had = readBranch(root, name);
   if (had.ok === false) return had;
-  if (had.sha !== null) return { ok: true, created: false, from: null };
+  if (had.sha !== null) {
+    // reused and never moved (phase 5 D-13), but a branch without the records HEAD tracks would take the agile path away at the switch
+    const lacks = recordsLacking(root, had.sha, records);
+    if (lacks.ok === false) return lacks;
+    if (lacks.path !== null) {
+      return { ok: false, reason: 'setup-not-on-branch', detail: `${lacks.path} is tracked here but not on ${name}, so ${name} doesn't hold the agile records`,
+        hint: `merge the agile setup into ${name}, then re-run; nothing was made or moved` };
+    }
+    return { ok: true, created: false, from: null };
+  }
   const base = readMain(root, main, `make ${name} from`);
   if (base.ok === false) return base;
-  for (const path of records || []) {
-    const [here, there] = ['HEAD', base.sha].map((rev) => git(root, ['cat-file', '-e', `${rev}:./${path}`]));
-    if (here.timedOut || there.timedOut) return failed('answer in time');
-    if (here.ok && !there.ok) {
-      return { ok: false, reason: 'setup-not-on-main', detail: `${path} is tracked here but not on ${main}, so ${name} made from ${main} would have no agile records`,
-        hint: `merge the agile setup into ${main}, then re-run; nothing was made` };
-    }
+  const lacks = recordsLacking(root, base.sha, records);
+  if (lacks.ok === false) return lacks;
+  if (lacks.path !== null) {
+    return { ok: false, reason: 'setup-not-on-main', detail: `${lacks.path} is tracked here but not on ${main}, so ${name} made from ${main} would have no agile records`,
+      hint: `merge the agile setup into ${main}, then re-run; nothing was made` };
   }
   const made = makeBranch(root, name, base.sha);
   return made.ok === false ? made : { ok: true, created: made.created, from: main };
