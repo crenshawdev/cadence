@@ -27,9 +27,10 @@ switch follows and the run goes on from that branch's records. Nothing else tell
 the cases apart, and this step never deletes or renames a branch.
 
 **An open merge stops the run here**, after the switch and before step 2's wave call.
-Run `git rev-parse -q --verify MERGE_HEAD`. When it prints a commit, a merge is still
-open on the sprint's branch: say so, print what `git diff --name-only --diff-filter=U`
-lists, and end. The run aborts nothing and settles nothing, makes no script call after
+Run `git rev-parse -q --verify MERGE_HEAD`. When it prints a commit, or `git diff
+--name-only --diff-filter=U` lists a path (`git merge --quit` drops MERGE_HEAD and leaves
+the unmerged entries), a merge is still open on the sprint's branch: say so, print
+those paths, and end. The run aborts nothing and settles nothing, makes no script call after
 this and no records commit, since a commit would conclude the merge. Without this, a run taken
 up again answers `unfinished`, goes to step 5f and dispatches an executor into a tree
 with conflict markers in it, as step 5d never runs for it.
@@ -902,8 +903,9 @@ continuation's start opens at HEAD, past those commits. So after the close, run
 `story show --id <story>` and take its `range` in order: the base is the `first` of
 the earliest entry whose own pair the status call below, given that entry's `first`
 and `last` as its base and head, still refuses, and HEAD when none refuses. The close
-extends the range the earlier dispatch left, so for a continuation that entry starts
-where the earlier dispatch started. A continued build that had stopped takes the
+extends the range the earlier dispatch left when HEAD hasn't moved since and adds an
+entry when it has, so for a continuation that entry starts where the earlier dispatch
+started either way. A continued build that had stopped takes the
 start its open range kept, so the stopped build's commits are in the range.
 
 A dispatch that landed no commit, HEAD still printing that base, gets the skip, and
@@ -979,8 +981,9 @@ with the sprint and the story where it names the phase and the plan, and the ref
   review. The run says so in one line and goes on.
 - Otherwise the refs are the `first` and the `last` of the final entry of the story's
   `range`, read with `story show --id <story>` after the close. That is the entry this
-  dispatch's close wrote or extended, so a build a checkpoint split is still reviewed
-  whole.
+  dispatch's close wrote or extended. A continuation of a dispatch that got no risk
+  step takes its base as step 9a does, so a checkpoint's commits in an earlier entry,
+  which the close leaves when HEAD moved since, are reviewed too.
 - An earlier entry is not this fire's. Step 5f's gate already owes each closed range
   its own review before any dispatch.
 
