@@ -33,7 +33,7 @@ export const SPRINT_REVIEWS = Object.freeze(['', 'accepted', 'sent-back']);
 /** @type {Record<string, Kind>} */
 const STORY_FIELDS = {
   id: 'story-id', delivers: 'text', acceptance: 'texts', files: 'paths', builds_on: 'story-ids', epic: 'epic-or-empty',
-  size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES, range: 'commit-ranges', no_commit: 'flag', held: 'text',
+  size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES, range: 'commit-ranges', no_commit: 'flag', held: 'text', went_back: 'went-back',
 };
 
 /**
@@ -50,13 +50,13 @@ const noRanges = () => [];
  * What a story made new holds of its build: no range, no mark and no hold. The mark says the story's build came back with no commit (D-33). `held` is why the story
  * is held for its sprint's review, empty when it isn't (D-31); only `holdStory` writes it.
  */
-const freshBuild = () => ({ range: noRanges(), no_commit: false, held: '' });
+const freshBuild = () => ({ range: noRanges(), no_commit: false, held: '', went_back: [] });
 
 /**
  * A story file phase 2's code wrote has neither of these, and the read takes them as empty (D-22); one before the mark has it unset (D-33).
  * A file that phase 5's code wrote holds one pair in `range`: `legacyRange` reads it as the list it stands for.
  */
-const STORY_FILL = { size: '', item: '', range: Object.freeze(noRanges()), no_commit: false, held: '' };
+const STORY_FILL = { size: '', item: '', range: Object.freeze(noRanges()), no_commit: false, held: '', went_back: Object.freeze([]) };
 
 /**
  * A story's `range` as phase 5's code wrote it, one `{first, last}` pair: an empty pair reads as the empty list and a filled one as a list of that
@@ -134,6 +134,23 @@ function rangesProblem(v) {
   return null;
 }
 
+/**
+ * What is wrong with a story's `went_back` list, or null: one `{sprint, range, no_commit, result}` for each time a sprint's send-back cleared a build off the story,
+ * the build as it stood when it went back.
+ * @param {unknown} v
+ */
+function wentBackProblem(v) {
+  const shape = 'must be a list of {sprint, range, no_commit, result}';
+  if (!Array.isArray(v)) return shape;
+  for (const e of v) {
+    if (!plain(e) || !onlyKeys(/** @type {object} */ (e), ['sprint', 'range', 'no_commit', 'result'])) return shape;
+    const r = /** @type {Record<string, unknown>} */ (e);
+    const bad = kindProblem('sprint-number', r.sprint) ?? kindProblem('commit-ranges', r.range) ?? kindProblem('flag', r.no_commit) ?? kindProblem('text', r.result);
+    if (bad) return `${shape}, and an entry ${bad}`;
+  }
+  return null;
+}
+
 /** A sprint's `done_when` (D-07): one `{item, lines}` entry per backlog item, no item twice, each item's lines kept as text. */
 function doneWhenProblem(v) {
   const ok = (/** @type {unknown} */ e) => plain(e) && onlyKeys(/** @type {object} */ (e), ['item', 'lines']) && validItemId(/** @type {any} */ (e).item)
@@ -163,6 +180,7 @@ function kindProblem(kind, v) {
     case 'branch-or-empty': return v === '' || isBranchName(v) ? null : 'must be a branch name, or empty';
     case 'done-when': return doneWhenProblem(v);
     case 'commit-ranges': return rangesProblem(v);
+    case 'went-back': return wentBackProblem(v);
     case 'flag': return typeof v === 'boolean' ? null : 'must be true or false';
     case 'commit': return typeof v === 'string' && OBJECT_ID.test(v) ? null : 'must be a full commit ID';
     case 'commit-or-empty': return v === '' || (typeof v === 'string' && OBJECT_ID.test(v)) ? null : 'must be a full commit ID, or empty';
@@ -975,6 +993,9 @@ export function moveStory(agile, id, to, sprint) {
     }
     const moved = { ...had.record, status: to };
     if (sentBack) {
+      // the build goes into the record's `went_back` under this sprint, and the story starts its next build with none (D-06)
+      const { range, no_commit, result } = had.record;
+      Object.assign(moved, { range: noRanges(), no_commit: false, result: '', went_back: [...had.record.went_back, { sprint: Number(sprint), range, no_commit, result }] });
       // the story was committed from the top of the order, so it goes back there unless the order lists it already (D-12)
       const listed = readBacklogOrSeed(agile);
       if (listed.ok === false) return listed;

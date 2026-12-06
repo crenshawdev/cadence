@@ -509,8 +509,7 @@ failing lines. There is no second round in the run, and the next run gives it th
 step again. No `ready` story starts while it waits (D-12).
 
 **A story `in-progress` whose `result` holds no failed line** is a build that stopped
-(D-30): an empty `result`, or the passing lines a story kept when a sprint review sent it
-back to `ready`. It is not planned again: its executor's brief is composed again from the plan the record
+(D-30): an empty `result`. It is not planned again: its executor's brief is composed again from the plan the record
 holds, with step 9 item 3's `story brief` call. Its executor is dispatched again in
 the main tree under the story's key, as step 9's items 2 to 5 state it, with the prompt
 step 9 item 4 gives and one sentence added: any commit already in the story's commit
