@@ -626,7 +626,8 @@ export function mergeBaseOf(root, a, b) {
 
 /**
  * Deletes a branch only while it points at the commit the landing read for it, with HEAD on another branch. A branch already gone is passed over,
- * and one of that name anywhere else is kept: the delete is forced, so it would lose whatever that branch holds.
+ * and one of that name anywhere else is kept: the delete is forced, so it would lose whatever that branch holds. That refusal is `sprint-branch-kept`,
+ * not the finish's `sprint-branch-moved`, which is the gate before any merge and which review.md starts the landing again on.
  * @param {string} root @param {string} name @param {string} at
  */
 export function deleteBranchAt(root, name, at) {
@@ -634,7 +635,7 @@ export function deleteBranchAt(root, name, at) {
   if (had.ok === false) return had;
   if (had.sha === null) return { ok: /** @type {const} */ (true), deleted: false };
   if (had.sha !== at) {
-    return { ok: /** @type {const} */ (false), reason: 'sprint-branch-moved', detail: `${name} is at ${had.sha.slice(0, 10)}, and the landing read it at ${at.slice(0, 10)}`,
+    return { ok: /** @type {const} */ (false), reason: 'sprint-branch-kept', detail: `${name} is at ${had.sha.slice(0, 10)}, and the landing read it at ${at.slice(0, 10)}`,
       hint: `the merge is made and the stories are back; ${name} isn't the branch this landing read, so it was kept: look at what it holds, delete it with git branch -D ${name} if it can go, then re-run` };
   }
   // update-ref skips the refusal git branch makes for a branch checked out in a worktree, so that is read here

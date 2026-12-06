@@ -1552,8 +1552,11 @@ function setAsideHeld(agile, sprint) {
   const folder = lstatOf(from);
   if (folder === null) return done;
   if (!folder.isDirectory()) return { ok: false, reason: 'held-not-moved', detail: `${from} is a link or a file where the sprint's records folder should be, so nothing in it was set aside`, hint: 'the merge is made; make it a folder or move it out of the way, then re-run, which finishes the rest' };
+  // the folder beside it is held to the same rule: a link there would take every move through it
+  const beside = lstatOf(to);
+  if (beside !== null && !beside.isDirectory()) return { ok: false, reason: 'held-not-moved', detail: `${to} is a link or a file where the folder for the set-aside findings should be, so nothing was moved into it`, hint: 'the merge is made; move it out of the way, then re-run, which finishes the rest' };
   let names;
-  try { names = readdirSync(from).filter(isQueueName).sort(); } catch { return done; }
+  try { names = readdirSync(from).filter(isQueueName).sort(); } catch (e) { return { ok: false, reason: 'held-not-moved', detail: `${from} can't be read: ${/** @type {Error} */ (e).message}`, hint: 'the merge is made; make the folder readable, then re-run, which finishes the rest' }; }
   for (const name of names) {
     if (!lstatOf(join(from, name))?.isFile()) continue;
     let text = null;
