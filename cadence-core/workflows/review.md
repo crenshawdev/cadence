@@ -785,18 +785,21 @@ seam, whether to write them at those sizes or change them:
 On "Change", redraft from what the user says and ask again. Nothing is written until the
 user approves, so a size in a record is always one the user approved.
 
-**Then the writes,** one call for each approved fix story, in the order the user approved
-them. Make the run's scratch directory with step 2a's `mktemp` line, unless step 2a made
-one, and write the story to a file in it with the Write tool as one JSON object:
-`delivers`, `acceptance`, `files`, `builds_on` and `size`, with no `epic`. Then:
+**Then the writes,** one call for the whole approved set. Make the run's scratch directory
+with step 2a's `mktemp` line, unless step 2a made one, and write the stories to one file in
+it with the Write tool as one JSON object, `{"stories": [...]}`, the stories in the order
+the user approved them, each with `delivers`, `acceptance`, `files`, `builds_on` and `size`,
+and no `epic`. A fix story that builds on an earlier one of the set names that story's
+place in the list, a whole number from 1; one that builds on a story outside the set names
+its ID, and that story is done or in the sprint. Then, once:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint fix-story --id <N> --payload <the story's file>
 ```
 
-The call makes the story ready and standalone, puts it last in the sprint and moves a
-sprint in review back to building, which clears its outcome, in one write (D-39). A fix
-story that builds on an earlier one names the ID the earlier call answered in `record.id`.
+The call makes every story ready and standalone, puts them last in the sprint in that order
+and moves a sprint in review back to building, which clears its outcome, all in one write
+(D-39). A run that stops during it leaves no fix story or all of them.
 
 **The records.** Read `planning.commit_docs` as step 5's call 2 does. Unless it is
 false, stage and commit, by path, the backlog's file, the sprint's folder and the
@@ -810,14 +813,12 @@ git diff --cached --quiet -- .planning/agile/backlog.json .planning/agile/sprint
 git commit -m "docs: review sprint <N>" -- .planning/agile/backlog.json .planning/agile/sprints/<N>/ .planning/agile/stories/
 ```
 
-**Refusals.** On `ok:false`, print `detail` and `hint`, one line each, go to the records
-commit above so the fix stories already taken are committed, and end. The refused call
-wrote nothing, so the sprint is in review still when the first call was the one refused,
-and building with the earlier fix stories in it otherwise. Either way the next `/cad-next`
-finds no fix story outside the sprint. When git refuses the commit, print what git said
-and end.
+**Refusals.** On `ok:false`, print `detail` and `hint`, one line each, and end. The
+refused call wrote nothing: the sprint is in review still, with no fix story in it, and
+the records commit has nothing to commit and is skipped. The next `/cad-next` finds the
+sprint in review. When git refuses the commit, print what git said and end.
 
-**The report.** Each fix story with its ID and size, that the sprint is building again
+**The report.** Each story of the answer's `record` with its ID and size, that the sprint is building again
 and stays open until it's accepted, and that the build is the next step. The run ends
 here and starts no build (D-06).
 </step>
