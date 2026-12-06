@@ -1045,12 +1045,13 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the story's commits: --first and --last are the commits a build started from and ended at, --start opens a main-tree build's range at the sprint branch's tip
+    // the story's commits: --first and --last are the commits a build started from and ended at, --start opens a main-tree build's range at the sprint branch's tip, --expect-first makes a close refuse when the open range starts elsewhere
     'story range': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--first': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--last': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--start': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--expect-first': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // a sprint's number is --id, and the story it takes is --story
     'sprint add': {

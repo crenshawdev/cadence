@@ -1411,11 +1411,11 @@ function openSprintOf(agile, id) {
 
 /**
  * Record the commits made for a story (D-23, D-25, D-30, D-33), under the agile lock. The form is one of three:
- * `{start: true}` opens a range at the tip of the story's sprint branch, `{last}` closes the open range at that commit, and `{first, last}` records a pair.
+ * `{start: true}` opens a range at the tip of the story's sprint branch, `{last}` closes the open range at that commit (only when its `first` is `expectFirst`, if that is given), and `{first, last}` records a pair.
  * A pair extends the story's last range when its `first` is that range's `last`, and joins the list otherwise. A range the landing couldn't read is refused,
  * judged against the sprint branch's tip as passed and as stored, and a call that adds nothing new writes nothing. The answer is the record, and `unmarked`:
  * the commits a range it wrote took in whose subject doesn't carry the story's commit scope `{sprint}-{story ID}` (named, never refused), none when it wrote no range.
- * @param {string} agile @param {string} id @param {{start?: boolean, first?: string, last?: string}} form @param {StoryGit} git
+ * @param {string} agile @param {string} id @param {{start?: boolean, first?: string, last?: string, expectFirst?: string}} form @param {StoryGit} git
  * @returns {{ok: true, record: AgileRecord, unmarked: {id: string, subject: string}[]} | Refused}
  */
 export function recordStoryRange(agile, id, form, git) {
@@ -1467,8 +1467,8 @@ export function recordStoryRange(agile, id, form, git) {
         if (theirs.ok === false) return no(`sprint ${number} lists ${other}, which doesn't read valid: ${theirs.detail}`, 'invalid-record');
         const r = theirs.record.range;
         if (r.length && r[r.length - 1].last === '') {
-          return { ...no(`${other} holds an open range in sprint ${number}, and only one story's build is open at a time`, 'range-open'),
-            hint: `close ${other}'s range with story range --id ${other} --last <the tip>, then re-run; nothing was written` };
+          return { ...no(`${other} holds an open range from ${r[r.length - 1].first} in sprint ${number}, and only one story's build is open at a time`, 'range-open'),
+            hint: `close ${other}'s range with story range --id ${other} --last <the tip> --expect-first ${r[r.length - 1].first}, then re-run; nothing was written` };
         }
       }
       return write([...list, { first: tip.sha, last: '' }], rec.no_commit);
@@ -1480,6 +1480,10 @@ export function recordStoryRange(agile, id, form, git) {
     let pair;
     if (form.first === undefined) {
       if (!open) return same;
+      // a close that names the open range it was asked about doesn't touch a newer one
+      if (form.expectFirst !== undefined && form.expectFirst !== open.first) {
+        return { ...no(`${id}'s open range starts at ${open.first}, not at ${form.expectFirst}`, 'range-moved'), hint: 'the range was closed and opened again since it was read, so ask again; nothing was written' };
+      }
       // no commit was made: the open range goes, and a story left with no range says its build made none
       if (last.sha === open.first) return write(closed, closed.length === 0 ? true : rec.no_commit);
       pair = { first: open.first, last: last.sha };

@@ -16,7 +16,7 @@
 //        agile.mjs story hold --id <story ID> --why <reason> | story hold --id <story ID> --why-file <file>   (the file carries a reason drawn from agent output; records on a ready story of an open sprint that it is held for the sprint's review; it stays ready)
 //        agile.mjs story brief --id <story ID> --sprint <sprint number> --role <story|executor|verifier> [--out-dir <folder>] [--main-root <folder>]   (what that role reads for the story; written to --out-dir, which is outside the agile folder, or checked and not written)
 //        agile.mjs story size --id <story ID> [--max-tasks <whole number>] [--max-bytes <whole number>]   (the story's plan tasks and declared bytes against the ceilings given; read-only)
-//        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit>
+//        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit> [--expect-first <commit>]
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
 //        agile.mjs sprint move --id <sprint number> --to <state>
 //        agile.mjs sprint fix-story --id <sprint number> --payload <file>   (D-39: one write for fix-inside: a ready standalone story made from the payload, put last in a sprint in review or building, and a sprint in review moved back to building; a refusal writes nothing)
@@ -1319,15 +1319,15 @@ function landingStart(c, had) {
 /**
  * A story's commit range (D-23, D-25, D-30): the pair of commits a build made, or the start or close of a main-tree build's open range. It reads no
  * config and needs no release branch name, only the records and the repository. The call's form is judged before anything is read.
- * @param {string} dir @param {{id: string | undefined, first: string | undefined, last: string | undefined, start: boolean}} f
+ * @param {string} dir @param {{id: string | undefined, first: string | undefined, last: string | undefined, start: boolean, expectFirst: string | undefined}} f
  */
 function storyRangeCall(dir, f) {
   const nothing = 'then re-run; nothing was written';
   if (f.id === undefined) return refuse({ reason: 'missing-flag', detail: 'story range needs --id', hint: `add --id with a story ID, ${nothing}` });
   if (!validStoryId(f.id)) return refuse({ reason: 'bad-id', detail: `${JSON.stringify(f.id)} is not a story ID like ST-1`, hint: `give --id a story ID like ST-1, ${nothing}` });
   const form = f.start ? 'start' : f.first !== undefined && f.last !== undefined ? 'pair' : f.last !== undefined ? 'close' : '';
-  if (form === '' || (f.start && (f.first !== undefined || f.last !== undefined)) || (f.first !== undefined && f.last === undefined)) {
-    return refuse({ reason: 'range-form', detail: 'story range takes --start, or --last alone, or --first with --last',
+  if (form === '' || (f.start && (f.first !== undefined || f.last !== undefined)) || (f.first !== undefined && f.last === undefined) || (f.expectFirst !== undefined && form !== 'close')) {
+    return refuse({ reason: 'range-form', detail: 'story range takes --start, or --last alone (with --expect-first, if wanted), or --first with --last',
       hint: `give one of those, ${nothing}` });
   }
   const refused = recordRefusal(dir);
@@ -1335,7 +1335,7 @@ function storyRangeCall(dir, f) {
   const root = dirname(resolve(dir));
   const repo = checkRepo(root);
   if (repo.ok === false) return refuse(repo);
-  const done = recordStoryRange(agileDir(dir), f.id, { start: f.start, first: f.first, last: f.last }, {
+  const done = recordStoryRange(agileDir(dir), f.id, { start: f.start, first: f.first, last: f.last, expectFirst: f.expectFirst }, {
     tip: (branch) => readBranch(root, branch), commit: (value) => readCommit(root, value),
     read: (tip, range) => readRange(root, tip, range), line: (range) => rangeLine(root, range), subjects: (tip, range) => rangeSubjects(root, tip, range),
   });
@@ -1651,7 +1651,7 @@ try {
   else if (argv[0] === 'setup') emit({ ok: true, ...setupOpen(planningDir(arg('setup', '--dir'))) });
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
-  else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start') });
+  else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start'), expectFirst: arg(key, '--expect-first') });
   else if (key === 'sprint ready') readyCall(planningDir(arg(key, '--dir')), arg(key, '--set'));
   else if (key === 'story size') storySizeCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--max-tasks'), arg(key, '--max-bytes'));
   else if (key === 'story brief') {
