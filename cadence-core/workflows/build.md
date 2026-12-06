@@ -767,6 +767,14 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story>
 A close that answers `ok:false` prints `detail` and `hint`, and the story stays
 `in-progress` with its range open: it is never moved to `review` on an open range.
 
+A range call that writes a closed range answers `unmarked`, the commits it took in
+whose subject doesn't carry the story's commit scope. When that list isn't empty,
+the run prints each one's short id and subject, says the story's range took in a
+commit that isn't marked as its own and that a sent-back sprint's landing would pick
+it with the story, and goes on. That holds for the close after a dispatch, step 5d's
+pair, step 5f's close and step 12's close, and step 13's report names the commits
+under the story.
+
 The script keeps the start a stopped build left, extends the story's last range or
 adds one, and drops a start no commit followed, so the run never notes a commit
 itself and no commit made for a story is left out of its record. A start refused
@@ -1106,6 +1114,8 @@ Step 13. Report, in this order:
 - The sprint's number and branch.
 - Each story of the wave: `done`, or failed with its failing lines, or not built
   with why, including one still in `review` after an unusable check.
+  Under a story whose range call listed `unmarked` commits, each one's short id and
+  subject.
 - The stories the wave left out, each with its reason. A held story is named as
   held, with why, and the sprint's review is where it goes back to be split.
 - The commit.
