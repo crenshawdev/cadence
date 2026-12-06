@@ -801,23 +801,33 @@ export function addStoryToSprint(agile, number, story) {
 }
 
 /**
- * Fix-inside as one write (D-39): a ready standalone story is made, put last in a sprint that is in review or building, and a sprint in review goes back to
- * building with its outcome cleared. Every check `makeStory`, `moveStory`'s move to ready, `addStoryToSprint` and `moveSprint` make comes before the write, so a
- * refusal leaves every file as it was. A sprint in review takes the story only through here, because the move to building is made in the same write (see
- * `addStoryToSprint`). No done story is read for writing and the sprint's done_when stays as planned (D-08, D-13).
- * @param {string} agile @param {string | number} number @param {unknown} input what `makeStory` takes, without an epic
- * @returns {{ok: true, record: AgileRecord, sprint: AgileRecord} | Refused}
+ * Fix-inside as one write (D-39): ready standalone stories are made, put last in a sprint that is in review or building, and a sprint in review goes back to
+ * building with its outcome cleared. The input is one story, or a set `{stories: [...]}` shaped as a cut's stories are, where a builds-on entry is a story ID
+ * or an earlier place of the list. Every check `makeStory`, `moveStory`'s move to ready, `addStoryToSprint` and `moveSprint` make comes before the write, and
+ * the set's stories, the sprint and the backlog go down as one journaled write, so a refusal leaves every file as it was and an interruption leaves none of
+ * the set or all of it. A fix story builds only on a story that is done or in the sprint, an earlier place of the set counting as in it (`setBuildsOnRefusal`'s
+ * rule). A sprint in review takes a story only through here, because the move to building is made in the same write (see `addStoryToSprint`). No done story is
+ * read for writing and the sprint's done_when stays as planned (D-08, D-13).
+ * @param {string} agile @param {string | number} number @param {unknown} input what `makeStory` takes, without an epic, or `{stories: [...]}` of those
+ * @returns {{ok: true, record: AgileRecord | AgileRecord[], sprint: AgileRecord} | Refused}
  */
 export function makeFixStory(agile, number, input) {
   if (!validSprintNumber(number)) return no(`${JSON.stringify(number)} is not a sprint number like 1`, 'bad-id');
-  const bad = inputProblem(input, STORY_CONTENT, ['delivers', 'acceptance', 'files', 'builds_on']);
-  if (bad) return no(bad);
-  const given = /** @type {AgileRecord} */ (input);
-  /** @type {AgileRecord} */
-  const content = { size: '', plan: '', result: '' };
-  for (const k of STORY_CONTENT) if (k in given) content[k] = given[k];
-  const wrong = recordProblem({ id: 'ST-1', status: 'ready', item: '', epic: '', ...freshBuild(), ...content }, STORY_FIELDS);
-  if (wrong) return no(`the story ${wrong}`);
+  const set = plain(input) && 'stories' in /** @type {object} */ (input);
+  /** @type {AgileRecord[]} */
+  let entries;
+  if (set) {
+    const wrong = cutProblem(input);
+    if (wrong) return no(wrong);
+    entries = /** @type {AgileRecord[]} */ (/** @type {AgileRecord} */ (input).stories);
+  } else {
+    const bad = inputProblem(input, STORY_CONTENT, ['delivers', 'acceptance', 'files', 'builds_on']);
+    if (bad) return no(bad);
+    const given = /** @type {AgileRecord} */ (input);
+    const wrong = recordProblem({ id: 'ST-1', status: 'ready', item: '', epic: '', ...freshBuild(), size: '', plan: '', result: '', ...given }, STORY_FIELDS);
+    if (wrong) return no(`the story ${wrong}`);
+    entries = [given];
+  }
   return underAgileLock(agile, () => {
     const had = readSprint(agile, number);
     if (had.ok === false) return had;
@@ -829,28 +839,45 @@ export function makeFixStory(agile, number, input) {
       const got = readStory(agile, id);
       if (got.ok === false) return no(`sprint ${number} lists ${id}, which doesn't read valid: ${got.detail}`, 'invalid-record');
     }
-    // the other sprints must read, as a story joining one does, and none may list the ID the story takes: nextStoryId reads story files only
+    // the other sprints must read, as a story joining one does, and none may list an ID a story takes: nextStoryId reads story files only
     const read = otherSprints(agile, Number(number));
     if (read.ok === false) return read;
-    const id = nextStoryId(agile);
-    const held = read.others.find((o) => o.status !== 'closed' && o.stories.includes(id));
-    if (held) return no(`${id} is already in sprint ${held.number}, which isn't closed`, 'story-taken');
-    const rec = { id, delivers: content.delivers, acceptance: content.acceptance, files: content.files, builds_on: content.builds_on,
-      epic: '', size: content.size, item: '', plan: content.plan, result: content.result, status: 'ready', ...freshBuild() };
-    // the conditions a move to ready puts on a story, which also hold its builds-on links
-    const unrefined = refinedRefusal(agile, rec);
-    if (unrefined) return unrefined;
+    const first = storyIdNumber(nextStoryId(agile)) ?? 1;
+    const ids = entries.map((_, i) => storyId(first + i));
+    for (const id of ids) {
+      const held = read.others.find((o) => o.status !== 'closed' && o.stories.includes(id));
+      if (held) return no(`${id} is already in sprint ${held.number}, which isn't closed`, 'story-taken');
+    }
+    const records = [];
+    for (const [i, e] of entries.entries()) {
+      /** @param {Refused} r @returns {Refused} */
+      const at = (r) => (set ? { ...r, detail: `story ${i + 1}: ${r.detail}` } : r);
+      const builds_on = e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b));
+      const rec = { id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files, builds_on,
+        epic: '', size: e.size ?? '', item: '', plan: e.plan ?? '', result: e.result ?? '', status: 'ready', ...freshBuild() };
+      // the conditions a move to ready puts on a story, which also hold its builds-on links; an earlier place of the set has no record yet, so only the links already on disk are read
+      const unrefined = refinedRefusal(agile, { ...rec, builds_on: builds_on.filter((/** @type {string} */ b) => !ids.includes(b)) });
+      if (unrefined) return at(unrefined);
+      const outside = builds_on.filter((/** @type {string} */ b) => !sprint.stories.includes(b) && !ids.includes(b));
+      const waiting = notDone(agile, outside);
+      if (waiting.length) return at(no(`${rec.id} builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done or in sprint ${number}`, 'waiting'));
+      records.push(rec);
+    }
     const listed = readBacklogOrSeed(agile);
     if (listed.ok === false) return listed;
-    const wrote = writeTogether(agile, [{ path: storyRecord(agile, id), text: recordText(rec) },
-      { path: sprintFile(agile, number), text: recordText({ ...sprint, status: 'building', review: '', stories: [...sprint.stories, id] }) },
-      { path: backlogFile(agile), text: recordText(removeEntries(listed.backlog, [id])) }]);
+    const wrote = writeTogether(agile, [...records.map((r) => ({ path: storyRecord(agile, r.id), text: recordText(r) })),
+      { path: sprintFile(agile, number), text: recordText({ ...sprint, status: 'building', review: '', stories: [...sprint.stories, ...ids] }) },
+      { path: backlogFile(agile), text: recordText(removeEntries(listed.backlog, ids)) }]);
     if (wrote.ok === false) return wrote;
-    const story = readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
-    if (story.ok === false) return story;
+    const made = [];
+    for (const id of ids) {
+      const story = readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
+      if (story.ok === false) return story;
+      made.push(story.record);
+    }
     const now = readRecord(sprintFile(agile, number), SPRINT_FIELDS, 'number', Number(number), SPRINT_FILL);
     if (now.ok === false) return now;
-    return { ok: true, record: story.record, sprint: now.record };
+    return { ok: true, record: set ? made : made[0], sprint: now.record };
   });
 }
 
