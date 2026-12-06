@@ -1449,6 +1449,17 @@ async function landingSuiteCall(dir, id) {
     return refuse({ reason: 'suite-failed', detail: `the test command ${ran.code === null ? `was stopped by ${ran.signal}` : `exited ${ran.code}`}`, output_file,
       hint: `run the command on ${branch} to see what failed; no pass was recorded` });
   }
+  // the suite ran outside every lock, so the tree may have changed under it: a pass is recorded only while HEAD is still the picked commit on the landing branch with no tracked change.
+  // A switch away and back during the run isn't seen: full isolation would need a worktree of its own, which this check doesn't build.
+  const stale = (/** @type {string} */ detail) => refuse({ reason: 'stale-run', detail: `${detail} while the suite ran, so its pass is not recorded`,
+    hint: `put ${branch} back at ${gate.was.picked_tip.slice(0, 10)} with a clean tree and run agile.mjs sprint landing-suite --id ${sprint} again; no pass was recorded` });
+  const after = onLandingBranch(root, branch, 'suite', 'recorded');
+  if (after.ok === false) return stale(`HEAD left ${branch}`);
+  const now = headCommit(root);
+  if (now.ok === false) return refuse(now);
+  if (now.sha !== gate.was.picked_tip) return stale(`HEAD moved to ${now.sha.slice(0, 10)}`);
+  const changed = dirtyTracked(root, 'recorded');
+  if (changed.ok === false) return changed.reason === 'dirty-tree' ? stale('a tracked file changed') : refuse(changed);
   // the suite ran outside every lock, so the landing may have been reset and picked again meanwhile: a pass is written only for the tip it ran on
   const written = updateLanding(agile, sprint, (had) => {
     if (had === null) return { ok: true };
