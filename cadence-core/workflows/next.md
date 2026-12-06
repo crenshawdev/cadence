@@ -30,15 +30,17 @@ Act on the answer's `step`, never on your own reading of the records:
 
   On `ok:false`, print `detail` and `hint`, one line each, and end, having
   asked and written nothing. On `ok:true`, switch only when the answer's
-  `on_branch` is false: run `git switch '<branch>'` with the answer's
-  `branch` single-quoted, and if git refuses, print what git said and end. After
-  a switch the records are the release branch's, so run the `step` call again,
-  and when its `step` isn't `refinement`, act on that step's arm below and stop
-  there, with no second release-branch call. Then Read
+  `on_branch` is false: run `git switch --no-overwrite-ignore '<branch>'` with
+  the answer's `branch` single-quoted (git's default writes over an ignored
+  local file the branch tracks), and if git refuses, print what git said and
+  end. After a switch the records are the release branch's, so run the `step`
+  call again, and when its `step` isn't `refinement`, act on that step's arm
+  below and stop there, with no second release-branch call. Then Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/refine.md` and follow it; its
   commit lands on the release branch.
 - `sprint-planning`: make the release-branch call as the `refinement` arm does,
-  and switch only when the answer's `on_branch` is false. On `ok:false`, print
+  and switch only when the answer's `on_branch` is false, with
+  `--no-overwrite-ignore` as it does. On `ok:false`, print
   `detail` and `hint`, one line each, and end, having asked and written nothing.
   If git refuses the switch, print what git said and end. After a switch, run
   the `step` call again, and when its `step` isn't `sprint-planning`, act on that

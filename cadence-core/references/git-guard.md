@@ -78,8 +78,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
 ```
 
 It makes the branch at the first protected branch's commit, or reuses the one
-already there. On `ok:true`, run `git switch '<branch>'` with the answer's
-`branch` single-quoted when `on_branch` is false. On `ok:false`, print `detail`
+already there. On `ok:true`, run `git switch --no-overwrite-ignore '<branch>'`
+with the answer's `branch` single-quoted when `on_branch` is false, since git's
+default writes over an ignored local file the release branch tracks. On `ok:false`, print `detail`
 and `hint` and stop with nothing committed. The release branch is not a
 protected branch, so commits and merges on it pass this guard.
 
