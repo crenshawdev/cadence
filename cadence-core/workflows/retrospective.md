@@ -40,7 +40,8 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint retro --id <N>
 On `ok:false`, print `detail` and `hint`, one line each, and end. When the
 answer's `written` is true, an earlier run wrote the retrospective: print the
 answer's `text`, say an earlier run wrote it, make no draft and no write call,
-and go on to what follows the write.
+and go on to what follows the write. Step 4a takes its links from that answer's
+stored `record`.
 </step>
 
 <step name="draft">
@@ -121,6 +122,36 @@ On `ok:false`, print `detail` and `hint`, one line each, and end: that call
 wrote nothing. On `ok:true`, print each item the answer says was made.
 </step>
 
+<step name="promote">
+Step 4a. Promote the lessons that carry a link (D-15). A lesson is a Change next
+entry, counted from 1 in the order the retrospective holds them, and it carries a
+link when its entry holds `repeats`: the payload's entries when step 4 wrote, the
+stored `record`'s `change_next` when step 2 found it written. A lesson with no
+link gets no call, and a run with no linked lesson goes on to step 5. The model
+never edits the rules file.
+
+For each lesson with a link, name the commit whose diff shows the lesson, a commit
+of one of the sprint's stories. A story's `range` comes from:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story show --id <story>
+```
+
+and its commits from git's own log of that range. On a sent-back sprint, the
+release branch's copy of one of those commits counts, found in git's log of that
+branch. When no commit of the sprint shows the lesson, say so and make no call for
+it. Otherwise:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint promote --id <N> --lesson <position> --commit <commit>
+```
+
+The script's test decides, and the user is not asked to confirm the diff. On
+`ok:true`, print the answer's `rule`, and when `added` is false, say the lesson was
+already a rule. On `ok:false`, print `detail`, say the lesson stays a backlog item,
+and go on: a refused promotion never stops the close.
+</step>
+
 <step name="records">
 Step 5. The sprint is still in review here, so a stop before or during this
 commit is taken up by the next `/cad-next`: `step` still answers
@@ -146,7 +177,9 @@ untracks a file still on disk:
 git rm --cached --quiet --ignore-unmatch -- .planning/agile/backlog.md
 ```
 
-The commands:
+When `.planning/agile/rules.json` exists, add its path to the end of each path
+list below, so a rule lands while the sprint is still in review and a resumed run
+takes it up. The commands:
 
 ```
 git add -- .planning/agile/backlog.json .planning/agile/sprints/<N>/retro.json
@@ -193,7 +226,8 @@ If git refuses, print what git said and end.
 
 <step name="report">
 Step 8. The sprint's number, that it is closed, the items its Change next lines
-became (each with its ID), and the commits made.
+became (each with its ID), the rules promoted and the lessons whose promotion was
+refused or had no commit to cite, and the commits made.
 
 The run ends here. It starts no refinement and no sprint planning, and reads no
 other workflow file.
