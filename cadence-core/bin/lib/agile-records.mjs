@@ -1422,6 +1422,8 @@ export function recordStoryRange(agile, id, form, git) {
     const had = readStory(agile, id);
     if (had.ok === false) return had.reason === 'no-record' ? no(`${id} has no record`, 'unknown-story') : had;
     const rec = had.record;
+    // the range is what the verifier ruled on once the story is done, so no form takes a commit in after that
+    if (rec.status === 'done') return { ...no(`${id} is done, and its range is the work its check ruled on`, 'story-done'), hint: 'nothing was written' };
     const sprint = openSprintOf(agile, id);
     if (sprint.ok === false) return sprint;
     const { number, branch } = sprint.record;
