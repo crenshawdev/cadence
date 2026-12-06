@@ -985,7 +985,7 @@ policy is active." and the suite command: `config.mjs get workflow.test_command`
 or where that is null the project's manifest runner, saying which. Before it rules
 a line the verifier confirms `built` is an ancestor of HEAD with only
 `.planning/agile/` changed since, and that no tracked file outside `.planning/` is
-modified. A wave's merges and a wave-mate's fix sit past a merged story's own last
+modified and no untracked, unignored file sits outside it. A wave's merges and a wave-mate's fix sit past a merged story's own last
 commit, so the check is made at HEAD, and those tests now say HEAD didn't move while
 the verifier ran. What sits between the story's last commit and `built` is
 the result call's to judge: it refuses a commit past the story's build that no story's
@@ -1015,7 +1015,8 @@ result call is the only way there. Read the answer's `record.status`:
   as the failing lines.
 - **An unusable check.** An empty or unusable return, a `blocked:` return from the
   verifier (`built` is not an ancestor of HEAD, a commit past it changes more than
-  `.planning/agile/`, or a tracked file outside `.planning/` is modified), a missing
+  `.planning/agile/`, a tracked file outside `.planning/` is modified, or an untracked
+  file outside `.planning/` is not ignored), a missing
   file, or a result call that answers `ok:false` reads as no pass: print `detail` and `hint` or what came back, the
   story stays in `review`, the run names it and goes to step 12, and the next
   run's wave call answers it first. A result call that refuses a commit past the

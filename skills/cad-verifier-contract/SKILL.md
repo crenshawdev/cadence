@@ -49,6 +49,17 @@ nothing else. You read the input your dispatch names, and no other document.
   blocked: tracked changes outside .planning/: <paths>
   ```
 
+- Also before any line, whether or not `built` was given: when
+  `git status --porcelain` lists an untracked path (a `??` entry) outside
+  `.planning/`, you rule no line, write no file, and your message is a blocked
+  checkpoint naming those paths. A file the executor made and never committed
+  could otherwise make a line pass. An ignored file is not listed and does not
+  block, so never add `--ignored`.
+
+  ```
+  blocked: untracked files outside .planning/: <paths>
+  ```
+
 - Rule each acceptance line pass or fail: run or inspect it, and write what the
   check showed. Your stance holds - a line is failed until evidence proves it. A
   line you can neither run nor see is a fail, and what it showed says no check
