@@ -600,6 +600,20 @@ export function branchHolds(root, branch, sha) {
 
 
 /**
+ * Whether every file that differs between two commits sits under `dir` (from the project's folder): a move of a branch that only changed records
+ * changes nothing a suite ran against. Renames are not followed, so a file moved out of the folder counts on both sides.
+ * @param {string} root @param {{from: string, to: string, dir: string}} what @returns {{ok: true, only: boolean} | GitRefusal}
+ */
+export function changedOnlyUnder(root, { from, to, dir }) {
+  const at = place(root);
+  if (at.ok === false) return at;
+  const got = merging(root, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-relative', '-z', from, to, '--']);
+  if (!got.ok) return mergeFailed('list what the release branch changed since the landing started', got.timedOut);
+  const folder = `${at.prefix}${dir}/`;
+  return { ok: true, only: got.stdout.split('\0').every((p) => p === '' || p.startsWith(folder)) };
+}
+
+/**
  * Deletes a branch only while it points at the commit the landing read for it, with HEAD on another branch. A branch already gone is passed over,
  * and one of that name anywhere else is kept: the delete is forced, so it would lose whatever that branch holds.
  * @param {string} root @param {string} name @param {string} at
