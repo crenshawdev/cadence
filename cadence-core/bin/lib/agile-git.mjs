@@ -3,7 +3,7 @@
 // no call here checks out a branch: HEAD is where it was when the call came in (D-14)
 'use strict';
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { isBranchName } from './config-value.mjs';
@@ -410,10 +410,22 @@ export function rangeLine(root, { first, last }) {
 
 const FULL_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+/** `git merge-tree --write-tree` with its exit status, which exit 1 (conflicts) needs told apart from a failure; `status` is null on a kill or a spawn error. @param {string} root @param {string} a @param {string} b */
+function mergeTree(root, a, b) {
+  try {
+    const stdout = execFileSync('git', ['merge-tree', '--write-tree', a, b], { cwd: root, timeout: MERGE_TIMEOUT_MS, killSignal: 'SIGKILL', encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: LIST_BYTES });
+    return { status: 0, stdout, timedOut: false };
+  } catch (e) {
+    const err = /** @type {{status?: number | null, signal?: string, stdout?: string}} */ (e || {});
+    return { status: typeof err.status === 'number' ? err.status : null, stdout: typeof err.stdout === 'string' ? err.stdout : '', timedOut: err.signal === 'SIGKILL' };
+  }
+}
+
 /**
  * The commits `built` holds past a story's `last`, oldest first, for a result ruled at a commit past the story's own last. `holds` is false when `built` isn't a
  * full commit ID, names no commit, or doesn't hold `last`. Each commit says whether it is `plain`: a merge whose tree differs from `git merge-tree --write-tree` of
- * its two parents only under the agile folder, or a commit that changes only paths there. A merge with no clean tree of its own is never plain.
+ * its two parents only under the agile folder, or a commit that changes only paths there. A merge with conflicts (merge-tree exit 1) is never plain; one merge-tree
+ * cannot run (a timeout, any other exit) is a git failure, not a stray commit.
  * @param {string} root @param {{last: string, built: string, agile: string}} what `agile` is the agile folder's path
  */
 export function commitsPast(root, { last, built, agile }) {
@@ -428,17 +440,20 @@ export function commitsPast(root, { last, built, agile }) {
   const folder = `${top.stdout.trim()}${relative(root, agile).split(sep).join('/')}/`;
   /** @param {string[]} args */
   const under = (args) => {
-    const got = merging(root, ['diff-tree', '-r', '--name-only', '-z', '--no-commit-id', '--root', ...args]);
+    const got = merging(root, ['diff-tree', '-r', '--name-only', '-z', '--no-commit-id', '--root', '--ignore-submodules=none', ...args]);
     return got.ok && got.stdout.split('\0').every((p) => p === '' || p.startsWith(folder));
   };
-  const commits = lines(list.stdout).map((l) => {
+  const commits = [];
+  for (const l of lines(list.stdout)) {
     const [id, ...parents] = l.split(' ');
     if (parents.length === 2) {
-      const tree = merging(root, ['merge-tree', '--write-tree', parents[0], parents[1]]);
-      return { id, plain: tree.ok && under([tree.stdout.split('\n')[0], `${id}^{tree}`]) };
+      const tree = mergeTree(root, parents[0], parents[1]);
+      if (tree.timedOut || (tree.status !== 0 && tree.status !== 1)) return mergeFailed('merge a commit\'s two parents to read what its merge added', tree.timedOut);
+      commits.push({ id, plain: tree.status === 0 && under([tree.stdout.split('\n')[0], `${id}^{tree}`]) });
+    } else {
+      commits.push({ id, plain: parents.length < 2 && under([id]) });
     }
-    return { id, plain: parents.length < 2 && under([id]) };
-  });
+  }
   return { ok: true, holds: true, commits };
 }
 
