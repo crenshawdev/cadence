@@ -60,9 +60,14 @@ export function requirementsFile(agile) {
   return join(agile, 'REQUIREMENTS.md');
 }
 
-/** What the project is, its constraints and its standing rules, inside whichever agile folder is being read or built. @param {string} agile */
+/** What the project is and its constraints, inside whichever agile folder is being read or built. @param {string} agile */
 export function projectFile(agile) {
   return join(agile, 'project.md');
+}
+
+/** The standing rules, a JSON record only `sprint promote` writes, inside whichever agile folder is being read or built. It is never `PROJECT.md`, which `judge` reads as an old-path project (D-12). @param {string} agile */
+export function rulesFile(agile) {
+  return join(agile, 'rules.json');
 }
 
 /** The release's own file, inside whichever agile folder is being read or built. @param {string} agile */

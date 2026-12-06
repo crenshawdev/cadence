@@ -1102,6 +1102,12 @@ export const CONTRACTS = {
     'sprint lessons': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the standing rule's write (D-14, D-15): the sprint's number is --id, the lesson's position in its retrospective --lesson and the commit that shows it in a diff --commit
+    'sprint promote': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--lesson': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--commit': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // where the sprint's review stands (D-26), read-only; the sprint's number is --id
     'sprint standing': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
