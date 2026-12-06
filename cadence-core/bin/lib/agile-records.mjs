@@ -1261,6 +1261,14 @@ export function copyStoryOf(text, id) {
   return recordProblem(whole, STORY_FIELDS) === null && whole.id === id ? whole : null;
 }
 
+/** Whether a backlog text holds an item ID the base's text doesn't; a text that doesn't parse holds none, and the combine's own read refuses it where it matters. @param {string | null} base @param {string} text */
+function addsItem(base, text) {
+  try {
+    const had = new Set(base === null ? [] : JSON.parse(base).items.map((/** @type {{id: string}} */ it) => it.id));
+    return JSON.parse(text).items.some((/** @type {{id: string}} */ it) => !had.has(it.id));
+  } catch { return false; }
+}
+
 /**
  * D-32: the backlog three commits hold, combined when both branches changed it since the first. The texts are what the commits hold (null for no file, read as an empty
  * backlog); `labels` say which commit each came from, for a refusal that names the commit and the file. With one branch having changed it, `text` is null and nothing is
@@ -1270,7 +1278,9 @@ export function copyStoryOf(text, id) {
  */
 export function combineCopies(texts, file, labels) {
   const { base, release, sprint } = texts;
-  if (release === base || sprint === base || release === sprint) return { ok: true, text: null, renumbered: [] };
+  if (release === base || sprint === base) return { ok: true, text: null, renumbered: [] };
+  // the same bytes on both sides settle nothing, unless both captured under one next number: that is two items, and only the combine renumbers one (D-32)
+  if (release === sprint && !addsItem(base, release)) return { ok: true, text: null, renumbered: [] };
   const read = (/** @type {'base' | 'release' | 'sprint'} */ which) => {
     const text = texts[which];
     if (text === null) return { backlog: { order: [], items: [] } };
