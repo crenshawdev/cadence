@@ -55,11 +55,12 @@ export function readBranch(root, name) {
 }
 
 /**
- * A file's text as a commit holds it, read through git with nothing checked out; null when the commit has no file at that path.
- * @param {string} root @param {string} sha @param {string} rel the path from the repository's top @returns {{ok: true, text: string | null} | GitRefusal}
+ * A file's text as a commit holds it, read through git with nothing checked out; null when the commit has no file at that path. The path is read from the project's
+ * folder, as `ensureReleaseBranch` reads `<rev>:./<path>`, so a project below the repository's top finds its own files.
+ * @param {string} root @param {string} sha @param {string} rel the path from the project's folder @returns {{ok: true, text: string | null} | GitRefusal}
  */
 export function readFileAt(root, sha, rel) {
-  const got = git(root, ['cat-file', 'blob', `${sha}:${rel}`]);
+  const got = git(root, ['cat-file', 'blob', `${sha}:./${rel}`]);
   if (got.timedOut) return failed('answer in time');
   return { ok: true, text: got.ok ? got.stdout : null };
 }
@@ -323,7 +324,9 @@ function mergeLocked(root, { into, sha, name, settled, open }) {
     // a conflict leaves this commit's merge open with unmerged paths; anything else - an untracked file in the way, a killed child - is not one
     const mine = openMerge(root) === sha;
     const listed = mine ? merging(root, ['diff', '--name-only', '--diff-filter=U', '-z']) : null;
-    const unmerged = listed?.ok ? listed.stdout.split('\0').filter((p) => p !== '') : [];
+    const at = mine ? place(root) : null;
+    // git prints these from the repository's top, and the settled paths are from the project's folder
+    const unmerged = listed?.ok && at?.ok ? listed.stdout.split('\0').filter((p) => p !== '').map((p) => (at.prefix === '' ? p : posix.relative(at.prefix.replace(/\/$/, ''), p))) : [];
     const files = unmerged.filter((p) => !settledPaths.includes(p));
     // a collision in files the caller settled alone goes on: their texts are written over what git left
     if (!(mine && unmerged.length && (files.length === 0 || open))) {
@@ -341,7 +344,7 @@ function mergeLocked(root, { into, sha, name, settled, open }) {
   if (put.ok === false) {
     const back = abortMerge(root, sha);
     // the abort keeps a file that differs between the index and the working tree, so a settled file a failed stage left written is taken back from HEAD
-    for (const f of settled?.files ?? []) if (git(root, ['cat-file', '-e', `HEAD:${f.path}`]).ok) merging(root, ['--literal-pathspecs', 'checkout', '-q', 'HEAD', '--', f.path]);
+    for (const f of settled?.files ?? []) if (git(root, ['cat-file', '-e', `HEAD:./${f.path}`]).ok) merging(root, ['--literal-pathspecs', 'checkout', '-q', 'HEAD', '--', f.path]);
     return mergeFailed(`write ${put.what}${back ? `, so the merge of ${name} was put back` : `, or abort the merge of ${name}`}`, false);
   }
   if (left.length) return { ok: true, merged: false, commit: null, open: true, files: left };
@@ -626,11 +629,14 @@ export function headCommit(root) {
 
 /**
  * The files under `dir` that differ between two commits, each with its mode and blob ID after (the zero ID when the file is gone), paths relative to `dir`.
- * Nothing is read from a blob here. @param {string} root @param {string} from @param {string} to @param {string} dir
+ * Nothing is read from a blob here. `dir` is from the project's folder, which may sit below the repository's top. @param {string} root @param {string} from @param {string} to @param {string} dir
  * @returns {{ok: true, changes: {path: string, mode: string, id: string, gone: boolean}[]} | GitRefusal}
  */
 function dirDiff(root, from, to, dir) {
-  const raw = merging(root, ['--literal-pathspecs', 'diff', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '-z', `--relative=${dir}`, from, to, '--', dir]);
+  const at = place(root);
+  if (at.ok === false) return at;
+  // the pathspec reads from the project's folder and --relative from the repository's top
+  const raw = merging(root, ['--literal-pathspecs', 'diff', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '-z', `--relative=${at.prefix}${dir}`, from, to, '--', dir]);
   if (!raw.ok) return mergeFailed('list what the two branches changed', raw.timedOut);
   const parts = raw.stdout.split('\0').filter((p) => p !== '');
   /** @type {{path: string, mode: string, id: string, gone: boolean}[]} */
