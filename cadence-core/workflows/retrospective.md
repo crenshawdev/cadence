@@ -125,7 +125,43 @@ earlier run already committed the records, so make no commit. Any other exit is
 git refusing, and so is a refused `git add` or `git commit`: print what git said
 and end.
 
-The run ends after the records commit.
+</step>
+
+<step name="close">
+Step 6. The retrospective is written and its records are committed, so the sprint
+closes. An accepted sprint and a sent-back one close with the same call, which
+refuses a close before the retrospective. It is the run's last write:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint move --id <N> --to closed
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and end: that call
+wrote nothing, and the next `/cad-next` takes the close up from here.
+</step>
+
+<step name="closed-commit">
+Step 7. Unless `planning.commit_docs` is false, as step 5 read it, stage and
+commit the closed sprint's record alone, by path, on the release branch. The
+message is `docs: close sprint <N>`, and the protected-branch guard applies
+(`references/git-guard.md` rail 1). Run the commit only when the
+`git diff --cached --quiet` line exits 1:
+
+```
+git add -- .planning/agile/sprints/<N>/sprint.json
+git diff --cached --quiet -- .planning/agile/sprints/<N>/sprint.json
+git commit -m "docs: close sprint <N>" -- .planning/agile/sprints/<N>/sprint.json
+```
+
+If git refuses, print what git said and end.
+</step>
+
+<step name="report">
+Step 8. The sprint's number, that it is closed, the items its Change next lines
+became (each with its ID), and the commits made.
+
+The run ends here. It starts no refinement and no sprint planning, and reads no
+other workflow file.
 </step>
 
 </process>
