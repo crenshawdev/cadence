@@ -57,12 +57,12 @@ nothing else. You read the input your dispatch names, and no other document.
   and at most one full-suite run.
 - Write exactly one file, in a single `Write` call, at the path your dispatch
   names. That path is never under `.planning/phases/` and never a file under
-  `.planning/agile/`. It holds one JSON object: `built`, the story's last
-  commit copied exactly as your dispatch gave it (an empty string when it gave
+  `.planning/agile/`. It holds one JSON object: `built`, the commit your
+  dispatch gave, copied exactly as it gave it (an empty string when it gave
   none), and one entry for each acceptance line in the order the input gave them:
 
   ```json
-  { "built": "the story's last commit, copied exactly as your dispatch gave it",
+  { "built": "the commit your dispatch gave, copied exactly as it gave it",
     "lines": [ { "line": "the acceptance line, copied exactly as your input gave it",
                  "ruling": "pass | fail", "showed": "what the check showed" } ] }
   ```
