@@ -1492,6 +1492,28 @@ function landingFinishCall(dir, id) {
   if (bad) return refuse(bad);
   const ground = branchGround(dir);
   if ('refusal' in ground) return refuse(ground.refusal);
+  underFinishLock(dir, /** @type {string} */ (id), 'finish', () => finishWriting(dir, id, ground));
+}
+
+/**
+ * A landing's finish and its drop never run together: the finish holds this lock from its gate to its last step, and the drop is refused while it is held. It is the
+ * outermost lock of both (the agile lock, then the merge lock, inside it), and no step inside either takes it again. A landing that was never started has no agile
+ * folder to hold it in, and has no drop to race.
+ * @param {string} dir @param {string} sprint @param {'finish' | 'drop'} call @param {() => void} fn
+ */
+function underFinishLock(dir, sprint, call, fn) {
+  const agile = agileDir(dir);
+  if (lstatOf(agile) === null) return fn();
+  const held = withPlanningFileLock(join(agile, `landing-${Number(sprint)}-finish`), fn, 'finish-running');
+  if (held.ok === false) {
+    refuse(call === 'drop'
+      ? { reason: held.reason, detail: `sprint ${sprint}'s landing finish is running: ${held.detail}`, hint: 'the finish is what is left: wait for it, or delete the lock file if its run died, then re-run; nothing was dropped' }
+      : { reason: held.reason, detail: `sprint ${sprint}'s landing is being finished or dropped: ${held.detail}`, hint: 'wait for that call, or delete the lock file if its run died, then re-run; nothing was merged' });
+  }
+}
+
+/** @param {string} dir @param {string | undefined} id @param {any} ground what `branchGround` answered, without a refusal */
+function finishWriting(dir, id, ground) {
   const { release, root, git, warnings } = ground;
   const protectedNames = resolveProtectedBranches(git);
   const agile = agileDir(dir);
@@ -1665,6 +1687,11 @@ function landingDropCall(dir, id) {
   if (bad) return refuse(bad);
   const ground = landingGround(dir);
   if ('refusal' in ground) return refuse(ground.refusal);
+  underFinishLock(dir, /** @type {string} */ (id), 'drop', () => dropUnlessFinishing(dir, id, ground));
+}
+
+/** @param {string} dir @param {string | undefined} id @param {any} ground what `landingGround` answered, without a refusal */
+function dropUnlessFinishing(dir, id, ground) {
   const { root, warnings } = ground;
   const sprint = /** @type {string} */ (id);
   const done = dropLanding(agileDir(dir), sprint, (had, remove) => {
