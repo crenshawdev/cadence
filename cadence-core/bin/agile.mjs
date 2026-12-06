@@ -668,6 +668,24 @@ function stepCall(dir) {
   emit({ ...got, warnings });
 }
 
+/** @param {string} what */
+const readFailed = (what) => ({ ok: /** @type {const} */ (false), reason: 'git-failed', detail: `git couldn't ${what}`, hint: 'look at the repository with git status, then re-run; nothing was written' });
+
+/**
+ * Whether the release branch took `sha` in a merge, read from git's history whatever the records say. Merge-back always makes a `--no-ff` merge, so afterward the commit where the two meet is the sprint commit
+ * that merge took in, which is off the release branch's first-parent line. Before it, they meet where the sprint's branch left the release branch, which is on that line.
+ * @param {string} root @param {string} release @param {string} sha
+ */
+function tookInMerge(root, release, sha) {
+  const ref = `refs/heads/${release}`;
+  const base = boundedRun('git', ['merge-base', ref, sha], { cwd: root, timeout: CHILD_TIMEOUT_MS });
+  // no common commit exits non-zero too, and then nothing of the sprint's is in the release branch
+  if (!base.ok) return base.timedOut ? readFailed('find where the release branch and the sprint branch meet in time') : { ok: /** @type {const} */ (true), merged: false };
+  const line = boundedRun('git', ['rev-list', '--first-parent', ref, '--'], { cwd: root, timeout: CHILD_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+  if (!line.ok) return readFailed('read the release branch\'s first-parent history');
+  return { ok: /** @type {const} */ (true), merged: !line.stdout.split('\n').includes(base.stdout.trim()) };
+}
+
 /**
  * The git reads D-26's rule makes (`reviewStanding`), made the first time the rule asks and no refusal of their own: a project that isn't in a repository, whose release
  * branch isn't answered or is unusable has no branch to find, and the rule answers from the working record. A release branch with no local ref still reads the sprint's branch, so an accepted sprint stays unmerged. Only a git read that fails refuses.
@@ -695,7 +713,8 @@ function reviewReads(dir) {
       // a release branch with no local ref holds nothing, so an accepted sprint's branch still reads as not merged
       holds: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), held: false } : branchHolds(root, name, sha),
       // on the sprint's own branch the working record is that branch's with what isn't committed yet, so it is the newer of the two
-      onBranch: (/** @type {string} */ branch) => readCurrentBranch(root) === branch });
+      onBranch: (/** @type {string} */ branch) => readCurrentBranch(root) === branch,
+      mergedBack: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), merged: false } : tookInMerge(root, name, sha) });
   };
   return { gitFor, release: name };
 }

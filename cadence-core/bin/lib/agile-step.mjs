@@ -15,12 +15,13 @@ import { copyOf, notDone, readBacklogOrSeed, readLanding, readSprint, readStory,
 /**
  * The git reads D-26's rule makes, handed over by agile.mjs. Each answers its value or a refusal, and none writes.
  * `releaseTip` is null when the release branch has no local ref. `tip` is a branch's commit or null, `copyAt` the text of sprint `n`'s record as a commit holds it or null, `holds` whether the release branch holds a commit.
- * `onBranch` is whether HEAD is on a branch.
+ * `onBranch` is whether HEAD is on a branch, and `mergedBack` whether the release branch took a commit in a merge.
  * @typedef {{release: string, releaseTip: string | null, commitDocs: boolean,
  *   tip: (name: string) => {ok: true, sha: string | null} | Refused,
  *   copyAt: (sha: string, n: number) => {ok: true, text: string | null} | Refused,
  *   holds: (sha: string) => {ok: true, held: boolean} | Refused,
- *   onBranch: (name: string) => boolean}} ReviewGit
+ *   onBranch: (name: string) => boolean,
+ *   mergedBack: (sha: string) => {ok: true, merged: boolean} | Refused}} ReviewGit
  */
 
 /** @typedef {{ok: true, outcome: string, branch: string, tip: string | null, standing: 'no-outcome' | 'accepted-not-merged' | 'sent-back-not-landed' | 'finished'}} Standing */
@@ -29,7 +30,7 @@ import { copyOf, notDone, readBacklogOrSeed, readLanding, readSprint, readStory,
  * Where a sprint's review stands, the one rule `step` and `sprint standing` share (D-26). Read from git and stored nowhere.
  * The outcome is the working record's, else the one the sprint's branch committed (D-10), read only while HEAD is off that branch: on it, the working record is the branch's own with what isn't committed yet, so an empty outcome there is one the user cleared.
  * The sprint's branch is the one the record names, else cadence/sprint-<n>.
- * A closed sprint has finished, answered before any git read. An accepted sprint has finished when the release branch holds the branch's tip, or the branch doesn't exist.
+ * A closed sprint has finished, answered before any git read. An accepted sprint has finished when the release branch holds the branch's tip, or took the branch's commit in a merge (a commit added since stays unmerged), or the branch doesn't exist.
  * A sent-back sprint has finished when its branch is gone
  * and, with the records committed and a copy at the release branch's tip, that copy reads in review and sent back (D-33).
  * @param {number} n @param {Record<string, any>} rec the working record @param {() => ReviewGit | null | Refused} gitFor null when no branch can be found
@@ -61,7 +62,10 @@ export function reviewStanding(n, rec, gitFor) {
   if (outcome === 'accepted') {
     if (reads === null || tip === null) return answer('finished');
     const held = reads.holds(tip);
-    return held.ok === false ? held : answer(held.held ? 'finished' : 'accepted-not-merged');
+    if (held.ok === false) return held;
+    if (held.held) return answer('finished');
+    const taken = reads.mergedBack(tip);
+    return taken.ok === false ? taken : answer(taken.merged ? 'finished' : 'accepted-not-merged');
   }
   if (reads === null) return answer('finished');
   if (tip !== null) return answer('sent-back-not-landed');
