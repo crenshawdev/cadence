@@ -706,7 +706,10 @@ step 7's refusals say.
 
 Print the answer's `files` and say that the release branch, or the sprint's branch, changed under the landing.
 `release-moved` and `sprint-branch-moved` list no `files`, so the run prints the answer's
-`detail` there. Nothing is asked, since the stories are the ones the user already sent back. Then, with
+`detail` there. A `collision` or `release-moved` asks nothing, since the stories are the ones the user already sent back.
+A `sprint-branch-moved` asks once first, through the ask-user seam, with no option recommended: header "Moved", question
+"The sprint's branch has commits you never saw in review, and an accepted story may land with them. Start the landing again, or stop here?",
+options "Start again" and "Stop"; on "Stop" end as the refusals do. Then, with
 HEAD on the release branch:
 
 1. Drop the landing:
