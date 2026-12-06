@@ -89,11 +89,13 @@ const sprintOf = (phase) => (typeof phase === 'string' ? phase : '');
  * listed from the record, and a queue member with no record beside it as deferred. A folder that is a link or doesn't read, a file that isn't a plain one, one that
  * doesn't parse and one whose own fields don't spell its name are listed as unreadable, never as no findings. A folder that isn't there holds no fire.
  * An advisory fire writes no record, so it is listed from the findings file its reviewer left, a `REVIEW-` file with neither a record nor a queue member of its name beside it: its findings
- * are marked `raised` and carry no ruling, and one that doesn't hold the reviewer's object is unreadable.
+ * are marked `raised` and carry no ruling, and one that doesn't hold the reviewer's object is unreadable. In a story's folder only a record or member of the sprint under review
+ * pairs with it: another sprint's of the same name leaves the file listed as raised, unless it isn't JSON, which is that other sprint's adjudicated Markdown review.
  * @param {string} agile @param {string} home a story's or the sprint's records folder @param {boolean} storyHome whether `home` is a story's, shared by every sprint it passes through
+ * @param {string} sprintKey the sprint under review, spelled as a record's `phase` spells it
  * @returns {{fires: Record<string, any>[], unreadable: Unreadable[]}}
  */
-function readFires(agile, home, storyHome) {
+function readFires(agile, home, storyHome, sprintKey) {
   const at = (/** @type {string} */ file) => relative(dirname(agile), file);
   /** @type {Record<string, any>[]} */
   const fires = [];
@@ -122,6 +124,8 @@ function readFires(agile, home, storyHome) {
   };
   // the record names that were read as a fire, each with the phase it names: only a regular file that reads supersedes a queue member, as `readQueue` has it
   const filed = new Map();
+  // the same for each queue member that read
+  const queued = new Map();
   for (const name of names) {
     if (!name.endsWith('.json') || isQueueName(name)) continue;
     const got = parse(name);
@@ -144,13 +148,21 @@ function readFires(agile, home, storyHome) {
     const record = recordName(id.trigger, id.discriminator, id.round);
     // a story's folder is shared by every sprint it passes through, so only its own sprint's ruling clears the member
     if (filed.has(record) && (!storyHome || filed.get(record) === id.phase)) continue;
+    queued.set(name, id.phase);
     fires.push({ phase: sprintOf(id.phase), trigger: id.trigger, discriminator: id.discriminator, round: id.round, range: rangeOf(got.value), raised: deriveCounts(got.value.findings).raised, source: 'queue', findings: got.value.findings.map(queuedFinding) });
   }
   // an advisory reviewer's findings file: a fire of its own only when no record or member of its name sits beside it
   for (const name of names) {
     if (!name.startsWith('REVIEW-') || !name.endsWith('.md') || name.length <= 'REVIEW-.md'.length) continue;
     const stem = name.slice('REVIEW-'.length, -'.md'.length);
-    if (names.includes(`ADJUDICATION-${stem}.json`) || names.includes(`DEFERRED-${stem}.json`)) continue;
+    const beside = [`ADJUDICATION-${stem}.json`, `DEFERRED-${stem}.json`].filter((n) => names.includes(n));
+    // a file that didn't read names no sprint and still pairs, as before; one that read pairs only when it is this sprint's
+    const phaseOf = (/** @type {string} */ n) => (filed.has(n) ? filed.get(n) : queued.get(n));
+    if (beside.some((n) => !storyHome || phaseOf(n) === undefined || phaseOf(n) === sprintKey)) continue;
+    // another sprint's record of the stem: a Markdown review is that sprint's adjudicated one, and only a findings object is this sprint's advisory file
+    if (beside.length > 0) {
+      try { JSON.parse(readFileSync(join(home, name), 'utf8')); } catch { continue; }
+    }
     const got = parse(name);
     if (!got) continue;
     const r = got.value;
@@ -177,15 +189,16 @@ export function readSprintReview(agile, sprint) {
   /** @type {(Unreadable & {story: string})[]} */
   const unreadable = [];
   const stories = [];
+  const sprintKey = relative(dirname(agile), sprintFile(agile, number));
   for (const id of ids) {
     const got = readStory(agile, id);
     if (got.ok === false) return got;
     const r = got.record;
-    const found = readFires(agile, storyRecordsDir(storyRecord(agile, id)), true);
+    const found = readFires(agile, storyRecordsDir(storyRecord(agile, id)), true, sprintKey);
     unreadable.push(...found.unreadable.map((u) => ({ story: id, ...u })));
     stories.push({ id, delivers: r.delivers, status: r.status, held: r.held, no_commit: r.no_commit, acceptance: checks(r.acceptance, r.result), fires: found.fires });
   }
-  const own = readFires(agile, storyRecordsDir(sprintFile(agile, number)), false);
+  const own = readFires(agile, storyRecordsDir(sprintFile(agile, number)), false, sprintKey);
   unreadable.push(...own.unreadable.map((u) => ({ story: '', ...u })));
   return { ok: /** @type {const} */ (true), sprint: number, status, review, done_when, stories, not_done: stories.filter((s) => s.status !== 'done').map((s) => s.id), sprint_fires: own.fires, unreadable };
 }
