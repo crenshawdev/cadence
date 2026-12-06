@@ -88,8 +88,11 @@ Show the draft and ask once (`references/seam-ask-user.md`):
   - "Change - I'll say what to change"
 
 The same ask takes the user's yes or no on each proposed match, one question for
-each, batched into the call within the seam's cap of four questions. Only a match
-the user confirms rides the payload. A change to the draft or to a proposal is
+each, batched into the call within the seam's cap of four questions. The write question
+takes one of the four, so with more than three proposed matches the matches go in
+further calls of up to four questions each, the write question riding the last
+call that has room and a call of its own when none has. Every proposed match is
+asked before anything is written. Only a match the user confirms rides the payload. A change to the draft or to a proposal is
 applied and the draft shown again, then the same ask. Nothing is written until the
 user says to write it.
 </step>
