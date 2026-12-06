@@ -1571,7 +1571,7 @@ function landingFinishCall(dir, id) {
       }
       const blocked = carryBlocked(agile, changed.files);
       if (blocked) return { ...blocked, files: (blocked.files ?? []).map((f) => join(agileFrom, f)) };
-      return { ok: true, was: had, sha, stories, carry, changed, renumbered: combined.renumbered };
+      return { ok: true, was: had, sha, stories, carry, changed, kept: skip, renumbered: combined.renumbered };
     };
     if (had.landing_branch === '') return open(null);
     const at = readBranch(root, had.landing_branch);
@@ -1632,7 +1632,8 @@ function landingFinishCall(dir, id) {
   // the only writes to tracked records the landing makes: after the merge, with HEAD on the release branch; the caller commits them
   if (gate.carry) {
     // D-30: every agile file the sprint's branch changed since it left the release branch comes as that branch committed it, before any story moves on those records
-    const carried = carryFiles(agile, gate.changed.files);
+    // a run again leaves what the first run's story moves changed as the working tree has it: a backlog change made since is not written over
+    const carried = carryFiles(agile, gate.changed.files.filter((/** @type {{path: string}} */ f) => !gate.kept.includes(f.path)));
     if (carried.ok === false) return refuse({ reason: carried.reason, detail: carried.detail, hint: carried.hint || RECORD_HINTS[carried.reason] || 'the merge is made; fix what the detail names, then re-run, which finishes the rest' });
   }
   /** @type {string[]} */
