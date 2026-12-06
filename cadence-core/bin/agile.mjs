@@ -72,7 +72,7 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeInto, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
+import { changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeBaseOf, mergeInto, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
@@ -1611,14 +1611,20 @@ function finishWriting(dir, id, ground) {
     // the suite proved the picks on the release tip the start read: a merge made while either branch has moved lands what no suite ran
     const held = branchHolds(root, release, had.passed);
     if (held.ok === false) return held;
+    // the tip this check accepted: the merge refuses when the release branch is anywhere else once it holds the merge lock
+    let releaseAt;
     if (!held.held) {
       const rel = readBranch(root, release);
       if (rel.ok === false) return rel;
+      releaseAt = String(rel.sha);
       const again = `drop the landing with agile.mjs sprint landing-drop --id ${sprint} and start it again with agile.mjs sprint landing-start --id ${sprint} --back ${had.going_back.join(',')}`;
       // a release branch that only changed records since the start (a revert the records-collision hint asks for) holds nothing a suite ran against
       const records = rel.sha === had.landing_base ? { ok: true, only: true } : changedOnlyUnder(root, { from: had.landing_base, to: String(rel.sha), dir: agileFrom });
       if (records.ok === false) return records;
-      if (!records.only) {
+      // the merge is three-way from where the two branches really meet: a release branch that took a commit of the landing and undid it differs from the start by nothing
+      const meet = records.only && rel.sha !== had.landing_base ? mergeBaseOf(root, release, had.passed) : { ok: true, sha: had.landing_base };
+      if (meet.ok === false) return meet;
+      if (!records.only || meet.sha !== had.landing_base) {
         return stop('release-moved', `${release} is at ${String(rel.sha).slice(0, 10)}, and the suite ran on picks made at ${had.landing_base.slice(0, 10)}`, `${again}, which picks and runs the suite on ${release}'s new tip`);
       }
       const sp = readBranch(root, had.sprint_branch);
@@ -1627,7 +1633,7 @@ function finishWriting(dir, id, ground) {
         return stop('sprint-branch-moved', `${had.sprint_branch} is at ${String(sp.sha).slice(0, 10)}, and the landing read it at ${had.sprint_tip.slice(0, 10)}`, `${again}, which reads ${had.sprint_branch} again`);
       }
     }
-    return opened;
+    return { ...opened, releaseAt };
   });
   if (gate.ok === false) return refuse({ reason: gate.reason, detail: gate.detail, ...(gate.files ? { files: gate.files } : {}), hint: gate.hint || RECORD_HINTS[gate.reason] || 'fix what the detail names, then re-run; nothing was merged' });
   let merged = false;
@@ -1638,8 +1644,13 @@ function finishWriting(dir, id, ground) {
     if (held.ok === false) return refuse(held);
     // a re-run after the merge doesn't run the merge again: it refuses a tracked change, and the finish leaves record changes in the tree
     if (!held.held) {
-      const got = mergeInto(root, { into: release, sha: gate.sha, name: gate.was.landing_branch });
-      if (got.ok === false) return refuse(got);
+      const got = mergeInto(root, { into: release, sha: gate.sha, name: gate.was.landing_branch, ...(gate.releaseAt ? { settled: { at: gate.releaseAt, files: [] } } : {}) });
+      if (got.ok === false) {
+        return refuse(got.reason === 'release-moved'
+          ? { reason: got.reason, detail: `${release} moved to another commit than ${gate.releaseAt.slice(0, 10)}, which the finish's checks accepted, before the merge was made`,
+            hint: `drop the landing with agile.mjs sprint landing-drop --id ${sprint} and start it again with agile.mjs sprint landing-start --id ${sprint} --back ${gate.was.going_back.join(',')}, which picks and runs the suite on ${release}'s new tip; nothing was merged` }
+          : got);
+      }
       ({ merged, commit } = got);
       held = branchHolds(root, release, gate.sha);
       if (held.ok === false) return refuse(held);

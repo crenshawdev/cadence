@@ -607,10 +607,21 @@ export function branchHolds(root, branch, sha) {
 export function changedOnlyUnder(root, { from, to, dir }) {
   const at = place(root);
   if (at.ok === false) return at;
-  const got = merging(root, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-relative', '-z', from, to, '--']);
+  // a gitlink bump counts as a change whatever diff.ignoreSubmodules or .gitmodules say
+  const got = merging(root, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-relative', '--ignore-submodules=none', '-z', from, to, '--']);
   if (!got.ok) return mergeFailed('list what the release branch changed since the landing started', got.timedOut);
   const folder = `${at.prefix}${dir}/`;
   return { ok: true, only: got.stdout.split('\0').every((p) => p === '' || p.startsWith(folder)) };
+}
+
+/**
+ * The commit a merge of `b` into `a` is made from, '' when they share none: the endpoints of a branch say nothing about it when the branch took a commit of the other and undid it.
+ * @param {string} root @param {string} a @param {string} b @returns {{ok: true, sha: string} | GitRefusal}
+ */
+export function mergeBaseOf(root, a, b) {
+  const got = merging(root, ['merge-base', a, b]);
+  if (got.ok) return { ok: true, sha: got.stdout.trim() };
+  return got.timedOut || got.stdout.trim() !== '' ? mergeFailed('find where the release branch and the landing branch meet', got.timedOut) : { ok: true, sha: '' };
 }
 
 /**
