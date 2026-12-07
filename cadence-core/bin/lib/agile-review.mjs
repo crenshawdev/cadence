@@ -123,7 +123,9 @@ function readFires(agile, home, storyHome, sprintKey) {
       if (named.isSymbolicLink() || !named.isFile()) throw new Error(notPlain);
       // opened once, so what is checked is what is read: a file swapped for a FIFO after a name check can't block the run under the lock
       fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      if (!fstatSync(fd).isFile()) throw new Error(notPlain);
+      // dev and ino tie the open to the name checked above, so a swap in between is refused where O_NOFOLLOW is no help
+      const opened = fstatSync(fd);
+      if (!opened.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) throw new Error(notPlain);
       return readFileSync(fd, 'utf8');
     } catch (e) {
       unreadable.push({ path: at(file), detail: e instanceof Error && /** @type {any} */ (e).code === 'ELOOP' ? notPlain : why(e) });
