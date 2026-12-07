@@ -610,12 +610,15 @@ export function dirtyTracked(root, did) {
 
 /**
  * The verifier's own rule for a clean checkout, kept for the landing's suite: a refusal when an untracked file git doesn't ignore sits outside the planning folder. A file the picked code
- * depends on, carried across a switch, would pass a suite that a clean release checkout fails. `planning` is the planning folder from `root`.
+ * depends on, carried across a switch, would pass a suite that a clean release checkout fails. `planning` is the planning folder from `root`, and `root` may sit below the repository's top.
  * @param {string} root @param {string} planning @param {string} did what the call would have done
  */
 export function untrackedOutside(root, planning, did) {
-  const skip = planning === '' || planning.startsWith('..') || isAbsolute(planning) ? [] : [`:(exclude)${planning}`];
-  const seen = merging(root, ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all', '--', '.', ...skip]);
+  const at = place(root);
+  if (at.ok === false) return at;
+  // a clean checkout is the whole repository, so the status reads from its top, and the planning folder is a literal path from there
+  const skip = planning === '' || planning.startsWith('..') || isAbsolute(planning) ? [] : [`:(top,exclude,literal)${at.prefix}${planning}`];
+  const seen = merging(root, ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all', '--', ':/', ...skip]);
   if (!seen.ok) return mergeFailed('read the working tree', seen.timedOut);
   const loose = seen.stdout.split('\0').filter((e) => e.startsWith('?? ')).map((e) => e.slice(3));
   if (loose.length === 0) return { ok: true };
