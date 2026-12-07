@@ -593,6 +593,21 @@ export function dirtyTracked(root, did) {
     hint: `commit or stash them, then re-run; nothing was ${did}` };
 }
 
+/**
+ * The verifier's own rule for a clean checkout, kept for the landing's suite: a refusal when an untracked file git doesn't ignore sits outside the planning folder. A file the picked code
+ * depends on, carried across a switch, would pass a suite that a clean release checkout fails. `planning` is the planning folder from `root`.
+ * @param {string} root @param {string} planning @param {string} did what the call would have done
+ */
+export function untrackedOutside(root, planning, did) {
+  const skip = planning === '' || planning.startsWith('..') || isAbsolute(planning) ? [] : [`:(exclude)${planning}`];
+  const seen = merging(root, ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all', '--', '.', ...skip]);
+  if (!seen.ok) return mergeFailed('read the working tree', seen.timedOut);
+  const loose = seen.stdout.split('\0').filter((e) => e.startsWith('?? ')).map((e) => e.slice(3));
+  if (loose.length === 0) return { ok: true };
+  return { ok: false, reason: 'untracked-files', detail: `untracked files outside ${planning || 'the planning folder'}, which a clean checkout of the branch wouldn't have: ${loose.join(', ')}`,
+    hint: `commit them, ignore them or move them out of the way, then re-run; nothing was ${did}` };
+}
+
 /** HEAD's commit, or the refusal. @param {string} root */
 /** Whether the local branch holds the commit, read from the branch's own ref and not from HEAD: `held`, or the refusal. @param {string} root @param {string} branch @param {string} sha */
 export function branchHolds(root, branch, sha) {

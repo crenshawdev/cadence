@@ -72,7 +72,7 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeBaseOf, mergeInto, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt } from './lib/agile-git.mjs';
+import { changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeBaseOf, mergeInto, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, runSuite, settledOnto, unsavedAt, untrackedOutside } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { isQueueName, queueIdentity } from './lib/deferred-queue.mjs';
 import { reviewFileName } from './lib/review-file.mjs';
@@ -1497,6 +1497,9 @@ async function landingSuiteCall(dir, id) {
     }
     const dirty = dirtyTracked(root, 'run');
     if (dirty.ok === false) return dirty;
+    // the verifier's rule for a clean checkout: a file only this working tree holds could be what the picked code needs, and a pass here would not be the branch's
+    const loose = untrackedOutside(root, relative(root, resolve(dir)).split(sep).join('/'), 'run');
+    if (loose.ok === false) return loose;
     const command = config.workflow?.test_command;
     if (typeof command !== 'string' || command.trim() === '') {
       return stop('no-command', 'workflow.test_command is not set in the user-global config, and the landing runs only that', 'set it with config.mjs set --global workflow.test_command="<the command that runs your tests>", then re-run');
