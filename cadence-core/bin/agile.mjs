@@ -37,6 +37,7 @@
 //        agile.mjs release gather   (the done stories of every sprint whose review has finished and no earlier release shipped, grouped by epic, with which requirement IDs ship and which are still open; read-only)
 //        agile.mjs release write --version <version>   (D-11: writes releases/<version>/release.json from the stories the gather lists, with HEAD on the release branch; a version that is no tag-safe name, or is already a tag or a releases/ folder, is refused by name)
 //        agile.mjs release notes --version <version>   (the stored record of that release and its notes rendered from it, the title first; read-only, and no copy of the notes is written)
+//        agile.mjs release merge --version <version>   (D-16, D-18: with HEAD on main, merges the release's commit, the one its record was committed in, into main as a merge commit naming the version; run again it merges nothing, and it checks out nothing)
 //
 // one JSON object on stdout; a refusal names the next step
 // a start does one of four things (action): `switch` an old-path project, `finish` a switch stopped partway, `mark` a
@@ -58,6 +59,7 @@
 // release gather is D-13's read of what a release would ship: the stories of the sprints `reviewStanding` answers finished for, less those an earlier release's record lists; it writes nothing and reads no config
 // release write is the release's one write (D-11, D-16, D-18): the record holds the stories the gather lists inside the same agile lock, and cut_at, the release branch's commit; the model gives the version and nothing else
 // release notes renders from releases/<version>/release.json alone, the way sprint retro renders retro.json: no story, epic or sprint file is read, so a past release's notes stay what they were
+// release merge, tag and forward are three calls so a run stopped between two is finished by the next one, which makes only the calls that are left (D-18); the release's commit is pinned where its record was committed (or its cut_at, with commit_docs off), never the release branch's commit now
 // the epic, story, sprint and backlog calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
 // read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
 'use strict';
@@ -66,21 +68,21 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
-import { OLD_PATH_ARCHIVED, agileDir, backlogFile, landingFile, landingGlob, landingOutFile, landingOutGlob, leftBehindDir, oldPathArchive, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { OLD_PATH_ARCHIVED, agileDir, backlogFile, landingFile, landingGlob, landingOutFile, landingOutGlob, leftBehindDir, oldPathArchive, releaseRecord, releasesDir, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { nextStep, reviewStanding, sprintStanding } from './lib/agile-step.mjs';
 import { sprintReview } from './lib/agile-review.mjs';
 import { sprintLessons, sprintRetro } from './lib/agile-retro.mjs';
 import { promoteLesson, writeRetro } from './lib/agile-retro-write.mjs';
 import { releaseGather, releaseNotes } from './lib/agile-release.mjs';
-import { writeRelease } from './lib/agile-release-write.mjs';
+import { mergeRelease, writeRelease } from './lib/agile-release-write.mjs';
 import { sprintWave } from './lib/agile-wave.mjs';
 import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeBaseOf, mergeInto, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, runSuite, settledOnto, unsavedAt, untrackedOutside } from './lib/agile-git.mjs';
+import { changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeBaseOf, mergeInto, newestChange, onLandingBranch, pathsOutside, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { isQueueName, queueIdentity } from './lib/deferred-queue.mjs';
 import { reviewFileName } from './lib/review-file.mjs';
@@ -732,6 +734,32 @@ function wouldCommit(root, release, rel) {
 }
 
 /**
+ * The git reads that say where a release stands (D-18), one rule for the gather and the three calls. `pin` is the release's commit: with the records committed, the newest commit that changed the record on the
+ * release branch's commit (or main's, once the merge has brought it there), else the record's `cut_at`. `standing` asks main and the version's tag about it.
+ * @param {string} root @param {string} agile @param {{release: string, main: string | undefined, commitDocs: boolean}} at
+ */
+function releaseStandingReads(root, agile, { main, commitDocs }) {
+  const rel = (/** @type {string} */ version) => fromRoot(root, resolve(releaseRecord(agile, version)));
+  return {
+    rel,
+    pin: (/** @type {string} */ version, /** @type {string | null} */ cutAt, /** @type {string | null} */ releaseTip) => {
+      if (!commitDocs) return { ok: /** @type {const} */ (true), sha: cutAt };
+      const onMain = readMain(root, main, 'look for the release\'s record');
+      for (const tip of [releaseTip, onMain.ok ? onMain.sha : null]) {
+        if (tip === null) continue;
+        const got = newestChange(root, tip, rel(version));
+        if (got.ok === false || got.sha !== null) return got;
+      }
+      return { ok: /** @type {const} */ (true), sha: null };
+    },
+    standing: (/** @type {string} */ version, /** @type {string | null} */ pin) => {
+      const at = readMain(root, main, 'read the release against');
+      return at.ok === false ? at : releaseStanding(root, { mainTip: at.sha, version, pin });
+    },
+  };
+}
+
+/**
  * The git reads D-26's rule makes (`reviewStanding`), made the first time the rule asks and no refusal of their own: a project that isn't in a repository, whose release
  * branch isn't answered or is unusable has no branch to find, and the rule answers from the working record. A release branch with no local ref still reads the sprint's branch, so an accepted sprint stays unmerged. Only a git read that fails refuses.
  * @param {string} dir
@@ -906,6 +934,52 @@ function releaseWriteCall(dir, version) {
 }
 
 /**
+ * The git a release's merge, tag and forward ask and do, from the release branch's name and main's. Nothing here checks out a branch (D-06).
+ * @param {string} dir @param {{release: string, root: string, git: Record<string, any>, commitDocs: boolean}} ground
+ */
+function releaseGit(dir, { release, root, git, commitDocs }) {
+  const [main] = resolveProtectedBranches(git);
+  const agile = agileDir(dir);
+  const reads = releaseStandingReads(root, agile, { release, main, commitDocs });
+  return {
+    branch: release, main, commitDocs,
+    current: () => readCurrentBranch(root),
+    tip: () => readBranch(root, release),
+    pin: (/** @type {string} */ version, /** @type {string | null} */ cutAt) => {
+      const at = readBranch(root, release);
+      return at.ok === false ? at : reads.pin(version, cutAt, at.sha);
+    },
+    recordText: (/** @type {string} */ sha, /** @type {string} */ version) => readFileAt(root, sha, reads.rel(version)),
+    standing: reads.standing,
+    contains: (/** @type {string} */ tip, /** @type {string} */ sha) => commitHolds(root, tip, sha),
+    outside: (/** @type {string} */ from, /** @type {string} */ to, /** @type {string} */ version) => pathsOutside(root, { from, to, dir: fromRoot(root, resolve(join(releasesDir(agile), version))) }),
+    // the commit is the pin, handed over by name, so the release branch's ref is never read again after it was pinned (D-18)
+    merge: (/** @type {string} */ sha, /** @type {string} */ version) => mergeInto(root, { into: /** @type {string} */ (main), sha, name: release, subject: `Release ${version}: merge ${release} into ${main}` }),
+  };
+}
+
+/**
+ * One of the three calls that carry a written release to main (D-16, D-17, D-12, D-18): the version is the call's only input, and the repository is checked before the lock is taken.
+ * @param {string} dir @param {string | undefined} version @param {'merge'} which
+ */
+function releaseStepCall(dir, version, which) {
+  const nothing = {
+    merge: 'nothing was merged',
+  }[which];
+  if (version === undefined) return refuse({ reason: 'missing-flag', detail: `release ${which} needs --version`, hint: `add --version with the release's version, then re-run; ${nothing}` });
+  const ground = branchGround(dir);
+  if ('refusal' in ground) return refuse(ground.refusal);
+  const { root, warnings } = ground;
+  const g = releaseGit(dir, ground);
+  const call = {
+    merge: mergeRelease,
+  }[which];
+  const done = call(agileDir(dir), version, g);
+  if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, ...('files' in done ? { files: done.files } : {}), hint: done.hint || RECORD_HINTS[done.reason] || `fix what the detail names, then re-run; ${nothing}` });
+  emit({ ...done, warnings });
+}
+
+/**
  * The lessons of every other sprint's retrospective, read-only (D-14). Refused as `sprint review` is.
  * @param {string} dir @param {string | undefined} id
  */
@@ -1042,7 +1116,7 @@ function branchGround(dir) {
   const root = dirname(resolve(dir));
   const repo = checkRepo(root);
   if (repo.ok === false) return { refusal: repo };
-  return { release: name, root, git: config.git || {}, warnings };
+  return { release: name, root, git: config.git || {}, commitDocs: config.planning?.commit_docs !== false, warnings };
 }
 
 function releaseBranchCall(dir) {
@@ -1967,6 +2041,7 @@ try {
   else if (key === 'release gather') releaseGatherCall(planningDir(arg(key, '--dir')));
   else if (key === 'release notes') releaseNotesCall(planningDir(arg(key, '--dir')), arg(key, '--version'));
   else if (key === 'release write') releaseWriteCall(planningDir(arg(key, '--dir')), arg(key, '--version'));
+  else if (key === 'release merge') releaseStepCall(planningDir(arg(key, '--dir')), arg(key, '--version'), /** @type {'merge'} */ (key.slice('release '.length)));
   else if (key === 'sprint lessons') lessonsCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint promote') promoteCall(planningDir(arg(key, '--dir')), Object.fromEntries(['--id', '--lesson', '--commit'].map((flag) => [flag, arg(key, flag)])));
   else if (key === 'sprint retro-write') retroWriteCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--payload'));
@@ -1984,7 +2059,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut | release gather|write|notes' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut | release gather|write|notes|merge' });
   }
 } catch (e) {
   emitCaught(e);

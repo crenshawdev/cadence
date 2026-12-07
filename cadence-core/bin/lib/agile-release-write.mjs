@@ -1,12 +1,13 @@
 // @ts-check
 // agile-release-write.mjs - `release write`: the release's one record, `releases/<version>/release.json`, made under the agile lock from the stories the gather lists at that moment (D-11, D-19)
+// and the three calls that carry a written release to main: `release merge`, `release tag` and `release forward`, each one a call of its own so a stop between two is finished by the next run (D-18)
 // no git child here: agile.mjs hands the git reads over, as it does for the retrospective's write
 'use strict';
 
-import { lstatSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { releaseRecord, releasesDir, tagSafeVersion } from './agile-paths.mjs';
-import { gatherLocked } from './agile-release.mjs';
+import { gatherLocked, parseRelease, readRelease } from './agile-release.mjs';
 import { underAgileLock, writeTogether } from './agile-records.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
@@ -65,5 +66,94 @@ export function writeRelease(agile, version, gitFor, reads) {
     const record = { version, title: `Release ${version}`, cut_at: cut, epics: got.epics };
     const written = writeTogether(agile, [{ path: releaseRecord(agile, version), text: `${JSON.stringify(record, null, 2)}\n` }]);
     return written.ok === false ? written : { ok: /** @type {const} */ (true), record };
+  });
+}
+
+/**
+ * The git reads the three calls make, handed over from agile.mjs. `pin` is the release's commit: with the records committed the newest commit on the release branch that changed the record, else
+ * the record's `cut_at`; `standing` is where that commit stands on main and what the version is as a tag.
+ * @typedef {{branch: string, main: string | undefined, commitDocs: boolean, current: () => string, tip: () => any, pin: (version: string, cutAt: string | null) => any,
+ *   recordText: (sha: string, version: string) => any, standing: (version: string, pin: string | null) => any, contains: (tip: string, sha: string) => any,
+ *   outside: (from: string, to: string, version: string) => any, merge: (sha: string, version: string) => any}} ReleaseGit
+ */
+
+/**
+ * The release's record and the commit it merges from. The record is read from the working file when it is there, else from the copy the release branch's commit holds, since with the
+ * records committed it reaches main's working tree only once the merge lands. `text` is the working file's, null when the copy was read.
+ * @param {string} agile @param {string} version @param {ReleaseGit} g @param {string} nothing what the refusal says was not made
+ */
+function found(agile, version, g, nothing) {
+  const work = readRelease(agile, version);
+  if (work.ok === false && work.reason !== 'no-record') return work;
+  let record = work.ok ? work.record : null;
+  const at = g.pin(version, record?.cut_at ?? null);
+  if (at.ok === false) return at;
+  if (record === null && g.commitDocs && at.sha !== null) {
+    const copy = g.recordText(at.sha, version);
+    if (copy.ok === false) return copy;
+    if (copy.text !== null) {
+      const parsed = parseRelease(copy.text, version, `the copy of the record that ${at.sha} holds`);
+      if (parsed.ok === false) return parsed;
+      record = parsed.record;
+    }
+  }
+  if (record === null) {
+    return no(`there is no release ${version}: no record is in the working tree or in the release branch's commit`, `run agile.mjs release write --version ${version} on the release branch, then re-run; ${nothing}`, 'no-release');
+  }
+  let text = null;
+  if (work.ok) {
+    try { text = readFileSync(releaseRecord(agile, version), 'utf8'); } catch { text = null; }
+  }
+  return { ok: /** @type {const} */ (true), record, pin: /** @type {string | null} */ (at.sha), text };
+}
+
+/** @param {string} version */
+const badVersion = (version) => no(`${JSON.stringify(version)} is not a version git takes as a tag`, 'give --version the version the release was written under, then re-run; nothing was made', 'bad-version');
+
+/**
+ * `release merge` (D-16, D-18): the release's commit into main as one merge commit naming the version, with HEAD on main. The commit is the pin fixed when the record was committed, never the release
+ * branch's commit now, so a branch that moved on is no part of this release; and a second run finds main holding it and merges nothing.
+ * @param {string} agile @param {string} version @param {ReleaseGit} g
+ */
+export function mergeRelease(agile, version, g) {
+  if (!tagSafeVersion(version)) return badVersion(version);
+  return underAgileLock(agile, () => {
+    const nothing = 'nothing was merged';
+    if (g.main === undefined) return no('git.protected_branches is empty, so there is no main to merge into', 'name main first in git.protected_branches, then re-run; nothing was merged', 'no-main');
+    const at = g.tip();
+    if (at.ok === false) return at;
+    if (at.sha === null) return no(`the release branch ${g.branch} doesn't exist`, `run agile.mjs release-branch, then re-run; ${nothing}`, 'no-release-branch');
+    const on = g.current();
+    if (on !== g.main) {
+      return no(`HEAD is on ${on || 'no branch'}, and the release merges into ${g.main}`, `run git switch --no-overwrite-ignore ${g.main}, then re-run; ${nothing}`, 'wrong-branch');
+    }
+    const got = found(agile, version, g, nothing);
+    if (got.ok === false) return got;
+    const { record, pin, text } = got;
+    if (g.commitDocs) {
+      // the commit is the one the record was committed in, and the file must be that commit's, or the merge would carry a record the working file isn't
+      const copy = pin === null ? { ok: /** @type {const} */ (true), text: null } : g.recordText(pin, version);
+      if (copy.ok === false) return copy;
+      if (pin === null || (text !== null && copy.text !== text)) {
+        return no(`the record for ${version} is not committed as it stands`, `run the commit step: commit releases/${version}/release.json on ${g.branch}, then switch to ${g.main} and re-run; ${nothing}`, 'record-uncommitted');
+      }
+    }
+    const st = g.standing(version, pin);
+    if (st.ok === false) return st;
+    const base = { ok: /** @type {const} */ (true), version, release_branch: g.branch, main: g.main };
+    if (st.merged) return { ...base, merged: false, commit: null, detail: `${g.main} already holds the release's commit, so nothing was merged` };
+    if (st.tag.kind !== 'none') {
+      return no(`${version} is already a tag or has a tag under it, and a tag is never moved`, `give --version a version no tag has used, or delete the stray tag with git tag -d '${version}', then re-run; ${nothing}`, 'version-taken');
+    }
+    // a commit that is not the record's, made on the release branch after the cut, would ride this version's merge with stories the record doesn't list
+    const out = g.outside(record.cut_at, /** @type {string} */ (pin), version);
+    if (out.ok === false) return out;
+    if (out.paths.length > 0) {
+      return no(`the release branch changed ${out.paths.join(', ')} since the record was cut at ${record.cut_at}, and the record doesn't list what that brought`,
+        `re-cut the record: run agile.mjs release write --version ${version} on ${g.branch}, commit it, then re-run; ${nothing}`, 'release-changed');
+    }
+    const done = g.merge(/** @type {string} */ (pin), version);
+    if (done.ok === false) return done;
+    return { ...base, merged: done.merged, commit: done.commit };
   });
 }

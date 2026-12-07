@@ -986,6 +986,10 @@ export const CONTRACTS = {
     'release write': {
       '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the release's merge into main (D-16); the version is --version, exactly as typed, and nothing is pushed
+    'release merge': {
+      '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the record calls: a payload is the JSON file holding the record's content fields, an id the record named. Not required
     // here: a call with two of these would refuse on whichever is read first, so agile.mjs names the missing one itself
     'epic add': {

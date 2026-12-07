@@ -61,10 +61,20 @@ export function readRelease(agile, version) {
     return /** @type {any} */ (e)?.code === 'ENOENT' ? no(`${file} is not there`, 'no-record') : no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
   }
   if (!st.isFile()) return no(`${file} is a link or folder, not a record`, 'invalid-record');
+  let text;
+  try { text = readFileSync(file, 'utf8'); } catch (e) { return no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-record'); }
+  return parseRelease(text, version, file);
+}
+
+/**
+ * A release's record from its text, wherever the text came from: the working file, or the copy a commit holds. `where` names the text in a refusal.
+ * @param {string} text @param {string} version @param {string} where @returns {{ok: true, record: Record<string, any>} | Refused}
+ */
+export function parseRelease(text, version, where) {
   let rec;
-  try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { return no(`${file} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-record'); }
+  try { rec = JSON.parse(text); } catch (e) { return no(`${where} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-record'); }
   const bad = releaseProblem(rec, version);
-  return bad ? no(`${file} ${bad}`, 'invalid-record') : { ok: true, record: rec };
+  return bad ? no(`${where} ${bad}`, 'invalid-record') : { ok: /** @type {const} */ (true), record: rec };
 }
 
 /**

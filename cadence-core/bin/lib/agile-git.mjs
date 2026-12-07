@@ -346,7 +346,7 @@ function landed(root, tip, sha) {
  * out against. The merge writes each over whatever git made of that path and stages it, and a collision in those paths alone is no collision. This file judges
  * none of the texts (D-21). A merge whose HEAD isn't at `at` is refused with nothing merged, `files` empty or not.
  * With `open`, a collision in files that aren't settled leaves the merge open, the settled texts staged and the rest as git left them, and answers those files (D-37).
- * @param {string} root @param {{into: string, sha: string, name: string, open?: boolean, settled?: {at: string, files: {path: string, text: string}[]}}} what the branch HEAD must be on, the commit to merge, that commit's branch name
+ * @param {string} root @param {{into: string, sha: string, name: string, open?: boolean, subject?: string, settled?: {at: string, files: {path: string, text: string}[]}}} what the branch HEAD must be on, the commit to merge, that commit's branch name; `subject` replaces the commit's `Merge <name> into <into>` for a caller whose merge says more (a release names its version)
  * @returns {MergeAnswer}
  */
 export function mergeInto(root, what) {
@@ -365,8 +365,8 @@ function underMergeLock(root, fn, did) {
   return held.value;
 }
 
-/** @param {string} root @param {{into: string, sha: string, name: string, open?: boolean, settled?: {at: string, files: {path: string, text: string}[]}}} what @returns {MergeAnswer} */
-function mergeLocked(root, { into, sha, name, settled, open }) {
+/** @param {string} root @param {{into: string, sha: string, name: string, open?: boolean, subject?: string, settled?: {at: string, files: {path: string, text: string}[]}}} what @returns {MergeAnswer} */
+function mergeLocked(root, { into, sha, name, settled, open, subject }) {
   if (!/^[0-9a-f]{40,64}$/.test(sha)) return mergeFailed(`merge ${JSON.stringify(sha)}, which is not a commit id`, false);
   const on = readCurrentBranch(root);
   if (on !== into) {
@@ -435,7 +435,7 @@ function mergeLocked(root, { into, sha, name, settled, open }) {
     return mergeFailed(`write ${put.what}${back ? `, so the merge of ${name} was put back` : `, or abort the merge of ${name}`}`, false);
   }
   if (left.length) return { ok: true, merged: false, commit: null, open: true, files: left };
-  const made = merging(root, ['commit', '--no-edit', '-m', `Merge ${name} into ${into}`]);
+  const made = merging(root, ['commit', '--no-edit', '-m', subject ?? `Merge ${name} into ${into}`]);
   // a commit killed after it moved the branch (a slow post-commit hook) still landed: HEAD's parents say so, whatever the child answered
   const commit = landed(root, tip, sha);
   if (commit !== null) return { ok: true, merged: true, commit };
@@ -653,6 +653,76 @@ export function branchHolds(root, branch, sha) {
 /** Whether the commit `tip` holds `sha`, for a caller that read a branch once and keeps asking about that commit while the branch's ref may move: `held`, or the refusal. @param {string} root @param {string} tip @param {string} sha */
 export function commitHolds(root, tip, sha) {
   return holdsAt(root, tip, sha, tip.slice(0, 10));
+}
+
+/** @typedef {{kind: 'none' | 'annotated' | 'lightweight' | 'under', commit: string | null}} TagState */
+
+/**
+ * What the version is as a tag, local refs only: `none`, `annotated` or `lightweight` with the commit it names, or `under` when only a tag below it (`1.0.0/rc1`) is there.
+ * The name is the caller's to have checked as a version git takes as a tag.
+ * @param {string} root @param {string} name @returns {({ok: true} & TagState) | GitRefusal}
+ */
+export function readTagState(root, name) {
+  const full = `refs/tags/${name}`;
+  const got = git(root, ['for-each-ref', '--format=%(refname)%09%(objecttype)%09%(objectname)%09%(*objectname)', full]);
+  if (!got.ok) return failed(`list the tag ${name}`);
+  let under = false;
+  for (const line of lines(got.stdout)) {
+    const [ref, type, object, peeled] = line.split('\t');
+    if (ref === full) return { ok: true, kind: type === 'tag' ? 'annotated' : 'lightweight', commit: peeled || object };
+    if (ref.startsWith(`${full}/`)) under = true;
+  }
+  return { ok: true, kind: under ? 'under' : 'none', commit: null };
+}
+
+/**
+ * The newest commit reachable from `tip` that changed the file `rel` (from the project's folder), null when none did: a release's record is committed once, so this is the commit that holds it.
+ * @param {string} root @param {string} tip @param {string} rel @returns {{ok: true, sha: string | null} | GitRefusal}
+ */
+export function newestChange(root, tip, rel) {
+  const got = git(root, ['--literal-pathspecs', 'log', '--max-count=1', '--no-show-signature', '--format=%H', tip, '--', rel]);
+  if (!got.ok) return failed(got.timedOut ? 'answer in time' : `read the history of ${rel}`);
+  return { ok: true, sha: lines(got.stdout).find((l) => /^[0-9a-f]{40,64}$/.test(l)) ?? null };
+}
+
+/**
+ * Where a release stands on main (D-18), asked of main's commit and the release's commit `pin` and nothing else: whether main holds the pin, the release's merge commit (the newest commit on
+ * main's first-parent line whose second parent is the pin, or the pin itself where main reached it by a fast-forward), the version's tag, and whether that tag is the release's own: annotated
+ * and naming that merge commit. A `pin` that is no commit here is held by nobody.
+ * @param {string} root @param {{mainTip: string, version: string, pin: string | null}} at
+ * @returns {{ok: true, merged: boolean, merge: string | null, tag: TagState, own: boolean} | GitRefusal}
+ */
+export function releaseStanding(root, { mainTip, version, pin }) {
+  const tag = readTagState(root, version);
+  if (tag.ok === false) return tag;
+  const real = pin !== null && merging(root, ['cat-file', '-e', `${pin}^{commit}`]).ok;
+  const held = real ? commitHolds(root, mainTip, /** @type {string} */ (pin)) : { ok: /** @type {const} */ (true), held: false };
+  if (held.ok === false) return held;
+  /** @type {string | null} */
+  let merge = null;
+  if (held.held) {
+    const line = merging(root, ['rev-list', '--first-parent', '--parents', mainTip]);
+    if (!line.ok) return mergeFailed('read main\'s first-parent line', line.timedOut);
+    for (const l of lines(line.stdout)) {
+      const [commit, , second] = l.split(' ');
+      if (second === pin || commit === pin) { merge = commit; break; }
+    }
+  }
+  const { kind, commit } = tag;
+  return { ok: true, merged: held.held, merge, tag: { kind, commit }, own: kind === 'annotated' && merge !== null && commit === merge };
+}
+
+/**
+ * The paths that differ between two commits and sit outside `dir` (from the project's folder), as git prints them from the repository's top. Renames are not followed.
+ * @param {string} root @param {{from: string, to: string, dir: string}} what @returns {{ok: true, paths: string[]} | GitRefusal}
+ */
+export function pathsOutside(root, { from, to, dir }) {
+  const at = place(root);
+  if (at.ok === false) return at;
+  const got = merging(root, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-relative', '--ignore-submodules=none', '-z', from, to, '--']);
+  if (!got.ok) return mergeFailed(`list what changed between ${from.slice(0, 10)} and ${to.slice(0, 10)}`, got.timedOut);
+  const folder = `${at.prefix}${dir}/`;
+  return { ok: true, paths: got.stdout.split('\0').filter((p) => p !== '' && !p.startsWith(folder)) };
 }
 
 /**
