@@ -558,8 +558,8 @@ answer's `renumbered` lists items, print one line for each: `BL-<old> is now
 BL-<new>`, its number on the sprint's branch and its new one. When it lists none,
 print nothing about it. When the answer's `left_behind` names members, print one line for
 each: those findings were about the sprint's branch, which is gone, and didn't come onto
-the release branch. That the sprint's branch is deleted. That the sprint stays in review as sent back until its
-retrospective, which isn't built yet (D-22). The run ends here and starts no other
+the release branch. That the sprint's branch is deleted. That the sprint stays in review as sent back, and that the
+retrospective is its next step (D-22). The run ends here and starts no other
 step (D-06).
 </step>
 
