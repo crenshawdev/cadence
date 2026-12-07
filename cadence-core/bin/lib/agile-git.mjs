@@ -439,12 +439,38 @@ function mergeLocked(root, { into, sha, name, settled, open, subject, intoAt }) 
     return mergeFailed(`write ${put.what}${back ? `, so the merge of ${name} was put back` : `, or abort the merge of ${name}`}`, false);
   }
   if (left.length) return { ok: true, merged: false, commit: null, open: true, files: left };
-  const made = merging(root, ['commit', '--no-edit', '-m', subject ?? `Merge ${name} into ${into}`]);
+  const message = subject ?? `Merge ${name} into ${into}`;
+  // a caller that judged the merge against `intoAt` gets a commit made onto that commit and nowhere else: the ref moves only from it, so a branch that moved since is no merge's
+  const made = intoAt === undefined ? merging(root, ['commit', '--no-edit', '-m', message]) : commitOnto(root, tip, sha, message);
   // a commit killed after it moved the branch (a slow post-commit hook) still landed: HEAD's parents say so, whatever the child answered
   const commit = landed(root, tip, sha);
   if (commit !== null) return { ok: true, merged: true, commit };
+  if (intoAt !== undefined && !made.ok) {
+    const now = git(root, ['rev-parse', 'HEAD']);
+    if (now.ok && now.stdout.trim() !== tip) {
+      if (!abortMerge(root, sha)) return mergeFailed(`abort the merge of ${name}, after ${into} moved from ${tip.slice(0, 10)}`, false);
+      return { ok: false, reason: 'main-moved', detail: `${into} moved from ${tip.slice(0, 10)} to ${now.stdout.trim().slice(0, 10)} while the merge was made, and what it would change was judged against ${intoAt.slice(0, 10)}`,
+        hint: 'run the call again, which judges it again; nothing was merged' };
+    }
+  }
   if (made.ok) return mergeFailed(`confirm the merge of ${name} landed on ${into}, which HEAD is no longer on`, false);
   return abortMerge(root, sha) ? mergeFailed(`commit the merge of ${name}`, made.timedOut) : mergeFailed(`commit the merge of ${name}, or abort it`, made.timedOut);
+}
+
+/**
+ * The open trial merge's commit, made with `tip` and `sha` as its parents and the index's tree, and put on the branch HEAD is on only from `tip`: the ref moves from that value or not at all, so it can't
+ * land on a commit the caller never saw. The index and the working tree are the commit's already, and the merge's own state is dropped, as `git commit` would. Commit hooks don't run for it.
+ * @param {string} root @param {string} tip @param {string} sha @param {string} message @returns {{ok: boolean, stdout: string, timedOut: boolean}}
+ */
+function commitOnto(root, tip, sha, message) {
+  const tree = merging(root, ['write-tree']);
+  if (!tree.ok) return tree;
+  const signs = git(root, ['config', '--type=bool', '--get', 'commit.gpgsign']);
+  const made = merging(root, ['commit-tree', ...(signs.ok && signs.stdout.trim() === 'true' ? ['-S'] : []), tree.stdout.trim(), '-p', tip, '-p', sha, '-m', message]);
+  if (!made.ok) return made;
+  const moved = merging(root, ['update-ref', '-m', `commit (merge): ${message}`, 'HEAD', made.stdout.trim(), tip]);
+  if (moved.ok) merging(root, ['merge', '--quit']);
+  return moved;
 }
 
 /**
