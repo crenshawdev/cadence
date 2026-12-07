@@ -493,14 +493,16 @@ export function readCommit(root, value) {
 
 /**
  * The commits on a range's first-parent line, from its `last` back to its `first` and both included, newest first; empty when `first` isn't on that line.
+ * `merges` are the ones among them with two parents or more, which a landing's pick (`readRange`) never takes.
  * @param {string} root @param {{first: string, last: string}} range
  */
 export function rangeLine(root, { first, last }) {
-  const got = merging(root, ['rev-list', '--first-parent', last]);
+  const got = merging(root, ['rev-list', '--first-parent', '--parents', last]);
   if (!got.ok) return mergeFailed('walk the first-parent line of a range', got.timedOut);
-  const ids = lines(got.stdout);
-  const at = ids.indexOf(first.toLowerCase());
-  return { ok: true, ids: at < 0 ? [] : ids.slice(0, at + 1) };
+  const commits = lines(got.stdout).map((l) => l.split(' '));
+  const at = commits.findIndex((c) => c[0] === first.toLowerCase());
+  const line = at < 0 ? [] : commits.slice(0, at + 1);
+  return { ok: true, ids: line.map((c) => c[0]), merges: line.filter((c) => c.length > 2).map((c) => c[0]) };
 }
 
 const FULL_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;

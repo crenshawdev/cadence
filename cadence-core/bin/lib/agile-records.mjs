@@ -1069,7 +1069,7 @@ export function putBackStory(agile, id, sprint) {
 
 /**
  * The git reads a story's result call needs, handed in so this file runs no git child. `past` answers the commits a `built` holds past the story's last, each
- * `plain` when its own tree adds no product content (a merge's resolution or an agile-folder commit), and `line` the commits a range's first-parent line holds.
+ * `plain` when its own tree adds no product content (a merge's resolution or an agile-folder commit), and `line` the commits a range's first-parent line holds, and `merges` the ones of them with two parents.
  * @typedef {{past: (what: {last: string, built: string}) => any, line: (range: {first: string, last: string}) => any}} ResultGit
  */
 
@@ -1095,7 +1095,8 @@ function pastBuild(agile, id, { last, built, stale }, git) {
       if (r.last === '') continue;
       const line = git.line(r);
       if (line.ok === false) return line;
-      for (const c of line.ids.slice(0, -1)) held.add(c);
+      // a merge on a range's line is held by no landing: its pick drops merges, so a ruling over one covers a commit the landing leaves out
+      for (const c of line.ids.slice(0, -1)) if (!line.merges.includes(c)) held.add(c);
     }
   }
   const stray = loose.find((c) => !held.has(c.id));
