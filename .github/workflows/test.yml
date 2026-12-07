@@ -28,8 +28,8 @@ jobs:
       # .github/tests-pin commit, not a submodule: the plugin dir refuses one set to `update = none`,
       # and without that setting a plugin install pulls the suite into the user's cache.
       # docs/ is the same kind of clone, of cadence-docs at the .github/docs-pin commit, because the suite reads it.
-      # Only this job and coverage clone the suite, and only they and self-verify clone the docs (self-verify
-      # clones nothing else); sonar, typecheck and plugin-validate read neither and keep the shallow default.
+      # Only this job, coverage and windows-suite-end clone the suite, and only this job, coverage and self-verify clone the docs
+      # (self-verify clones nothing else); sonar, typecheck and plugin-validate read neither and keep the shallow default.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -58,6 +58,33 @@ jobs:
           node-version: ${{ matrix.node }}
       # Zero-dep repo, so no install step.
       - run: node tests/test.mjs ${{ matrix.group }}
+
+  windows-suite-end:
+    # The landing suite's bound ends a Windows suite with taskkill /T over the shell's tree, and only a Windows runner can show that.
+    # One test file, cloned at the pin like node-test; it reads no docs and no history, so the checkout stays shallow.
+    # persist-credentials: false keeps the job token out of .git/config, which nothing in this job needs
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Clone the suite at the pinned commit
+        run: |
+          set -euo pipefail
+          PIN="$(cat .github/tests-pin)"
+          if ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::.github/tests-pin must hold one full 40-character commit SHA"
+            exit 1
+          fi
+          git clone --quiet https://github.com/crenshawdev/cadence-tests tests
+          git -C tests checkout --quiet --detach "$PIN"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - run: node --test tests/agile-suite-end.test.mjs
 
   coverage:
     # whole suite in one run with coverage, written as LCOV and uploaded as an artifact for the sonar job, which scans after this one
