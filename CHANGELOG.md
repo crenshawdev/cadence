@@ -7,6 +7,19 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+### Added
+
+- **`/cad-next` runs the retrospective once a sprint's review has finished.** It
+  runs for an accepted sprint and for a sent-back one, on the release branch,
+  and closes the sprint after it. The script writes the Evidence from the story
+  records and the run record, and you say what went well, what could be better
+  and what to change next. Each Change next line becomes a backlog item with no
+  epic. A lesson becomes a standing rule only once it is linked to a lesson in
+  another sprint's retrospective and cites a commit of the sprint's stories, and
+  every later story's plan and build follow the standing rules. Tests:
+  `tests/agile-retro.test.mjs`, `tests/agile-rules.test.mjs`,
+  `tests/agile-retrospective.test.mjs`, `tests/agile-next.test.mjs`.
+
 ### Changed
 
 - **Captures kept by 4.5.0 and 4.5.1 move into the backlog.** On the agile path,
