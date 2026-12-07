@@ -409,8 +409,10 @@ unfinished story's `story show --id <story>` answer, the open range's ask first.
   and asks, through the ask-user seam (`references/seam-ask-user.md`), whether another
   session is still building it. On the answer that one is, or any answer that doesn't
   say plainly that none is, the run ends with nothing changed. Otherwise a story in
-  `review` gets its open range closed at HEAD with step 9's close form, so the commits
-  a stopped review fix made join its ranges and meet the gate, and a story
+  `review` gets its open range closed at HEAD with step 9's close form, naming the open
+  entry's `first` and its `token`, when it has one, as `story show` printed them with
+  `--expect-first` and `--expect-token`, so the commits a stopped review fix made join
+  its ranges and meet the gate, and a story
   `in-progress` keeps its open range for the dispatch below.
 - **A merged branch with no range** (D-23). When the story's branch
   `cadence/sprint-<N>-<story ID>` is still there, its record holds no range,
@@ -808,8 +810,8 @@ the ask-user seam (`references/seam-ask-user.md`), whether another session is st
 building it. On the answer that one is, or any answer that doesn't say plainly that
 none is, nothing is closed, this story isn't built, and the run goes to step 12
 naming both stories. Otherwise it closes that story at
-HEAD with the close form above, adding `--expect-first` with the `first` that
-`detail` names, and makes this start again. Any other `ok:false`
+HEAD with the close form above, adding the `--expect-first` and `--expect-token` its
+`hint` names, and makes this start again. Any other `ok:false`
 prints `detail` and `hint`, and the dispatch isn't made.
 
 **The risk rule.** Every `cad-executor` dispatch made for a story in the main tree
