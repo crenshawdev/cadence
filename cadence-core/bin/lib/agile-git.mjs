@@ -55,6 +55,17 @@ export function readBranch(root, name) {
 }
 
 /**
+ * Whether a tag by this name exists, local refs only. The name is the caller's to have checked as a version git takes as a tag, so it holds no pattern character.
+ * @param {string} root @param {string} name @returns {{ok: true, exists: boolean} | GitRefusal}
+ */
+export function readTag(root, name) {
+  const full = `refs/tags/${name}`;
+  const got = git(root, ['for-each-ref', '--format=%(refname)', full]);
+  if (!got.ok) return failed(`list the tag ${name}`);
+  return { ok: true, exists: got.stdout.split('\n').includes(full) };
+}
+
+/**
  * A file's text as a commit holds it, read through git with nothing checked out; null when the commit has no file at that path. The path is read from the project's
  * folder, as `ensureReleaseBranch` reads `<rev>:./<path>`, so a project below the repository's top finds its own files.
  * @param {string} root @param {string} sha @param {string} rel the path from the project's folder @returns {{ok: true, text: string | null} | GitRefusal}
