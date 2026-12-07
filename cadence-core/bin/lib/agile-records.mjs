@@ -1552,8 +1552,9 @@ export function recordStoryRange(agile, id, form, git) {
     if (form.first === undefined) {
       if (!open) return same;
       // a close that names the open range it was asked about doesn't touch a newer one
-      // the token tells two starts at one commit apart, which `first` alone can't
-      if ((form.expectFirst !== undefined && form.expectFirst !== open.first) || (form.expectToken !== undefined && form.expectToken !== open.token)) {
+      // the token tells two starts at one commit apart, which `first` alone can't, so a caller that named the first commit and no token can't close a range that has one
+      const unnamed = form.expectFirst !== undefined && form.expectToken === undefined && open.token !== undefined;
+      if ((form.expectFirst !== undefined && form.expectFirst !== open.first) || (form.expectToken !== undefined && form.expectToken !== open.token) || unnamed) {
         return { ...no(`${id}'s open range is the one from ${open.first}${open.token ? ` with token ${open.token}` : ''}, not the one the call asked about`, 'range-moved'), hint: 'the range was closed and opened again since it was read, so ask again; nothing was written' };
       }
       // no commit was made: the open range goes, and a story left with no range says its build made none
