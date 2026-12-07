@@ -1,0 +1,153 @@
+<purpose>
+The release, which the user runs when they decide to: it ships every story
+accepted since the last release. The stories and the requirements report are
+shown, the user types the version, and the run writes the release's record on the
+release branch, commits it, merges the release branch into main, tags the merge
+commit and moves the release branch to it. A script makes every write, and the
+model edits no agile file itself. Nothing is pushed, and no epic is closed.
+</purpose>
+
+<process>
+
+<step name="branch">
+Step 1. The record is the release branch's, so the run starts there:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and end, having asked
+and written nothing. On `ok:true`, switch only when the answer's `on_branch` is
+false: run `git switch --no-overwrite-ignore '<branch>'` with the answer's
+`branch` single-quoted, since git's default writes over an ignored local file the
+target branch tracks, and if git refuses, print what git said and end, having
+asked and written nothing. Hold that `branch` as the release branch's name.
+</step>
+
+<step name="gather">
+Step 2. One call, which writes nothing:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release gather
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and end, having asked
+and written nothing. When the answer's `unfinished` isn't null, an earlier run
+wrote a release and stopped: name its `version` and its `next` call, and end,
+having asked and written nothing. When `epics` lists no story, say nothing has been accepted since the last release
+and end, having asked nothing.
+</step>
+
+<step name="show">
+Step 3. Show what the answer holds and read no record yourself. Each epic in the
+order the answer gives them, by its ID and name (the stories on no epic last), with
+one line for each of its stories: its ID, what it delivers and the requirement
+IDs it covers. Then the requirements report: the answer's `requirements.shipped`
+and `requirements.open`, each listed, and one line saying open requirements stop
+nothing.
+</step>
+
+<step name="version">
+Step 4. Ask for the version once, in plain prose with no options, and end the
+turn on the question (`references/seam-ask-user.md`, the open-ended arm):
+"Which version is this release? It is used exactly as you type it, as the
+release's folder and its tag." Suggest none, and derive none from a tag, a
+manifest or an earlier release.
+
+Go on only with the next message's text. When it holds a single quote or a space,
+or no text at all, say that is refused, make no call, and ask again.
+</step>
+
+<step name="write">
+Step 5. The one write, with the version single-quoted:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release write --version '<version>'
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and end: that call
+wrote nothing, and nothing was merged or tagged. On `ok:true`, hold the answer's
+`main` and the count of stories in its `record`'s `epics`.
+</step>
+
+<step name="commit">
+Step 6. The record is committed on the release branch before it is merged. Read
+`planning.commit_docs`:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
+```
+
+Unless it is false, stage and commit the release's folder, by path. The message
+is `docs: release <version>`, and the protected-branch guard applies
+(`references/git-guard.md` rail 1). Run the commit only when the
+`git diff --cached --quiet` line exits 1, which means there is something staged;
+when it exits 0 an earlier run already committed the record, so make no commit:
+
+```
+git add -- .planning/agile/releases/<version>/
+git diff --cached --quiet -- .planning/agile/releases/<version>/
+git commit -m "docs: release <version>" -- .planning/agile/releases/<version>/
+```
+
+Any other exit is git refusing, and so is a refused `git add` or `git commit`:
+print what git said and end, saying the next `/cad-release` finishes the release.
+</step>
+
+<step name="main">
+Step 7. The merge is made with HEAD on main. Switch to the branch the write's
+answer names as `main`, single-quoted:
+
+```
+git switch --no-overwrite-ignore '<main>'
+```
+
+When that answer's `main` is null, or git refuses the switch, print what git said
+(or that `git.protected_branches` names no main), say the next `/cad-release`
+finishes the release, and end.
+</step>
+
+<step name="merge">
+Step 8. Merge the release branch into main:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release merge --version '<version>'
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, and when the answer holds
+`files`, list them; say nothing was merged and that the next `/cad-release`
+finishes the release, and end.
+</step>
+
+<step name="tag">
+Step 9. Tag the merge commit:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release tag --version '<version>'
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, say the next
+`/cad-release` finishes the release, and end.
+</step>
+
+<step name="forward">
+Step 10. Start the release branch again from main:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release forward --version '<version>'
+```
+
+On `ok:false`, print `detail` and `hint`, one line each, say the next
+`/cad-release` finishes the release, and end.
+</step>
+
+<step name="report">
+Step 11. The version, how many stories shipped, the merge commit (or that main
+already held it), the tag, that the release branch now starts from main, that HEAD
+is on main, that nothing was pushed and `/cad-land` pushes, and the requirements
+the gather listed as still open.
+
+The run ends here. It starts no other step.
+</step>
+
+</process>
