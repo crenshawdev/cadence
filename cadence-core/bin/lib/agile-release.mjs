@@ -1,6 +1,6 @@
 // @ts-check
 // agile-release.mjs - what a release would ship, read-only (D-19): the done stories of every sprint whose review has finished and that no earlier release shipped, grouped by epic
-// no git child here: agile.mjs hands the git reads over, as it does for `reviewStanding`
+// no git child here: agile.mjs hands the git reads over, as it does for `reviewStanding`, and the unfinished release is worked out from them and stored nowhere (D-18)
 'use strict';
 
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
@@ -166,11 +166,13 @@ function requirementsReport(agile, epics, earlier) {
 /**
  * What a release cut now would ship (D-13, D-08), for a caller that holds the agile lock: a story ships when it is done and the last sprint that lists it has finished its review, as
  * `reviewStanding` answers, and no earlier release record lists it. Grouped by epic in the order each epic's first story comes, standalone stories last under an empty ID.
- * @param {string} agile @param {() => any} gitFor the git reads `reviewStanding` makes
+ * `omit` is the version of a record a re-cut replaces: its stories count as shipped by no release.
+ * @param {string} agile @param {() => any} gitFor the git reads `reviewStanding` makes @param {string} [omit]
  */
-export function gatherLocked(agile, gitFor) {
-  const earlier = earlierReleases(agile);
-  if (earlier.ok === false) return earlier;
+export function gatherLocked(agile, gitFor, omit) {
+  const found = earlierReleases(agile);
+  if (found.ok === false) return found;
+  const earlier = omit === undefined ? found : { ...found, records: found.records.filter((r) => r.version !== omit) };
   const shipped = new Set(earlier.records.flatMap((r) => r.epics.flatMap((/** @type {ReleaseEpic} */ e) => e.stories.map((s) => s.id))));
 
   /** @type {Record<string, any>[]} */
@@ -214,7 +216,42 @@ export function gatherLocked(agile, gitFor) {
   const epics = [...groups.values()].sort((a, b) => Number(a.id === '') - Number(b.id === ''));
   const requirements = requirementsReport(agile, epics, earlier.records);
   if (requirements.ok === false) return requirements;
-  return { ok: /** @type {const} */ (true), epics, requirements: { shipped: requirements.shipped, open: requirements.open }, skipped: earlier.skipped };
+  const unfinished = findUnfinished(found.records, gitFor);
+  if (unfinished.ok === false) return unfinished;
+  return { ok: /** @type {const} */ (true), epics, requirements: { shipped: requirements.shipped, open: requirements.open }, skipped: earlier.skipped, unfinished: unfinished.value };
+}
+
+/**
+ * The release written and not finished, read from git and stored nowhere (D-18): the first record, by version, that is not finished. A version that is not its own tag is `merge` while main
+ * doesn't hold the release's commit and `tag` once it does, whatever the release branch gained since; one whose own tag the release branch doesn't hold yet is `forward`. `next` names a call and
+ * makes none. A project with no repository, no main or no git reads handed over has nothing to find: null.
+ * @param {Record<string, any>[]} records @param {() => any} gitFor
+ * @returns {{ok: true, value: Record<string, any> | null} | Refused}
+ */
+function findUnfinished(records, gitFor) {
+  const none = { ok: /** @type {const} */ (true), value: null };
+  if (records.length === 0) return none;
+  const g = gitFor();
+  if (g?.ok === false) return g;
+  if (typeof g?.standing !== 'function') return none;
+  for (const rec of records) {
+    const pin = g.pin(rec.version, rec.cut_at);
+    if (pin.ok === false) return pin;
+    const at = g.standing(rec.version, pin.sha);
+    if (at.ok === false) return at.reason === 'no-main' ? none : at;
+    let next = null;
+    if (!at.own) next = at.merged ? 'tag' : 'merge';
+    else if (g.releaseTip !== null) {
+      const held = g.holds(at.tag.commit);
+      if (held.ok === false) return held;
+      if (!held.held) next = 'forward';
+    }
+    if (next === null) continue;
+    const stories = rec.epics.reduce((/** @type {number} */ n, /** @type {ReleaseEpic} */ e) => n + e.stories.length, 0);
+    const stray = at.own || at.tag.kind === 'none' ? {} : { stray: { kind: at.tag.kind, commit: at.tag.commit } };
+    return { ok: true, value: { version: rec.version, next, main: g.main, stories, ...stray } };
+  }
+  return none;
 }
 
 /**

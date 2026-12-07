@@ -19,6 +19,7 @@ const no = (detail, hint, reason) => ({ ok: false, reason, detail, hint });
  * Write release `version`'s record. Every check comes before the write (D-20): the version is one git takes as a tag, is no tag yet and no folder under `releases/` yet; HEAD is on the release
  * branch; and the gather lists a story. The record names the commit the release branch was at when the gather read it, and the write is refused if the branch moved since, so a branch that moves on afterwards puts no later story into this release's merge (D-16, D-18).
  * It changes no story, sprint, epic or backlog record (D-14). The model hands over the version and nothing else (D-11).
+ * A release written and not finished (D-18) refuses a second record beside it, with one exception: its own re-cut while its merge is not made and its record is committed, which rewrites the record in place with the stories the gather lists now and a new commit.
  * @param {string} agile @param {string} version @param {() => any} gitFor the git reads `reviewStanding` makes
  * @param {{branch: string, current: () => string, tip: () => any, tagged: (version: string) => any}} reads the release branch's name, the branch HEAD is on, the commit the release branch is at, and whether a tag exists
  */
@@ -28,8 +29,14 @@ export function writeRelease(agile, version, gitFor, reads) {
   }
   return underAgileLock(agile, () => {
     const folder = join(releasesDir(agile), version);
+    let recut = false;
     if (lstatSync(folder, { throwIfNoEntry: false }) !== undefined) {
-      return no(`${version} is already a folder under releases/, and a release is never rewritten`, 'give --version a version no release has used, then re-run; nothing was written', 'version-taken');
+      const first = gatherLocked(agile, gitFor);
+      if (first.ok === false) return first;
+      recut = first.unfinished?.version === version && first.unfinished.next === 'merge' && committed(agile, version, gitFor());
+      if (!recut) {
+        return no(`${version} is already a folder under releases/, and a release is never rewritten`, 'give --version a version no release has used, then re-run; nothing was written', 'version-taken');
+      }
     }
     const taken = () => no(`${version} is already a tag or has a tag under it, and a tag is never moved`, 'give --version a version no tag has used, then re-run; nothing was written', 'version-taken');
     const tagged = reads.tagged(version);
@@ -46,10 +53,15 @@ export function writeRelease(agile, version, gitFor, reads) {
     if (seen?.ok === false) return seen;
     const cut = seen?.releaseTip ?? null;
     if (cut === null) return no(`the release branch ${reads.branch} has no commit`, 'run agile.mjs release-branch, then re-run; nothing was written', 'no-release-branch');
-    const got = gatherLocked(agile, gitFor);
+    const got = gatherLocked(agile, gitFor, recut ? version : undefined);
     if (got.ok === false) return got;
     if (got.epics.length === 0) {
       return no('nothing has been accepted since the last release, so there is nothing to release', 'finish a sprint\'s review first, then re-run; nothing was written', 'nothing-to-release');
+    }
+    // a second record beside a release whose merge is not made would put two releases into one merge (D-18)
+    if (!recut && got.unfinished) {
+      const u = got.unfinished;
+      return no(`the release ${u.version} is written and not finished, and ${version} would be a second record beside it`, `run agile.mjs release ${u.next} --version ${u.version} to finish it, then re-run; nothing was written`, 'release-unfinished');
     }
     // a branch that moved while the gather ran holds a merge the stories above don't, and a HEAD switched away isn't on the release branch any more
     const at = reads.tip();
@@ -67,6 +79,17 @@ export function writeRelease(agile, version, gitFor, reads) {
     const written = writeTogether(agile, [{ path: releaseRecord(agile, version), text: `${JSON.stringify(record, null, 2)}\n` }]);
     return written.ok === false ? written : { ok: /** @type {const} */ (true), record };
   });
+}
+
+/**
+ * Whether the record's commit is made, which is what a re-cut replaces: a record still only in the working tree is a write another run may be making, and is no cut to take back.
+ * @param {string} agile @param {string} version @param {any} g the gather's git reads, which hold a `pin` once there is an unfinished release to find
+ */
+function committed(agile, version, g) {
+  const got = readRelease(agile, version);
+  if (got.ok === false) return false;
+  const pin = g.pin(version, got.record.cut_at);
+  return pin.ok && pin.sha !== null;
 }
 
 /**
