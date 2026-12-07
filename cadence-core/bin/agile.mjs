@@ -34,6 +34,7 @@
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
 //        agile.mjs backlog cut --id <item ID> --payload <file> | story split --id <story ID> --payload <file>
 //        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one)
+//        agile.mjs release gather   (the done stories of every sprint whose review has finished and no earlier release shipped, grouped by epic; read-only)
 //
 // one JSON object on stdout; a refusal names the next step
 // a start does one of four things (action): `switch` an old-path project, `finish` a switch stopped partway, `mark` a
@@ -52,6 +53,7 @@
 // sprint lessons is D-14's read of what earlier retrospectives said to change: each other sprint's Change next lines from its stored retro.json, one that doesn't read named as unreadable; it writes nothing and reads no git
 // sprint promote is the standing rule's one write (D-14, D-15): the two tests are made inside the agile lock before rules.json is written, the git reads handed over from here; rules.json is never PROJECT.md (D-12)
 // sprint standing is D-26's read of a review that an outcome started: no outcome yet, accepted and not merged, sent back and not landed, or finished, by the same rule `step` answers from; it names the next landing call and never makes it, and writes nothing
+// release gather is D-13's read of what a release would ship: the stories of the sprints `reviewStanding` answers finished for, less those an earlier release's record lists; it writes nothing and reads no config
 // the epic, story, sprint and backlog calls read and write the JSON records through lib/agile-records.mjs, and refuse before anything is
 // read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
 'use strict';
@@ -66,6 +68,7 @@ import { nextStep, reviewStanding, sprintStanding } from './lib/agile-step.mjs';
 import { sprintReview } from './lib/agile-review.mjs';
 import { sprintLessons, sprintRetro } from './lib/agile-retro.mjs';
 import { promoteLesson, writeRetro } from './lib/agile-retro-write.mjs';
+import { releaseGather } from './lib/agile-release.mjs';
 import { sprintWave } from './lib/agile-wave.mjs';
 import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
@@ -850,6 +853,18 @@ function retroCall(dir, id) {
   const refused = recordRefusal(dir);
   if (refused) return refuse(refused);
   const got = sprintRetro(agileDir(dir), id, retroReads(dir));
+  if (got.ok === false) return refuse({ reason: got.reason, detail: got.detail, hint: got.hint || RECORD_HINTS[got.reason] || 'fix what the detail names, then re-run; nothing was written' });
+  emit(got);
+}
+
+/**
+ * What a release cut now would ship, read-only (D-13). Refused as `sprint retro` is for a project that keeps no records.
+ * @param {string} dir
+ */
+function releaseGatherCall(dir) {
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  const got = releaseGather(agileDir(dir), reviewReads(dir).gitFor);
   if (got.ok === false) return refuse({ reason: got.reason, detail: got.detail, hint: got.hint || RECORD_HINTS[got.reason] || 'fix what the detail names, then re-run; nothing was written' });
   emit(got);
 }
@@ -1913,6 +1928,7 @@ try {
   } else if (key === 'sprint wave') waveCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint review') reviewCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint retro') retroCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
+  else if (key === 'release gather') releaseGatherCall(planningDir(arg(key, '--dir')));
   else if (key === 'sprint lessons') lessonsCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint promote') promoteCall(planningDir(arg(key, '--dir')), Object.fromEntries(['--id', '--lesson', '--commit'].map((flag) => [flag, arg(key, flag)])));
   else if (key === 'sprint retro-write') retroWriteCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--payload'));
@@ -1930,7 +1946,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut | release gather' });
   }
 } catch (e) {
   emitCaught(e);

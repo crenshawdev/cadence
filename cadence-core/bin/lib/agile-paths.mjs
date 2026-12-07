@@ -80,6 +80,11 @@ export function releasesDir(agile) {
   return join(agile, 'releases');
 }
 
+/** A release's record, the JSON its notes are rendered from (D-11). @param {string} agile @param {string} version */
+export function releaseRecord(agile, version) {
+  return join(releasesDir(agile), version, 'release.json');
+}
+
 /** A close's own folder while its files move in, renamed to the version once they all have. @param {string} agile @param {string} version */
 export function closingDir(agile, version) {
   return join(releasesDir(agile), `${CLOSING}${version}`);

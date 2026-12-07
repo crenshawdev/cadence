@@ -976,6 +976,8 @@ export const CONTRACTS = {
     step: {},
     // makes the release branch from main, or reuses it; writes nothing under the planning folder
     'release-branch': {},
+    // what a release cut now would ship (D-13) and the requirements it ships and leaves open, read-only
+    'release gather': {},
     // the record calls: a payload is the JSON file holding the record's content fields, an id the record named. Not required
     // here: a call with two of these would refuse on whichever is read first, so agile.mjs names the missing one itself
     'epic add': {
