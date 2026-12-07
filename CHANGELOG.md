@@ -100,6 +100,23 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   review. Before, each story was written on its own and a refusal partway left
   some written. Tests: `tests/agile-sprints.test.mjs`,
   `tests/agile-review.test.mjs`.
+- **A sprint whose accepted work was merged back takes no fix story.**
+  `sprint fix-story` refuses a sprint in review when its accepted work was
+  already merged into the release branch, answering `already-merged`. Before, a
+  fix story's work could be added to a sprint whose merge would never carry it.
+  Tests:
+  `tests/agile-merges.test.mjs`.
+- **A recovery close names the range it closes.** An open range carries a token
+  of its own, and a recovery close takes `--expect-token` beside
+  `--expect-first`, so it can't end a range another run opened at the same tip.
+  A range opened before this has no token and takes `--expect-first` alone.
+  Before, a close could end a range opened again at the same tip. Tests:
+  `tests/agile-range.test.mjs`, `tests/agile-build.test.mjs`.
+- **A landing's suite refuses an untracked file outside `.planning/` before it
+  runs.** The suite call answers `untracked-files` for an untracked, unignored
+  file outside the planning folder, and takes an ignored one. Before, the suite
+  could pass on a file a clean checkout of the branch wouldn't have.
+  Tests: `tests/agile-landing.test.mjs`.
 
 ## [4.7.0] - 2026-12-04
 
