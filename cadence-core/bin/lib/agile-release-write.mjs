@@ -219,6 +219,10 @@ export function tagRelease(agile, version, g) {
     const base = { ok: /** @type {const} */ (true), version, tag: version, main: g.main, commit: st.merge };
     if (st.own) return { ...base, made: false, detail: `${version} is already the release's tag, so no tag was made` };
     if (st.tag.kind !== 'none') return stray(version, st, nothing);
+    // with no release branch the record's commit can't be asked whether it was made there, so what main holds may be a record committed on main alone: a tag is made only where the branch can say
+    const at = g.tip();
+    if (at.ok === false) return at;
+    if (at.sha === null) return no(`the release branch ${g.branch} doesn't exist, so there is no telling whether the release's commit was made on it`, `run agile.mjs release-branch, then re-run; ${nothing}`, 'no-release-branch');
     const made = g.makeTag(version, st.merge, renderNotes(got.record));
     return made.ok === false ? made : { ...base, made: true };
   });
