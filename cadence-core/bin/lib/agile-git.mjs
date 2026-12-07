@@ -743,6 +743,21 @@ export function makeTag(root, name, commit, text) {
 }
 
 /**
+ * Moves a local branch from the commit the caller read it at to a descendant of it, without checking anything out: the ref changes only while it still holds `from`. A branch checked out
+ * in any worktree is refused, since its files would stay behind the ref.
+ * @param {string} root @param {string} name @param {string} from @param {string} to @returns {{ok: true} | GitRefusal}
+ */
+export function moveBranch(root, name, from, to) {
+  const trees = git(root, ['worktree', 'list', '--porcelain']);
+  if (!trees.ok) return failed('list the worktrees');
+  if (trees.stdout.split('\n').includes(`branch refs/heads/${name}`)) {
+    return { ok: false, reason: 'branch-checked-out', detail: `${name} is checked out in a worktree of this repository`,
+      hint: `switch that worktree to another branch, then re-run; ${name} was not moved` };
+  }
+  return git(root, ['update-ref', '-m', `release: fast-forward to ${to.slice(0, 10)}`, `refs/heads/${name}`, to, from]).ok ? { ok: true } : failed(`move the branch ${name}, which may have moved since it was read`);
+}
+
+/**
  * Whether every file that differs between two commits sits under `dir` (from the project's folder): a move of a branch that only changed records
  * changes nothing a suite ran against. Renames are not followed, so a file moved out of the folder counts on both sides.
  * @param {string} root @param {{from: string, to: string, dir: string}} what @returns {{ok: true, only: boolean} | GitRefusal}

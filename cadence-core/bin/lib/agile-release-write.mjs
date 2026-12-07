@@ -75,7 +75,8 @@ export function writeRelease(agile, version, gitFor, reads) {
  * @typedef {{branch: string, main: string | undefined, commitDocs: boolean, current: () => string, tip: () => any, pin: (version: string, cutAt: string | null) => any,
  *   recordText: (sha: string, version: string) => any, standing: (version: string, pin: string | null) => any, contains: (tip: string, sha: string) => any,
  *   outside: (from: string, to: string, version: string) => any, merge: (sha: string, version: string) => any,
- *   makeTag: (version: string, commit: string, text: string) => any}} ReleaseGit
+ *   makeTag: (version: string, commit: string, text: string) => any,
+ *   move: (from: string, to: string) => any}} ReleaseGit
  */
 
 /**
@@ -190,5 +191,43 @@ export function tagRelease(agile, version, g) {
     if (st.tag.kind !== 'none') return stray(version, st, nothing);
     const made = g.makeTag(version, st.merge, renderNotes(got.record));
     return made.ok === false ? made : { ...base, made: true };
+  });
+}
+
+/**
+ * `release forward` (D-12, D-18): the release branch moved to the commit the version's tag names, keeping its name, only as a fast-forward, with HEAD off it. A branch that already holds the tagged
+ * commit stays; one that holds something else is for `pull-in` to settle.
+ * @param {string} agile @param {string} version @param {ReleaseGit} g
+ */
+export function forwardRelease(agile, version, g) {
+  if (!tagSafeVersion(version)) return badVersion(version);
+  return underAgileLock(agile, () => {
+    const nothing = 'nothing was moved';
+    const on = g.current();
+    if (on === g.branch) {
+      return no(`HEAD is on ${g.branch}, and moving a branch under HEAD would leave the working tree behind it`, `run git switch --no-overwrite-ignore ${g.main ?? 'main'}, then re-run; ${nothing}`, 'wrong-branch');
+    }
+    const got = found(agile, version, g, nothing);
+    if (got.ok === false) return got;
+    const st = g.standing(version, got.pin);
+    if (st.ok === false) return st;
+    if (st.tag.kind === 'none') return no(`${version} is not a tag yet`, `run agile.mjs release tag --version ${version}, then re-run; ${nothing}`, 'not-tagged');
+    if (!st.own) return stray(version, st, nothing);
+    const at = g.tip();
+    if (at.ok === false) return at;
+    if (at.sha === null) return no(`the release branch ${g.branch} doesn't exist`, `run agile.mjs release-branch, then re-run; ${nothing}`, 'no-release-branch');
+    const tagged = st.tag.commit;
+    const base = { ok: /** @type {const} */ (true), version, release_branch: g.branch, commit: tagged };
+    const held = g.contains(at.sha, tagged);
+    if (held.ok === false) return held;
+    if (held.held) return { ...base, moved: false, detail: `${g.branch} already holds the tagged commit, so it stays where it is` };
+    const ahead = g.contains(tagged, at.sha);
+    if (ahead.ok === false) return ahead;
+    if (!ahead.held) {
+      return no(`${g.branch} holds a commit the tagged commit ${tagged} doesn't, so it is not a fast-forward`,
+        `with HEAD on ${g.branch}, run agile.mjs pull-in, which merges ${g.main ?? 'main'} into it, then re-run; ${nothing}`, 'release-diverged');
+    }
+    const moved = g.move(at.sha, tagged);
+    return moved.ok === false ? moved : { ...base, moved: true };
   });
 }
