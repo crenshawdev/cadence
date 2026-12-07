@@ -2004,8 +2004,12 @@ export function splitBacklogStory(agile, id, input) {
       builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
       epic: story.epic, size: e.size ?? '', item: story.item, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog',
       // the story being split keeps what it holds, and a part that is new starts with none
-      ...(i === 0 ? { ...freshBuild(), range: story.range, no_commit: story.no_commit } : freshBuild()), requirements: [] }));
-    if (recordText(records[0]) === readFileSync(storyRecord(agile, id), 'utf8')) {
+      ...(i === 0 ? { ...freshBuild(), range: story.range, no_commit: story.no_commit } : freshBuild()), requirements: e.requirements ?? story.requirements }));
+    // the file as a read takes it: one from before releases lacks `requirements`, so a first part that changes nothing is compared with the file filled in
+    const onDisk = readFileSync(storyRecord(agile, id), 'utf8');
+    const parsed = JSON.parse(onDisk);
+    const asRead = 'requirements' in parsed ? onDisk : recordText({ ...parsed, requirements: [] });
+    if (recordText(records[0]) === asRead) {
       return noHint(`the first part leaves ${id} as it is, so the split would only add stories`, 'no-change', "make the first part the story's own smaller share, then re-run; nothing was written");
     }
     const cut = cutEntry(listed.backlog, id, ids);
