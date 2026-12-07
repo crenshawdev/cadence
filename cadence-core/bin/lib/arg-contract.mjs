@@ -978,6 +978,10 @@ export const CONTRACTS = {
     'release-branch': {},
     // what a release cut now would ship (D-13) and the requirements it ships and leaves open, read-only
     'release gather': {},
+    // a release's notes (D-11), read-only, rendered from its stored record; the version is --version
+    'release notes': {
+      '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the release's record (D-11), written on the release branch; the version is --version, exactly as typed
     'release write': {
       '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

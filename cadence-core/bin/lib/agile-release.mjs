@@ -214,3 +214,35 @@ export function gatherLocked(agile, gitFor) {
 export function releaseGather(agile, gitFor) {
   return underAgileLock(agile, () => gatherLocked(agile, gitFor));
 }
+
+/** One story's line: its ID, what it delivers and the requirement IDs it covers. @param {ReleaseStory} s */
+const storyLine = (s) => `- ${s.id}: ${s.delivers.replace(/\n/g, '\n  ')}${s.requirements.length ? ` (${s.requirements.join(', ')})` : ''}`;
+
+/**
+ * The notes as text, from the record alone (D-11, D-15): the title on a line of its own and a blank line, so git reads it as a tag message's subject, then each epic by ID and name with its
+ * stories, and the standalone ones last under a heading of their own. No requirement that is only open appears, and nothing is read but the record.
+ * @param {Record<string, any>} rec
+ */
+export function renderNotes(rec) {
+  /** @type {string[]} */
+  const blocks = [];
+  for (const e of /** @type {ReleaseEpic[]} */ (rec.epics)) blocks.push([e.id === '' ? 'Stories on their own' : `${e.id}: ${e.name}`, ...e.stories.map(storyLine)].join('\n'));
+  return `${[rec.title, ...blocks].join('\n\n')}\n`;
+}
+
+/**
+ * `release notes`: the stored record of `version` and its notes rendered, read-only. A version that isn't one git takes as a tag, and one with no record, are refused naming it.
+ * @param {string} agile @param {string} version
+ */
+export function releaseNotes(agile, version) {
+  if (!tagSafeVersion(version)) {
+    return { ...no(`${JSON.stringify(version)} is not a version git takes as a tag, so no release has it`, 'bad-version'), hint: 'give --version a version like 1.0.0, then re-run; nothing was written' };
+  }
+  return underAgileLock(agile, () => {
+    const got = readRelease(agile, version);
+    if (got.ok === false) {
+      return got.reason === 'no-record' ? { ...no(`there is no release ${version}: ${got.detail}`, 'no-release'), hint: 'give --version a version a release was written for, then re-run; nothing was written' } : got;
+    }
+    return { ok: /** @type {const} */ (true), record: got.record, text: renderNotes(got.record) };
+  });
+}
