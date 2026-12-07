@@ -16,7 +16,7 @@ const no = (detail, hint, reason) => ({ ok: false, reason, detail, hint });
 
 /**
  * Write release `version`'s record. Every check comes before the write (D-20): the version is one git takes as a tag, is no tag yet and no folder under `releases/` yet; HEAD is on the release
- * branch; and the gather lists a story. The record names the commit the release branch was at, so a branch that moves on afterwards puts no later story into this release's merge (D-16, D-18).
+ * branch; and the gather lists a story. The record names the commit the release branch was at when the gather read it, and the write is refused if the branch moved since, so a branch that moves on afterwards puts no later story into this release's merge (D-16, D-18).
  * It changes no story, sprint, epic or backlog record (D-14). The model hands over the version and nothing else (D-11).
  * @param {string} agile @param {string} version @param {() => any} gitFor the git reads `reviewStanding` makes
  * @param {{branch: string, current: () => string, tip: () => any, tagged: (version: string) => any}} reads the release branch's name, the branch HEAD is on, the commit the release branch is at, and whether a tag exists
@@ -33,19 +33,31 @@ export function writeRelease(agile, version, gitFor, reads) {
     const tagged = reads.tagged(version);
     if (tagged.ok === false) return tagged;
     if (tagged.exists) return no(`${version} is already a tag or has a tag under it, and a tag is never moved`, 'give --version a version no tag has used, then re-run; nothing was written', 'version-taken');
-    const on = reads.current();
-    if (on !== reads.branch) {
-      return no(`HEAD is on ${on || 'no branch'}, and a release is made on the release branch ${reads.branch}`, `run git switch ${reads.branch}, then re-run; nothing was written`, 'wrong-branch');
-    }
+    const off = () => {
+      const on = reads.current();
+      return on === reads.branch ? null : no(`HEAD is on ${on || 'no branch'}, and a release is made on the release branch ${reads.branch}`, `run git switch ${reads.branch}, then re-run; nothing was written`, 'wrong-branch');
+    };
+    const early = off();
+    if (early !== null) return early;
+    // the cut is the commit the gather read the release branch at: one read, so the record's stories and its cut_at describe the same branch
+    const seen = gitFor();
+    if (seen?.ok === false) return seen;
+    const cut = seen?.releaseTip ?? null;
+    if (cut === null) return no(`the release branch ${reads.branch} has no commit`, 'run agile.mjs release-branch, then re-run; nothing was written', 'no-release-branch');
     const got = gatherLocked(agile, gitFor);
     if (got.ok === false) return got;
     if (got.epics.length === 0) {
       return no('nothing has been accepted since the last release, so there is nothing to release', 'finish a sprint\'s review first, then re-run; nothing was written', 'nothing-to-release');
     }
+    // a branch that moved while the gather ran holds a merge the stories above don't, and a HEAD switched away isn't on the release branch any more
     const at = reads.tip();
     if (at.ok === false) return at;
-    if (at.sha === null) return no(`the release branch ${reads.branch} has no commit`, 'run agile.mjs release-branch, then re-run; nothing was written', 'no-release-branch');
-    const record = { version, title: `Release ${version}`, cut_at: at.sha, epics: got.epics };
+    if (at.sha !== cut) {
+      return no(`the release branch ${reads.branch} moved from ${cut} to ${at.sha} while the release was gathered`, 'run the release again; nothing was written', 'release-moved');
+    }
+    const late = off();
+    if (late !== null) return late;
+    const record = { version, title: `Release ${version}`, cut_at: cut, epics: got.epics };
     const written = writeTogether(agile, [{ path: releaseRecord(agile, version), text: `${JSON.stringify(record, null, 2)}\n` }]);
     return written.ok === false ? written : { ok: /** @type {const} */ (true), record };
   });
