@@ -34,6 +34,7 @@ export const SPRINT_REVIEWS = Object.freeze(['', 'accepted', 'sent-back']);
 const STORY_FIELDS = {
   id: 'story-id', delivers: 'text', acceptance: 'texts', files: 'paths', builds_on: 'story-ids', epic: 'epic-or-empty',
   size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES, range: 'commit-ranges', no_commit: 'flag', held: 'text', went_back: 'went-back',
+  requirements: 'requirement-ids',
 };
 
 /**
@@ -54,9 +55,9 @@ const freshBuild = () => ({ range: noRanges(), no_commit: false, held: '', went_
 
 /**
  * A story file phase 2's code wrote has neither of these, and the read takes them as empty (D-22); one before the mark has it unset (D-33).
- * A file that phase 5's code wrote holds one pair in `range`: `legacyRange` reads it as the list it stands for.
+ * A file that phase 5's code wrote holds one pair in `range`: `legacyRange` reads it as the list it stands for. One from before releases has no `requirements` (D-09).
  */
-const STORY_FILL = { size: '', item: '', range: Object.freeze(noRanges()), no_commit: false, held: '', went_back: Object.freeze([]) };
+const STORY_FILL = { size: '', item: '', range: Object.freeze(noRanges()), no_commit: false, held: '', went_back: Object.freeze([]), requirements: Object.freeze([]) };
 
 /**
  * A story's `range` as phase 5's code wrote it, one `{first, last}` pair: an empty pair reads as the empty list and a filled one as a list of that
@@ -100,7 +101,7 @@ const ITEM_FIELDS = {
   id: 'item-id', name: 'text', epic: 'epic-or-empty', done_when: 'texts', outcome: 'text', requirements: 'requirement-ids', spine_decisions: 'spine-decisions',
 };
 
-const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'size', 'plan', 'result'];
+const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'size', 'plan', 'result', 'requirements'];
 
 /** @param {unknown} v */
 const plain = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -576,7 +577,7 @@ export function makeStory(agile, input) {
   if (bad) return no(bad);
   const given = /** @type {AgileRecord} */ (input);
   /** @type {AgileRecord} */
-  const content = { epic: '', size: '', plan: '', result: '' };
+  const content = { epic: '', size: '', plan: '', result: '', requirements: [] };
   for (const k of [...STORY_CONTENT, 'epic']) if (k in given) content[k] = given[k];
   const wrong = recordProblem({ id: 'ST-1', status: 'backlog', item: '', ...freshBuild(), ...content }, STORY_FIELDS);
   if (wrong) return no(`the story ${wrong}`);
@@ -587,7 +588,7 @@ export function makeStory(agile, input) {
     if (unbuilt) return unbuilt;
     const id = nextStoryId(agile);
     const rec = { id, delivers: content.delivers, acceptance: content.acceptance, files: content.files, builds_on: content.builds_on,
-      epic: content.epic, size: content.size, item: '', plan: content.plan, result: content.result, status: 'backlog', ...freshBuild() };
+      epic: content.epic, size: content.size, item: '', plan: content.plan, result: content.result, status: 'backlog', ...freshBuild(), requirements: content.requirements };
     // a story just made is waiting, so it goes at the bottom of the backlog under the same lock (D-12)
     const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
@@ -830,7 +831,7 @@ export function makeFixStory(agile, number, input, merged) {
     const bad = inputProblem(input, STORY_CONTENT, ['delivers', 'acceptance', 'files', 'builds_on']);
     if (bad) return no(bad);
     const given = /** @type {AgileRecord} */ (input);
-    const wrong = recordProblem({ id: 'ST-1', status: 'ready', item: '', epic: '', ...freshBuild(), size: '', plan: '', result: '', ...given }, STORY_FIELDS);
+    const wrong = recordProblem({ id: 'ST-1', status: 'ready', item: '', epic: '', ...freshBuild(), size: '', plan: '', result: '', requirements: [], ...given }, STORY_FIELDS);
     if (wrong) return no(`the story ${wrong}`);
     entries = [given];
   }
@@ -864,7 +865,7 @@ export function makeFixStory(agile, number, input, merged) {
       // only a place (checked earlier by `cutProblem`) links inside the set: a string naming an ID this call allocates, a later story or the story itself, is read as any other ID and finds no record
       const placed = e.builds_on.filter((/** @type {unknown} */ b) => typeof b === 'number').map((/** @type {number} */ b) => ids[b - 1]);
       const rec = { id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files, builds_on,
-        epic: '', size: e.size ?? '', item: '', plan: e.plan ?? '', result: e.result ?? '', status: 'ready', ...freshBuild() };
+        epic: '', size: e.size ?? '', item: '', plan: e.plan ?? '', result: e.result ?? '', status: 'ready', ...freshBuild(), requirements: e.requirements ?? [] };
       // the conditions a move to ready puts on a story, which also hold its builds-on links; an earlier place of the set has no record yet, so only the links already on disk are read
       const unrefined = refinedRefusal(agile, { ...rec, builds_on: builds_on.filter((/** @type {string} */ b) => !placed.includes(b)) });
       if (unrefined) return at(unrefined);
@@ -1872,7 +1873,7 @@ function cutProblem(input, extra = []) {
       if (typeof b === 'number' && !(Number.isInteger(b) && b >= 1 && b < place)) return `story ${place}: builds_on names place ${b}, which is not an earlier place in the list`;
     }
     // a place number stands in as a valid ID, so the same content rules that story add applies read the rest
-    const shaped = { size: '', plan: '', result: '', ...given, builds_on: given.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? 'ST-1' : b)) };
+    const shaped = { size: '', plan: '', result: '', requirements: [], ...given, builds_on: given.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? 'ST-1' : b)) };
     const invalid = recordProblem({ id: 'ST-1', status: 'backlog', epic: '', item: '', ...freshBuild(), ...shaped }, STORY_FIELDS);
     if (invalid) return `story ${place}: the story ${invalid}`;
   }
@@ -1908,7 +1909,7 @@ export function cutBacklogItem(agile, id, input) {
     const ids = entries.map((_, i) => storyId(first + i));
     const records = entries.map((e, i) => ({ id: ids[i], delivers: e.delivers, acceptance: e.acceptance, files: e.files,
       builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
-      epic: item.epic, size: e.size ?? '', item: id, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog', ...freshBuild() }));
+      epic: item.epic, size: e.size ?? '', item: id, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog', ...freshBuild(), requirements: [] }));
     const cut = cutEntry(had.backlog, id, ids);
     if (cut.ok === false) return cut;
     const wrote = writeTogether(agile, [...records.map((r) => ({ path: storyRecord(agile, r.id), text: recordText(r) })), { path: file, text: recordText(cut.backlog) }]);
@@ -2002,7 +2003,7 @@ export function splitBacklogStory(agile, id, input) {
       builds_on: e.builds_on.map((/** @type {unknown} */ b) => (typeof b === 'number' ? ids[b - 1] : b)),
       epic: story.epic, size: e.size ?? '', item: story.item, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog',
       // the story being split keeps what it holds, and a part that is new starts with none
-      ...(i === 0 ? { ...freshBuild(), range: story.range, no_commit: story.no_commit } : freshBuild()) }));
+      ...(i === 0 ? { ...freshBuild(), range: story.range, no_commit: story.no_commit } : freshBuild()), requirements: [] }));
     if (recordText(records[0]) === readFileSync(storyRecord(agile, id), 'utf8')) {
       return noHint(`the first part leaves ${id} as it is, so the split would only add stories`, 'no-change', "make the first part the story's own smaller share, then re-run; nothing was written");
     }
