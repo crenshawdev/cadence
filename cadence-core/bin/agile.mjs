@@ -717,7 +717,7 @@ function wouldCommit(root, release, rel) {
   const on = readCurrentBranch(root);
   if (on !== release) {
     return { ok: /** @type {const} */ (false), reason: 'wrong-branch', detail: `HEAD is on ${on || 'no branch'}, and whether the sprint's record has a commit owed is read from ${release}'s checkout`,
-      hint: `run git switch ${release}, then re-run; nothing was written` };
+      hint: `run git switch --no-overwrite-ignore ${release}, then re-run; nothing was written` };
   }
   const got = boundedRun('git', ['--no-optional-locks', '--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', rel], { cwd: root, timeout: CHILD_TIMEOUT_MS });
   return got.ok ? { ok: /** @type {const} */ (true), owed: got.stdout.trim() !== '' } : readFailed('ask git whether the sprint\'s record has a commit owed');
@@ -1662,7 +1662,7 @@ function finishWriting(dir, id, ground) {
     const foreign = ownBranchRefusal(sprint, had.sprint_branch, protectedNames, 'merged');
     if (foreign) return foreign;
     const on = readCurrentBranch(root);
-    if (on !== release) return stop('wrong-branch', `HEAD is on ${on || 'no branch'}, and the landing's finish runs on ${release}`, `run git switch ${release}, then re-run`);
+    if (on !== release) return stop('wrong-branch', `HEAD is on ${on || 'no branch'}, and the landing's finish runs on ${release}`, `run git switch --no-overwrite-ignore ${release}, then re-run`);
     // the finish reads the commit the start pinned, so a fix made on the sprint's branch since is seen only by a landing started again
     const pinned = (/** @type {any} */ r) => ({ ...r, hint: `the finish reads ${had.sprint_branch} at ${had.sprint_tip.slice(0, 10)}, where the start pinned it, so a commit made there since isn't seen: fix it on ${had.sprint_branch}, then start the landing over by removing ${landingFile(agile, sprint)}${had.landing_branch === '' ? '' : ` and the branch ${had.landing_branch}`} and running agile.mjs sprint landing-start --id ${sprint} --back ${had.going_back.join(',')}; nothing was merged` });
     // D-10: when the commit the start read holds the sprint's own copy of its record, that copy is what the finish judges and carries (D-30)
