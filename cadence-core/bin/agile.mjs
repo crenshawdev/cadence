@@ -34,7 +34,7 @@
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
 //        agile.mjs backlog cut --id <item ID> --payload <file> | story split --id <story ID> --payload <file>
 //        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one)
-//        agile.mjs release gather   (the done stories of every sprint whose review has finished and no earlier release shipped, grouped by epic; read-only)
+//        agile.mjs release gather   (the done stories of every sprint whose review has finished and no earlier release shipped, grouped by epic, with which requirement IDs ship and which are still open; read-only)
 //
 // one JSON object on stdout; a refusal names the next step
 // a start does one of four things (action): `switch` an old-path project, `finish` a switch stopped partway, `mark` a

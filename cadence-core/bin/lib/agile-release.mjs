@@ -4,11 +4,11 @@
 'use strict';
 
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { releaseRecord, releasesDir, tagSafeVersion, validEpicId, validStoryId } from './agile-paths.mjs';
-import { readEpic, readSprint, readStory, sprintNumbers, underAgileLock } from './agile-records.mjs';
+import { epicsDir, releaseRecord, releasesDir, requirementsFile, tagSafeVersion, validEpicId, validStoryId } from './agile-paths.mjs';
+import { allStories, readBacklogOrSeed, readEpic, readSprint, readStory, sprintNumbers, underAgileLock } from './agile-records.mjs';
 import { reviewStanding } from './agile-step.mjs';
-import { isRequirementId } from './planning-files.mjs';
-import { isPlainObject } from './text-util.mjs';
+import { ACTIVE_BULLET, isRequirementId } from './planning-files.mjs';
+import { fenceScanner, isPlainObject } from './text-util.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
 /** @typedef {{id: string, delivers: string, requirements: string[]}} ReleaseStory */
@@ -96,6 +96,64 @@ function earlierReleases(agile) {
 }
 
 /**
+ * The IDs `.planning/agile/REQUIREMENTS.md` declares: the bold span of a bullet in the grammar a requirements file has, admitted by `isRequirementId`, on any line outside a code fence and in
+ * any section. A file that isn't there declares none; one that is there and can't be read refuses.
+ * @param {string} agile @returns {{ok: true, ids: string[]} | Refused}
+ */
+function declaredIds(agile) {
+  const file = requirementsFile(agile);
+  let text;
+  try { text = readFileSync(file, 'utf8'); } catch (e) {
+    return /** @type {any} */ (e)?.code === 'ENOENT' ? { ok: true, ids: [] } : no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
+  }
+  const fenced = fenceScanner();
+  /** @type {string[]} */
+  const ids = [];
+  for (const line of text.split('\n')) {
+    if (fenced(line)) continue;
+    const id = ACTIVE_BULLET.exec(line)?.[1].trim();
+    if (id !== undefined && isRequirementId(id)) ids.push(id);
+  }
+  return { ok: true, ids };
+}
+
+/**
+ * Which requirements ship and which are still open (D-10, D-15). Shipped: every ID on a story this gather lists or an earlier release's record lists. Open: every other ID on an epic, a backlog
+ * item (cut or not), a story, or `REQUIREMENTS.md`. Each list holds an ID once, in code-unit order. It blocks nothing.
+ * @param {string} agile @param {ReleaseEpic[]} epics what this gather ships @param {Record<string, any>[]} earlier
+ * @returns {{ok: true, shipped: string[], open: string[]} | Refused}
+ */
+function requirementsReport(agile, epics, earlier) {
+  /** @type {Set<string>} */
+  const shipped = new Set();
+  for (const e of [...epics, ...earlier.flatMap((r) => r.epics)]) for (const s of e.stories) for (const id of s.requirements) shipped.add(id);
+
+  /** @type {Set<string>} */
+  const named = new Set();
+  /** @type {string[]} */
+  let epicIds = [];
+  try { epicIds = readdirSync(epicsDir(agile)).filter(validEpicId); } catch (e) {
+    if (/** @type {any} */ (e)?.code !== 'ENOENT') return no(`${epicsDir(agile)} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
+  }
+  for (const id of epicIds) {
+    const got = readEpic(agile, id);
+    if (got.ok === false) return got;
+    for (const r of got.record.requirements) named.add(r);
+  }
+  const backlog = readBacklogOrSeed(agile);
+  if (backlog.ok === false) return backlog;
+  for (const item of backlog.backlog.items) for (const r of item.requirements) named.add(r);
+  const stories = allStories(agile);
+  if (stories.bad.length) return no(`story ${stories.bad[0].id} doesn't read valid: ${stories.bad[0].detail}`, 'invalid-record');
+  for (const rec of stories.records.values()) for (const r of rec.requirements) named.add(r);
+  const declared = declaredIds(agile);
+  if (declared.ok === false) return declared;
+  for (const r of declared.ids) named.add(r);
+
+  return { ok: true, shipped: [...shipped].sort(byCodeUnit), open: [...named].filter((r) => !shipped.has(r)).sort(byCodeUnit) };
+}
+
+/**
  * What a release cut now would ship (D-13, D-08), for a caller that holds the agile lock: a story ships when it is done and the last sprint that lists it has finished its review, as
  * `reviewStanding` answers, and no earlier release record lists it. Grouped by epic in the order each epic's first story comes, standalone stories last under an empty ID.
  * @param {string} agile @param {() => any} gitFor the git reads `reviewStanding` makes
@@ -144,7 +202,9 @@ export function gatherLocked(agile, gitFor) {
     }
   }
   const epics = [...groups.values()].sort((a, b) => Number(a.id === '') - Number(b.id === ''));
-  return { ok: /** @type {const} */ (true), epics, skipped: earlier.skipped };
+  const requirements = requirementsReport(agile, epics, earlier.records);
+  if (requirements.ok === false) return requirements;
+  return { ok: /** @type {const} */ (true), epics, requirements: { shipped: requirements.shipped, open: requirements.open }, skipped: earlier.skipped };
 }
 
 /**
