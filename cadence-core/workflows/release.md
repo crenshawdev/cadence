@@ -33,8 +33,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release gather
 
 On `ok:false`, print `detail` and `hint`, one line each, and end, having asked
 and written nothing. When the answer's `unfinished` isn't null, an earlier run
-wrote a release and stopped: name its `version` and its `next` call, and end,
-having asked and written nothing. When `epics` lists no story, say nothing has been accepted since the last release
+wrote a release and stopped, and its `next` is the call that comes next (`merge`,
+`tag` or `forward`): ask for no version, go to the `resume` step and read no
+further here. When `epics` lists no story, say nothing has been accepted since the last release
 and end, having asked nothing.
 </step>
 
@@ -141,8 +142,34 @@ On `ok:false`, print `detail` and `hint`, one line each, say the next
 `/cad-release` finishes the release, and end.
 </step>
 
+<step name="resume">
+Step 11, which only step 2 sends the run to. The answer's `unfinished` names the
+version a stopped run wrote, the call that comes `next` (`merge`, `tag` or
+`forward`), `main` and its `stories`. Say which version was stopped and which call
+comes next, and ask for no version: it is the unfinished one's. Gather and write
+nothing new.
+
+1. Make step 6 again with that version, so a record written and never committed is
+   committed. A commit with nothing to commit is no failure.
+2. Switch to the branch `unfinished.main` names, single-quoted, as step 7 does,
+   never a name of your own. When it isn't there, or git refuses, end as step 7
+   does.
+3. Go on from the call `next` names: for `merge`, step 8, step 9 and step 10; for
+   `tag`, step 9 and step 10; for `forward`, step 10. Each call takes the version
+   as `unfinished.version`, single-quoted.
+4. When `release merge` is refused `release-changed`, the release branch changed
+   after the record was cut: switch back to the release branch held from step 1
+   with `git switch --no-overwrite-ignore '<branch>'`, make step 5's call with the
+   unfinished version, make step 6 again, and go on from step 7 with the new
+   answer's `main`. Do this once: a second `release-changed` prints `detail` and
+   `hint` and ends.
+
+End with step 12's report, its story count from `unfinished.stories`, or from the
+record the re-cut wrote.
+</step>
+
 <step name="report">
-Step 11. The version, how many stories shipped, the merge commit (or that main
+Step 12. The version, how many stories shipped, the merge commit (or that main
 already held it), the tag, that the release branch now starts from main, that HEAD
 is on main, that nothing was pushed and `/cad-land` pushes, and the requirements
 the gather listed as still open.
