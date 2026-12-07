@@ -18,6 +18,89 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   takes the steps, so the agile mark comes with `/cad-next`. The old path's
   commands mark theirs as 4.6.0 does.
 
+### Fixed
+
+- **A wave of stories built side by side reaches done.** The check on each story
+  runs at the branch's head, so a merged wave's stories pass it, and a result
+  ruled past a story's last commit is taken when every commit between is
+  accounted for. The verifier no longer rules a line while an uncommitted file
+  sits outside `.planning/`. Before, the stories of a merged wave failed their
+  check and stayed short of done. Tests: `tests/agile-result.test.mjs`,
+  `tests/agile-build.test.mjs`.
+- **A build tells you about commits that aren't the story's, and a done story
+  takes no new range.** A range names the commits it took in that don't carry the
+  story's mark, the build prints them and its report names them, and a recovery
+  close can't close a range another session opened since. Before, those commits
+  went unnoticed and a done story could be handed a new range. Tests:
+  `tests/agile-range.test.mjs`, `tests/agile-build.test.mjs`.
+- **A continuation's reviews cover what its build wrote.** The risk review reads
+  from the first dispatch's start, a story's diff review reads its own final
+  range and no other story's commits, and a run started while a merge is open
+  stops before the wave. Before, a checkpoint's commits could go unreviewed and
+  another story's could be read as the story's own. Tests:
+  `tests/agile-build.test.mjs`.
+- **A story sent back starts its next build with no old range or result.** The
+  story reads ready with no range, mark or result, its record keeps the build
+  that went back, and the retrospective of a sent-back sprint reads that build's
+  checks and commits. Two captures that match under one item number are both
+  kept when the backlogs are combined. Before, the old build's range and result
+  followed the story into its next build. Tests: `tests/agile-build.test.mjs`,
+  `tests/agile-range.test.mjs`, `tests/agile-retro.test.mjs`,
+  `tests/agile-moves.test.mjs`, `tests/agile-records.test.mjs`,
+  `tests/agile-backlog.test.mjs`.
+- **A landing is started again when the release branch moved under it.** A finish
+  that finds the release branch or the sprint's branch moved is refused with
+  nothing merged, and the review starts the landing again, asking first when it
+  was the sprint's branch. A finish merges only onto the release tip its checks
+  accepted, from the merge base the suite ran on, and counts a submodule bump as
+  a change. Before, a finish could merge onto a tip its checks never saw. Tests:
+  `tests/agile-landing.test.mjs`, `tests/agile-review.test.mjs`.
+- **A landing touches only the sprint's own branch and records.** It deletes the
+  sprint's own branch and never another name or a protected one, a second start
+  is refused when the branch or the picks changed since the first, a suite pass
+  is recorded only when the branch head is still the picked commit with a clean
+  tree, and a landing can't be dropped while its finish is writing. The sprint's own held
+  findings and their review files stay off the release branch. Before, a
+  landing could delete or record against the wrong thing. Tests:
+  `tests/agile-landing.test.mjs`.
+- **A merge or a pick refuses before it writes over an ignored file, in a
+  project below the repository's top as well.** The check covers a folder the
+  merge would replace, a conflict's renamed files, a name that differs only in
+  case, and every switch onto the release branch carries
+  `--no-overwrite-ignore`. A branch's committed records are read from the
+  project's folder, so merge-back and a landing work in a project below the
+  repository's top. On Windows a suite past its bound ends with its whole tree.
+  Before, a merge could overwrite an ignored file. Tests:
+  `tests/agile-merges.test.mjs`, `tests/agile-landing.test.mjs`,
+  `tests/agile-branches.test.mjs`, `tests/agile-next.test.mjs`,
+  `tests/agile-build.test.mjs`, `tests/agile-review.test.mjs`,
+  `tests/agile-retrospective.test.mjs`.
+- **A finished sprint stays finished.** A merge-back is proven by its own merge
+  commit read at the release tip, a landing whose records were never committed
+  answers the records commit as next, and a commit added to a merged sprint's
+  branch doesn't reopen its review. Before, a branch both sides had merged read
+  as a merge-back. Tests: `tests/agile-landing.test.mjs`,
+  `tests/agile-merges.test.mjs`.
+- **A release branch or a fix branch that can't be used is refused with what is
+  left to do.** An existing branch that doesn't hold the agile records is
+  refused and nothing moves, a fix branch already merged into main points to
+  `agile.mjs pull-in`, and the sprint's own branch is known from its checkout.
+  Tests: `tests/agile-branches.test.mjs`, `tests/agile-fix.test.mjs`.
+- **The sprint review shows what an advisory review raised.** The findings of an
+  advisory review are listed as raised with no ruling, left out of the
+  retrospective's counts, and paired only with a record or member of the sprint
+  under review. A story's diff review counts only when this sprint fired it, a
+  file swapped for a pipe can't hang the review, and step 4 asks nothing when the
+  settled record can't be read. Before, an advisory review's findings never
+  reached the sprint review. Tests: `tests/agile-review-calls.test.mjs`,
+  `tests/agile-review.test.mjs`, `tests/agile-retro.test.mjs`.
+- **Fixing inside a sprint writes every approved fix story in one write.** A
+  story that builds on one neither done nor in the sprint is refused, as is a
+  link to an ID the same call allocates, and a refusal leaves the sprint in
+  review. Before, each story was written on its own and a refusal partway left
+  some written. Tests: `tests/agile-sprints.test.mjs`,
+  `tests/agile-review.test.mjs`.
+
 ## [4.7.0] - 2026-12-04
 
 ### Added
