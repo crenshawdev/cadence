@@ -688,7 +688,8 @@ export function newestChange(root, tip, rel) {
 /**
  * Where a release stands on main (D-18), asked of main's commit and the release's commit `pin` and nothing else: whether main holds the pin, the release's merge commit (the newest commit on
  * main's first-parent line whose second parent is the pin, or the pin itself where main reached it by a fast-forward), the version's tag, and whether that tag is the release's own: annotated
- * and naming that merge commit. A `pin` that is no commit here is held by nobody.
+ * and naming that merge commit. A `pin` that is no commit here is held by nobody. Main holding the pin with no such merge commit, a merge made outside Cadence of a later commit, is refused as `merged-outside`
+ * for every caller, until an annotated tag of the version on a commit main holds that holds the pin names the release's commit.
  * @param {string} root @param {{mainTip: string, version: string, pin: string | null}} at
  * @returns {{ok: true, merged: boolean, merge: string | null, tag: TagState, own: boolean} | GitRefusal}
  */
@@ -706,6 +707,19 @@ export function releaseStanding(root, { mainTip, version, pin }) {
     for (const l of lines(line.stdout)) {
       const [commit, , second] = l.split(' ');
       if (second === pin || commit === pin) { merge = commit; break; }
+    }
+    // main took the release outside Cadence, by a merge of a later commit of the release branch: there is no merge commit of Cadence's to find, and only an annotated tag of the
+    // version, made by hand on a commit main holds that holds the pin, says which commit is the release's
+    if (merge === null && tag.kind === 'annotated' && tag.commit !== null) {
+      const onMain = commitHolds(root, mainTip, tag.commit);
+      if (onMain.ok === false) return onMain;
+      const hasPin = onMain.held ? commitHolds(root, tag.commit, /** @type {string} */ (pin)) : onMain;
+      if (hasPin.ok === false) return hasPin;
+      if (hasPin.held) merge = tag.commit;
+    }
+    if (merge === null) {
+      return { ok: false, reason: 'merged-outside', detail: `main holds the release's commit ${/** @type {string} */ (pin).slice(0, 10)} through a merge made outside Cadence, so there is no merge commit of Cadence's to tag`,
+        hint: `make the tag by hand on the commit of main that took it, git tag -a '${version}' <commit>, then re-run: that commit is then the release's; nothing was changed` };
     }
   }
   const { kind, commit } = tag;
