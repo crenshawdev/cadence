@@ -982,10 +982,11 @@ with the sprint and the story where it names the phase and the plan, and the ref
 - Otherwise the refs are the `first` and the `last` of the final entry of the story's
   `range`, read with `story show --id <story>` after the close. That is the entry this
   dispatch's close wrote or extended. A continuation of a dispatch that got no risk
-  step takes its base as step 9a does, so a checkpoint's commits in an earlier entry,
-  which the close leaves when HEAD moved since, are reviewed too.
-- An earlier entry is not this fire's. Step 5f's gate already owes each closed range
-  its own review before any dispatch.
+  step also fires one for each earlier entry from the one step 9a takes its base at,
+  each over its own `first` and `last`: a pair across two entries would hold what
+  another story committed between them.
+- An earlier entry is not this fire's, except as that continuation takes it. Step
+  5f's gate already owes each closed range its own review before any dispatch.
 
 The fire runs through `review-panel` where that file's step 4 sends it.
 
