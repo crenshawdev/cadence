@@ -762,6 +762,16 @@ function releaseStandingReads(root, agile, { release, main, commitDocs }) {
     pin: (/** @type {string} */ version, /** @type {string | null} */ cutAt, /** @type {string | null} */ releaseTip) => {
       if (!commitDocs) return { ok: /** @type {const} */ (true), sha: cutAt };
       const onMain = readMain(root, main, 'look for the release\'s record');
+      // once main holds a commit that changed the record, that commit stays the pin: a later edit and restore on the release branch would make the newest change one main lacks, and a second merge
+      if (onMain.ok && releaseTip !== null) {
+        const merged = newestChange(root, onMain.sha, rel(version));
+        if (merged.ok === false) return merged;
+        if (merged.sha !== null) {
+          const held = commitHolds(root, releaseTip, merged.sha);
+          if (held.ok === false) return held;
+          if (held.held) return accept(version, cutAt, merged.sha, null);
+        }
+      }
       for (const tip of [releaseTip, onMain.ok ? onMain.sha : null]) {
         if (tip === null) continue;
         const got = newestChange(root, tip, rel(version));
