@@ -639,12 +639,21 @@ export function untrackedOutside(root, planning, did) {
 }
 
 /** HEAD's commit, or the refusal. @param {string} root */
-/** Whether the local branch holds the commit, read from the branch's own ref and not from HEAD: `held`, or the refusal. @param {string} root @param {string} branch @param {string} sha */
-export function branchHolds(root, branch, sha) {
-  const unseen = merging(root, ['rev-list', '--max-count=1', sha, `^refs/heads/${branch}`, '--']);
-  return unseen.ok ? { ok: /** @type {const} */ (true), held: unseen.stdout.trim() === '' } : mergeFailed(`tell whether ${sha.slice(0, 10)} is already in ${branch}`, unseen.timedOut);
+/** Whether `ref` holds the commit: `held`, or the refusal. @param {string} root @param {string} ref @param {string} sha @param {string} name what to call `ref` in a refusal */
+function holdsAt(root, ref, sha, name) {
+  const unseen = merging(root, ['rev-list', '--max-count=1', sha, `^${ref}`, '--']);
+  return unseen.ok ? { ok: /** @type {const} */ (true), held: unseen.stdout.trim() === '' } : mergeFailed(`tell whether ${sha.slice(0, 10)} is already in ${name}`, unseen.timedOut);
 }
 
+/** Whether the local branch holds the commit, read from the branch's own ref and not from HEAD: `held`, or the refusal. @param {string} root @param {string} branch @param {string} sha */
+export function branchHolds(root, branch, sha) {
+  return holdsAt(root, `refs/heads/${branch}`, sha, branch);
+}
+
+/** Whether the commit `tip` holds `sha`, for a caller that read a branch once and keeps asking about that commit while the branch's ref may move: `held`, or the refusal. @param {string} root @param {string} tip @param {string} sha */
+export function commitHolds(root, tip, sha) {
+  return holdsAt(root, tip, sha, tip.slice(0, 10));
+}
 
 /**
  * Whether every file that differs between two commits sits under `dir` (from the project's folder): a move of a branch that only changed records

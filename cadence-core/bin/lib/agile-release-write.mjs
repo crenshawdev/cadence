@@ -39,7 +39,7 @@ export function writeRelease(agile, version, gitFor, reads) {
     };
     const early = off();
     if (early !== null) return early;
-    // the cut is the commit the gather read the release branch at: one read, so the record's stories and its cut_at describe the same branch
+    // the cut is the commit the release branch was at when gitFor read it, and every git read of the gather asks about that commit; the sprint and story records come from the working tree
     const seen = gitFor();
     if (seen?.ok === false) return seen;
     const cut = seen?.releaseTip ?? null;

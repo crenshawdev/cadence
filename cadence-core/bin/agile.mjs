@@ -80,7 +80,7 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeBaseOf, mergeInto, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, runSuite, settledOnto, unsavedAt, untrackedOutside } from './lib/agile-git.mjs';
+import { changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, mergeBaseOf, mergeInto, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, runSuite, settledOnto, unsavedAt, untrackedOutside } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { isQueueName, queueIdentity } from './lib/deferred-queue.mjs';
 import { reviewFileName } from './lib/review-file.mjs';
@@ -755,8 +755,9 @@ function reviewReads(dir) {
     return (made = { release: name, releaseTip, commitDocs: config.planning?.commit_docs !== false,
       tip: (/** @type {string} */ branch) => readBranch(root, branch),
       copyAt: (/** @type {string} */ sha, /** @type {number} */ n) => readFileAt(root, sha, fromRoot(root, resolve(sprintFile(agile, n)))),
+      // asked of the captured tip, not the live ref, so a gather that read the branch once keeps asking about that one commit
       // a release branch with no local ref holds nothing, so an accepted sprint's branch still reads as not merged
-      holds: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), held: false } : branchHolds(root, name, sha),
+      holds: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), held: false } : commitHolds(root, releaseTip, sha),
       // on the sprint's own branch the working record is that branch's with what isn't committed yet, so it is the newer of the two
       onBranch: (/** @type {string} */ branch) => readCurrentBranch(root) === branch,
       mergedBack: (/** @type {string} */ branch, /** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), merged: false } : tookInMerge(root, name, releaseTip, branch, sha),
