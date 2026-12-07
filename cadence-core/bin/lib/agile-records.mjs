@@ -807,11 +807,13 @@ export function addStoryToSprint(agile, number, story) {
  * the set's stories, the sprint and the backlog go down as one journaled write, so a refusal leaves every file as it was and an interruption leaves none of
  * the set or all of it. A fix story builds only on a story that is done or in the sprint, an earlier place of the set counting as in it (`setBuildsOnRefusal`'s
  * rule). A sprint in review takes a story only through here, because the move to building is made in the same write (see `addStoryToSprint`). No done story is
- * read for writing and the sprint's done_when stays as planned (D-08, D-13).
+ * read for writing and the sprint's done_when stays as planned (D-08, D-13). `merged` (handed in, since this file runs no git child) is asked about a sprint in review
+ * and answers the refusal when its accepted work already went into the release branch: that merge-back is the old acceptance's, and would pass for the fix work's.
  * @param {string} agile @param {string | number} number @param {unknown} input what `makeStory` takes, without an epic, or `{stories: [...]}` of those
+ * @param {(sprint: AgileRecord) => Refused | null} [merged]
  * @returns {{ok: true, record: AgileRecord | AgileRecord[], sprint: AgileRecord} | Refused}
  */
-export function makeFixStory(agile, number, input) {
+export function makeFixStory(agile, number, input, merged) {
   if (!validSprintNumber(number)) return no(`${JSON.stringify(number)} is not a sprint number like 1`, 'bad-id');
   const set = plain(input) && 'stories' in /** @type {object} */ (input);
   /** @type {AgileRecord[]} */
@@ -835,6 +837,8 @@ export function makeFixStory(agile, number, input) {
     if (sprint.status !== 'in-review' && sprint.status !== 'building') {
       return no(`sprint ${number} is ${sprint.status}, and a fix story goes only into a sprint in review or building`, 'sprint-shut');
     }
+    const taken = sprint.status === 'in-review' && merged ? merged(sprint) : null;
+    if (taken) return taken;
     for (const id of sprint.stories) {
       const got = readStory(agile, id);
       if (got.ok === false) return no(`sprint ${number} lists ${id}, which doesn't read valid: ${got.detail}`, 'invalid-record');

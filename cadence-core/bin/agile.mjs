@@ -62,7 +62,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDir, backlogFile, landingFile, landingGlob, landingOutFile, landingOutGlob, leftBehindDir, oldPathArchive, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
-import { nextStep, sprintStanding } from './lib/agile-step.mjs';
+import { nextStep, reviewStanding, sprintStanding } from './lib/agile-step.mjs';
 import { sprintReview } from './lib/agile-review.mjs';
 import { sprintLessons, sprintRetro } from './lib/agile-retro.mjs';
 import { promoteLesson, writeRetro } from './lib/agile-retro-write.mjs';
@@ -574,6 +574,21 @@ function resultGit(dir) {
 }
 
 /**
+ * fix-story's read of git: a sprint in review whose accepted work the release branch already holds, by its tip or by a merge-back, is refused. That merge is the old acceptance's, so once the
+ * fix stories were built and accepted the standing rule would read it as theirs, and the fix work would never be merged. A project with no repository or no branch to find has no merge to read.
+ * @param {string} dir
+ */
+function mergedBackGate(dir) {
+  return (/** @type {Record<string, any>} */ rec) => {
+    const got = reviewStanding(rec.number, rec, reviewReads(dir).gitFor);
+    if (got.ok === false) return got;
+    if (got.outcome !== 'accepted' || got.standing !== 'finished' || got.tip === null) return null;
+    return { ok: /** @type {const} */ (false), reason: 'already-merged', detail: `sprint ${rec.number}'s accepted work was merged back from ${got.branch}, and that merge would stand for a fix story's work too, which then would never be merged`,
+      hint: 'put the fix in a later sprint instead; nothing was written' };
+  };
+}
+
+/**
  * One epic, story or sprint call. A flag is read only when the call takes it, and a payload file only after the project and
  * every ID pass.
  * @param {string} key @param {string} dir @param {Record<string, string | undefined>} flags
@@ -642,7 +657,7 @@ function recordCall(key, dir, flags) {
             : key === 'sprint add' ? makeSprint(agile, body)
               : key === 'sprint add-story' ? addStoryToSprint(agile, id, String(flags['--story']))
                 : key === 'sprint move' ? moveSprint(agile, id, String(flags['--to']))
-                  : key === 'sprint fix-story' ? makeFixStory(agile, id, body)
+                  : key === 'sprint fix-story' ? makeFixStory(agile, id, body, mergedBackGate(dir))
                   : key === 'sprint outcome' ? recordSprintOutcome(agile, id, String(flags['--to'])) : readSprint(agile, id);
   if (done.ok === false) {
     return refuse({ reason: done.reason, detail: done.detail, ...('issues' in done ? { issues: /** @type {any} */ (done).issues } : {}), hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
