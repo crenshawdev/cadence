@@ -120,6 +120,9 @@ function found(agile, version, g, nothing) {
       const parsed = parseRelease(copy.text, version, `the copy of the record that ${at.sha} holds`);
       if (parsed.ok === false) return parsed;
       record = parsed.record;
+      // the copy's own cut_at is known only now, and the pin must hold it
+      const held = g.pin(version, record.cut_at);
+      if (held.ok === false) return held;
     }
   }
   if (record === null) {

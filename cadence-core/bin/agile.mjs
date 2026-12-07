@@ -737,10 +737,10 @@ function wouldCommit(root, release, rel) {
 
 /**
  * The git reads that say where a release stands (D-18), one rule for the gather and the three calls. `pin` is the release's commit: with the records committed, the newest commit that changed the record on the
- * release branch's commit (or main's, once the merge has brought it there), else the record's `cut_at`. `standing` asks main and the version's tag about it.
+ * release branch's commit (or main's, once the merge has brought it there) when it holds the record's `cut_at`, else the record's `cut_at`. `standing` asks main and the version's tag about it.
  * @param {string} root @param {string} agile @param {{release: string, main: string | undefined, commitDocs: boolean}} at
  */
-function releaseStandingReads(root, agile, { main, commitDocs }) {
+function releaseStandingReads(root, agile, { release, main, commitDocs }) {
   const rel = (/** @type {string} */ version) => fromRoot(root, resolve(releaseRecord(agile, version)));
   return {
     rel,
@@ -750,7 +750,15 @@ function releaseStandingReads(root, agile, { main, commitDocs }) {
       for (const tip of [releaseTip, onMain.ok ? onMain.sha : null]) {
         if (tip === null) continue;
         const got = newestChange(root, tip, rel(version));
-        if (got.ok === false || got.sha !== null) return got;
+        if (got.ok === false) return got;
+        if (got.sha === null) continue;
+        // a record's commit holds the commit it was cut at; one that doesn't (main's own, for one) was made somewhere other than the release branch, and no merge or tag may take it for the release
+        if (cutAt === null) return got;
+        const held = commitHolds(root, got.sha, cutAt);
+        if (held.ok === false) return held;
+        if (held.held) return got;
+        return { ok: /** @type {const} */ (false), reason: 'record-misplaced', detail: `the commit ${got.sha.slice(0, 10)} that holds the record for ${version} doesn't hold the commit it was cut at, ${cutAt.slice(0, 10)}, so it wasn't made on the release branch ${release}`,
+          hint: `commit ${rel(version)} on ${release} (git switch ${release}, then git add and git commit that file), then re-run; nothing was changed` };
       }
       return { ok: /** @type {const} */ (true), sha: null };
     },
