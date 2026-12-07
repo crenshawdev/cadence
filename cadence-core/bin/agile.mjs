@@ -1730,6 +1730,8 @@ function finishWriting(dir, id, ground) {
     if (had.passed !== had.picked_tip || at.sha !== had.passed) {
       return stop('pass-stale', `${had.landing_branch} is at ${at.sha.slice(0, 10)}, the pick left it at ${had.picked_tip.slice(0, 10)} and the suite passed on ${had.passed.slice(0, 10)}`, redo);
     }
+    // the tip is read before the carry is, so the backlog the carry combines against is that tip's or a newer one, and the merge refuses a newer one once it holds the merge lock
+    const rel = readBranch(root, release);
     // the carry's own checks come first, so a record both branches changed is still answered as that; this one answers last, with nothing written
     const opened = open(had.passed);
     if (opened.ok === false) return opened;
@@ -1739,7 +1741,6 @@ function finishWriting(dir, id, ground) {
     // the tip this check accepted: the merge refuses when the release branch is anywhere else once it holds the merge lock
     let releaseAt;
     if (!held.held) {
-      const rel = readBranch(root, release);
       if (rel.ok === false) return rel;
       releaseAt = String(rel.sha);
       const movedSprint = sprintMoved(false);
