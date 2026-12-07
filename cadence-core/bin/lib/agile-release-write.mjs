@@ -30,9 +30,10 @@ export function writeRelease(agile, version, gitFor, reads) {
     if (lstatSync(folder, { throwIfNoEntry: false }) !== undefined) {
       return no(`${version} is already a folder under releases/, and a release is never rewritten`, 'give --version a version no release has used, then re-run; nothing was written', 'version-taken');
     }
+    const taken = () => no(`${version} is already a tag or has a tag under it, and a tag is never moved`, 'give --version a version no tag has used, then re-run; nothing was written', 'version-taken');
     const tagged = reads.tagged(version);
     if (tagged.ok === false) return tagged;
-    if (tagged.exists) return no(`${version} is already a tag or has a tag under it, and a tag is never moved`, 'give --version a version no tag has used, then re-run; nothing was written', 'version-taken');
+    if (tagged.exists) return taken();
     const off = () => {
       const on = reads.current();
       return on === reads.branch ? null : no(`HEAD is on ${on || 'no branch'}, and a release is made on the release branch ${reads.branch}`, `run git switch ${reads.branch}, then re-run; nothing was written`, 'wrong-branch');
@@ -57,6 +58,10 @@ export function writeRelease(agile, version, gitFor, reads) {
     }
     const late = off();
     if (late !== null) return late;
+    // a tag fetched or made while the gather ran is as taken as one that was there at the start
+    const now = reads.tagged(version);
+    if (now.ok === false) return now;
+    if (now.exists) return taken();
     const record = { version, title: `Release ${version}`, cut_at: cut, epics: got.epics };
     const written = writeTogether(agile, [{ path: releaseRecord(agile, version), text: `${JSON.stringify(record, null, 2)}\n` }]);
     return written.ok === false ? written : { ok: /** @type {const} */ (true), record };
