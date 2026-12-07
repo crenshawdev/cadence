@@ -84,7 +84,7 @@ import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, moveBranch, newestChange, onLandingBranch, pathsOutside, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside } from './lib/agile-git.mjs';
+import { appliedOutside, changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, moveBranch, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { isQueueName, queueIdentity } from './lib/deferred-queue.mjs';
 import { reviewFileName } from './lib/review-file.mjs';
@@ -979,23 +979,15 @@ function releaseGit(dir, { release, root, git, commitDocs }) {
       return at.ok === false ? at : reads.accept(version, cutAt, sha, at.sha);
     },
     recordText: (/** @type {string} */ sha, /** @type {string} */ version) => readFileAt(root, sha, reads.rel(version)),
-    standing: reads.standing,
+    // main's commit, read once by the call that merges and handed to every read and to the merge, so they all speak of one commit
+    mainTip: () => readMain(root, main, 'merge the release into'),
+    standing: (/** @type {string} */ version, /** @type {string | null} */ pin, /** @type {string | undefined} */ mainTip) => (mainTip === undefined ? reads.standing(version, pin) : releaseStanding(root, { mainTip, version, pin })),
     contains: (/** @type {string} */ tip, /** @type {string} */ sha) => commitHolds(root, tip, sha),
-    outside: (/** @type {string} */ from, /** @type {string} */ to, /** @type {string} */ version) => {
-      const dir = fromRoot(root, resolve(join(releasesDir(agile), version)));
-      const cut = pathsOutside(root, { from, to, dir });
-      if (cut.ok === false) return cut;
-      // git merges from where main and the pin meet, and a change undone after main took it leaves the cut and the pin alike: where that point is past the cut, what the merge applies counts too
-      const base = mergeBaseOf(root, /** @type {string} */ (main), to);
-      if (base.ok === false || base.sha === '') return base.ok === false ? base : cut;
-      const before = commitHolds(root, from, base.sha);
-      if (before.ok === false) return before;
-      if (before.held) return cut;
-      const applied = pathsOutside(root, { from: base.sha, to, dir });
-      return applied.ok === false ? applied : { ok: /** @type {const} */ (true), paths: [...new Set([...cut.paths, ...applied.paths])] };
-    },
-    // the commit is the pin, handed over by name, so the release branch's ref is never read again after it was pinned (D-18)
-    merge: (/** @type {string} */ sha, /** @type {string} */ version) => mergeInto(root, { into: /** @type {string} */ (main), sha, name: release, subject: `Release ${version}: merge ${release} into ${main}` }),
+    // what git's merge of the pin into main's commit would change, set against what merging the cut would: the paths outside the release's folder the record's stories don't account for
+    outside: (/** @type {string} */ mainTip, /** @type {string} */ cutAt, /** @type {string} */ pin, /** @type {string} */ version) =>
+      appliedOutside(root, { mainTip, cutAt, pin, version, dir: fromRoot(root, resolve(join(releasesDir(agile), version))) }),
+    // the commit is the pin, handed over by name, so the release branch's ref is never read again after it was pinned (D-18); the merge is refused when HEAD is no longer at the main commit the call judged it against
+    merge: (/** @type {string} */ sha, /** @type {string} */ version, /** @type {string} */ mainTip) => mergeInto(root, { into: /** @type {string} */ (main), sha, name: release, intoAt: mainTip, subject: `Release ${version}: merge ${release} into ${main}` }),
     makeTag: (/** @type {string} */ version, /** @type {string} */ commit, /** @type {string} */ text) => makeTag(root, version, commit, text),
     move: (/** @type {string} */ from, /** @type {string} */ to) => moveBranch(root, release, from, to),
   };

@@ -346,7 +346,7 @@ function landed(root, tip, sha) {
  * out against. The merge writes each over whatever git made of that path and stages it, and a collision in those paths alone is no collision. This file judges
  * none of the texts (D-21). A merge whose HEAD isn't at `at` is refused with nothing merged, `files` empty or not.
  * With `open`, a collision in files that aren't settled leaves the merge open, the settled texts staged and the rest as git left them, and answers those files (D-37).
- * @param {string} root @param {{into: string, sha: string, name: string, open?: boolean, subject?: string, settled?: {at: string, files: {path: string, text: string}[]}}} what the branch HEAD must be on, the commit to merge, that commit's branch name; `subject` replaces the commit's `Merge <name> into <into>` for a caller whose merge says more (a release names its version)
+ * @param {string} root @param {{into: string, sha: string, name: string, open?: boolean, subject?: string, intoAt?: string, settled?: {at: string, files: {path: string, text: string}[]}}} what the branch HEAD must be on, the commit to merge, that commit's branch name; `subject` replaces the commit's `Merge <name> into <into>` for a caller whose merge says more (a release names its version); `intoAt` is the commit of `into` the caller judged the merge against, and the merge is refused when HEAD is no longer there
  * @returns {MergeAnswer}
  */
 export function mergeInto(root, what) {
@@ -365,8 +365,8 @@ function underMergeLock(root, fn, did) {
   return held.value;
 }
 
-/** @param {string} root @param {{into: string, sha: string, name: string, open?: boolean, subject?: string, settled?: {at: string, files: {path: string, text: string}[]}}} what @returns {MergeAnswer} */
-function mergeLocked(root, { into, sha, name, settled, open, subject }) {
+/** @param {string} root @param {{into: string, sha: string, name: string, open?: boolean, subject?: string, intoAt?: string, settled?: {at: string, files: {path: string, text: string}[]}}} what @returns {MergeAnswer} */
+function mergeLocked(root, { into, sha, name, settled, open, subject, intoAt }) {
   if (!/^[0-9a-f]{40,64}$/.test(sha)) return mergeFailed(`merge ${JSON.stringify(sha)}, which is not a commit id`, false);
   const on = readCurrentBranch(root);
   if (on !== into) {
@@ -379,6 +379,10 @@ function mergeLocked(root, { into, sha, name, settled, open, subject }) {
   const unseen = merging(root, ['rev-list', '--max-count=1', sha, '^HEAD']);
   if (!unseen.ok) return mergeFailed(`tell whether ${name} is already in ${into}`, unseen.timedOut);
   if (unseen.stdout.trim() === '') return { ok: true, merged: false, commit: null };
+  if (intoAt !== undefined && intoAt !== tip) {
+    return { ok: false, reason: 'main-moved', detail: `${into} is at ${tip.slice(0, 10)}, and what the merge would change was judged against ${intoAt.slice(0, 10)}`,
+      hint: 'run the call again, which judges it again; nothing was merged' };
+  }
   if (settled && settled.at !== tip) {
     return { ok: false, reason: 'release-moved', detail: `${into} is at ${tip.slice(0, 10)}, and the files were worked out against ${settled.at.slice(0, 10)}`,
       hint: 'run the call again, which works them out again; nothing was merged' };
@@ -737,6 +741,38 @@ export function pathsOutside(root, { from, to, dir }) {
   if (!got.ok) return mergeFailed(`list what changed between ${from.slice(0, 10)} and ${to.slice(0, 10)}`, got.timedOut);
   const folder = `${at.prefix}${dir}/`;
   return { ok: true, paths: got.stdout.split('\0').filter((p) => p !== '' && !p.startsWith(folder)) };
+}
+
+/**
+ * What git's merge of `from` into `into` makes, without making one: the tree it gives and, when the sides collide, the files that collide. Directory renames are off, as the merge's are.
+ * @param {string} root @param {string} into @param {string} from @returns {{ok: true, tree: string, conflicts: string[]} | GitRefusal}
+ */
+function mergeTreeOf(root, into, from) {
+  const got = spawnSync('git', ['-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', into, from],
+    { cwd: root, encoding: 'utf8', timeout: MERGE_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: LIST_BYTES, stdio: ['ignore', 'pipe', 'ignore'] });
+  // 0 is a clean merge and 1 a merge with collisions; anything else is git failing
+  if (got.error || (got.status !== 0 && got.status !== 1)) return mergeFailed(`work out what merging ${from.slice(0, 10)} into ${into.slice(0, 10)} makes`, /** @type {any} */ (got.error)?.code === 'ETIMEDOUT');
+  const [tree, ...names] = got.stdout.split('\0');
+  return { ok: true, tree, conflicts: got.status === 1 ? names.filter((n) => n !== '') : [] };
+}
+
+/**
+ * The paths, outside `dir`, where merging the release's commit `pin` into main's commit `mainTip` makes a tree other than merging the commit it was cut at, `cutAt`, would: what the
+ * merge applies that the record's stories don't account for. It is what git's merge makes, whatever the history between (a merge base past or beside the cut, a criss-cross). A merge of
+ * `pin` that collides is `collision`, naming the files; a cut that collides where the pin doesn't means the release branch settled something after the cut, and those files are the paths.
+ * @param {string} root @param {{mainTip: string, cutAt: string, pin: string, dir: string, version: string}} what @returns {{ok: true, paths: string[]} | (GitRefusal & {files?: string[]})}
+ */
+export function appliedOutside(root, { mainTip, cutAt, pin, dir, version }) {
+  const merged = mergeTreeOf(root, mainTip, pin);
+  if (merged.ok === false) return merged;
+  if (merged.conflicts.length) {
+    return { ok: false, reason: 'collision', files: merged.conflicts, detail: `the release ${version} and main changed the same lines: ${merged.conflicts.join(', ')}`,
+      hint: 'fix the collision on a branch of its own, or have an agent fix it and go through the diff review; nothing was merged' };
+  }
+  const cut = mergeTreeOf(root, mainTip, cutAt);
+  if (cut.ok === false) return cut;
+  if (cut.conflicts.length) return { ok: true, paths: cut.conflicts };
+  return pathsOutside(root, { from: cut.tree, to: merged.tree, dir });
 }
 
 /**

@@ -96,9 +96,9 @@ function committed(agile, version, g) {
  * The git reads the three calls make, handed over from agile.mjs. `pin` is the release's commit: with the records committed the newest commit on the release branch that changed the record, else
  * the record's `cut_at`; `standing` is where that commit stands on main and what the version is as a tag.
  * @typedef {{branch: string, main: string | undefined, commitDocs: boolean, current: () => string, tip: () => any, pin: (version: string, cutAt: string | null) => any,
- *   accept: (version: string, cutAt: string | null, sha: string) => any,
- *   recordText: (sha: string, version: string) => any, standing: (version: string, pin: string | null) => any, contains: (tip: string, sha: string) => any,
- *   outside: (from: string, to: string, version: string) => any, merge: (sha: string, version: string) => any,
+ *   accept: (version: string, cutAt: string | null, sha: string) => any, mainTip: () => any,
+ *   recordText: (sha: string, version: string) => any, standing: (version: string, pin: string | null, mainTip?: string) => any, contains: (tip: string, sha: string) => any,
+ *   outside: (mainTip: string, cutAt: string, pin: string, version: string) => any, merge: (sha: string, version: string, mainTip: string) => any,
  *   makeTag: (version: string, commit: string, text: string) => any,
  *   move: (from: string, to: string) => any}} ReleaseGit
  */
@@ -167,21 +167,24 @@ export function mergeRelease(agile, version, g) {
         return no(`the record for ${version} is not committed as it stands`, `run the commit step: commit releases/${version}/release.json on ${g.branch}, then switch to ${g.main} and re-run; ${nothing}`, 'record-uncommitted');
       }
     }
-    const st = g.standing(version, pin);
+    // main's commit, read once: where the release stands, what the merge would apply and the merge itself all speak of this one
+    const mainAt = g.mainTip();
+    if (mainAt.ok === false) return mainAt;
+    const st = g.standing(version, pin, mainAt.sha);
     if (st.ok === false) return st;
     const base = { ok: /** @type {const} */ (true), version, release_branch: g.branch, main: g.main };
     if (st.merged) return { ...base, merged: false, commit: null, detail: `${g.main} already holds the release's commit, so nothing was merged` };
     if (st.tag.kind !== 'none') {
       return no(`${version} is already a tag or has a tag under it, and a tag is never moved`, `give --version a version no tag has used, or delete the stray tag with git tag -d '${version}', then re-run; ${nothing}`, 'version-taken');
     }
-    // a commit that is not the record's, made on the release branch after the cut, would ride this version's merge with stories the record doesn't list
-    const out = g.outside(record.cut_at, /** @type {string} */ (pin), version);
+    // what the merge applies beyond the record's own folder, set against what merging the commit the record was cut at would: a change the record doesn't list would ride this version's merge
+    const out = g.outside(mainAt.sha, record.cut_at, /** @type {string} */ (pin), version);
     if (out.ok === false) return out;
     if (out.paths.length > 0) {
       return no(`the release branch changed ${out.paths.join(', ')} since the record was cut at ${record.cut_at}, and the record doesn't list what that brought`,
         `re-cut the record: run agile.mjs release write --version ${version} on ${g.branch}, commit it, then re-run; ${nothing}`, 'release-changed');
     }
-    const done = g.merge(/** @type {string} */ (pin), version);
+    const done = g.merge(/** @type {string} */ (pin), version, mainAt.sha);
     if (done.ok === false) return done;
     return { ...base, merged: done.merged, commit: done.commit };
   });
