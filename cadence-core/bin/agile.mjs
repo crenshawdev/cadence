@@ -737,11 +737,26 @@ function wouldCommit(root, release, rel) {
 
 /**
  * The git reads that say where a release stands (D-18), one rule for the gather and the three calls. `pin` is the release's commit: with the records committed, the newest commit that changed the record on the
- * release branch's commit (or main's, once the merge has brought it there) when it holds the record's `cut_at`, else the record's `cut_at`. `standing` asks main and the version's tag about it.
+ * release branch's commit (or main's, once the merge has brought it there) when the release branch holds it and it holds the record's `cut_at`, else the record's `cut_at`. `accept` judges a commit a lookup already found,
+ * the same way. `standing` asks main and the version's tag about it.
  * @param {string} root @param {string} agile @param {{release: string, main: string | undefined, commitDocs: boolean}} at
  */
 function releaseStandingReads(root, agile, { release, main, commitDocs }) {
   const rel = (/** @type {string} */ version) => fromRoot(root, resolve(releaseRecord(agile, version)));
+  /** @param {string} version @param {string | null} cutAt @param {string} sha @param {string | null} releaseTip the release branch's commit to ask, null to skip asking (no branch to ask) */
+  const accept = (version, cutAt, sha, releaseTip) => {
+    const misplaced = (/** @type {string} */ why) => ({ ok: /** @type {const} */ (false), reason: 'record-misplaced', detail: `the commit ${sha.slice(0, 10)} that holds the record for ${version} ${why}, so it wasn't made on the release branch ${release}`,
+      hint: `commit ${rel(version)} on ${release} (git switch ${release}, then git add and git commit that file), then re-run; nothing was changed` });
+    if (releaseTip !== null) {
+      const on = commitHolds(root, releaseTip, sha);
+      if (on.ok === false) return on;
+      if (!on.held) return misplaced(`isn't on ${release}'s line`);
+    }
+    if (cutAt === null) return { ok: /** @type {const} */ (true), sha };
+    const held = commitHolds(root, sha, cutAt);
+    if (held.ok === false) return held;
+    return held.held ? { ok: /** @type {const} */ (true), sha } : misplaced(`doesn't hold the commit it was cut at, ${cutAt.slice(0, 10)}`);
+  };
   return {
     rel,
     pin: (/** @type {string} */ version, /** @type {string | null} */ cutAt, /** @type {string | null} */ releaseTip) => {
@@ -752,16 +767,13 @@ function releaseStandingReads(root, agile, { release, main, commitDocs }) {
         const got = newestChange(root, tip, rel(version));
         if (got.ok === false) return got;
         if (got.sha === null) continue;
-        // a record's commit holds the commit it was cut at; one that doesn't (main's own, for one) was made somewhere other than the release branch, and no merge or tag may take it for the release
-        if (cutAt === null) return got;
-        const held = commitHolds(root, got.sha, cutAt);
-        if (held.ok === false) return held;
-        if (held.held) return got;
-        return { ok: /** @type {const} */ (false), reason: 'record-misplaced', detail: `the commit ${got.sha.slice(0, 10)} that holds the record for ${version} doesn't hold the commit it was cut at, ${cutAt.slice(0, 10)}, so it wasn't made on the release branch ${release}`,
-          hint: `commit ${rel(version)} on ${release} (git switch ${release}, then git add and git commit that file), then re-run; nothing was changed` };
+        // a commit found from the release branch is on it by being found there; main's must be on the release branch too, or it was made off it. With no release branch there is nothing to ask
+        return accept(version, cutAt, got.sha, tip === releaseTip ? null : releaseTip);
       }
       return { ok: /** @type {const} */ (true), sha: null };
     },
+    // the commit a lookup found, judged: the release branch's commit holds it (a record made on main alone was not made on the release branch) and, once the record's `cut_at` is known, it holds the cut
+    accept,
     standing: (/** @type {string} */ version, /** @type {string | null} */ pin) => {
       const at = readMain(root, main, 'read the release against');
       return at.ok === false ? at : releaseStanding(root, { mainTip: at.sha, version, pin });
@@ -961,6 +973,10 @@ function releaseGit(dir, { release, root, git, commitDocs }) {
     pin: (/** @type {string} */ version, /** @type {string | null} */ cutAt) => {
       const at = readBranch(root, release);
       return at.ok === false ? at : reads.pin(version, cutAt, at.sha);
+    },
+    accept: (/** @type {string} */ version, /** @type {string | null} */ cutAt, /** @type {string} */ sha) => {
+      const at = readBranch(root, release);
+      return at.ok === false ? at : reads.accept(version, cutAt, sha, at.sha);
     },
     recordText: (/** @type {string} */ sha, /** @type {string} */ version) => readFileAt(root, sha, reads.rel(version)),
     standing: reads.standing,

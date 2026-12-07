@@ -96,6 +96,7 @@ function committed(agile, version, g) {
  * The git reads the three calls make, handed over from agile.mjs. `pin` is the release's commit: with the records committed the newest commit on the release branch that changed the record, else
  * the record's `cut_at`; `standing` is where that commit stands on main and what the version is as a tag.
  * @typedef {{branch: string, main: string | undefined, commitDocs: boolean, current: () => string, tip: () => any, pin: (version: string, cutAt: string | null) => any,
+ *   accept: (version: string, cutAt: string | null, sha: string) => any,
  *   recordText: (sha: string, version: string) => any, standing: (version: string, pin: string | null) => any, contains: (tip: string, sha: string) => any,
  *   outside: (from: string, to: string, version: string) => any, merge: (sha: string, version: string) => any,
  *   makeTag: (version: string, commit: string, text: string) => any,
@@ -120,8 +121,8 @@ function found(agile, version, g, nothing) {
       const parsed = parseRelease(copy.text, version, `the copy of the record that ${at.sha} holds`);
       if (parsed.ok === false) return parsed;
       record = parsed.record;
-      // the copy's own cut_at is known only now, and the pin must hold it
-      const held = g.pin(version, record.cut_at);
+      // the copy's own cut_at is known only now: the commit the lookup returned is the one judged, not a second lookup's
+      const held = g.accept(version, record.cut_at, at.sha);
       if (held.ok === false) return held;
     }
   }
