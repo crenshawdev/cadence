@@ -7,7 +7,7 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { releaseRecord, releasesDir, tagSafeVersion } from './agile-paths.mjs';
-import { gatherLocked, parseRelease, readRelease } from './agile-release.mjs';
+import { gatherLocked, parseRelease, readRelease, renderNotes } from './agile-release.mjs';
 import { underAgileLock, writeTogether } from './agile-records.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
@@ -74,7 +74,8 @@ export function writeRelease(agile, version, gitFor, reads) {
  * the record's `cut_at`; `standing` is where that commit stands on main and what the version is as a tag.
  * @typedef {{branch: string, main: string | undefined, commitDocs: boolean, current: () => string, tip: () => any, pin: (version: string, cutAt: string | null) => any,
  *   recordText: (sha: string, version: string) => any, standing: (version: string, pin: string | null) => any, contains: (tip: string, sha: string) => any,
- *   outside: (from: string, to: string, version: string) => any, merge: (sha: string, version: string) => any}} ReleaseGit
+ *   outside: (from: string, to: string, version: string) => any, merge: (sha: string, version: string) => any,
+ *   makeTag: (version: string, commit: string, text: string) => any}} ReleaseGit
  */
 
 /**
@@ -155,5 +156,39 @@ export function mergeRelease(agile, version, g) {
     const done = g.merge(/** @type {string} */ (pin), version);
     if (done.ok === false) return done;
     return { ...base, merged: done.merged, commit: done.commit };
+  });
+}
+
+/**
+ * A tag that is not this release's: lightweight, naming another commit, or only a name with a tag under it. Never moved or deleted by these calls.
+ * @param {string} version @param {{merge: string | null, tag: {kind: string, commit: string | null}}} st @param {string} nothing
+ */
+function stray(version, st, nothing) {
+  const kind = { annotated: 'an annotated tag', lightweight: 'a lightweight tag', under: 'a name with a tag under it' }[/** @type {'annotated' | 'lightweight' | 'under'} */ (st.tag.kind)];
+  const expected = st.merge === null ? "main doesn't hold the release's commit yet" : `the release's merge commit is ${st.merge}`;
+  return no(`${version} is ${kind}${st.tag.commit === null ? '' : ` naming ${st.tag.commit}`}, and ${expected}, so it is not this release's tag`, `delete it with git tag -d '${version}' if it can go, then re-run; ${nothing}`, 'stray-tag');
+}
+
+/**
+ * `release tag` (D-17, D-18): an annotated tag named the version on the release's merge commit on main, its message the notes rendered from the record. Found from main's first-parent line and never
+ * from the release branch's commit now; an existing tag is never moved, and the release's own is answered as already made.
+ * @param {string} agile @param {string} version @param {ReleaseGit} g
+ */
+export function tagRelease(agile, version, g) {
+  if (!tagSafeVersion(version)) return badVersion(version);
+  return underAgileLock(agile, () => {
+    const nothing = 'nothing was tagged';
+    const got = found(agile, version, g, nothing);
+    if (got.ok === false) return got;
+    const st = g.standing(version, got.pin);
+    if (st.ok === false) return st;
+    if (!st.merged || st.merge === null) {
+      return no(`${g.main} doesn't hold the release's commit, so there is no merge commit to tag`, `with HEAD on ${g.main}, run agile.mjs release merge --version ${version}, then re-run; ${nothing}`, 'not-merged');
+    }
+    const base = { ok: /** @type {const} */ (true), version, tag: version, main: g.main, commit: st.merge };
+    if (st.own) return { ...base, made: false, detail: `${version} is already the release's tag, so no tag was made` };
+    if (st.tag.kind !== 'none') return stray(version, st, nothing);
+    const made = g.makeTag(version, st.merge, renderNotes(got.record));
+    return made.ok === false ? made : { ...base, made: true };
   });
 }

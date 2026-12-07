@@ -990,6 +990,10 @@ export const CONTRACTS = {
     'release merge': {
       '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the release's annotated tag on its merge commit (D-17); the version is --version
+    'release tag': {
+      '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the record calls: a payload is the JSON file holding the record's content fields, an id the record named. Not required
     // here: a call with two of these would refuse on whichever is read first, so agile.mjs names the missing one itself
     'epic add': {

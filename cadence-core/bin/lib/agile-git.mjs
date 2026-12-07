@@ -9,7 +9,7 @@ import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
 import { readCurrentBranch } from './git-head.mjs';
-import { appendFile, atomicWrite, makeDir, withPlanningFileLock } from './planning-store.mjs';
+import { appendFile, atomicWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
 import { suiteBounds } from './test-seam.mjs';
 import { sleep } from './text-util.mjs';
 
@@ -723,6 +723,23 @@ export function pathsOutside(root, { from, to, dir }) {
   if (!got.ok) return mergeFailed(`list what changed between ${from.slice(0, 10)} and ${to.slice(0, 10)}`, got.timedOut);
   const folder = `${at.prefix}${dir}/`;
   return { ok: true, paths: got.stdout.split('\0').filter((p) => p !== '' && !p.startsWith(folder)) };
+}
+
+/**
+ * An annotated tag at a commit, its message the text of a file this call writes in the repository's own folder and removes: the text never rides a command line. The tag is never moved, so a name that exists fails.
+ * @param {string} root @param {string} name @param {string} commit @param {string} text @returns {{ok: true} | GitRefusal}
+ */
+export function makeTag(root, name, commit, text) {
+  const dir = git(root, ['rev-parse', '--absolute-git-dir']);
+  if (!dir.ok || dir.stdout.trim() === '') return failed(dir.timedOut ? 'answer in time' : 'find the repository');
+  const file = `${dir.stdout.trim()}/cadence-tag-${process.pid}.msg`;
+  try {
+    atomicWrite(file, text);
+    // verbatim: git's default would strip a line of the notes that starts with the comment character
+    return git(root, ['tag', '--annotate', '--cleanup=verbatim', '--file', file, name, commit]).ok ? { ok: true } : failed(`make the tag ${name}`);
+  } finally {
+    try { unlinkFile(file); } catch { /* the write never made it */ }
+  }
 }
 
 /**
