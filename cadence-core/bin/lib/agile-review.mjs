@@ -6,7 +6,7 @@
 // nothing is imported from planning/core.mjs, which reads its own argv when loaded, so the folder is read here the way its `readQueue` reads one
 'use strict';
 
-import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { RULINGS, deriveCounts, fixFileIssue, recordName } from './adjudication-record.mjs';
 import { usableFixCommit } from './filing-decision.mjs';
@@ -111,15 +111,22 @@ function readFires(agile, home, storyHome, sprintKey) {
   /** @type {string[]} */
   let names;
   try { names = readdirSync(home).sort((a, b) => a.localeCompare(b)); } catch (e) { return { fires, unreadable: [{ path: at(home), detail: why(e) }] }; }
-  /** @param {string} name @returns {string | null} the file's text, or null once it is listed as unreadable (a link, a FIFO or a folder is never opened) */
+  /** @param {string} name @returns {string | null} the file's text, or null once it is listed as unreadable (a link, a FIFO or a folder is never read) */
   const read = (name) => {
     const file = join(home, name);
+    const notPlain = 'not a regular file - a link wearing a record\'s name is not a record';
+    /** @type {number | undefined} */
+    let fd;
     try {
-      if (!lstatSync(file).isFile()) throw new Error('not a regular file - a link wearing a record\'s name is not a record');
-      return readFileSync(file, 'utf8');
+      // opened once, so what is checked is what is read: a file swapped for a FIFO after a name check can't block the run under the lock
+      fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      if (!fstatSync(fd).isFile()) throw new Error(notPlain);
+      return readFileSync(fd, 'utf8');
     } catch (e) {
-      unreadable.push({ path: at(file), detail: why(e) });
+      unreadable.push({ path: at(file), detail: e instanceof Error && /** @type {any} */ (e).code === 'ELOOP' ? notPlain : why(e) });
       return null;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
     }
   };
   /** @param {string} name @returns {{ok: true, value: any} | null} null once the file is listed as unreadable */
