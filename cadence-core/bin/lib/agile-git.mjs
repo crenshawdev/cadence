@@ -441,10 +441,13 @@ function mergeLocked(root, { into, sha, name, settled, open, subject, intoAt }) 
   if (left.length) return { ok: true, merged: false, commit: null, open: true, files: left };
   const message = subject ?? `Merge ${name} into ${into}`;
   // a caller that judged the merge against `intoAt` gets a commit made onto that commit and nowhere else: the ref moves only from it, so a branch that moved since is no merge's
+  /** @type {{ok: boolean, stdout: string, timedOut: boolean, refused?: GitRefusal}} */
   const made = intoAt === undefined ? merging(root, ['commit', '--no-edit', '-m', message]) : commitOnto(root, tip, sha, message);
   // a commit killed after it moved the branch (a slow post-commit hook) still landed: HEAD's parents say so, whatever the child answered
   const commit = landed(root, tip, sha);
   if (commit !== null) return { ok: true, merged: true, commit };
+  // a hook refused: no commit was made, so the trial is put back and the ref is where it was
+  if (made.refused) return abortMerge(root, sha) ? made.refused : mergeFailed(`abort the merge of ${name}, after a hook refused it`, false);
   if (intoAt !== undefined && !made.ok) {
     const now = git(root, ['rev-parse', 'HEAD']);
     if (now.ok && now.stdout.trim() !== tip) {
@@ -458,18 +461,57 @@ function mergeLocked(root, { into, sha, name, settled, open, subject, intoAt }) 
 }
 
 /**
+ * The hooks a `git merge` commit runs before it is made, in its order and honouring `core.hooksPath` (`git hook run` does): pre-merge-commit, prepare-commit-msg, commit-msg, the last two
+ * on a message file in the git dir that either may rewrite. The first one to fail refuses, by name. Answers the message as the hooks left it.
+ * @param {string} root @param {string} message @returns {{ok: true, file: string} | GitRefusal}
+ */
+function hooksBefore(root, message) {
+  const dir = git(root, ['rev-parse', '--absolute-git-dir']);
+  const at = place(root);
+  if (!dir.ok || dir.stdout.trim() === '' || at.ok === false) return failed('find the repository');
+  const gitDir = dir.stdout.trim();
+  const file = `${gitDir}/COMMIT_EDITMSG`;
+  try { atomicWrite(file, `${message}\n`); } catch { return failed('write the commit message'); }
+  for (const [hook, args] of /** @type {[string, string[]][]} */ ([['pre-merge-commit', []], ['prepare-commit-msg', [file, 'merge']], ['commit-msg', [file]]])) {
+    const ran = runHook(at.top, gitDir, hook, args);
+    if (ran.ok) continue;
+    return { ok: false, reason: 'hook-refused', detail: `the ${hook} hook ${ran.timedOut ? 'did not finish in time' : 'refused the merge commit'}${ran.out ? `:\n${ran.out}` : ''}`,
+      hint: `fix what the ${hook} hook objects to, or the hook, then re-run; nothing was merged` };
+  }
+  return { ok: true, file };
+}
+
+/**
+ * One hook of the repository, run as git runs it for a commit: from the work tree's top, with the index it commits. A hook that isn't there passes.
+ * @param {string} top @param {string} gitDir @param {string} hook @param {string[]} args @returns {{ok: boolean, timedOut: boolean, out: string}}
+ */
+function runHook(top, gitDir, hook, args) {
+  const got = spawnSync('git', ['hook', 'run', '--ignore-missing', hook, ...(args.length ? ['--', ...args] : [])],
+    { cwd: top, env: { ...process.env, GIT_INDEX_FILE: `${gitDir}/index` }, encoding: 'utf8', timeout: MERGE_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: LIST_BYTES, stdio: ['ignore', 'pipe', 'pipe'] });
+  return { ok: got.status === 0, timedOut: got.signal === 'SIGKILL', out: `${got.stderr ?? ''}${got.stdout ?? ''}`.trim().slice(-1000) };
+}
+
+/**
  * The open trial merge's commit, made with `tip` and `sha` as its parents and the index's tree, and put on the branch HEAD is on only from `tip`: the ref moves from that value or not at all, so it can't
- * land on a commit the caller never saw. The index and the working tree are the commit's already, and the merge's own state is dropped, as `git commit` would. Commit hooks don't run for it.
- * @param {string} root @param {string} tip @param {string} sha @param {string} message @returns {{ok: boolean, stdout: string, timedOut: boolean}}
+ * land on a commit the caller never saw. The index and the working tree are the commit's already, and the merge's own state is dropped, as `git commit` would. The hooks a merge commit runs run
+ * around it (`hooksBefore`, then post-commit and post-merge once the ref has moved, whose failure changes nothing); one that refuses is answered in `refused`, with the ref where it was.
+ * @param {string} root @param {string} tip @param {string} sha @param {string} message @returns {{ok: boolean, stdout: string, timedOut: boolean, refused?: GitRefusal}}
  */
 function commitOnto(root, tip, sha, message) {
+  const hooked = hooksBefore(root, message);
+  if (hooked.ok === false) return { ok: false, stdout: '', timedOut: false, refused: hooked };
   const tree = merging(root, ['write-tree']);
   if (!tree.ok) return tree;
   const signs = git(root, ['config', '--type=bool', '--get', 'commit.gpgsign']);
-  const made = merging(root, ['commit-tree', ...(signs.ok && signs.stdout.trim() === 'true' ? ['-S'] : []), tree.stdout.trim(), '-p', tip, '-p', sha, '-m', message]);
+  const made = merging(root, ['commit-tree', ...(signs.ok && signs.stdout.trim() === 'true' ? ['-S'] : []), tree.stdout.trim(), '-p', tip, '-p', sha, '-F', hooked.file]);
   if (!made.ok) return made;
   const moved = merging(root, ['update-ref', '-m', `commit (merge): ${message}`, 'HEAD', made.stdout.trim(), tip]);
-  if (moved.ok) merging(root, ['merge', '--quit']);
+  if (moved.ok) {
+    merging(root, ['merge', '--quit']);
+    const at = place(root);
+    const dir = git(root, ['rev-parse', '--absolute-git-dir']);
+    if (at.ok && dir.ok) for (const [hook, args] of /** @type {[string, string[]][]} */ ([['post-commit', []], ['post-merge', ['0']]])) runHook(at.top, dir.stdout.trim(), hook, args);
+  }
   return moved;
 }
 
