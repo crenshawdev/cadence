@@ -1711,7 +1711,16 @@ function finishWriting(dir, id, ground) {
       if (blocked) return { ...blocked, files: (blocked.files ?? []).map((f) => join(agileFrom, f)) };
       return { ok: true, was: had, sha, stories, carry, changed, kept: skip, renumbered: combined.renumbered, left };
     };
-    if (had.landing_branch === '') return open(null);
+    // the sprint's branch is judged before the release branch: a commit made on it since the start is work the review never showed, review.md asks the user about it, and a release-moved restarts without asking
+    const again = `drop the landing with agile.mjs sprint landing-drop --id ${sprint} and start it again with agile.mjs sprint landing-start --id ${sprint} --back ${had.going_back.join(',')}`;
+    const sprintMoved = (/** @type {boolean} */ goneIsFine) => {
+      const sp = readBranch(root, had.sprint_branch);
+      if (sp.ok === false) return sp;
+      // with nothing to merge, a branch already deleted is the finish's own last step, and a run again goes on past it
+      if (sp.sha === had.sprint_tip || (goneIsFine && sp.sha === null)) return null;
+      return stop('sprint-branch-moved', `${had.sprint_branch} is at ${String(sp.sha).slice(0, 10)}, and the landing read it at ${had.sprint_tip.slice(0, 10)}`, `${again}, which reads ${had.sprint_branch} again`);
+    };
+    if (had.landing_branch === '') return sprintMoved(true) ?? open(null);
     const at = readBranch(root, had.landing_branch);
     if (at.ok === false) return at;
     if (at.sha === null) return stop('landing-gone', `the start made ${had.landing_branch}, which doesn't exist`, `restore ${had.landing_branch} from a backup or a reflog, or start the landing again`);
@@ -1733,7 +1742,8 @@ function finishWriting(dir, id, ground) {
       const rel = readBranch(root, release);
       if (rel.ok === false) return rel;
       releaseAt = String(rel.sha);
-      const again = `drop the landing with agile.mjs sprint landing-drop --id ${sprint} and start it again with agile.mjs sprint landing-start --id ${sprint} --back ${had.going_back.join(',')}`;
+      const movedSprint = sprintMoved(false);
+      if (movedSprint) return movedSprint;
       // a release branch that only changed records since the start (a revert the records-collision hint asks for) holds nothing a suite ran against
       const records = rel.sha === had.landing_base ? { ok: true, only: true } : changedOnlyUnder(root, { from: had.landing_base, to: String(rel.sha), dir: agileFrom });
       if (records.ok === false) return records;
@@ -1742,11 +1752,6 @@ function finishWriting(dir, id, ground) {
       if (meet.ok === false) return meet;
       if (!records.only || meet.sha !== had.landing_base) {
         return stop('release-moved', `${release} is at ${String(rel.sha).slice(0, 10)}, and the suite ran on picks made at ${had.landing_base.slice(0, 10)}`, `${again}, which picks and runs the suite on ${release}'s new tip`);
-      }
-      const sp = readBranch(root, had.sprint_branch);
-      if (sp.ok === false) return sp;
-      if (sp.sha !== had.sprint_tip) {
-        return stop('sprint-branch-moved', `${had.sprint_branch} is at ${String(sp.sha).slice(0, 10)}, and the landing read it at ${had.sprint_tip.slice(0, 10)}`, `${again}, which reads ${had.sprint_branch} again`);
       }
     }
     return { ...opened, releaseAt };
