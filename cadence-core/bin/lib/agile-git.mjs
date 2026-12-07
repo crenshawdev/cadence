@@ -211,8 +211,8 @@ function place(root) {
  * The paths an ignored file would be lost under: every path the incoming side added or changed since the merge base, and any leading part of one
  * that an ignored file holds where the merge needs a folder. Git treats an ignored file as expendable: a trial merge would overwrite it, and the
  * abort would then remove the path with the bytes gone. The trial runs with directory renames off (see mergeInto), so a file lands where the
- * incoming side put it. A file/directory conflict moves a file to `<path>~HEAD` or `<path>~<commit>` (and a `_0`, `_1`... after it when that name is taken), and git's merge
- * overwrites an ignored file there too, with or without --no-overwrite-ignore, so those names are guarded for every path and every folder above one. A history with more than one best
+ * incoming side put it. A file/directory conflict moves a file to `<path>~HEAD` or `<path>~<commit>` (and a `_0`, `_1`... after it when that name is taken, with no bound), and git's merge
+ * overwrites an ignored file there too, with or without --no-overwrite-ignore, so every name that begins that way is guarded for every path and every folder above one. A history with more than one best
  * common ancestor merges on a virtual base, so a path is guarded when it differs from any of them. A name that isn't UTF-8 can't be read back from git's text, so it is refused.
  * @param {string} root @param {string} sha @returns {{ok: true, paths: string[], sub: boolean} | GitRefusal}
  */
@@ -226,9 +226,7 @@ function ignoredInTheWay(root, sha) {
     if (!added.ok) return mergeFailed('list what the merge would write', added.timedOut);
     for (const p of added.stdout.split('\0')) if (p !== '') wanted.add(p);
   }
-  const folders = new Set([...wanted].flatMap((p) => p.split('/').map((_, n, parts) => parts.slice(0, n + 1).join('/'))));
-  const moved = [...folders].flatMap((q) => [`HEAD`, sha].flatMap((label) => [`${q}~${label}`, ...Array.from({ length: 10 }, (_, n) => `${q}~${label}_${n}`)]));
-  return ignoredAmong(root, [...wanted, ...moved]);
+  return ignoredAmong(root, [...wanted], false, ['HEAD', sha]);
 }
 
 
@@ -239,9 +237,10 @@ function ignoredInTheWay(root, sha) {
  * where the working tree has a folder holding an ignored file is guarded too: git lists the leaf under it, which is neither the path nor a folder above it.
  * `wanted` is as git prints it, from the repository's top: each is looked up there, git's status is asked about it there, and what it prints is compared there. The paths
  * answered are from the project's folder (`../` for one above it), and `sub` says the project is below the top, so a refusal can say which paths it names.
- * @param {string} root @param {string[]} wanted @param {boolean} [untracked] @returns {{ok: true, paths: string[], sub: boolean} | GitRefusal}
+ * `labels` are the names git gives the two sides of a conflict (`HEAD`, and the incoming commit, or for a pick the start of its ID): a name that begins `<path>~<label>`, for the path and every folder above it, is guarded too.
+ * @param {string} root @param {string[]} wanted @param {boolean} [untracked] @param {string[]} [labels] @returns {{ok: true, paths: string[], sub: boolean} | GitRefusal}
  */
-function ignoredAmong(root, wanted, untracked = false) {
+function ignoredAmong(root, wanted, untracked = false, labels = []) {
   const odd = wanted.find((p) => p.includes('\uFFFD'));
   if (odd !== undefined) {
     return /** @type {GitRefusal} */ ({ ok: false, reason: 'unreadable-path', detail: `the incoming commit tracks a path whose name isn't UTF-8 (${JSON.stringify(odd)}), so the merge can't check what it would overwrite`,
@@ -253,7 +252,9 @@ function ignoredAmong(root, wanted, untracked = false) {
   // a volume that folds case finds Build.cache for build.cache, and git's pathspec doesn't, so each name is looked up as the volume holds it
   const folds = git(root, ['config', '--type=bool', '--get', 'core.ignorecase']);
   const fold = folds.ok && folds.stdout.trim() === 'true';
-  const there = [...new Set(wanted.flatMap((p) => occupants(top, p, fold)))];
+  const folders = new Set(labels.length ? wanted.flatMap((p) => p.split('/').map((_, n, parts) => parts.slice(0, n + 1).join('/'))) : []);
+  const moved = [...folders].flatMap((q) => conflictNames(top, q, labels, fold));
+  const there = [...new Set([...wanted, ...moved].flatMap((p) => occupants(top, p, fold)))];
   const found = [];
   for (let i = 0; i < there.length; i += 200) {
     const chunk = there.slice(i, i + 200);
@@ -265,6 +266,20 @@ function ignoredAmong(root, wanted, untracked = false) {
     for (const q of chunk) if (ignored.some((i) => i.replace(/\/$/, '') === q || (i.endsWith('/') && q.startsWith(i)) || i.startsWith(`${q}/`)) || loose.some((u) => u === q || u.startsWith(`${q}/`))) found.push(q);
   }
   return { ok: true, paths: prefix === '' ? found : found.map((q) => posix.relative(prefix.replace(/\/$/, ''), q)), sub: prefix !== '' };
+}
+
+/**
+ * The names the working tree holds beside `q` that begin `<q's name>~<label>`: where a file/directory conflict moves a file, whatever its counter has reached. With `fold`, case is not compared.
+ * @param {string} root @param {string} q @param {string[]} labels @param {boolean} fold
+ */
+function conflictNames(root, q, labels, fold) {
+  const at = q.lastIndexOf('/');
+  const [parent, name] = at < 0 ? ['', q] : [q.slice(0, at), q.slice(at + 1)];
+  const same = (/** @type {string} */ n) => (fold ? n.toLowerCase() : n);
+  /** @type {string[]} */
+  let names;
+  try { names = readdirSync(parent === '' ? root : `${root}/${parent}`); } catch { return []; }
+  return names.filter((n) => labels.some((l) => same(n).startsWith(same(`${name}~${l}`)))).map((n) => (parent === '' ? n : `${parent}/${n}`));
 }
 
 /**
@@ -933,7 +948,8 @@ function pickLocked(root, { branch, base, done, picks }) {
     if (!names.ok) return mergeFailed('list what a pick would write', names.timedOut);
     added.push(...names.stdout.split('\0').filter((p) => p !== ''));
   }
-  const way = ignoredAmong(root, [...new Set(added)], true);
+  // a pick names its side of a conflict by the start of its ID and its subject, which the four characters git's shortest abbreviation holds stand for
+  const way = ignoredAmong(root, [...new Set(added)], true, ['HEAD', ...picks.map((p) => p.slice(0, 4))]);
   if (way.ok === false) return way;
   if (way.paths.length) {
     return { ok: false, reason: 'ignored-in-the-way', detail: `the picks would write over ${way.paths.join(', ')}, where this working tree holds an ignored or an untracked file${way.sub ? ' (paths from the project\'s folder)' : ''}`,
