@@ -965,7 +965,19 @@ function releaseGit(dir, { release, root, git, commitDocs }) {
     recordText: (/** @type {string} */ sha, /** @type {string} */ version) => readFileAt(root, sha, reads.rel(version)),
     standing: reads.standing,
     contains: (/** @type {string} */ tip, /** @type {string} */ sha) => commitHolds(root, tip, sha),
-    outside: (/** @type {string} */ from, /** @type {string} */ to, /** @type {string} */ version) => pathsOutside(root, { from, to, dir: fromRoot(root, resolve(join(releasesDir(agile), version))) }),
+    outside: (/** @type {string} */ from, /** @type {string} */ to, /** @type {string} */ version) => {
+      const dir = fromRoot(root, resolve(join(releasesDir(agile), version)));
+      const cut = pathsOutside(root, { from, to, dir });
+      if (cut.ok === false) return cut;
+      // git merges from where main and the pin meet, and a change undone after main took it leaves the cut and the pin alike: where that point is past the cut, what the merge applies counts too
+      const base = mergeBaseOf(root, /** @type {string} */ (main), to);
+      if (base.ok === false || base.sha === '') return base.ok === false ? base : cut;
+      const before = commitHolds(root, from, base.sha);
+      if (before.ok === false) return before;
+      if (before.held) return cut;
+      const applied = pathsOutside(root, { from: base.sha, to, dir });
+      return applied.ok === false ? applied : { ok: /** @type {const} */ (true), paths: [...new Set([...cut.paths, ...applied.paths])] };
+    },
     // the commit is the pin, handed over by name, so the release branch's ref is never read again after it was pinned (D-18)
     merge: (/** @type {string} */ sha, /** @type {string} */ version) => mergeInto(root, { into: /** @type {string} */ (main), sha, name: release, subject: `Release ${version}: merge ${release} into ${main}` }),
     makeTag: (/** @type {string} */ version, /** @type {string} */ commit, /** @type {string} */ text) => makeTag(root, version, commit, text),
