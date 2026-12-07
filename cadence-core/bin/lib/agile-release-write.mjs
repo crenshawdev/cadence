@@ -32,7 +32,7 @@ export function writeRelease(agile, version, gitFor, reads) {
     }
     const tagged = reads.tagged(version);
     if (tagged.ok === false) return tagged;
-    if (tagged.exists) return no(`${version} is already a tag, and a tag is never moved`, 'give --version a version no tag has used, then re-run; nothing was written', 'version-taken');
+    if (tagged.exists) return no(`${version} is already a tag or has a tag under it, and a tag is never moved`, 'give --version a version no tag has used, then re-run; nothing was written', 'version-taken');
     const on = reads.current();
     if (on !== reads.branch) {
       return no(`HEAD is on ${on || 'no branch'}, and a release is made on the release branch ${reads.branch}`, `run git switch ${reads.branch}, then re-run; nothing was written`, 'wrong-branch');

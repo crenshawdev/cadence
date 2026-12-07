@@ -55,14 +55,15 @@ export function readBranch(root, name) {
 }
 
 /**
- * Whether a tag by this name exists, local refs only. The name is the caller's to have checked as a version git takes as a tag, so it holds no pattern character.
+ * Whether the name is taken as a tag, local refs only: a tag by that name, or one under it as a child ref (`1.0.0/rc1`), since git can't make a ref that is a directory of another. The name is the caller's
+ * to have checked as a version git takes as a tag, so it holds no pattern character.
  * @param {string} root @param {string} name @returns {{ok: true, exists: boolean} | GitRefusal}
  */
 export function readTag(root, name) {
   const full = `refs/tags/${name}`;
   const got = git(root, ['for-each-ref', '--format=%(refname)', full]);
   if (!got.ok) return failed(`list the tag ${name}`);
-  return { ok: true, exists: got.stdout.split('\n').includes(full) };
+  return { ok: true, exists: got.stdout.split('\n').some((ref) => ref === full || ref.startsWith(`${full}/`)) };
 }
 
 /**
