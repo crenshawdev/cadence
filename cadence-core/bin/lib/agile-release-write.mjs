@@ -223,6 +223,14 @@ export function tagRelease(agile, version, g) {
     const at = g.tip();
     if (at.ok === false) return at;
     if (at.sha === null) return no(`the release branch ${g.branch} doesn't exist, so there is no telling whether the release's commit was made on it`, `run agile.mjs release-branch, then re-run; ${nothing}`, 'no-release-branch');
+    // a tag is never moved, so its notes are the committed record's: a working copy that differs from the pin's is not what the release was made from
+    if (g.commitDocs && got.text !== null) {
+      const copy = got.pin === null ? { ok:  (true), text: null } : g.recordText(got.pin, version);
+      if (copy.ok === false) return copy;
+      if (copy.text !== got.text) {
+        return no(`the record for ${version} in the working tree differs from the committed one, and a tag is never moved`, `restore releases/${version}/release.json to the committed copy (git restore), then re-run; ${nothing}`, 'record-uncommitted');
+      }
+    }
     const made = g.makeTag(version, st.merge, renderNotes(got.record));
     return made.ok === false ? made : { ...base, made: true };
   });
