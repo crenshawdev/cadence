@@ -118,6 +118,9 @@ function readFires(agile, home, storyHome, sprintKey) {
     /** @type {number | undefined} */
     let fd;
     try {
+      // the name is refused first because Node leaves O_NOFOLLOW undefined on Windows, where the open alone would follow a link
+      const named = lstatSync(file);
+      if (named.isSymbolicLink() || !named.isFile()) throw new Error(notPlain);
       // opened once, so what is checked is what is read: a file swapped for a FIFO after a name check can't block the run under the lock
       fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       if (!fstatSync(fd).isFile()) throw new Error(notPlain);
