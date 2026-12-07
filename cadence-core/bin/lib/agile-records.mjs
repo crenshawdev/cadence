@@ -7,6 +7,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   addItem, appendEntry, backlogProblem, combineBacklogs, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
 } from './agile-backlog.mjs';
@@ -2005,11 +2006,8 @@ export function splitBacklogStory(agile, id, input) {
       epic: story.epic, size: e.size ?? '', item: story.item, plan: e.plan ?? '', result: e.result ?? '', status: 'backlog',
       // the story being split keeps what it holds, and a part that is new starts with none
       ...(i === 0 ? { ...freshBuild(), range: story.range, no_commit: story.no_commit } : freshBuild()), requirements: e.requirements ?? story.requirements }));
-    // the file as a read takes it: one from before releases lacks `requirements`, so a first part that changes nothing is compared with the file filled in
-    const onDisk = readFileSync(storyRecord(agile, id), 'utf8');
-    const parsed = JSON.parse(onDisk);
-    const asRead = 'requirements' in parsed ? onDisk : recordText({ ...parsed, requirements: [] });
-    if (recordText(records[0]) === asRead) {
+    // the story as the read took it, in whatever field order the file holds: an older file lacks fields the fill supplies, so its bytes can't be compared
+    if (isDeepStrictEqual(records[0], story)) {
       return noHint(`the first part leaves ${id} as it is, so the split would only add stories`, 'no-change', "make the first part the story's own smaller share, then re-run; nothing was written");
     }
     const cut = cutEntry(listed.backlog, id, ids);
