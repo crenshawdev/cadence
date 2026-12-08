@@ -28,7 +28,12 @@ when its list is empty:
 ```
 Archived into .planning/_archive-old-path/: {switch.archive, comma-separated}
 Left where it is: {switch.leave, comma-separated}
+Copied into .planning/agile/:
+  {each line of switch.copy}
 ```
+
+The copy group is `switch.copy`'s lines under its heading, and is left out when
+that list is empty.
 
 Ask once, no option recommended:
 
@@ -87,7 +92,7 @@ git --literal-pathspecs commit -m "docs: move to the agile path" -- "$@" '<each 
 
 <step name="report">
 ```
-Switched: {N of start's switched.archive} paths archived (switch or finish)
+Switched: {N of start's switched.archive} paths archived, {N of start's switched.copy} things copied (switch or finish)
 Marked: on the agile path (mark)
 Already on the agile path (already)
 Commit: {hash, or "none - " and why}
