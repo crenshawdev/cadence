@@ -30,6 +30,23 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   every later story's plan and build follow the standing rules. Tests:
   `tests/agile-retro.test.mjs`, `tests/agile-rules.test.mjs`,
   `tests/agile-retrospective.test.mjs`, `tests/agile-next.test.mjs`.
+- **`/cad-agile` switches an old-path project once its release has landed,
+  keeps its open work, and converts a 4.5.x agile project.** The switch waits
+  until the release has landed: no open cycle, no deferred finding waiting for
+  a ruling and no carried risk rulings. It copies the open work as it
+  archives: open captures become backlog items, the open requirements and the
+  highest number of each prefix go to `.planning/agile/REQUIREMENTS.md`, and the project file and the
+  two ledgers are copied. The list it shows before asking includes what is
+  copied, and `config.json` and the code map stay where they are.
+  `/cad-agile --brief` refuses a design whose requirement IDs are at or below a
+  carried highest. On a project the agile path of Cadence 4.5.0 to 4.7.0 made,
+  `/cad-agile` offers to convert it: the open release becomes one epic,
+  unfinished epics and stories become backlog items, and finished work is
+  archived inside `.planning/agile/`. Every other command's refusal of such a
+  project names `/cad-agile`, and a conversion stopped partway is finished by
+  the next run. Tests: `tests/agile-carry.test.mjs`,
+  `tests/agile-convert.test.mjs`, `tests/agile-conversion.test.mjs`,
+  `tests/agile-journeys.test.mjs`.
 
 ### Changed
 
