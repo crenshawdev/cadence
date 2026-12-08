@@ -65,16 +65,16 @@ function section(text, heading) {
   return start < 0 ? null : lines.slice(start + 1, end).join('\n').trim();
 }
 
-/** The bullets of a section, each without its marker. @param {string} text @param {string} heading */
-const bullets = (text, heading) => (section(text, heading) ?? '').split('\n').filter((l) => /^[-*] /.test(l)).map((l) => l.slice(2).trim());
-
-/** An epic's file as 4.5.1 wrote it, or null when it holds no readable status, no requirements or no Decisions section. @param {string} text */
+/** An epic's file as 4.5.1 wrote it, or null when it holds no readable status, no requirements, no Decisions section or a Done when line that isn't a bullet. @param {string} text */
 function readEpic(text) {
   const f = fieldsOf(text);
   const status = /^status:[ \t]*(\S+)[ \t]*$/m.exec(FRONTMATTER_RE.exec(text)?.[1] ?? '')?.[1] ?? '';
   const requirements = listed(f?.get('requirements'));
   if (!STATUSES.includes(status) || !requirements.length || section(text, '## Decisions') === null) return null;
-  return { status, requirements, title: f?.get('title') ?? '', outcome: section(text, '## Outcome') ?? '', done_when: bullets(text, '## Done when') };
+  // a wrapped bullet or a prose line would be lost from the item's done-when, so it refuses, as a story's Accepted when does
+  const checks = (section(text, '## Done when') ?? '').split('\n').filter((l) => l.trim() !== '');
+  if (!checks.every((l) => /^[-*] /.test(l))) return null;
+  return { status, requirements, title: f?.get('title') ?? '', outcome: section(text, '## Outcome') ?? '', done_when: checks.map((l) => l.slice(2).trim()) };
 }
 
 /** A story's file as 4.5.1 wrote it, or null. @param {string} text */
@@ -127,11 +127,11 @@ function readRequirements(text) {
     else if (part === 'deferred' && line === 'None.' && !none) none = true;
     else {
       const m = /^- \*\*([^*]+)\*\*: (.+)$/.exec(line);
-      if (!m || !isRequirementId(m[1]) || seen.has(m[1]) || part === null || (part === 'held' && category === null)) {
+      if (!m || !isRequirementId(m[1]) || seen.has(keyOf(m[1])) || part === null || (part === 'held' && category === null)) {
         whole = false;
         continue;
       }
-      seen.add(m[1]);
+      seen.add(keyOf(m[1]));
       (part === 'held' ? requirements : deferred).push({ id: m[1], text: m[2] });
     }
   }
@@ -189,6 +189,11 @@ export function convertPlan(planningRoot) {
   const agile = agileDir(planningRoot);
   const root = lstatOf(agile);
   if (root !== null && (root.isSymbolicLink() || !root.isDirectory())) return no('convert-agile-dir', `${agile} is not a real folder`);
+  // a link here would have the closing moves land outside the project, and the archive move rename only the link
+  for (const dir of [releasesDir(agile), epicsDir(agile)]) {
+    const st = lstatOf(dir);
+    if (st !== null && (st.isSymbolicLink() || !st.isDirectory())) return no('convert-agile-dir', `${dir} is not a real folder`);
+  }
   if (lstatOf(convertArchive(agile)) !== null) {
     return no('convert-archive', `${convertArchive(agile)} is already there, and the conversion archives the 4.5.x files in that folder`, 'move that folder aside, then re-run; nothing was written');
   }
@@ -206,6 +211,11 @@ export function convertPlan(planningRoot) {
   if (closings.length > 1) return no('convert-unreadable', `${releasesDir(agile)} holds more than one close under way: ${closings.join(', ')}`);
   const closing = closings[0] ?? null;
   if (closing !== null && !tagSafeVersion(closing)) return no('convert-unreadable', `${closingDir(agile, closing)} is not a close of a version git would take as a tag`);
+  // the close's moves skip themselves when releases/<v> is there, which would leave the open release's files at the top and overwrite its requirements
+  if (closing !== null && names.includes(closing)) {
+    return no('convert-unreadable', `${join(releasesDir(agile), closing)} and ${closingDir(agile, closing)} are both there, so which one holds the close of ${closing} isn't known`,
+      'keep the one you want and move the other aside, then re-run; nothing was written');
+  }
   /** @type {{version: string, at: number, home: string}[]} */
   const homes = [];
   for (const version of names.filter((n) => !n.startsWith('.'))) {
@@ -323,13 +333,13 @@ function openRelease(agile, top) {
     const file = join(epicsDir(agile), id, 'epic.md');
     const got = textOf(file);
     const epic = 'text' in got ? readEpic(got.text) : null;
-    if (epic === null) return no('convert-unreadable', `${file} ${'why' in got ? got.why : 'is not an epic file 4.5.1 wrote (it needs a status, a requirements line and a "## Decisions" section)'}`);
-    if (epic.status === 'done') {
-      for (const r of epic.requirements) doneKeys.add(keyOf(r));
-      continue;
+    if (epic === null) return no('convert-unreadable', `${file} ${'why' in got ? got.why : 'is not an epic file 4.5.1 wrote (it needs a status, a requirements line, a "## Decisions" section and only bullets under "## Done when")'}`);
+    if (epic.status === 'done') for (const r of epic.requirements) doneKeys.add(keyOf(r));
+    else {
+      const refused = add(file, { name: epic.title || name, done_when: epic.done_when, outcome: epic.outcome, requirements: epic.requirements });
+      if (refused) return refused;
     }
-    const refused = add(file, { name: epic.title || name, done_when: epic.done_when, outcome: epic.outcome, requirements: epic.requirements });
-    if (refused) return refused;
+    // a story is read under every epic, since one not done under a done epic is unfinished work
     /** @type {string[]} */
     let files = [];
     try { files = readdirSync(join(epicsDir(agile), id)); } catch (e) { return no('convert-unreadable', `${join(epicsDir(agile), id)} can't be read (${/** @type {any} */ (e).code ?? e})`); }
@@ -351,9 +361,13 @@ function openRelease(agile, top) {
   if (held === null || held.title === null || !held.whole) {
     return no('convert-unreadable', `${reqFile} ${'why' in reqText ? reqText.why : 'is not a requirements file 4.5.1 wrote whole, so what is still open in it is not known'}`);
   }
+  // a requirement a done epic lists stays open when an item built from the release still names it
+  const named = new Set(backlog.items.flatMap((it) => it.requirements.map(keyOf)));
   /** @type {Map<string, {id: string, text: string}>} */
   const open = new Map();
-  for (const q of [...held.requirements, ...held.deferred]) if (!doneKeys.has(keyOf(q.id)) && !open.has(keyOf(q.id))) open.set(keyOf(q.id), q);
+  for (const q of [...held.requirements, ...held.deferred]) {
+    if ((!doneKeys.has(keyOf(q.id)) || named.has(keyOf(q.id))) && !open.has(keyOf(q.id))) open.set(keyOf(q.id), q);
+  }
 
   const goal = section(/** @type {{text: string}} */ (releaseText).text, '## Goal') ?? '';
   const epic = { id: epicId, name: release.title, outcome: goal, status: 'open', requirements: [...new Set(backlog.items.flatMap((it) => it.requirements))], spine_decisions: [], source: '' };
@@ -363,7 +377,7 @@ function openRelease(agile, top) {
 }
 
 /** The files a close moves into its folder, in the order 4.5.1 moves them. @param {string} agile */
-const closeFiles = (agile) => [epicsDir, requirementsFile, releaseFile].map((home) => basename(home(agile)));
+export const closeFiles = (agile) => [epicsDir, requirementsFile, releaseFile].map((home) => basename(home(agile)));
 
 /**
  * The moves that finish a close under way: each of `files` into the close's folder, then the folder renamed to the version, the one rename

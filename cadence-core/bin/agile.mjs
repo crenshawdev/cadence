@@ -73,9 +73,9 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
-import { OLD_PATH_ARCHIVED, agileDeclinedFile, agileDir, agileFiledFile, backlogFile, convertArchive, epicFile, epicsDir, landingFile, landingGlob, landingOutFile, landingOutGlob, leftBehindDir, oldPathArchive, projectFile, releaseRecord, releasesDir, requirementsFile, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { OLD_PATH_ARCHIVED, agileDeclinedFile, agileDir, agileFiledFile, backlogFile, closingVersion, convertArchive, epicFile, epicsDir, landingFile, landingGlob, landingOutFile, landingOutGlob, leftBehindDir, oldPathArchive, projectFile, releaseRecord, releasesDir, requirementsFile, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
-import { finishConverted, runConversion } from './lib/agile-convert.mjs';
+import { closeFiles, finishConverted, runConversion } from './lib/agile-convert.mjs';
 import { COPIED, hasHighest, readCarry } from './lib/agile-carry.mjs';
 import { addItem } from './lib/agile-backlog.mjs';
 import { nextStep, reviewStanding, sprintStanding } from './lib/agile-step.mjs';
@@ -498,7 +498,8 @@ function stageSwitch(dir) {
   const archive = fromRoot(root, oldPathArchive(resolve(dir)));
   const agile = agileDir(resolve(dir));
   // where a moved file sat and where it went: the old path's files into its archive, a 4.5.x project's into the conversion's
-  const homes = [[planning, archive], [fromRoot(root, agile), fromRoot(root, convertArchive(agile))]];
+  const convertTo = fromRoot(root, convertArchive(agile));
+  const homes = [[planning, archive], [fromRoot(root, agile), convertTo]];
   // the names come from the repository, so a `*` in one is a name, never a pattern that sweeps up its neighbours
   const git = (/** @type {string[]} */ args) => boundedRun('git', ['--literal-pathspecs', ...args], { cwd: root, timeout: CHILD_TIMEOUT_MS });
   const failed = (/** @type {string} */ what) => refuse({ reason: 'git-failed', detail: `git couldn't ${what}`,
@@ -507,21 +508,35 @@ function stageSwitch(dir) {
   if (!listed.ok) return failed(`list what it tracks under ${planning}`);
   // moved means gone from where git tracks it, so a file the user writes later under an archived name is theirs; the
   // marker and the new ignore file take their old places, so those two copies count until HEAD holds them
-  const rewritten = [statePath(resolve(dir)), recordsPath(resolve(dir), '.gitignore')].map((f) => fromRoot(root, f));
-  const committed = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', archive]).stdout.split('\0'));
+  // a close under way takes the requirements file into its folder, and the conversion writes a new one in its place
+  const rewritten = [statePath(resolve(dir)), recordsPath(resolve(dir), '.gitignore'), requirementsFile(agile)].map((f) => fromRoot(root, f));
+  const committed = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...homes.map(([, to]) => to)]).stdout.split('\0'));
+  const tracked = new Set(listed.stdout.split('\0'));
+  const base45 = fromRoot(root, agile);
+  const closed = (() => { try { return readdirSync(join(root, convertTo, 'releases')).filter((n) => !n.startsWith('.')); } catch { return []; } })();
+  // where a conversion put a file: a close under way takes epics/, REQUIREMENTS.md and release.md into releases/<version>/ before that folder is archived
+  const copiesOf = (/** @type {string} */ base, /** @type {string} */ to, /** @type {string} */ rel) => {
+    if (base !== base45) return [`${to}/${rel}`];
+    const parts = rel.split('/');
+    const closing = parts[0] === 'releases' && parts.length > 2 ? closingVersion(parts[1]) : null;
+    if (closing !== null) return [`${to}/releases/${closing}/${parts.slice(2).join('/')}`];
+    // a closed release's own file at the same name has its own old place, and that's not this one's copy
+    return closeFiles(agile).includes(parts[0]) ? [`${to}/${rel}`, ...closed.filter((v) => !tracked.has(`${base}/releases/${v}/${rel}`)).map((v) => `${to}/releases/${v}/${rel}`)] : [`${to}/${rel}`];
+  };
   const moved = homes.flatMap(([base, to]) => listed.stdout.split('\0').filter((p) => p.startsWith(`${base}/`) && !p.startsWith(`${archive}/`) && !p.startsWith(`${to}/`))
-    .map((old) => ({ old, base, copy: `${to}/${old.slice(base.length + 1)}` })))
+    .flatMap((old) => copiesOf(base, to, old.slice(base.length + 1)).map((copy) => ({ old, base, copy }))))
     .filter(({ old, copy }) => (lstatOf(join(root, copy))?.isFile() || lstatOf(join(root, copy))?.isSymbolicLink())
       && (rewritten.includes(old) ? !committed.has(copy) : lstatOf(join(root, old)) === null));
   // the copy's files: while HEAD holds no agile/REQUIREMENTS.md, which every copy writes, the switch's commit has yet to take them
   const targets = copyTargets(resolve(dir)).map((f) => fromRoot(root, f));
   const inHead = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...targets]).stdout.split('\0'));
-  const switched = lstatOf(oldPathArchive(resolve(dir))) !== null;
+  // the conversion's own archive says a conversion ran, even where the 4.5.0 switch that made the project left its archive too
+  const switched = lstatOf(oldPathArchive(resolve(dir))) !== null && lstatOf(convertArchive(agile)) === null;
   const copied = !switched || inHead.has(fromRoot(root, requirementsFile(agile)))
     ? [] : targets.filter((p) => lstatOf(join(root, p))?.isFile() && !inHead.has(p));
   const written = switched ? [] : conversionWrites(root, resolve(dir), git);
   if (!moved.length && !copied.length && !written.length) return emit({ ok: true, staged: 0, paths: [] });
-  const wanted = [...moved.map((m) => m.copy), ...copied, ...written];
+  const wanted = [...new Set([...moved.map((m) => m.copy), ...copied, ...written])];
   /** @type {Set<string>} */
   const ignored = new Set();
   // git answers each ignored one, and exits 1 with none
@@ -541,7 +556,7 @@ function stageSwitch(dir) {
   const paths = [...new Set(moved.map(top))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const [base, to] of homes) if (moved.some((m) => m.base === base && add.includes(m.copy))) paths.push(to);
   paths.push(...[...copied, ...written].filter((p) => add.includes(p)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
-  emit({ ok: true, staged: add.length, paths });
+  emit({ ok: true, staged: add.length, paths: [...new Set(paths)] });
 }
 
 /**
