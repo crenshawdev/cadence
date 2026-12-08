@@ -18,7 +18,8 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" setup
 ```
 
 On `ok:false` from `agile.mjs`, print `detail` and `hint`, one line each, and
-stop. Keep the check's `digest` and the setup's `open` list.
+stop, except for reason `agile-needs-converting`, which goes on to the ask: that
+check gave no `digest`. Keep the check's `digest` and the setup's `open` list.
 </step>
 
 <step name="ask">
@@ -45,12 +46,35 @@ Ask once, no option recommended:
 
 On Stop, end the run.
 
+When the check refused with `agile-needs-converting`, say in one line what
+converting does: the open release becomes one epic, unfinished epics and
+stories become backlog items, and finished work is archived inside
+`.planning/agile/`. Ask once, no option recommended:
+
+- header: "Convert"
+- question: "Convert this project to the agile path of this Cadence? Its other commands refuse it until you do."
+- options:
+  - "Convert - as described"
+  - "Stop - nothing is written"
+
+On Stop, end the run.
+
 Then, when `open` lists anything, read
 `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/agile-setup.md` and run its ask
 step before anything is written.
 </step>
 
 <step name="start">
+After a yes to Convert, run the conversion first:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" convert
+```
+
+On `ok:false`, print `detail` and `hint` as above and end the run. Then start,
+without `--expect` after a convert (the check gave no digest), which also
+finishes a conversion stopped after its marker:
+
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" start --expect <the check's digest>
 ```
@@ -80,8 +104,9 @@ printed `NO_COMMITS`; else the report says `Commit: none - nothing to commit`.
 
 The commit takes the marker, the records ignore file and `stage-switch`'s paths,
 nothing else the user staged, and pushes nothing. Add each path, single-quoted,
-to the `git commit` line only. The message is "docs: move to the agile path"
-when `stage-switch` named paths, else "docs: start the agile path":
+to the `git commit` line only. The message is "docs: convert to the agile path"
+after a convert, else "docs: move to the agile path" when `stage-switch` named
+paths, else "docs: start the agile path":
 
 ```
 set -- .planning/records/state.json .planning/records/.gitignore
@@ -94,7 +119,8 @@ git --literal-pathspecs commit -m "docs: move to the agile path" -- "$@" '<each 
 ```
 Switched: {N of start's switched.archive} paths archived, {N of start's switched.copy} things copied (switch or finish)
 Marked: on the agile path (mark)
-Already on the agile path (already)
+Already on the agile path (already, and no convert ran)
+Converted: epic {convert's epic}, {convert's items} backlog items, {N of convert's archived} paths archived (convert)
 Commit: {hash, or "none - " and why}
 ```
 </step>
