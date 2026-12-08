@@ -322,9 +322,11 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/git-publish.mjs" authorized --dir <
    main's merge commit, so this step makes none, whatever `git.create_tag` says.
    With no such tag, say in one line that `/cad-release` finishes the release.
    With the tag here and `git ls-remote --tags origin '<version>'` printing
-   nothing, run `git merge-base --is-ancestor '<version>^{commit}' 'origin/<base>'`:
-   exit 0 goes on to the question below, exit 1 says in one line that main's
-   merge has to reach the remote before the tag, and asks nothing.
+   nothing, run `git merge-base --is-ancestor '<version>^{commit}' 'origin/<main>'`
+   (`<main>`: the first `git.protected_branches` entry, which `/cad-release`
+   merged into, whatever the base is): exit 0 goes on to the question below,
+   exit 1 says in one line that main's merge has to reach the remote before the
+   tag, and asks nothing.
 
    Ask separately whether to push the tag, one this run cut or the one
    `/cad-release` made (references/git-publish.md rails; never auto-push a tag):
