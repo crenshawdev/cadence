@@ -4,9 +4,10 @@
 'use strict';
 
 import { createHash } from 'node:crypto';
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { addItem, decisionsProblem, requirementsProblem } from './agile-backlog.mjs';
-import { backlogFile, epicFile, epicsDir } from './agile-paths.mjs';
+import { highestIds, readHighest } from './agile-carry.mjs';
+import { backlogFile, epicFile, epicsDir, requirementsFile } from './agile-paths.mjs';
 import { EPIC_FIELDS, moveOldCaptures, readBacklogOrSeed, readEpic, recordProblem, underAgileLock, writeTogether } from './agile-records.mjs';
 import { DESIGN_FILES } from './seldon-design.mjs';
 
@@ -71,13 +72,37 @@ function nextEpicId(ids) {
 }
 
 /**
+ * Which of `ids` sit at or below the highest a switch or a conversion carried for their prefix, by number: XX-5, XX-05 and XX-03 all sit under a carried
+ * XX-05. A prefix with nothing carried never refuses (D-13). An agile/REQUIREMENTS.md that isn't there carries nothing; one that can't be read refuses.
+ * @param {string} agile @param {string[]} ids @returns {{ok: true, used: {id: string, top: string}[]} | Refused}
+ */
+function usedIds(agile, ids) {
+  let text = '';
+  try {
+    text = readFileSync(requirementsFile(agile), 'utf8');
+  } catch (e) {
+    if (/** @type {any} */ (e)?.code !== 'ENOENT') return no(`${requirementsFile(agile)} can't be read, so the carried requirement numbers can't be known: ${/** @type {any} */ (e)?.message}`);
+  }
+  const split = (/** @type {string} */ id) => { const m = /^(.+-|#)(\d+)$/.exec(id); return m === null ? null : { prefix: m[1], n: Number(m[2]) }; };
+  const top = new Map(highestIds(readHighest(text)).map((id) => [split(id)?.prefix, id]));
+  const used = [];
+  for (const id of new Set(ids)) {
+    const got = split(id);
+    const carried = got === null ? undefined : top.get(got.prefix);
+    if (got !== null && carried !== undefined && got.n <= /** @type {{n: number}} */ (split(carried)).n) used.push({ id, top: carried });
+  }
+  return { ok: true, used };
+}
+
+/**
  * Add one epic and its items, all or nothing. The items go at the bottom of the backlog in payload order, each naming the new epic; the epic
  * keeps the items' requirement IDs and spine decisions, each once, in the order first seen. Nothing refuses because other work is open (D-21).
- * A non-empty `source` is the design's hash: an epic already holding it refuses the call before anything is written (D-09).
- * @param {string} agile @param {unknown} input @param {string} [source]
+ * A non-empty `source` is the design's hash: an epic already holding it refuses the call before anything is written (D-09). `design` are the
+ * requirement IDs that design declares and names; any at or below a carried highest refuses it, under the same lock as the write (D-13).
+ * @param {string} agile @param {unknown} input @param {string} [source] @param {string[]} [design]
  * @returns {{ok: true, record: Record<string, any>, items: Record<string, any>[]} | Refused}
  */
-export function addEpic(agile, input, source = '') {
+export function addEpic(agile, input, source = '', design = []) {
   const bad = payloadProblem(input);
   if (bad) return no(bad);
   const given = /** @type {{name: string, outcome: string, items: Record<string, any>[]}} */ (input);
@@ -90,6 +115,15 @@ export function addEpic(agile, input, source = '') {
         const had = readEpic(agile, id);
         if (had.ok === false) return { ok: /** @type {const} */ (false), reason: 'invalid-record', detail: `${id} doesn't read valid, so whether this design is already added can't be told: ${had.detail}` };
         if (had.record.source === source) return { ok: /** @type {const} */ (false), reason: 'already-added', detail: `this design is already added as ${id} (${had.record.name})`, hint: 'nothing to add; change the design and re-run if it has moved on; nothing was written' };
+      }
+    }
+    if (design.length) {
+      const carried = usedIds(agile, design);
+      if (carried.ok === false) return carried;
+      if (carried.used.length) {
+        return { ok: /** @type {const} */ (false), reason: 'requirement-ids-used',
+          detail: `${carried.used.map((u) => `${u.id} (${u.top} is the highest carried for its prefix)`).join(', ')} ${carried.used.length === 1 ? 'is' : 'are'} used already, and an ID names one requirement for good`,
+          hint: "renumber each past the highest carried for its prefix, in the design's prd.md and in every epics.md Requirements line that names it, by a Seldon rerun or by hand, then re-run; nothing was written" };
       }
     }
     const migrated = moveOldCaptures(agile);
@@ -153,5 +187,5 @@ export function addEpicFromDesign(agile, folder) {
     items: design.phases.map((/** @type {any} */ p) => ({
       name: p.name, done_when: p.success_criteria, outcome: p.description, requirements: p.requirements, spine_decisions: p.spine_decisions,
     })),
-  }, designSource(texts));
+  }, designSource(texts), [...design.requirements.map((/** @type {any} */ q) => q.id), ...design.phases.flatMap((/** @type {any} */ p) => p.requirements)]);
 }
