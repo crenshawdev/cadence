@@ -72,7 +72,8 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
 import { OLD_PATH_ARCHIVED, agileDeclinedFile, agileDir, agileFiledFile, backlogFile, landingFile, landingGlob, landingOutFile, landingOutGlob, leftBehindDir, oldPathArchive, projectFile, releaseRecord, releasesDir, requirementsFile, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
-import { COPIED, readCarry } from './lib/agile-carry.mjs';
+import { COPIED, hasHighest, readCarry } from './lib/agile-carry.mjs';
+import { addItem } from './lib/agile-backlog.mjs';
 import { nextStep, reviewStanding, sprintStanding } from './lib/agile-step.mjs';
 import { sprintReview } from './lib/agile-review.mjs';
 import { sprintLessons, sprintRetro } from './lib/agile-retro.mjs';
@@ -93,7 +94,7 @@ import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './l
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { addBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -428,6 +429,47 @@ function moveLocked(dir, plan) {
   return { archive: paths };
 }
 
+/**
+ * Copy the open work of the five old files, read from the archive, into the agile folder, once (D-21): one journaled write under the agile lock, and the
+ * sign it was made is the highest-numbers heading in agile/REQUIREMENTS.md, one of that journal's own writes, so a stop can't part the two. A journal
+ * a stopped run left is replayed by the lock before the sign is read. The archived files are never touched. The lines come back whether this run or an earlier one made the copy.
+ * @param {string} dir @returns {{lines: string[]} | {refusal: Refusal}}
+ */
+function copyLocked(dir) {
+  const files = oldFiles(dir);
+  if ('refusal' in files) return files;
+  const carry = readCarry(files.value);
+  const agile = agileDir(dir);
+  const refusal = (/** @type {string} */ detail) => ({ refusal: { reason: 'switch-copy', detail,
+    hint: 'fix what that says, then re-run, which finishes the switch; the old files are in the archive and none was changed' } });
+  const made = underAgileLock(agile, () => {
+    const sign = requirementsFile(agile);
+    const st = lstatOf(sign);
+    if (st !== null && !st.isFile()) return { ok: /** @type {const} */ (false), reason: 'switch-copy', detail: `${sign} is not a plain file, so the copy can't tell whether it was made` };
+    if (st !== null && hasHighest(readFileSync(sign, 'utf8'))) return null;
+    const writes = [];
+    if (carry.captures.length) {
+      const had = readBacklogOrSeed(agile);
+      if (had.ok === false) return had;
+      let backlog = had.backlog;
+      for (const name of carry.captures) {
+        const added = addItem(backlog, { name, epic: '', done_when: [] });
+        if ('reason' in added) return added;
+        backlog = added.backlog;
+      }
+      writes.push({ path: backlogFile(agile), text: `${JSON.stringify(backlog, null, 2)}\n` });
+    }
+    if (carry.project !== null) writes.push({ path: projectFile(agile), text: carry.project });
+    if (carry.filed !== null) writes.push({ path: agileFiledFile(agile), text: carry.filed });
+    if (carry.declined !== null) writes.push({ path: agileDeclinedFile(agile), text: carry.declined });
+    // last, so the sign is never there without the rest
+    writes.push({ path: requirementsFile(agile), text: carry.requirements });
+    const wrote = writeTogether(agile, writes);
+    return 'ok' in wrote && wrote.ok === true ? null : wrote;
+  });
+  return made === null ? { lines: copyLines(dir, carry) } : refusal(made.detail);
+}
+
 /** Remove the switch's list, which another start finishing the same move may have done first. @param {string} dir */
 function dropList(dir) {
   try { unlinkFile(switchListFile(dir)); } catch (e) { if (/** @type {any} */ (e).code !== 'ENOENT') throw e; }
@@ -437,7 +479,7 @@ function dropList(dir) {
  * Stage a switch for its commit: the archive's copy of every file git tracks under the planning folder, unless git
  * ignores it there. What git didn't track stays untracked, a log ignored only by an anchored line included. Only git's
  * index is written, so a run stopped before the commit stages the same again, and once it's committed git tracks nothing
- * at the old places and this stages nothing.
+ * at the old places and this stages nothing. The files the copy wrote under agile/ go in the same commit, until HEAD holds agile/REQUIREMENTS.md.
  * @param {string} dir
  */
 function stageSwitch(dir) {
@@ -458,8 +500,13 @@ function stageSwitch(dir) {
     .map((old) => ({ old, copy: `${archive}/${old.slice(planning.length + 1)}` }))
     .filter(({ old, copy }) => (lstatOf(join(root, copy))?.isFile() || lstatOf(join(root, copy))?.isSymbolicLink())
       && (rewritten.includes(old) ? !committed.has(copy) : lstatOf(join(root, old)) === null));
-  if (!moved.length) return emit({ ok: true, staged: 0, paths: [] });
-  const wanted = moved.map((m) => m.copy);
+  // the copy's files: while HEAD holds no agile/REQUIREMENTS.md, which every copy writes, the switch's commit has yet to take them
+  const targets = copyTargets(resolve(dir)).map((f) => fromRoot(root, f));
+  const inHead = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...targets]).stdout.split('\0'));
+  const copied = lstatOf(oldPathArchive(resolve(dir))) === null || inHead.has(fromRoot(root, requirementsFile(agileDir(resolve(dir)))))
+    ? [] : targets.filter((p) => lstatOf(join(root, p))?.isFile() && !inHead.has(p));
+  if (!moved.length && !copied.length) return emit({ ok: true, staged: 0, paths: [] });
+  const wanted = [...moved.map((m) => m.copy), ...copied];
   /** @type {Set<string>} */
   const ignored = new Set();
   // git answers each ignored one, and exits 1 with none
@@ -478,6 +525,7 @@ function stageSwitch(dir) {
   // code-unit order, so the list doesn't shift with the machine's locale
   const paths = [...new Set(moved.map((m) => top(m.old)))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (moved.some((m) => add.includes(m.copy))) paths.push(archive);
+  paths.push(...copied.filter((p) => add.includes(p)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   emit({ ok: true, staged: add.length, paths });
 }
 
@@ -565,8 +613,16 @@ function start(dir, expect, locked = false) {
   ensureRecordsIgnore(dir);
   // where the agile path's files live; a switch drops its list after it, so a run stopped before it is told apart from a start that never moved anything
   makeDir(agileDir(dir));
-  if (switched !== null) dropList(dir);
-  emit({ ok: true, action: got.action, folder: agileDir(dir), ...(switched !== null ? { switched: { archive: switched } } : {}),
+  /** @type {string[]} */
+  let copied = [];
+  if (switched !== null) {
+    // the list goes only once the copy is made, so a run stopped before it makes the copy on the next
+    const made = copyLocked(dir);
+    if ('refusal' in made) return refuse(made.refusal);
+    copied = made.lines;
+    dropList(dir);
+  }
+  emit({ ok: true, action: got.action, folder: agileDir(dir), ...(switched !== null ? { switched: { archive: switched, copy: copied } } : {}),
     ...(got.action === 'finish' ? { finished: true } : {}) });
 }
 
