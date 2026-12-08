@@ -156,7 +156,7 @@ function judge(text) {
   }
   if (layout === LEGACY_AGILE_LAYOUT && raw.path === AGILE_PATH) {
     return { kind: 'invalid', reason: 'agile-needs-converting',
-      detail: "Cadence 4.5.1's agile path made this project and it needs converting" };
+      detail: "the agile path of Cadence 4.5.0 to 4.7.0 made this project and it needs converting" };
   }
   if (layout > STATE_LAYOUT) {
     return { kind: 'invalid', reason: 'newer-layout',

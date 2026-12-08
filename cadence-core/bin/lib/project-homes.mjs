@@ -38,7 +38,7 @@ export function onAgilePath(planningRoot) {
 export function convertingRefusal(planningRoot) {
   if (projectPath(planningRoot) !== 'needs-converting') return null;
   return { detail: `${planningRoot} was made by Cadence 4.5.1's agile path`,
-    hint: "Cadence 4.5.1's agile path made this project, so it needs converting before this Cadence can run it; nothing was changed" };
+    hint: "the agile path of Cadence 4.5.0 to 4.7.0 made this project, so it needs converting before this Cadence can run it, and /cad-agile offers to convert it; nothing was changed" };
 }
 
 /**
