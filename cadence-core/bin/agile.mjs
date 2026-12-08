@@ -99,7 +99,8 @@ import { resolveProtectedBranches } from './lib/protected-branches.mjs';
 import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
 import { ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
 import { signingProblem } from './lib/git-signing.mjs';
-import { atomicWrite, ensureRecordsIgnore, makeDir, movePath, recordsPath, unlinkFile, withPlanningFileLock } from './lib/planning-store.mjs';
+import { readQueue } from './planning/core.mjs';
+import { atomicWrite, ensureRecordsIgnore, makeDir, movePath, recordsPath, riskCarryDir, unlinkFile, withPlanningFileLock } from './lib/planning-store.mjs';
 import { convertingRefusal, fromRoot, missingRelease, onAgilePath } from './lib/project-homes.mjs';
 import { REBUILDABLE, emptyState, markAgile, readState, recordsReady, statePath } from './lib/project-state.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
@@ -157,8 +158,9 @@ function recordsProblem(dir) {
 }
 
 /**
- * Whether an old-path project may be moved to this path: no cycle open, and nothing in the way of the move. A project with
- * no state file has no cycle open. It refuses only an unsafe move, and null means the move is safe.
+ * Whether an old-path project may be moved to this path: no cycle open, its release landed (no deferred finding left unruled,
+ * no risk rulings carried), and nothing in the way of the move. A project with no state file has no cycle open but is held to
+ * the rest. Null means the move is safe.
  * @param {string} dir @param {import('./lib/project-state.mjs').ProjectState | null} s @returns {Refusal | null}
  */
 function movable(dir, s) {
@@ -169,7 +171,22 @@ function movable(dir, s) {
     return blocked(`${oldPathArchive(dir)} is already there, and the switch puts the old path's files in that folder`, 'move that folder aside, then re-run');
   }
   const bad = recordsProblem(dir);
-  return bad === null ? null : blocked(bad.detail, bad.hint);
+  if (bad !== null) return blocked(bad.detail, bad.hint);
+  // the old release has to have landed: no deferred finding nobody ruled on, and no risk rulings carried for a land that hasn't run
+  const queue = readQueue(dir, null);
+  if (queue.unreadable.length) {
+    return blocked(`the old release's deferred findings can't all be read, so none can be shown ruled: ${queue.unreadable.map((u) => `${join(dir, u.path)} (${u.detail})`).join(', ')}`,
+      'make them readable and rule them with /cad-land; if that release was landed by hand, remove those files, then re-run');
+  }
+  if (queue.members.length) {
+    return blocked(`the old release left ${queue.members.length} deferred finding file${queue.members.length === 1 ? '' : 's'} unruled: ${queue.members.map((m) => join(dir, m.path)).join(', ')}`,
+      'rule them with /cad-land; if that release was landed by hand, remove those files, then re-run');
+  }
+  if (lstatOf(riskCarryDir(dir)) !== null) {
+    return blocked(`${riskCarryDir(dir)} holds risk rulings carried for a land that hasn't run`,
+      'land the release with /cad-land; if it was landed by hand, remove that folder, then re-run');
+  }
+  return null;
 }
 
 /** The run and read records' names; a rotation's claim and temps start with them. */
