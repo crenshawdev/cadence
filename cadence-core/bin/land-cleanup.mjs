@@ -16,9 +16,9 @@ import { autoCloseLayers } from './lib/repo-auto-close.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 import { integrationBranchName, configuredNameProblem } from './lib/branch-decision.mjs';
 import { answeredReleaseBranch } from './lib/agile-setup.mjs';
-import { agileDir, releaseFile, releasesDir, tagSafeVersion } from './lib/agile-paths.mjs';
+import { agileDir, releasesDir, tagSafeVersion } from './lib/agile-paths.mjs';
 import { newerRelease } from './lib/release-decision.mjs';
-import { readReleaseFile } from './lib/agile-read.mjs';
+import { readRelease } from './lib/agile-release.mjs';
 import { convertingRefusal, onAgilePath } from './lib/project-homes.mjs';
 import { resolveReapBranch, decideCleanup, decideGateHalt } from './lib/close-decision.mjs';
 // the one statement of what an entry means to a settling fire; here because lib/close-decision.mjs has no deps or I/O
@@ -145,7 +145,7 @@ function cleanup(dir, branchArg, baseArg, mergedArg) {
 /**
  * The newest closed release, `{version, title}`, for the land's tag and branch, or null before any close. The highest
  * version wins, since a fresh clone gives every folder one mtime; mtime only orders folders that aren't semver.
- * A folder name is untrusted, so one git wouldn't take as a tag is passed over and named.
+ * A folder name is untrusted, so one git wouldn't take as a tag is passed over and named; a record that can't be trusted answers a null title, never a failure.
  * @param {string} agile @param {string[]} warnings
  */
 function newestClosed(agile, warnings) {
@@ -159,7 +159,9 @@ function newestClosed(agile, warnings) {
   }
   const newest = candidates.sort(newerRelease)[0];
   if (!newest) return null;
-  return { version: newest.version, title: readReleaseFile(readText(releaseFile(join(releasesDir(agile), newest.version))) ?? '')?.title ?? null };
+  // the title comes from the record the script wrote (D-11); a record the reader refuses, or that isn't this folder's, names no title
+  const got = readRelease(agile, newest.version);
+  return { version: newest.version, title: got.ok === true ? got.record.title : null };
 }
 
 function gate(dir) {

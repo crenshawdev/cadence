@@ -1,5 +1,5 @@
 // @ts-check
-// agile-read.mjs - the one agile file land-cleanup.mjs and branch-advice.mjs still read back: what release.md lists
+// agile-read.mjs - what the open release.md lists; branch-advice.mjs is its one reader now, since land-cleanup.mjs reads a closed release's release.json
 // pure: text in, values out, and null for anything that isn't a release file
 'use strict';
 
