@@ -24,6 +24,16 @@ export function oldPathArchive(planningRoot) {
   return join(planningRoot, '_archive-old-path');
 }
 
+/** Every move and write a conversion makes, worked out before its first, so a run stopped partway is finished by the next. @param {string} planningRoot */
+export function convertListFile(planningRoot) {
+  return join(planningRoot, 'agile.convert');
+}
+
+/** Where a conversion puts the 4.5.x files it archives, names and layout unchanged. Inside the agile folder, and no top-level `_archive-*` folder, which `oldPathName` reads as the old path's. @param {string} agile */
+export function convertArchive(agile) {
+  return join(agile, '_archive-4.5');
+}
+
 /** @param {string} planningRoot */
 export function agileDir(planningRoot) {
   return join(planningRoot, AGILE_DIR);
