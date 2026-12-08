@@ -1747,9 +1747,10 @@ export function closeEpic(agile, id) {
 /**
  * What the old capture file's bullets say, in file order: the walk's three sections read as recall read them (checkbox and phase tag
  * stripped), a note's date dropped, the `- None.` placeholders skipped. A section's heading may come in any order, so the order is the file's.
- * @param {string} text @returns {string[]}
+ * With `openOnly`, the `[closed]` ones are left out too.
+ * @param {string} text @param {boolean} [openOnly] @returns {string[]}
  */
-function oldCaptureNames(text) {
+export function oldCaptureNames(text, openOnly = false) {
   const lines = normalize(text).split('\n');
   const spans = Object.values(CAPTURE_HEADINGS).map((heading) => ({ heading, ...sectionSpan(lines, heading) })).filter((s) => s.start >= 0);
   spans.sort((a, b) => a.start - b.start);
@@ -1757,7 +1758,7 @@ function oldCaptureNames(text) {
   for (const { heading, start, end } of spans) {
     for (const { text: raw } of parseCaptureSnippets(lines.slice(start, end).join('\n'))) {
       const name = heading === CAPTURE_HEADINGS.note ? raw.replace(/^\d{4}-\d{2}-\d{2}\s+/, '') : raw;
-      if (name !== '' && name !== 'None.') names.push(name);
+      if (name !== '' && name !== 'None.' && !(openOnly && name.startsWith('[closed] '))) names.push(name);
     }
   }
   return names;
