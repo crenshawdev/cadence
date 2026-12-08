@@ -5,7 +5,7 @@
 'use strict';
 
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { FRONTMATTER_RE } from './frontmatter.mjs';
 import { idTokensIn, isRequirementId, sectionSpan } from './planning-files.mjs';
 import { readReleaseFile } from './agile-read.mjs';
@@ -13,9 +13,11 @@ import { addItem, backlogProblem } from './agile-backlog.mjs';
 import { EPIC_FIELDS, oldCaptureNames, recordProblem } from './agile-records.mjs';
 import { highestIds, renderRequirements } from './agile-carry.mjs';
 import { newerRelease } from './release-decision.mjs';
+import { atomicWrite, makeDir, movePath, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
+import { convertAgile, readState, statePath } from './project-state.mjs';
 import {
   agileDeclinedFile, agileDir, agileFiledFile, agileTasksDir, backlogFile, closingDir, closingVersion, convertArchive, epicFile, epicsDir, oldCaptureFile,
-  projectFile, releaseFile, releasesDir, requirementsFile, tagSafeVersion,
+  convertListFile, projectFile, releaseFile, releasesDir, requirementsFile, tagSafeVersion, validEpicId,
 } from './agile-paths.mjs';
 
 /** @typedef {{from: string, to: string, unless?: string[]}} Move paths under the agile folder, `/` between their parts; a move is passed over when `unless` names a path that is there */
@@ -276,6 +278,7 @@ export function convertPlan(planningRoot) {
 
   const requirements = renderRequirements(stillOpen, highestIds(seenIds));
   const moves = movesOf(agile, closing);
+  if (!Array.isArray(moves)) return moves;
   /** @type {Write[]} */
   const writes = [];
   if (epic !== null) writes.push({ path: under(agile, epicFile(agile, epic.id)), text: `${JSON.stringify(epic, null, 2)}\n` });
@@ -359,28 +362,235 @@ function openRelease(agile, top) {
   return { epic, backlog, stillOpen: [...open.values()], ids: idTokensIn(/** @type {{text: string}} */ (reqText).text).filter(isRequirementId) };
 }
 
+/** The files a close moves into its folder, in the order 4.5.1 moves them. @param {string} agile */
+const closeFiles = (agile) => [epicsDir, requirementsFile, releaseFile].map((home) => basename(home(agile)));
+
+/**
+ * The moves that finish a close under way: each of `files` into the close's folder, then the folder renamed to the version, the one rename
+ * that closes it. The rename is the last move, so either place it ends means the files are all in.
+ * @param {string} agile @param {string} version @param {string[]} files @returns {Move[]}
+ */
+function closingMoves(agile, version, files) {
+  const folder = under(agile, closingDir(agile, version));
+  const home = under(agile, join(releasesDir(agile), version));
+  const unless = [home, archivedTo(agile, home)];
+  return [...files.map((name) => ({ from: name, to: `${folder}/${name}`, unless })), { from: folder, to: home, unless: [archivedTo(agile, home)] }];
+}
+
 /**
  * Every move a conversion makes, in order: a stopped close finished first, then each name the 4.5.x tree has goes to the archive. A close
  * under way takes `epics`, `REQUIREMENTS.md` and `release.md` into its folder, so those aren't at the top by the time the archive moves.
- * @param {string} agile @param {string | null} closing @returns {Move[]}
+ * @param {string} agile @param {string | null} closing @returns {Move[] | Refusal}
  */
 function movesOf(agile, closing) {
   /** @type {Move[]} */
   const moves = [];
-  const into = new Set();
+  /** @type {string[]} */
+  let into = [];
   if (closing !== null) {
-    const folder = under(agile, closingDir(agile, closing));
-    const home = under(agile, join(releasesDir(agile), closing));
-    // the close's last move is the rename, so either place means its files are all in
-    const unless = [home, archivedTo(agile, home)];
-    for (const file of [epicsDir, requirementsFile, releaseFile].map((h) => h(agile)).filter((f) => lstatOf(f) !== null)) {
-      into.add(basename(file));
-      moves.push({ from: under(agile, file), to: `${folder}/${basename(file)}`, unless });
-    }
-    moves.push({ from: folder, to: home, unless: [archivedTo(agile, home)] });
+    into = closeFiles(agile).filter((name) => lstatOf(join(agile, name)) !== null);
+    const twin = into.find((name) => lstatOf(join(closingDir(agile, closing), name)) !== null);
+    if (twin !== undefined) return no('convert-unreadable', `${twin} is both at the top of ${agile} and in ${closingDir(agile, closing)}`, 'keep the one you want and move the other aside, then re-run; nothing was written');
+    moves.push(...closingMoves(agile, closing, into));
   }
   for (const name of archived(agile)) {
-    if (!into.has(name) && lstatOf(join(agile, name)) !== null) moves.push({ from: name, to: archivedTo(agile, name) });
+    if (!into.includes(name) && lstatOf(join(agile, name)) !== null) moves.push({ from: name, to: archivedTo(agile, name) });
   }
   return moves;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// carrying it out: the list goes down before the first change, then the moves and the writes, then the marker, and the list is dropped last (D-08, D-23)
+
+/** The list's shape: what the plan holds that a later run needs, so a run that finishes a stopped one reads no file the first run moved or rewrote. */
+const LIST_KEYS = ['convert', 'epic', 'items', 'moves', 'writes'];
+
+/** @typedef {{convert: 1, epic: string | null, items: number, moves: Move[], writes: Write[]}} List */
+
+/** @param {Plan} plan @returns {List} */
+const listOf = (plan) => ({ convert: 1, epic: plan.epic?.id ?? null, items: plan.backlog.items.length, moves: plan.moves, writes: plan.writes });
+
+const isObj = (/** @type {unknown} */ v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Is this move one a conversion writes? Each is rebuilt from the names it carries, so a list naming anything else is refused.
+ * @param {string} agile @param {unknown} m
+ */
+function knownMove(agile, m) {
+  if (!isObj(m)) return false;
+  const same = (/** @type {Move} */ x) => JSON.stringify(x) === JSON.stringify(m);
+  if (archived(agile).some((name) => same({ from: name, to: archivedTo(agile, name) }))) return true;
+  const prefix = under(agile, closingDir(agile, ''));
+  const { from, to } = /** @type {Record<string, unknown>} */ (m);
+  const named = [to, from].find((p) => typeof p === 'string' && p.startsWith(prefix));
+  const version = typeof named === 'string' ? named.slice(prefix.length).split('/')[0] : null;
+  return version !== null && tagSafeVersion(version) && closingMoves(agile, version, closeFiles(agile)).some(same);
+}
+
+/**
+ * Why a list read from disk isn't one a conversion wrote, or null.
+ * @param {string} agile @param {unknown} rec
+ */
+function listProblem(agile, rec) {
+  if (!isObj(rec)) return 'is not a JSON object';
+  const r = /** @type {Record<string, any>} */ (rec);
+  if (Object.keys(r).length !== LIST_KEYS.length || !LIST_KEYS.every((k) => k in r) || r.convert !== 1) return 'is not a list a conversion wrote';
+  if (r.epic !== null && !validEpicId(r.epic)) return `names ${JSON.stringify(r.epic)} as its epic`;
+  if (!Number.isSafeInteger(r.items) || r.items < 0) return 'holds a count of items that is no count';
+  if (!Array.isArray(r.moves)) return 'holds no list of moves';
+  const bad = r.moves.find((m) => !knownMove(agile, m));
+  if (bad !== undefined) return `names the move ${JSON.stringify(bad)}, which no conversion makes`;
+  const epic = r.epic === null ? [] : [under(agile, epicFile(agile, r.epic))];
+  const allowed = [...epic, under(agile, backlogFile(agile)), under(agile, requirementsFile(agile))];
+  if (!Array.isArray(r.writes)) return 'holds no list of writes';
+  const wrong = r.writes.find((w) => !isObj(w) || Object.keys(w).length !== 2 || typeof w.text !== 'string' || !allowed.includes(w.path));
+  if (wrong !== undefined) return `names the write ${JSON.stringify(wrong?.path ?? wrong)}, which no conversion makes`;
+  return null;
+}
+
+/**
+ * The list a stopped conversion left, read as a record another run wrote. `missing` when it's gone.
+ * @param {string} planningRoot @returns {{value: List} | {missing: true} | Refusal}
+ */
+function readList(planningRoot) {
+  const file = convertListFile(planningRoot);
+  const refused = (/** @type {string} */ why) => no('convert-list', `${file} ${why}, so what the stopped conversion still has to do isn't known`,
+    `put it back from your backup, or finish the conversion by hand into ${convertArchive(agileDir(planningRoot))} and remove it, then re-run; nothing was moved`);
+  const st = lstatOf(file);
+  if (st === null) return { missing: true };
+  if (!st.isFile()) return refused('is not a plain file');
+  /** @type {unknown} */
+  let rec;
+  try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
+    if (/** @type {any} */ (e).code === 'ENOENT') return { missing: true };
+    return refused(`isn't JSON (${e instanceof Error ? e.message : e})`);
+  }
+  const bad = listProblem(agileDir(planningRoot), rec);
+  return bad === null ? { value: /** @type {List} */ (rec) } : refused(bad);
+}
+
+/** The list goes down whole before the first change. @param {string} planningRoot @param {Plan} plan */
+export function holdList(planningRoot, plan) {
+  atomicWrite(convertListFile(planningRoot), `${JSON.stringify(listOf(plan), null, 2)}\n`);
+}
+
+/**
+ * One move, passed over when it was made already: its destination is there, or its source isn't, or a path it names as the sign of its close is there.
+ * @param {string} planningRoot @param {Move} move
+ */
+export function applyMove(planningRoot, move) {
+  const agile = agileDir(planningRoot);
+  const from = join(agile, move.from);
+  const to = join(agile, move.to);
+  if ((move.unless ?? []).some((p) => lstatOf(join(agile, p)) !== null) || lstatOf(from) === null || lstatOf(to) !== null) return;
+  makeDir(dirname(to));
+  movePath(from, to);
+}
+
+/** One write, the same text each time it runs. @param {string} planningRoot @param {Write} write */
+export function applyWrite(planningRoot, write) {
+  const file = join(agileDir(planningRoot), write.path);
+  makeDir(dirname(file));
+  atomicWrite(file, write.text);
+}
+
+/** Remove the list, which another run finishing the same conversion may have done first. @param {string} planningRoot */
+export function dropList(planningRoot) {
+  try { unlinkFile(convertListFile(planningRoot)); } catch (e) { if (/** @type {any} */ (e).code !== 'ENOENT') throw e; }
+}
+
+/**
+ * What a run does here, judged from the state file and the list, or why it can't. Nothing is written.
+ * `convert` a project the 4.5.x agile path made, `resume` one whose list a stopped run left, `drop` one marked whose list was left behind.
+ * @param {string} planningRoot @returns {{action: 'convert' | 'resume' | 'drop'} | Refusal}
+ */
+function decide(planningRoot) {
+  const state = readState(planningRoot);
+  const gone = 'nothing was written';
+  if (state.kind === 'absent') return no('no-state', `${statePath(planningRoot)} is not there, so ${planningRoot} holds no project the 4.5.x agile path made`, `nothing to convert; ${gone}`);
+  if (state.kind === 'valid') {
+    return no('old-path', `${statePath(planningRoot)} holds an old-path state, and a conversion takes only a project the 4.5.x agile path made`,
+      `a project the old path made takes a switch, which /cad-agile offers; ${gone}`);
+  }
+  const listed = lstatOf(convertListFile(planningRoot)) !== null;
+  if (state.reason === 'agile-needs-converting') return { action: listed ? 'resume' : 'convert' };
+  if (state.reason === 'agile-path') {
+    return listed ? { action: 'drop' } : no('already-converted', `${planningRoot} is on the agile path already, and a conversion happens once`, `nothing to convert; ${gone}`);
+  }
+  return no('state-invalid', `${statePath(planningRoot)}: ${state.reason} - ${state.detail}`, `a project a conversion takes has the 4.5.x agile marker; ${gone}`);
+}
+
+/**
+ * The moves, the writes and then the marker of a list, each passed over where it was made, and the list dropped last.
+ * @param {string} planningRoot @param {List} list @param {boolean} finished
+ */
+function proceed(planningRoot, list, finished) {
+  const agile = agileDir(planningRoot);
+  for (const move of list.moves) applyMove(planningRoot, move);
+  for (const write of list.writes) applyWrite(planningRoot, write);
+  // the marker goes last, so until it does every other command still refuses the project and no command reads a half-converted tree
+  const marked = convertAgile(planningRoot);
+  if (marked.ok === false) {
+    return no('convert-marker', `${statePath(planningRoot)}: ${marked.detail}`, 'fix the cause the detail names, then re-run, which finishes the conversion; the list is kept');
+  }
+  dropList(planningRoot);
+  return answerOf(agile, list, finished);
+}
+
+/** @param {string} agile @param {List} list @param {boolean} finished */
+function answerOf(agile, list, finished) {
+  const prefix = `${under(agile, convertArchive(agile))}/`;
+  return { ok: /** @type {const} */ (true), epic: list.epic, items: list.items, archived: list.moves.filter((m) => m.to.startsWith(prefix)).map((m) => m.from),
+    archive: convertArchive(agile), ...(finished ? { finished: /** @type {const} */ (true) } : {}) };
+}
+
+/**
+ * Convert a project the 4.5.x agile path made, once, under the conversion's own lock: the plan is worked out from the tree, the list goes
+ * down, then the moves and the writes, then the marker, then the list is dropped. A list a stopped run left is finished, judging nothing again.
+ * @param {string} planningRoot
+ * @returns {{ok: true, epic: string | null, items: number, archived: string[], archive: string, finished?: true} | Refusal}
+ */
+export function runConversion(planningRoot) {
+  const first = decide(planningRoot);
+  if ('ok' in first) return first;
+  const run = withPlanningFileLock(convertListFile(planningRoot), () => {
+    // judged again under the lock, since the run that held it may have finished this
+    const now = decide(planningRoot);
+    if ('ok' in now) return now;
+    if (now.action === 'convert') {
+      const planned = convertPlan(planningRoot);
+      if (planned.ok === false) return planned;
+      // checked before the list goes down, since a list the next run would refuse leaves a project nothing can finish
+      const bad = listProblem(agileDir(planningRoot), JSON.parse(JSON.stringify(listOf(planned.plan))));
+      if (bad !== null) return no('convert-list', `the conversion planned a list that ${bad}`, 'nothing was written');
+      holdList(planningRoot, planned.plan);
+    }
+    const held = readList(planningRoot);
+    if ('ok' in held) return held;
+    if ('missing' in held) return no('convert-list', `${convertListFile(planningRoot)} is gone, which another run finishing the conversion drops`, 'run again; nothing was written');
+    if (now.action === 'drop') {
+      dropList(planningRoot);
+      return answerOf(agileDir(planningRoot), held.value, true);
+    }
+    return proceed(planningRoot, held.value, now.action === 'resume');
+  }, 'convert-locked');
+  return run.ok === false
+    ? no('convert-locked', run.detail, 'another conversion is moving this project - let it finish, or if none is running re-run in a moment; nothing was written by this run')
+    : run.value;
+}
+
+/**
+ * A project already on the agile path whose conversion stopped between its marker and the drop of its list: drop it, so a start leaves nothing behind.
+ * A list that isn't one a conversion wrote is refused by name.
+ * @param {string} planningRoot @returns {{ok: true} | Refusal}
+ */
+export function finishConverted(planningRoot) {
+  if (lstatOf(convertListFile(planningRoot)) === null) return { ok: true };
+  const run = withPlanningFileLock(convertListFile(planningRoot), () => {
+    const held = readList(planningRoot);
+    if ('ok' in held) return held;
+    if ('value' in held) dropList(planningRoot);
+    return { ok: /** @type {const} */ (true) };
+  }, 'convert-locked');
+  return run.ok === false ? no('convert-locked', run.detail, 'another conversion is finishing this project - re-run in a moment; nothing was written by this run') : run.value;
 }

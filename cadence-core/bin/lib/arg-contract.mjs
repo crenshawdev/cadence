@@ -970,6 +970,8 @@ export const CONTRACTS = {
       '--expect': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'stage-switch': {},
+    // converts a project the 4.5.x agile path made (layout 2), once; a stopped run is finished by the next
+    convert: {},
     // the setup questions still open, read-only, so /cad-agile can ask them before it writes anything
     setup: {},
     // the next step /cad-next takes, read-only, and a refusal while a setup question is open
