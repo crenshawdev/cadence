@@ -212,6 +212,12 @@ export function convertPlan(planningRoot) {
   const closing = closings[0] ?? null;
   if (closing !== null && !tagSafeVersion(closing)) return no('convert-unreadable', `${closingDir(agile, closing)} is not a close of a version git would take as a tag`);
   // the close's moves skip themselves when releases/<v> is there, which would leave the open release's files at the top and overwrite its requirements
+  if (closing !== null) {
+    // the closing moves write into this folder, so a link would carry the open release out of the project
+    const st = lstatOf(closingDir(agile, closing));
+    if (st === null || st.isSymbolicLink() || !st.isDirectory()) return no('convert-agile-dir', `${closingDir(agile, closing)} is not a real folder`);
+  }
+
   if (closing !== null && names.includes(closing)) {
     return no('convert-unreadable', `${join(releasesDir(agile), closing)} and ${closingDir(agile, closing)} are both there, so which one holds the close of ${closing} isn't known`,
       'keep the one you want and move the other aside, then re-run; nothing was written');

@@ -513,7 +513,8 @@ function stageSwitch(dir) {
   const committed = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...homes.map(([, to]) => to)]).stdout.split('\0'));
   const tracked = new Set(listed.stdout.split('\0'));
   const base45 = fromRoot(root, agile);
-  const closed = (() => { try { return readdirSync(join(root, convertTo, 'releases')).filter((n) => !n.startsWith('.')); } catch { return []; } })();
+  // only a version with nothing tracked at its own old place can be the close that was under way; a closed release's untracked file is never that close's copy
+  const closed = (() => { try { return readdirSync(join(root, convertTo, 'releases')).filter((n) => !n.startsWith('.') && ![...tracked].some((p) => p.startsWith(`${base45}/releases/${n}/`))); } catch { return []; } })();
   // where a conversion put a file: a close under way takes epics/, REQUIREMENTS.md and release.md into releases/<version>/ before that folder is archived
   const copiesOf = (/** @type {string} */ base, /** @type {string} */ to, /** @type {string} */ rel) => {
     if (base !== base45) return [`${to}/${rel}`];
@@ -521,7 +522,7 @@ function stageSwitch(dir) {
     const closing = parts[0] === 'releases' && parts.length > 2 ? closingVersion(parts[1]) : null;
     if (closing !== null) return [`${to}/releases/${closing}/${parts.slice(2).join('/')}`];
     // a closed release's own file at the same name has its own old place, and that's not this one's copy
-    return closeFiles(agile).includes(parts[0]) ? [`${to}/${rel}`, ...closed.filter((v) => !tracked.has(`${base}/releases/${v}/${rel}`)).map((v) => `${to}/releases/${v}/${rel}`)] : [`${to}/${rel}`];
+    return closeFiles(agile).includes(parts[0]) ? [`${to}/${rel}`, ...closed.map((v) => `${to}/releases/${v}/${rel}`)] : [`${to}/${rel}`];
   };
   const moved = homes.flatMap(([base, to]) => listed.stdout.split('\0').filter((p) => p.startsWith(`${base}/`) && !p.startsWith(`${archive}/`) && !p.startsWith(`${to}/`))
     .flatMap((old) => copiesOf(base, to, old.slice(base.length + 1)).map((copy) => ({ old, base, copy }))))
