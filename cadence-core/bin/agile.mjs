@@ -517,17 +517,31 @@ function stageSwitch(dir) {
   const closed = (() => { try { return readdirSync(join(root, convertTo, 'releases')).filter((n) => !n.startsWith('.') && ![...tracked].some((p) => p.startsWith(`${base45}/releases/${n}/`))); } catch { return []; } })();
   // where a conversion put a file: a close under way takes epics/, REQUIREMENTS.md and release.md into releases/<version>/ before that folder is archived
   const copiesOf = (/** @type {string} */ base, /** @type {string} */ to, /** @type {string} */ rel) => {
-    if (base !== base45) return [`${to}/${rel}`];
+    if (base !== base45) return [{ copy: `${to}/${rel}`, twin: false }];
     const parts = rel.split('/');
     const closing = parts[0] === 'releases' && parts.length > 2 ? closingVersion(parts[1]) : null;
-    if (closing !== null) return [`${to}/releases/${closing}/${parts.slice(2).join('/')}`];
-    // a closed release's own file at the same name has its own old place, and that's not this one's copy
-    return closeFiles(agile).includes(parts[0]) ? [`${to}/${rel}`, ...closed.map((v) => `${to}/releases/${v}/${rel}`)] : [`${to}/${rel}`];
+    if (closing !== null) return [{ copy: `${to}/releases/${closing}/${parts.slice(2).join('/')}`, twin: false }];
+    // a closed release's own file at the same name has its own old place, and that's not this one's copy unless it holds the very bytes git tracks here
+    return closeFiles(agile).includes(parts[0])
+      ? [{ copy: `${to}/${rel}`, twin: false }, ...closed.map((v) => ({ copy: `${to}/releases/${v}/${rel}`, twin: true }))] : [{ copy: `${to}/${rel}`, twin: false }];
+  };
+  /** @type {Map<string, string> | null} */
+  let blobs = null;
+  // a moved file keeps its bytes, so a copy is the old place's only when git's blob for the old place is the blob of the copy
+  const sameBytes = (/** @type {string} */ old, /** @type {string} */ copy) => {
+    blobs ??= new Map(git(['ls-files', '-s', '-z', '--', base45]).stdout.split('\0').flatMap((l) => {
+      const m = /^\d+ (\S+) \d\t(.*)$/s.exec(l);
+      return m ? [/** @type {[string, string]} */ ([m[2], m[1]])] : [];
+    }));
+    const id = blobs.get(old);
+    if (id === undefined || !lstatOf(join(root, copy))?.isFile()) return false;
+    const bytes = readFileSync(join(root, copy));
+    return createHash(id.length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') === id;
   };
   const moved = homes.flatMap(([base, to]) => listed.stdout.split('\0').filter((p) => p.startsWith(`${base}/`) && !p.startsWith(`${archive}/`) && !p.startsWith(`${to}/`))
-    .flatMap((old) => copiesOf(base, to, old.slice(base.length + 1)).map((copy) => ({ old, base, copy }))))
-    .filter(({ old, copy }) => (lstatOf(join(root, copy))?.isFile() || lstatOf(join(root, copy))?.isSymbolicLink())
-      && (rewritten.includes(old) ? !committed.has(copy) : lstatOf(join(root, old)) === null));
+    .flatMap((old) => copiesOf(base, to, old.slice(base.length + 1)).map(({ copy, twin }) => ({ old, base, copy, twin }))))
+    .filter(({ old, copy, twin }) => (lstatOf(join(root, copy))?.isFile() || lstatOf(join(root, copy))?.isSymbolicLink())
+      && (rewritten.includes(old) ? !committed.has(copy) : lstatOf(join(root, old)) === null) && (!twin || sameBytes(old, copy)));
   // the copy's files: while HEAD holds no agile/REQUIREMENTS.md, which every copy writes, the switch's commit has yet to take them
   const targets = copyTargets(resolve(dir)).map((f) => fromRoot(root, f));
   const inHead = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...targets]).stdout.split('\0'));
@@ -571,7 +585,8 @@ function conversionWrites(root, dir, git) {
   let text = '';
   try { text = readFileSync(sign, 'utf8'); } catch { return []; }
   if (!onAgilePath(dir) || !hasHighest(text)) return [];
-  const head = git(['show', `HEAD:${fromRoot(root, sign)}`]);
+  // `./` has git read the path from where it runs, which is the planning folder's parent, not the top of the repository
+  const head = git(['show', `HEAD:./${fromRoot(root, sign)}`]);
   if (head.ok && hasHighest(head.stdout)) return [];
   /** @type {string[]} */
   let epics = [];

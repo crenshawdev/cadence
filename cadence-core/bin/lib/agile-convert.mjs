@@ -169,12 +169,16 @@ function epicFolders(dir) {
 const epicNumbers = (dir) => epicFolders(dir).map((n) => Number(n.slice(2))).filter((n) => Number.isSafeInteger(n));
 
 /**
- * The names a conversion archives, in the order it moves them: each a folder or file of the 4.5.x tree that the new layout would read as its own.
+ * The names a conversion archives, in the order it moves them: each a folder or file of the 4.5.x tree that the new layout would read as its own,
+ * and the open release's requirements file last, which the conversion then writes anew, so its text of what was delivered stays on disk.
  * @param {string} agile
  */
 function archived(agile) {
-  return [epicsDir, releasesDir, releaseFile, projectFile, oldCaptureFile].map((home) => basename(home(agile)));
+  return [epicsDir, releasesDir, releaseFile, projectFile, oldCaptureFile, requirementsFile].map((home) => basename(home(agile)));
 }
+
+/** The first of these folders that is there and is a link or a file, which a move or a write would follow out of the project. @param {string[]} dirs */
+const unrealFolder = (dirs) => dirs.find((d) => { const st = lstatOf(d); return st !== null && (st.isSymbolicLink() || !st.isDirectory()); });
 
 /** Where a name archived under the agile folder lands. @param {string} agile @param {string} name */
 const archivedTo = (agile, name) => under(agile, join(convertArchive(agile), name));
@@ -187,13 +191,9 @@ const archivedTo = (agile, name) => under(agile, join(convertArchive(agile), nam
  */
 export function convertPlan(planningRoot) {
   const agile = agileDir(planningRoot);
-  const root = lstatOf(agile);
-  if (root !== null && (root.isSymbolicLink() || !root.isDirectory())) return no('convert-agile-dir', `${agile} is not a real folder`);
   // a link here would have the closing moves land outside the project, and the archive move rename only the link
-  for (const dir of [releasesDir(agile), epicsDir(agile)]) {
-    const st = lstatOf(dir);
-    if (st !== null && (st.isSymbolicLink() || !st.isDirectory())) return no('convert-agile-dir', `${dir} is not a real folder`);
-  }
+  const bent = unrealFolder([agile, releasesDir(agile), epicsDir(agile)]);
+  if (bent !== undefined) return no('convert-agile-dir', `${bent} is not a real folder`);
   if (lstatOf(convertArchive(agile)) !== null) {
     return no('convert-archive', `${convertArchive(agile)} is already there, and the conversion archives the 4.5.x files in that folder`, 'move that folder aside, then re-run; nothing was written');
   }
@@ -546,6 +546,14 @@ function decide(planningRoot) {
  */
 function proceed(planningRoot, list, finished) {
   const agile = agileDir(planningRoot);
+  // a stopped run replays the list, so a link planted since the plan checked these would take a move or the epic's write outside the project
+  /** @type {string[]} */
+  let names = [];
+  try { names = readdirSync(releasesDir(agile)); } catch { /* no releases folder */ }
+  const bent = unrealFolder([agile, releasesDir(agile), epicsDir(agile), convertArchive(agile), ...names.filter((n) => closingVersion(n) !== null).map((n) => join(releasesDir(agile), n))]);
+  if (bent !== undefined) {
+    return no('convert-agile-dir', `${bent} is not a real folder`, 'put a real folder back where the detail names, or move the link aside, then re-run, which finishes the conversion; the list is kept and this run moved nothing');
+  }
   for (const move of list.moves) applyMove(planningRoot, move);
   for (const write of list.writes) applyWrite(planningRoot, write);
   // the marker goes last, so until it does every other command still refuses the project and no command reads a half-converted tree
