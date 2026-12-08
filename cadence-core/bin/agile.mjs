@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 // agile.mjs - the agile path's own script: it says what a start would do, starts the path on a project (archiving an
-// old-path project's files, or marking a new one), and stages the old path's files a switch moved
+// old-path project's files, or marking a new one), and stages the files a switch or a conversion moved
 // not a planning.mjs subcommand: those belong to the old path, and all but a few refuse a project this path owns
 //
 // Usage: agile.mjs check [--dir <.planning>]
@@ -73,7 +73,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { invalidHint } from './planning/state-import.mjs';
-import { OLD_PATH_ARCHIVED, agileDeclinedFile, agileDir, agileFiledFile, backlogFile, landingFile, landingGlob, landingOutFile, landingOutGlob, leftBehindDir, oldPathArchive, projectFile, releaseRecord, releasesDir, requirementsFile, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { OLD_PATH_ARCHIVED, agileDeclinedFile, agileDir, agileFiledFile, backlogFile, convertArchive, epicFile, epicsDir, landingFile, landingGlob, landingOutFile, landingOutGlob, leftBehindDir, oldPathArchive, projectFile, releaseRecord, releasesDir, requirementsFile, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { finishConverted, runConversion } from './lib/agile-convert.mjs';
 import { COPIED, hasHighest, readCarry } from './lib/agile-carry.mjs';
@@ -485,16 +485,20 @@ function dropList(dir) {
 }
 
 /**
- * Stage a switch for its commit: the archive's copy of every file git tracks under the planning folder, unless git
- * ignores it there. What git didn't track stays untracked, a log ignored only by an anchored line included. Only git's
- * index is written, so a run stopped before the commit stages the same again, and once it's committed git tracks nothing
- * at the old places and this stages nothing. The files the copy wrote under agile/ go in the same commit, until HEAD holds agile/REQUIREMENTS.md.
+ * Stage a switch or a conversion for its commit: the archive's copy of every file git tracks at the old place, unless git ignores it there.
+ * What git didn't track stays untracked, a log ignored only by an anchored line included. Only git's index is written, so a run stopped before
+ * the commit stages the same again, and once it's committed git tracks nothing at the old places and this stages nothing. The files the copy of a
+ * switch wrote under agile/, or the epic, backlog and requirements file a conversion wrote there, go in the same commit, until HEAD holds
+ * agile/REQUIREMENTS.md as that copy or conversion wrote it.
  * @param {string} dir
  */
 function stageSwitch(dir) {
   const root = dirname(resolve(dir));
   const planning = fromRoot(root, resolve(dir));
   const archive = fromRoot(root, oldPathArchive(resolve(dir)));
+  const agile = agileDir(resolve(dir));
+  // where a moved file sat and where it went: the old path's files into its archive, a 4.5.x project's into the conversion's
+  const homes = [[planning, archive], [fromRoot(root, agile), fromRoot(root, convertArchive(agile))]];
   // the names come from the repository, so a `*` in one is a name, never a pattern that sweeps up its neighbours
   const git = (/** @type {string[]} */ args) => boundedRun('git', ['--literal-pathspecs', ...args], { cwd: root, timeout: CHILD_TIMEOUT_MS });
   const failed = (/** @type {string} */ what) => refuse({ reason: 'git-failed', detail: `git couldn't ${what}`,
@@ -505,17 +509,19 @@ function stageSwitch(dir) {
   // marker and the new ignore file take their old places, so those two copies count until HEAD holds them
   const rewritten = [statePath(resolve(dir)), recordsPath(resolve(dir), '.gitignore')].map((f) => fromRoot(root, f));
   const committed = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', archive]).stdout.split('\0'));
-  const moved = listed.stdout.split('\0').filter((p) => p && !p.startsWith(`${archive}/`))
-    .map((old) => ({ old, copy: `${archive}/${old.slice(planning.length + 1)}` }))
+  const moved = homes.flatMap(([base, to]) => listed.stdout.split('\0').filter((p) => p.startsWith(`${base}/`) && !p.startsWith(`${archive}/`) && !p.startsWith(`${to}/`))
+    .map((old) => ({ old, base, copy: `${to}/${old.slice(base.length + 1)}` })))
     .filter(({ old, copy }) => (lstatOf(join(root, copy))?.isFile() || lstatOf(join(root, copy))?.isSymbolicLink())
       && (rewritten.includes(old) ? !committed.has(copy) : lstatOf(join(root, old)) === null));
   // the copy's files: while HEAD holds no agile/REQUIREMENTS.md, which every copy writes, the switch's commit has yet to take them
   const targets = copyTargets(resolve(dir)).map((f) => fromRoot(root, f));
   const inHead = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...targets]).stdout.split('\0'));
-  const copied = lstatOf(oldPathArchive(resolve(dir))) === null || inHead.has(fromRoot(root, requirementsFile(agileDir(resolve(dir)))))
+  const switched = lstatOf(oldPathArchive(resolve(dir))) !== null;
+  const copied = !switched || inHead.has(fromRoot(root, requirementsFile(agile)))
     ? [] : targets.filter((p) => lstatOf(join(root, p))?.isFile() && !inHead.has(p));
-  if (!moved.length && !copied.length) return emit({ ok: true, staged: 0, paths: [] });
-  const wanted = [...moved.map((m) => m.copy), ...copied];
+  const written = switched ? [] : conversionWrites(root, resolve(dir), git);
+  if (!moved.length && !copied.length && !written.length) return emit({ ok: true, staged: 0, paths: [] });
+  const wanted = [...moved.map((m) => m.copy), ...copied, ...written];
   /** @type {Set<string>} */
   const ignored = new Set();
   // git answers each ignored one, and exits 1 with none
@@ -527,15 +533,34 @@ function stageSwitch(dir) {
     if (!git(['add', '--', ...add.slice(i, i + 200)]).ok) return failed(`stage the archive's copies under ${archive}`);
   }
   // records/ keeps what a switch leaves, so it's named by the entry that moved
-  const top = (/** @type {string} */ old) => {
-    const parts = old.slice(planning.length + 1).split('/');
-    return `${planning}/${parts.slice(0, parts[0] === 'records' && parts.length > 1 ? 2 : 1).join('/')}`;
+  const top = (/** @type {{old: string, base: string}} */ m) => {
+    const parts = m.old.slice(m.base.length + 1).split('/');
+    return `${m.base}/${parts.slice(0, m.base === planning && parts[0] === 'records' && parts.length > 1 ? 2 : 1).join('/')}`;
   };
   // code-unit order, so the list doesn't shift with the machine's locale
-  const paths = [...new Set(moved.map((m) => top(m.old)))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  if (moved.some((m) => add.includes(m.copy))) paths.push(archive);
-  paths.push(...copied.filter((p) => add.includes(p)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+  const paths = [...new Set(moved.map(top))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const [base, to] of homes) if (moved.some((m) => m.base === base && add.includes(m.copy))) paths.push(to);
+  paths.push(...[...copied, ...written].filter((p) => add.includes(p)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   emit({ ok: true, staged: add.length, paths });
+}
+
+/**
+ * What a conversion wrote under agile/ that its commit has yet to take: the requirements file, the backlog and each epic, while the project is on
+ * the agile path and HEAD holds no agile/REQUIREMENTS.md with the highest-numbers heading a conversion writes. None otherwise.
+ * @param {string} root @param {string} dir @param {(args: string[]) => {ok: boolean, stdout: string}} git @returns {string[]}
+ */
+function conversionWrites(root, dir, git) {
+  const agile = agileDir(dir);
+  const sign = requirementsFile(agile);
+  let text = '';
+  try { text = readFileSync(sign, 'utf8'); } catch { return []; }
+  if (!onAgilePath(dir) || !hasHighest(text)) return [];
+  const head = git(['show', `HEAD:${fromRoot(root, sign)}`]);
+  if (head.ok && hasHighest(head.stdout)) return [];
+  /** @type {string[]} */
+  let epics = [];
+  try { epics = readdirSync(epicsDir(agile)).filter(validEpicId); } catch { /* no epic folder: a conversion between releases makes none */ }
+  return [sign, backlogFile(agile), ...epics.map((id) => epicFile(agile, id))].map((f) => fromRoot(root, f)).filter((p) => lstatOf(join(root, p))?.isFile());
 }
 
 /** Can git say who it would commit as? `git var` judges that the way a commit does. @param {string} root */
