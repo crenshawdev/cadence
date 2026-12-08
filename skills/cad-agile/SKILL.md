@@ -1,6 +1,6 @@
 ---
 name: cad-agile
-description: "Adds an epic from a Seldon design or from its own questions; the first run asks the setup questions once, and an old-path project is archived first"
+description: "Adds an epic from a Seldon design or from its own questions; the first run asks the setup questions once, an old-path project whose release has landed is archived and its open work copied first, and a 4.5.0 to 4.7.0 agile project is offered a conversion"
 argument-hint: "[--brief <design folder>]"
 allowed-tools:
   - Read
