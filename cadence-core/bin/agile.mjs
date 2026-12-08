@@ -464,6 +464,11 @@ function copyLocked(dir) {
     if (carry.declined !== null) writes.push({ path: agileDeclinedFile(agile), text: carry.declined });
     // last, so the sign is never there without the rest
     writes.push({ path: requirementsFile(agile), text: carry.requirements });
+    // the journal above was replayed before the sign was read, so no sign means no copy ever wrote here: a whole-file write over what stands would lose it
+    const there = writes.map((w) => w.path).filter((f) => f !== backlogFile(agile) && lstatOf(f) !== null);
+    if (there.length) {
+      return { ok: /** @type {const} */ (false), reason: 'switch-copy', detail: `${there.join(', ')} ${there.length === 1 ? 'is' : 'are'} already there and not from this copy, and the copy would replace ${there.length === 1 ? 'it' : 'them'}; move ${there.length === 1 ? 'it' : 'them'} out of ${agile} first` };
+    }
     const wrote = writeTogether(agile, writes);
     return 'ok' in wrote && wrote.ok === true ? null : wrote;
   });

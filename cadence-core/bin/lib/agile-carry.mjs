@@ -56,16 +56,25 @@ export function openRequirements(text) {
   /** @type {{id: string, text: string}[]} */
   const open = [];
   const seen = new Set();
+  /** @type {{id: string, text: string} | null} the bullet the lines now being read continue */
+  let last = null;
   lines.forEach((line, i) => {
     // fed every line from the top, so the fence state inside a section is the document's
-    if (fenced(line)) return;
+    if (fenced(line)) { last = null; return; }
     const span = spans.find((s) => i > s.start && i < s.end);
     const m = span === undefined ? null : ACTIVE_BULLET.exec(line);
+    if (span !== undefined && m === null && last !== null && /^\s+\S/.test(line)) {
+      // indented lines under a bullet are part of it, as plan-brief reads one
+      last.text = `${last.text} ${line.trim()}`.trim();
+      return;
+    }
+    last = null;
     if (span === undefined || m === null) return;
     const id = m[1].trim();
     if (!isRequirementId(id) || seen.has(keyOf(id)) || (span.heading === '## Active' && /^-\s+\[[xX]\]/.test(line))) return;
     seen.add(keyOf(id));
-    open.push({ id, text: line.slice(m[0].length).replace(/^:?\s*/, '').trim() });
+    last = { id, text: line.slice(m[0].length).replace(/^:?\s*/, '').trim() };
+    open.push(last);
   });
   return open;
 }
@@ -82,13 +91,15 @@ export function renderRequirements(open, highest) {
 
 /** Does this agile/REQUIREMENTS.md text hold the highest-numbers heading, even with nothing under it? @param {string} text */
 export function hasHighest(text) {
-  return normalize(text).split('\n').some((l) => l.trimEnd() === HIGHEST_HEADING);
+  const fenced = fenceScanner();
+  return normalize(text).split('\n').some((l) => !fenced(l) && l.trimEnd() === HIGHEST_HEADING);
 }
 
 /** The IDs listed under that heading, in file order; none for a text without it. @param {string} text @returns {string[]} */
 export function readHighest(text) {
   const lines = normalize(text).split('\n');
-  const start = lines.findIndex((l) => l.trimEnd() === HIGHEST_HEADING);
+  const fenced = fenceScanner();
+  const start = lines.findIndex((l) => !fenced(l) && l.trimEnd() === HIGHEST_HEADING);
   /** @type {string[]} */
   const ids = [];
   if (start < 0) return ids;
