@@ -9,6 +9,17 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ### Added
 
+- **`/cad-release` cuts a release when you decide to.** It ships the stories of
+  every sprint whose review has finished since the last release. Each story
+  names the requirements it covers, and a cut fills them from its backlog item.
+  The release shows the stories by epic and which requirements ship and which
+  are still open, without stopping for the open ones. It asks for the version,
+  writes `releases/<version>/release.json` and renders the notes from it,
+  merges the release branch into main with a merge commit and an annotated tag,
+  and moves the release branch to main. It pushes nothing and closes no epic,
+  and a run stopped partway is finished by the next one. Tests:
+  `tests/agile-release.test.mjs`, `tests/agile-release-git.test.mjs`,
+  `tests/agile-release-run.test.mjs`.
 - **`/cad-next` runs the retrospective once a sprint's review has finished.** It
   runs for an accepted sprint and for a sent-back one, on the release branch,
   and closes the sprint after it. The script writes the Evidence from the story
