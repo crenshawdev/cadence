@@ -16,8 +16,8 @@ import { newerRelease } from './release-decision.mjs';
 import { atomicWrite, makeDir, movePath, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
 import { convertAgile, readState, statePath } from './project-state.mjs';
 import {
-  agileDeclinedFile, agileDir, agileFiledFile, agileTasksDir, backlogFile, closingDir, closingVersion, convertArchive, epicFile, epicsDir, oldCaptureFile,
-  convertListFile, projectFile, releaseFile, releasesDir, requirementsFile, tagSafeVersion, validEpicId,
+  agileDeclinedFile, agileDir, agileFiledFile, agileTasksDir, backlogFile, closingDir, closingVersion, convertArchive, epic45File, epicFile, epicsDir, oldCaptureFile,
+  convertListFile, projectFile, releaseFile, releasesDir, requirementsFile, story45Number, tagSafeVersion, validEpicId,
 } from './agile-paths.mjs';
 
 /** @typedef {{from: string, to: string, unless?: string[]}} Move paths under the agile folder, `/` between their parts; a move is passed over when `unless` names a path that is there */
@@ -336,7 +336,7 @@ function openRelease(agile, top) {
   };
   const doneKeys = new Set();
   for (const { id, name } of release.epics) {
-    const file = join(epicsDir(agile), id, 'epic.md');
+    const file = epic45File(agile, id);
     const got = textOf(file);
     const epic = 'text' in got ? readEpic(got.text) : null;
     if (epic === null) return no('convert-unreadable', `${file} ${'why' in got ? got.why : 'is not an epic file 4.5.1 wrote (it needs a status, a requirements line, a "## Decisions" section and only bullets under "## Done when")'}`);
@@ -349,7 +349,7 @@ function openRelease(agile, top) {
     /** @type {string[]} */
     let files = [];
     try { files = readdirSync(join(epicsDir(agile), id)); } catch (e) { return no('convert-unreadable', `${join(epicsDir(agile), id)} can't be read (${/** @type {any} */ (e).code ?? e})`); }
-    const stories = files.map((f) => ({ f, n: Number(new RegExp(`^${id}-([1-9]\\d*)\\.md$`).exec(f)?.[1]) })).filter((s) => Number.isSafeInteger(s.n)).sort((a, b) => a.n - b.n);
+    const stories = files.flatMap((f) => { const n = story45Number(id, f); return n === null ? [] : [{ f, n }]; }).sort((a, b) => a.n - b.n);
     for (const { f, n } of stories) {
       const storyFile = join(epicsDir(agile), id, f);
       const read = textOf(storyFile);

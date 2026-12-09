@@ -34,6 +34,17 @@ export function convertArchive(agile) {
   return join(agile, '_archive-4.5');
 }
 
+/** A 4.5.x epic's markdown file, which only a conversion reads. @param {string} agile @param {string} epic */
+export function epic45File(agile, epic) {
+  return join(epicsDir(agile), epic, 'epic.md');
+}
+
+/** The number a 4.5.x story file's name carries under its epic's folder, or null when the name isn't one. @param {string} epic @param {string} name */
+export function story45Number(epic, name) {
+  const n = Number(new RegExp(`^${epic}-([1-9]\\d*)\\.md$`).exec(name)?.[1]);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
 /** @param {string} planningRoot */
 export function agileDir(planningRoot) {
   return join(planningRoot, AGILE_DIR);

@@ -513,17 +513,19 @@ function stageSwitch(dir) {
   const committed = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...homes.map(([, to]) => to)]).stdout.split('\0'));
   const tracked = new Set(listed.stdout.split('\0'));
   const base45 = fromRoot(root, agile);
+  // git's paths here are root-relative with `/`, so they take the folder's name from agile-paths, never a join
+  const releases = basename(releasesDir(agile));
   // only a version with nothing tracked at its own old place can be the close that was under way; a closed release's untracked file is never that close's copy
-  const closed = (() => { try { return readdirSync(join(root, convertTo, 'releases')).filter((n) => !n.startsWith('.') && ![...tracked].some((p) => p.startsWith(`${base45}/releases/${n}/`))); } catch { return []; } })();
+  const closed = (() => { try { return readdirSync(releasesDir(convertArchive(agile))).filter((n) => !n.startsWith('.') && ![...tracked].some((p) => p.startsWith(`${base45}/${releases}/${n}/`))); } catch { return []; } })();
   // where a conversion put a file: a close under way takes epics/, REQUIREMENTS.md and release.md into releases/<version>/ before that folder is archived
   const copiesOf = (/** @type {string} */ base, /** @type {string} */ to, /** @type {string} */ rel) => {
     if (base !== base45) return [{ copy: `${to}/${rel}`, twin: false }];
     const parts = rel.split('/');
-    const closing = parts[0] === 'releases' && parts.length > 2 ? closingVersion(parts[1]) : null;
-    if (closing !== null) return [{ copy: `${to}/releases/${closing}/${parts.slice(2).join('/')}`, twin: false }];
+    const closing = parts[0] === releases && parts.length > 2 ? closingVersion(parts[1]) : null;
+    if (closing !== null) return [{ copy: `${to}/${releases}/${closing}/${parts.slice(2).join('/')}`, twin: false }];
     // a closed release's own file at the same name has its own old place, and that's not this one's copy unless it holds the very bytes git tracks here
     return closeFiles(agile).includes(parts[0])
-      ? [{ copy: `${to}/${rel}`, twin: false }, ...closed.map((v) => ({ copy: `${to}/releases/${v}/${rel}`, twin: true }))] : [{ copy: `${to}/${rel}`, twin: false }];
+      ? [{ copy: `${to}/${rel}`, twin: false }, ...closed.map((v) => ({ copy: `${to}/${releases}/${v}/${rel}`, twin: true }))] : [{ copy: `${to}/${rel}`, twin: false }];
   };
   /** @type {Map<string, string> | null} */
   let blobs = null;
