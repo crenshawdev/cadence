@@ -157,10 +157,15 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   the captures 4.5.0 and 4.5.1 kept in `.planning/agile/backlog.md` move into
   the backlog as rough items on the first `backlog show`, `backlog add`,
   `backlog move` or `backlog cut`, and the old file is removed. Tests: `tests/agile-backlog.test.mjs`.
-- **The agile path doesn't mark a safe point yet.** 4.6.0 marks one after each
-  `/cad-agile` step. Here `/cad-agile` only starts the path and `/cad-next`
-  takes the steps, so the agile mark comes with `/cad-next`. The old path's
-  commands mark theirs as 4.6.0 does.
+- **`/cad-next` marks the safe point after each step it finishes.** 4.6.0
+  marked one after each `/cad-agile` step. Here `/cad-agile` only adds an epic
+  and `/cad-next` takes the steps, so the mark moved with them: after a
+  refinement, a sprint planning, a build wave, a review or a retrospective that
+  finished, Headroom's auto-clear is handed `/cadence:cad-next`. It's marked
+  only while `agile.mjs step` names a step, and not again until HEAD or the step
+  has moved, so a step that keeps stopping gets one retry at most. The old
+  path's commands mark theirs as 4.6.0 does. Tests:
+  `tests/clear-point.test.mjs`.
 
 ### Fixed
 
