@@ -47,6 +47,18 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   the next run. Tests: `tests/agile-carry.test.mjs`,
   `tests/agile-convert.test.mjs`, `tests/agile-conversion.test.mjs`,
   `tests/agile-journeys.test.mjs`.
+- **The old path stays supported beside the agile path, and tests now hold two
+  of its promises.** Its commands run as they did. A plan over
+  `workflow.max_plan_bytes` is reported with its figure and `/cad-plan` goes on
+  with no second planner run, as it has since 4.5.0. The task ceiling and the
+  executor brief's limit keep their one re-dispatch. An old-path project keeps
+  its commit-to-main setting, `git.integration_branch: trunk`,
+  `git.auto_branch: off` and `git.on_protected: allow`. Branch advice on `main`
+  answers stay, the guard lets the commit through, and a switch to the agile path
+  leaves those keys in `config.json` as they were. The agile path requires
+  branches, so the same three values don't keep it on `main`. Tests:
+  `tests/workflow-plans.test.mjs`, `tests/git-branch.test.mjs`,
+  `tests/git-guard.test.mjs`, `tests/agile-switch.test.mjs`.
 
 ### Changed
 
