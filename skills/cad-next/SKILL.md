@@ -31,4 +31,10 @@ Before any question to the user, send one `PushNotification` naming the
 command, the phase or position line and what is needed, in one line under 200
 characters, and skip it when the host has no such tool
 (`references/seam-ask-user.md` has the full rule).
+
+After a report that finished its step, not a stop's, mark the safe point, a no-op unless the session asked:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/clear-point.mjs" --agile
+```
 </process>
