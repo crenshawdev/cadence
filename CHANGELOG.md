@@ -7,8 +7,91 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-09
+
 ### Added
 
+- **`/cad-agile` adds an epic, and asks its setup questions once, the first
+  time.** With `--brief <folder>` a Seldon design becomes one epic, each section
+  of its `epics.md` a rough backlog item in Seldon's build order with its "done
+  when" lines word for word. The same design added again is refused, naming the
+  epic it made. Without `--brief` it asks the epic's name, what it should
+  achieve and its rough items. Open sprints and stories don't stop it. The first
+  run asks, before anything is written, every setup question the project hasn't
+  answered: the outside reviewers, the forge, the risk surfaces, the release
+  branch's name (`git.release_branch_name`), a git name and email when git has
+  none, written to this repository's git config only, and the testing policy. A
+  later step that finds one unanswered refuses and names `/cad-agile`. On an
+  old-path project the old files move into `.planning/_archive-old-path/` byte
+  for byte. Tests: `tests/agile-intake.test.mjs`, `tests/agile-setup.test.mjs`,
+  `tests/agile-step.test.mjs`, `tests/agile-switch.test.mjs`.
+- **Epics, sprints, stories and one ordered backlog, written only through
+  Cadence's script.** They are JSON under `.planning/agile/`, `agile.mjs` makes
+  every write, and a record that doesn't read as valid is refused. A story moves
+  from backlog to ready, in-progress, review and done, waits for the stories it
+  builds on, and reaches done only through its check's result. A sprint takes
+  one epic's stories plus any standalone ones, and goes to review only once each
+  story is done or held back by the build. `/cad-capture` on an agile project
+  adds a backlog item, and the new `/cad-backlog` shows the backlog in order and
+  moves one entry a call. Tests: `tests/agile-records.test.mjs`,
+  `tests/agile-moves.test.mjs`, `tests/agile-sprints.test.mjs`,
+  `tests/agile-backlog.test.mjs`, `tests/agile-next.test.mjs`.
+- **`/cad-next` takes the agile path's next step, and the first is
+  refinement.** One read-only call names the step from the records: refinement,
+  sprint planning, the build, the sprint's review or the retrospective, and the
+  run takes that one step and stops. Refinement runs on the release branch, says
+  how many entries at the top of the backlog it will refine and why, and
+  proposes each item's stories: what each delivers, acceptance lines Cadence can
+  check, the files it will change, the stories it builds on and a size of S, M
+  or L. Nothing is written until you approve the sizes. An L story is split
+  where something is unknown and is never built. Tests:
+  `tests/agile-step.test.mjs`, `tests/agile-next.test.mjs`,
+  `tests/agile-backlog.test.mjs`.
+- **The agile path builds on a release branch off main and a branch per sprint
+  off that.** The first step that needs the release branch makes it from main
+  under the name setup recorded. Each sprint builds on `cadence/sprint-<n>`,
+  made from the release branch, and an accepted sprint merges back into it. A
+  merge that collides stops with the conflicted files listed and HEAD, the index
+  and the tree as they were. `/cad-task` on an agile project is an urgent fix: it
+  branches off main, merges into main and pulls main into the release branch,
+  and on a collision asks whether an agent or you settle it. Tests:
+  `tests/agile-branches.test.mjs`, `tests/agile-merges.test.mjs`,
+  `tests/agile-fix.test.mjs`, `tests/agile-tasks.test.mjs`.
+- **Sprint planning suggests a set of ready stories, and you pick the sprint.**
+  `/cad-next` lists the ready stories in backlog order with their sizes, epics
+  and the stories they build on, and marks a suggested set with its reason once
+  the set passes the script's check. You take it or name your own. The planned
+  sprint keeps the "done when" lines of each item its stories come from. Nothing
+  on the agile path is sized or timed in hours or days: a set's size is its
+  count of S and M stories. Tests: `tests/agile-ready.test.mjs`,
+  `tests/agile-sprint-planning.test.mjs`, `tests/agile-sizes.test.mjs`.
+- **`/cad-next` builds a sprint's stories on its branch, and a story is done
+  only when every acceptance line passes.** Each story is planned just before
+  it's built. The plan checker (`workflow.plan_check`) and the plan, diff and
+  risk reviews run as your settings say, the same for every story whatever its
+  size, and a story that touches a risk surface always gets a blocking risk
+  review. Stories that build on nothing unfinished and share no file are built
+  side by side in their own worktrees when `parallelization.enabled` and
+  `parallelization.use_worktrees` are on. The verifier checks each line, and a
+  failed story gets one fix round. A plan over `workflow.max_plan_tasks` holds
+  the story back, unbuilt, for the sprint's review. A story's commits carry the
+  scope `<sprint>-<story ID>`, as in `feat(2-ST-4): ...`, and its record keeps
+  the range it built. One run builds one wave, and the next run finishes what a
+  stopped one left. Tests: `tests/agile-build.test.mjs`,
+  `tests/agile-wave.test.mjs`, `tests/agile-result.test.mjs`,
+  `tests/agile-hold.test.mjs`, `tests/agile-range.test.mjs`.
+- **The sprint review shows what the sprint delivered, and you accept it or say
+  what isn't right.** With `review.triggers.diff.when` at `phase_end`, one diff
+  review runs over the sprint's branch first. `/cad-next` then shows each story
+  with its acceptance lines and what each check showed, every review's findings
+  and how each was handled, and the "done when" lines the sprint aimed at. An
+  accepted sprint lands on the release branch. When something isn't right you
+  choose, every time: send it back, so the stories you're satisfied with land
+  through a branch whose suite has to pass and the rest return to the backlog as
+  ready, or fix it inside the sprint with a fix story you approve, the sprint
+  staying open until it's accepted. A stopped review picks up where it stopped.
+  Tests: `tests/agile-review.test.mjs`, `tests/agile-landing.test.mjs`,
+  `tests/agile-sprints.test.mjs`, `tests/agile-review-calls.test.mjs`.
 - **`/cad-release` cuts a release when you decide to.** It ships the stories of
   every sprint whose review has finished since the last release. Each story
   names the requirements it covers, and a cut fills them from its backlog item.
@@ -62,6 +145,14 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ### Changed
 
+- **The agile path is rebuilt around sprints, and `/cad-agile` no longer runs
+  every step.** In 4.5.0 to 4.7.0, `/cad-agile` started a release, refined an
+  epic, built its stories, asked you to accept the finished epic and closed the
+  release. Now `/cad-agile` adds an epic, `/cad-next` takes each step after it
+  and `/cad-release` cuts a release, and work is built and reviewed a sprint at
+  a time. A project moved to this agile path is marked so Cadence 4.7.0 refuses
+  it and says to update Cadence. Tests: `tests/agile-step.test.mjs`,
+  `tests/agile-next.test.mjs`, `tests/project-state.test.mjs`.
 - **Captures kept by 4.5.0 and 4.5.1 move into the backlog.** On the agile path,
   the captures 4.5.0 and 4.5.1 kept in `.planning/agile/backlog.md` move into
   the backlog as rough items on the first `backlog show`, `backlog add`,
@@ -170,6 +261,13 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   file outside the planning folder, and takes an ignored one. Before, the suite
   could pass on a file a clean checkout of the branch wouldn't have.
   Tests: `tests/agile-landing.test.mjs`.
+- **An agent with REPL batches its probes in one script.** Every agent has
+  listed `REPL` since 4.5.2, but nothing said how to use it, so an agent in a
+  Code Mode session kept its direct Bash and Read calls and added a REPL round
+  trip on top. The rule every agent preloads now says to put a step's
+  independent probes in one REPL script. Without REPL, agents batch in one
+  message as before. Files: `skills/cad-shared-rules/SKILL.md`; every agent
+  preloading it is pinned by `tests/rung-agent.test.mjs`.
 
 ## [4.7.0] - 2026-12-04
 
@@ -4128,6 +4226,7 @@ about the code.
   sample size beside the claim. Counting a field across a corpus is not parsing
   it, and the parse is what fails.
 
+[5.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.0.0
 [4.5.1]: https://github.com/crenshawdev/cadence/releases/tag/v4.5.1
 [4.5.0]: https://github.com/crenshawdev/cadence/releases/tag/v4.5.0
 [4.4.4]: https://github.com/crenshawdev/cadence/releases/tag/v4.4.4
