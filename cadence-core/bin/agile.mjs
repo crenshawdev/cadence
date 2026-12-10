@@ -33,7 +33,7 @@
 //        agile.mjs sprint catch-up --id <sprint number>   (D-37: with HEAD on an accepted sprint's branch, brings the release branch in as a merge commit, the backlog combined by the script; files git can't merge stay for the user in an open merge, never the backlog)
 //        agile.mjs sprint landing-drop --id <sprint number>   (D-35: removes a started landing's branch and its working files and nothing else; refused once the landing's merge is made)
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
-//        agile.mjs backlog cut --id <item ID> --payload <file> | story split --id <story ID> --payload <file>
+//        agile.mjs backlog cut --id <item ID> --payload <file> | backlog drop --id <item ID> | story split --id <story ID> --payload <file>
 //        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one)
 //        agile.mjs release gather   (the done stories of every sprint whose review has finished and no earlier release shipped, grouped by epic, with which requirement IDs ship and which are still open, and `unfinished`, the release written and not finished with the call that comes next (D-18); read-only)
 //        agile.mjs release write --version <version>   (D-11: writes releases/<version>/release.json from the stories the gather lists, with HEAD on the release branch; a version that is no tag-safe name, or is already a tag or a releases/ folder, is refused by name; refused too while a release is unfinished, except that release's own re-cut before its merge)
@@ -98,7 +98,7 @@ import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './l
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -717,7 +717,7 @@ const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
   'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story split': ['--id', '--payload'],
   'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'], 'sprint fix-story': ['--id', '--payload'], 'sprint outcome': ['--id', '--to'],
   'backlog show': [], 'backlog add': ['--payload'], 'backlog move': ['--id', '--to', '--before', '--after'],
-  'backlog cut': ['--id', '--payload'],
+  'backlog cut': ['--id', '--payload'], 'backlog drop': ['--id'],
 });
 
 /** The spelling each ID flag must have, and how a refusal says it. */
@@ -870,6 +870,7 @@ function recordCall(key, dir, flags) {
     : key === 'backlog add' ? addBacklogItem(agile, body)
     : key === 'backlog move' ? moveBacklogEntry(agile, id, /** @type {any} */ (placed).where)
     : key === 'backlog cut' ? cutBacklogItem(agile, id, body)
+    : key === 'backlog drop' ? dropBacklogItem(agile, id)
     : key === 'epic add' ? makeEpic(agile, body)
     : key === 'epic intake' ? (folder ? addEpicFromDesign(agile, folder) : addEpic(agile, body))
     : key === 'epic show' ? readEpic(agile, id)
@@ -2324,7 +2325,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut | release gather|write|notes|merge|tag|forward' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop | release gather|write|notes|merge|tag|forward' });
   }
 } catch (e) {
   emitCaught(e);

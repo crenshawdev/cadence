@@ -1,14 +1,14 @@
 ---
 name: cad-backlog
-description: "Shows the agile backlog in order, and moves one entry: to the top, to a position, or before or after another entry"
-argument-hint: "[<entry> to top | <entry> to <position> | <entry> before <entry> | <entry> after <entry>]"
+description: "Shows the agile backlog in order, and moves one entry: to the top, to a position, or before or after another entry, or drops one item"
+argument-hint: "[<entry> to top | <entry> to <position> | <entry> before <entry> | <entry> after <entry> | drop <item>]"
 allowed-tools:
   - AskUserQuestion
   - PushNotification
 ---
 
 <objective>
-Show the backlog in order, or make one move in it. Only `agile.mjs` writes the
+Show the backlog in order, or make one move in it, or drop one item. Only `agile.mjs` writes the
 backlog file: the user orders it through this command and never edits it, and
 this command never reaches it with any other tool.
 </objective>
@@ -28,7 +28,7 @@ this command never reaches it with any other tool.
 
    With no argument, that is the whole run.
 
-2. **Move.** Only when the argument names one. The user gives an entry and one
+2. **Move or drop.** Only when the argument names one. The user gives an entry and one
    placement: to the top, to a position, or before or after another entry.
    Make exactly one of these calls:
 
@@ -37,6 +37,13 @@ this command never reaches it with any other tool.
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog move --id <entry> --to <position>
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog move --id <entry> --before <entry>
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog move --id <entry> --after <entry>
+   ```
+
+   A drop takes one item, never a story, out of the order. Its ID is never
+   used again:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog drop --id <item>
    ```
 
    On `ok:false`, print `detail` and `hint`. The script has left the backlog
@@ -49,7 +56,8 @@ this command never reaches it with any other tool.
    ```
 
    Unless it is false, stage ONLY `.planning/agile/backlog.json` and commit it
-   by path with `docs: reorder the backlog` (protected-branch guard applies,
+   by path with `docs: reorder the backlog`, or `docs: drop <item> from the
+   backlog` after a drop (protected-branch guard applies,
    `references/git-guard.md` rail 1):
    `git commit -m "docs: reorder the backlog" -- .planning/agile/backlog.json`.
    When `git ls-files --deleted -- .planning/agile/backlog.md` prints that path,
@@ -57,7 +65,7 @@ this command never reaches it with any other tool.
    lands with the backlog.
    When it is false, make no commit. Then show the new order as step 1 does.
 
-   An argument that isn't one move is asked about once, in plain words, never
+   An argument that isn't one move or one drop is asked about once, in plain words, never
    guessed, and the run ends on the question.
 
 Before any question to the user, send one `PushNotification` naming the

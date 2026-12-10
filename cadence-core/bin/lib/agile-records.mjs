@@ -1856,6 +1856,27 @@ export function moveBacklogEntry(agile, entry, where) {
 }
 
 /**
+ * Drop one listed item from the backlog's order. Its record stays in `items`, as a cut item's does, so its ID is never handed out again.
+ * A story isn't dropped here: it has a record of its own and may be in a sprint.
+ * @param {string} agile @param {string} id
+ */
+export function dropBacklogItem(agile, id) {
+  if (validStoryId(id)) return no(`${id} is a story, and only a backlog item is dropped`, 'bad-id');
+  if (!validItemId(id)) return no(`${JSON.stringify(id)} is not an item ID like BL-1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
+    const file = backlogFile(agile);
+    const had = readBacklogOrSeed(agile);
+    if (had.ok === false) return had;
+    if (!had.backlog.order.includes(id)) return no(`${id} is not in the backlog's order, so it is already cut, dropped or unknown`, 'not-listed');
+    writeBacklog(file, removeEntries(had.backlog, [id]));
+    const now = readBacklog(file);
+    return now.ok === false ? now : { ok: /** @type {const} */ (true), record: now.backlog.order };
+  });
+}
+
+/**
  * What is wrong with a cut payload's stories, or null; checked before the lock since none of it reads the project. A builds-on entry is
  * a story ID, or a whole number naming an earlier place in the list. `extra` names the other fields the payload must carry (a split's `rev`).
  * @param {unknown} input @param {string[]} [extra] @returns {string | null}
