@@ -453,6 +453,8 @@ export const CONTRACTS = {
       // --task names the task slug when a task fires, so the record lands in .planning/tasks/<slug>/, not in a
       // phase directory a task doesn't have (/cad-task has no phase). Optional: a phase fire passes nothing.
       '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // the ignored nested clone the range was made in: both refs, the citations and fix_file are read there, and the record still lands in the project
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // The adjudicated gate's REVIEW-<trigger>-<discriminator>.md: Markdown, six headings per survivor. --base and
     // --head ride the file's header; fireIdentity requires both, as it does for the record and the queue member.

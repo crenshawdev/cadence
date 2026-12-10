@@ -760,11 +760,12 @@ function firePayload(opts, detail, hint) {
 /**
  * The range a fire reviewed, resolved, or null once the refusal is out. An unresolvable range refuses, since a head
  * that can't be checked out can't be triaged.
- * @param {string} n @param {string} base @param {string} head
+ * `top` is a clone's directory, where its two refs resolve; left off they resolve where the call is made.
+ * @param {string} n @param {string} base @param {string} head @param {string} [top]
  * @returns {ReturnType<typeof resolveRange> | null}
  */
-function fireRange(n, base, head) {
-  const range = resolveRange(base, head);
+function fireRange(n, base, head, top) {
+  const range = resolveRange(base, head, top);
   if (range.ok) return range;
   emit({
     ok: false,
