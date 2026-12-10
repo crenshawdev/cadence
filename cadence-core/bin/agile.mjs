@@ -618,7 +618,11 @@ function readConfig(dir) {
  */
 function setupOpen(dir) {
   const { config, layers, warnings } = readConfig(dir);
-  return { open: openQuestions({ config, layers }, hasIdentity(dirname(resolve(dir)))), warnings };
+  const root = dirname(resolve(dir));
+  // --no-index asks the rules alone: a tracked backlog still sits under a rule that refuses every new record beside it
+  const ignored = boundedRun('git', ['check-ignore', '-q', '--no-index', '--', relative(root, backlogFile(agileDir(resolve(dir))))],
+    { cwd: root, timeout: CHILD_TIMEOUT_MS }).ok;
+  return { open: openQuestions({ config, layers }, hasIdentity(root), ignored), warnings };
 }
 
 

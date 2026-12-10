@@ -89,6 +89,17 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" check 'git.release_bran
 
 Hold both. They are written to this repository's git config and nowhere else.
 
+**records.** Listed only when git ignores the planning folder while records are
+set to be committed:
+
+- header: "Records"
+- question: "Git ignores your planning folder, so Cadence can't commit its records there. What should Cadence do?"
+- options:
+  - "Keep them local" - the records stay in the folder and Cadence commits none of them
+  - "Stop" - nothing is written, so you can change what git ignores and run /cad-agile again
+
+"Stop" ends the run with nothing written. Hold "Keep them local".
+
 **testing.** Last. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-testing.md`'s
 Testing policy arm once and follow its items 1 to 3. The forge is already
 answered, so skip item 2's forge step. With `--brief`, the stack the user
@@ -134,12 +145,13 @@ its `detail` and `hint`.
 4. One `config.mjs set` holding every held answer except testing, each key only
    when its question was asked: `review.reviewers`, `git.forge_provider`,
    `git.forge_repo` and, for forgejo, `git.forge_host`,
-   `review.triggers.risk_surface.surfaces` and `git.release_branch_name`:
+   `review.triggers.risk_surface.surfaces`, `git.release_branch_name` and
+   `planning.commit_docs=false`:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set \
      'review.reviewers=["claude-subagent","<provider>"]' git.forge_provider='<provider>' git.forge_repo='<owner/name>' \
-     'review.triggers.risk_surface.surfaces=["<surface>"]' git.release_branch_name='<name>'
+     'review.triggers.risk_surface.surfaces=["<surface>"]' git.release_branch_name='<name>' planning.commit_docs=false
    ```
 
    For each outside provider chosen, read

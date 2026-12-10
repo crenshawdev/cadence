@@ -9,7 +9,7 @@ import { forgeRecordComplete } from './forge-decision.mjs';
 import { resolveProtectedBranches } from './protected-branches.mjs';
 import { answeredSurfaces } from './surface-scan.mjs';
 
-/** @typedef {'reviewers' | 'forge' | 'surfaces' | 'release_branch' | 'git_identity' | 'testing'} SetupQuestion */
+/** @typedef {'reviewers' | 'forge' | 'surfaces' | 'release_branch' | 'git_identity' | 'records' | 'testing'} SetupQuestion */
 
 /** @param {any} root @param {string[]} path */
 function at(root, ...path) {
@@ -50,9 +50,10 @@ export function answeredReleaseBranch({ layers }) {
  * places its policy tests harder. "Answered" is read off the config, never off a flag saying setup ran.
  * @param {{config: any, layers: {repo: any}}} merged what `mergeLayers` answered
  * @param {boolean} identified whether git can name who commits
+ * @param {boolean} [recordsIgnored] whether git's ignore rules cover the agile records
  * @returns {SetupQuestion[]}
  */
-export function openQuestions(merged, identified) {
+export function openQuestions(merged, identified, recordsIgnored = false) {
   const { config } = merged;
   /** @type {[SetupQuestion, boolean][]} */
   const questions = [
@@ -63,6 +64,8 @@ export function openQuestions(merged, identified) {
     // repo_only, so only the repository's own layer answers it, which `answeredReleaseBranch` reads
     ['release_branch', answeredReleaseBranch(merged) !== null],
     ['git_identity', identified],
+    // committing records git ignores fails at every records commit, so the two settings have to agree before any step runs
+    ['records', at(config, 'planning', 'commit_docs') === false || !recordsIgnored],
     // the testing policy is honoured from the repository layer alone
     ['testing', isAcceptedTestScope(at(merged.layers.repo, 'testing', 'scope'))],
   ];
