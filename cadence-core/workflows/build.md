@@ -351,7 +351,8 @@ A merged story whose range write or move refused is in none of these: it stays
    the HEAD before its merge as `--sha`, and otherwise the run with that HEAD as
    `--base` and the HEAD its merge produced as `--head`. The one-time ask for
    `surfaces-unanswered` is made once. A story rebuilt in the main tree also gets
-   step 9a's clone arm for each clone its `range` holds an entry for.
+   step 9a's clone arm for each clone its `range` holds an entry for, and step 9b's
+   clone arm for its `diff` review.
 3. **Then the fires.** Each `risk_surface` fire a run called for is blocking whatever
    the setting holds, as step 9a states it (D-13), and each story's `diff` review is
    step 9b's, sent only when `review.triggers.diff.when` isn't `phase_end`, with its
@@ -479,6 +480,11 @@ prints it:
 
 - `blocking` and `adjudicated`: `ADJUDICATION-diff-<short first>-<short last>.json`.
 - `deferred`: the fire's queue member, `DEFERRED-diff-<short first>-<short last>.json`.
+
+A clone's closed entry owes its `diff` review as a project entry does, and its
+settled-record test uses the same two file names in the story's records folder, with
+the short shas printed by `git -C <dir> rev-parse --short`. Its fire is step 9b's
+clone arm.
 
 That record is written only after the fixes the user picked have closed (step 9b), so
 its presence means the picks are settled too. The story isn't checked until the
@@ -865,8 +871,8 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story>
 A refused clone start or close is handled as the project's is: print `detail` and
 `hint`, and the story stays `in-progress`. The risk step, in steps 5e, 5f and 9a,
 takes every entry, a clone's with `--repo <dir>` naming its `repo`. The `diff` review,
-in steps 5e, 5f, 9b and 11, takes the entries with no `repo`: it runs in the
-project's repository, which holds none of a clone's commits.
+in steps 5e, 5f, 9b and 11, takes the entries with no `repo` in the project's
+repository, and each clone's entry in that clone, as step 9b states.
 
 A range call that writes a closed range answers `unmarked`, the commits it took in
 whose subject doesn't carry the story's commit scope. When that list isn't empty,
@@ -1104,6 +1110,35 @@ rule, before the story is checked. When the user picks findings to fix, the fire
 adjudication record and its receipt are written after that continuation's close,
 never before it, at every severity. A run that stops between the pick and the fix
 leaves no record, and a later run fires the review again.
+
+**A clone the story's `range` holds an entry for gets its own `diff` fire**, for each
+such `<dir>`, beside the project's and under the same `review.triggers.diff.when` rule
+and gate. Its refs are the `first` and `last` of that clone's own entry, chosen by the
+rules above over the clone's entries: the final entry after a dispatch, the earlier
+ones a continuation takes, and the fix's own range in a fix round.
+
+- **The clone's own entry decides whether it fires.** The clone's fire is made even
+  when the project's side of the dispatch landed no commit, so a story that commits
+  only in a clone is still reviewed. The no-commit bullet above holds only the
+  project's fire. A clone whose own entry gained no commit in the dispatch fires none.
+- **The payload reference is one text on every path.** A clone fire never passes the
+  bare refs object `{base_ref, head_ref}`: the reviewer runs in the project's
+  cwd, where the clone's shas don't resolve, and an unresolved reference comes back as
+  a false blocker on every fire. The reference is the text
+  `git -C <dir> diff <first>..<last>`, with `<dir>` and both ends filled in. That
+  one text is the artifact the reviewer resolves, the value of the inline bracket's
+  `--read`, and the string the workflow path passes as `artifact`, whichever path
+  `references/review-triggers.md` step 4 sends the fire down.
+- **The discriminator** is `<short first>-<short last>`, each end as
+  `git -C <dir> rev-parse --short` prints it. The project's repository can't shorten a
+  clone's sha, and step 5f tests the record's name by this same spelling. Any other
+  spelling makes a resume fire the review again every time.
+- **The settle is written with `--repo <dir>`**: the adjudication record at `blocking`
+  and `adjudicated`, the `deferred record` member at `deferred`. The fire's `--base`
+  and `--head` are the clone's two ends, and citations and any `fix_file` are spelled
+  as paths inside the clone.
+- The story is not moved to `review` while any repository's `diff` review is
+  unsettled.
 </step>
 
 <step name="check">
