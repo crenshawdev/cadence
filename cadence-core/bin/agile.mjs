@@ -18,7 +18,7 @@
 //        agile.mjs story unhold --id <story ID>   (lifts a hold whose fix needed no split, such as a file story edit added to its files; empties held and changes nothing else)
 //        agile.mjs story brief --id <story ID> --sprint <sprint number> --role <story|executor|verifier> [--out-dir <folder>] [--main-root <folder>]   (what that role reads for the story; written to --out-dir, which is outside the agile folder, or checked and not written)
 //        agile.mjs story size --id <story ID> [--max-tasks <whole number>] [--max-bytes <whole number>]   (the story's plan tasks and declared bytes against the ceilings given; read-only)
-//        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit> [--expect-first <commit>] [--expect-token <token>]
+//        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit> [--expect-first <commit>] [--expect-token <token>]   (--first with --last also takes --repo <an ignored nested repository's directory>: the commits were made in that clone)
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
 //        agile.mjs sprint move --id <sprint number> --to <state>
 //        agile.mjs sprint fix-story --id <sprint number> --payload <file>   (D-39: one write for fix-inside: the payload is one story or a set {stories: [...]}; each is made ready and standalone, put last in a sprint in review or building in the set's order, and a sprint in review moved back to building; a story builds only on a done story or one in the sprint; a refusal writes nothing)
@@ -1804,7 +1804,8 @@ function landingStart(c, had) {
 /**
  * A story's commit range (D-23, D-25, D-30): the pair of commits a build made, or the start or close of a main-tree build's open range. It reads no
  * config and needs no release branch name, only the records and the repository. The call's form is judged before anything is read.
- * @param {string} dir @param {{id: string | undefined, first: string | undefined, last: string | undefined, start: boolean, expectFirst: string | undefined, expectToken: string | undefined}} f
+ * With `--repo` the commits are a nested clone's: judged against the commit the clone has checked out, by reads that make no ref, move no HEAD and merge nothing there.
+ * @param {string} dir @param {{id: string | undefined, first: string | undefined, last: string | undefined, start: boolean, expectFirst: string | undefined, expectToken: string | undefined, repo: string | undefined}} f
  */
 function storyRangeCall(dir, f) {
   const nothing = 'then re-run; nothing was written';
@@ -1815,17 +1816,47 @@ function storyRangeCall(dir, f) {
     return refuse({ reason: 'range-form', detail: 'story range takes --start, or --last alone (with --expect-first and --expect-token, if wanted), or --first with --last',
       hint: `give one of those, ${nothing}` });
   }
+  if (f.repo !== undefined && form !== 'pair') {
+    return refuse({ reason: 'range-form', detail: 'story range takes --repo with --first and --last only', hint: `give --first and --last, or leave --repo out, ${nothing}` });
+  }
   const refused = recordRefusal(dir);
   if (refused) return refuse(refused);
   const root = dirname(resolve(dir));
   const repo = checkRepo(root);
   if (repo.ok === false) return refuse(repo);
-  const done = recordStoryRange(agileDir(dir), f.id, { start: f.start, first: f.first, last: f.last, expectFirst: f.expectFirst, expectToken: f.expectToken }, {
-    tip: (branch) => readBranch(root, branch), commit: (value) => readCommit(root, value),
-    read: (tip, range) => readRange(root, tip, range), line: (range) => rangeLine(root, range), subjects: (tip, range) => rangeSubjects(root, tip, range),
-  });
+  // the value reaches `git -C`, so it is a nested repository's own directory as `nestedRepoOf` answers it, or nothing is read
+  const clone = f.repo === undefined ? null : nestedRepoOf(root, `${f.repo}/`);
+  if (clone !== null && (clone.ok === false || clone.repo !== f.repo)) {
+    return refuse({ reason: 'bad-repo', detail: clone.ok === false ? `git couldn't say whether ${JSON.stringify(f.repo)} is an ignored nested repository: ${clone.detail}` : `${JSON.stringify(f.repo)} is not the root-relative directory of a nested repository the project ignores`,
+      hint: `give --repo the directory of an ignored clone inside the project, like tests, ${nothing}` });
+  }
+  const done = recordStoryRange(agileDir(dir), f.id, { start: f.start, first: f.first, last: f.last, expectFirst: f.expectFirst, expectToken: f.expectToken, ...(f.repo === undefined ? {} : { repo: f.repo }) },
+    f.repo === undefined ? {
+      tip: (branch) => readBranch(root, branch), commit: (value) => readCommit(root, value),
+      read: (tip, range) => readRange(root, tip, range), line: (range) => rangeLine(root, range), subjects: (tip, range) => rangeSubjects(root, tip, range),
+    } : cloneRangeGit(join(root, f.repo), f.repo));
   if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || `fix what the detail names, ${nothing}` });
   emit({ ok: true, record: done.record, unmarked: done.unmarked });
+}
+
+/**
+ * The reads a range call for a nested clone hands `recordStoryRange`, all made in the clone and read-only. The tip is the commit the clone has checked out, not a sprint branch, and a
+ * commit that tip doesn't hold is refused in the clone's own words before `readRange` words it as the sprint's branch.
+ * @param {string} at the clone's directory @param {string} repo its root-relative name
+ */
+function cloneRangeGit(at, repo) {
+  return {
+    tip: () => headCommit(at), commit: (/** @type {string} */ value) => readCommit(at, value), line: (/** @type {{first: string, last: string}} */ range) => rangeLine(at, range),
+    subjects: (/** @type {string} */ tip, /** @type {{first: string, last: string}} */ range) => rangeSubjects(at, tip, range),
+    read: (/** @type {string} */ tip, /** @type {{first: string, last: string}} */ range) => {
+      for (const sha of [range.first, range.last]) {
+        const held = commitHolds(at, tip, sha);
+        if (held.ok === false) return held;
+        if (!held.held) return { ok: false, why: `${repo}'s checked-out branch doesn't hold ${sha.slice(0, 10)}` };
+      }
+      return readRange(at, tip, range);
+    },
+  };
 }
 
 /** @param {string} dir @param {string | undefined} id @param {string | undefined} back */
@@ -2306,7 +2337,7 @@ try {
   else if (argv[0] === 'setup') emit({ ok: true, ...setupOpen(planningDir(arg('setup', '--dir'))) });
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
-  else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start'), expectFirst: arg(key, '--expect-first'), expectToken: arg(key, '--expect-token') });
+  else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start'), expectFirst: arg(key, '--expect-first'), expectToken: arg(key, '--expect-token'), repo: arg(key, '--repo') });
   else if (key === 'sprint ready') readyCall(planningDir(arg(key, '--dir')), arg(key, '--set'));
   else if (key === 'story size') storySizeCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--max-tasks'), arg(key, '--max-bytes'));
   else if (key === 'story brief') {

@@ -1075,7 +1075,7 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the story's commits: --first and --last are the commits a build started from and ended at, --start opens a main-tree build's range at the sprint branch's tip, --expect-first and --expect-token make a close refuse when the open range starts elsewhere or is another start's
+    // the story's commits: --first and --last are the commits a build started from and ended at, --start opens a main-tree build's range at the sprint branch's tip, --expect-first and --expect-token make a close refuse when the open range starts elsewhere or is another start's, --repo names the ignored nested clone the commits were made in
     'story range': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--first': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -1083,6 +1083,7 @@ export const CONTRACTS = {
       '--start': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
       '--expect-first': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--expect-token': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // a sprint's number is --id, and the story it takes is --story
     'sprint add': {
