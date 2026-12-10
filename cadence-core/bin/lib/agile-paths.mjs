@@ -24,6 +24,27 @@ export function oldPathArchive(planningRoot) {
   return join(planningRoot, '_archive-old-path');
 }
 
+/** Every move and write a conversion makes, worked out before its first, so a run stopped partway is finished by the next. @param {string} planningRoot */
+export function convertListFile(planningRoot) {
+  return join(planningRoot, 'agile.convert');
+}
+
+/** Where a conversion puts the 4.5.x files it archives, names and layout unchanged. Inside the agile folder, and no top-level `_archive-*` folder, which `oldPathName` reads as the old path's. @param {string} agile */
+export function convertArchive(agile) {
+  return join(agile, '_archive-4.5');
+}
+
+/** A 4.5.x epic's markdown file, which only a conversion reads. @param {string} agile @param {string} epic */
+export function epic45File(agile, epic) {
+  return join(epicsDir(agile), epic, 'epic.md');
+}
+
+/** The number a 4.5.x story file's name carries under its epic's folder, or null when the name isn't one. @param {string} epic @param {string} name */
+export function story45Number(epic, name) {
+  const n = Number(new RegExp(`^${epic}-([1-9]\\d*)\\.md$`).exec(name)?.[1]);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
 /** @param {string} planningRoot */
 export function agileDir(planningRoot) {
   return join(planningRoot, AGILE_DIR);
@@ -60,9 +81,14 @@ export function requirementsFile(agile) {
   return join(agile, 'REQUIREMENTS.md');
 }
 
-/** What the project is, its constraints and its standing rules, inside whichever agile folder is being read or built. @param {string} agile */
+/** What the project is and its constraints, inside whichever agile folder is being read or built. @param {string} agile */
 export function projectFile(agile) {
   return join(agile, 'project.md');
+}
+
+/** The standing rules, a JSON record only `sprint promote` writes, inside whichever agile folder is being read or built. It is never `PROJECT.md`, which `judge` reads as an old-path project (D-12). @param {string} agile */
+export function rulesFile(agile) {
+  return join(agile, 'rules.json');
 }
 
 /** The release's own file, inside whichever agile folder is being read or built. @param {string} agile */
@@ -73,6 +99,11 @@ export function releaseFile(agile) {
 /** Where each closed release's files go, a folder per version. @param {string} agile */
 export function releasesDir(agile) {
   return join(agile, 'releases');
+}
+
+/** A release's record, the JSON its notes are rendered from (D-11). @param {string} agile @param {string} version */
+export function releaseRecord(agile, version) {
+  return join(releasesDir(agile), version, 'release.json');
 }
 
 /** A close's own folder while its files move in, renamed to the version once they all have. @param {string} agile @param {string} version */
@@ -201,6 +232,26 @@ export function sprintFile(agile, sprint) {
   return join(sprintsDir(agile), String(sprint), `sprint${RECORD}`);
 }
 
+/** A sprint's landing working file, beside its record. Git ignores it, so no tracked file changes while a landing runs. @param {string} agile @param {string | number} sprint */
+export function landingFile(agile, sprint) {
+  return join(sprintsDir(agile), String(sprint), `landing${RECORD}`);
+}
+
+/** Every sprint's landing file as one glob, spelled the way the repository's exclude file takes it once it is made relative to the repository. @param {string} agile */
+export function landingGlob(agile) {
+  return join(sprintsDir(agile), '*', `landing${RECORD}`);
+}
+
+/** What the last run of a landing's test command printed, beside the landing file, and ignored the way it is. @param {string} agile @param {string | number} sprint */
+export function landingOutFile(agile, sprint) {
+  return join(sprintsDir(agile), String(sprint), 'landing-suite.log');
+}
+
+/** Every sprint's suite output as one glob, spelled as `landingGlob` is. @param {string} agile */
+export function landingOutGlob(agile) {
+  return join(sprintsDir(agile), '*', 'landing-suite.log');
+}
+
 /** A sprint's retrospective, beside its record. @param {string} agile @param {string | number} sprint */
 export function sprintRetroFile(agile, sprint) {
   return join(sprintsDir(agile), String(sprint), `retro${RECORD}`);
@@ -216,6 +267,16 @@ const STORY_RECORDS = '.records';
 /** Where a story's review fires leave their records: a folder beside its file, named for it. @param {string} file a story's file */
 export function storyRecordsDir(file) {
   return join(dirname(file), `${basename(file)}${STORY_RECORDS}`);
+}
+
+const LEFT_BEHIND = '.left-behind';
+
+/**
+ * Where a send-back puts a sprint's own held findings, beside its records folder: a name `storyRecordsDirs` doesn't walk, so no queue read lists what is in it.
+ * @param {string} file the record the folder sits beside
+ */
+export function leftBehindDir(file) {
+  return join(dirname(file), `${basename(file)}${LEFT_BEHIND}`);
 }
 
 /**

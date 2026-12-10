@@ -7,16 +7,319 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-09
+
+### Added
+
+- **`/cad-agile` adds an epic, and asks its setup questions once, the first
+  time.** With `--brief <folder>` a Seldon design becomes one epic, each section
+  of its `epics.md` a rough backlog item in Seldon's build order with its "done
+  when" lines word for word. The same design added again is refused, naming the
+  epic it made. Without `--brief` it asks the epic's name, what it should
+  achieve and its rough items. Open sprints and stories don't stop it. The first
+  run asks, before anything is written, every setup question the project hasn't
+  answered: the outside reviewers, the forge, the risk surfaces, the release
+  branch's name (`git.release_branch_name`), a git name and email when git has
+  none, written to this repository's git config only, whether to keep the
+  records local when git ignores the planning folder and records are set to be
+  committed (`planning.commit_docs`), and the testing policy. A later step that
+  finds one unanswered refuses and names `/cad-agile`. On an
+  old-path project the old files move into `.planning/_archive-old-path/` byte
+  for byte. Tests: `tests/agile-intake.test.mjs`, `tests/agile-setup.test.mjs`,
+  `tests/agile-step.test.mjs`, `tests/agile-switch.test.mjs`.
+- **Epics, sprints, stories and one ordered backlog, written only through
+  Cadence's script.** They are JSON under `.planning/agile/`, `agile.mjs` makes
+  every write, and a record that doesn't read as valid is refused. A story moves
+  from backlog to ready, in-progress, review and done, waits for the stories it
+  builds on, and reaches done only through its check's result. A sprint takes
+  one epic's stories plus any standalone ones, and goes to review only once each
+  story is done or held back by the build. `/cad-capture` on an agile project
+  adds a backlog item, and the new `/cad-backlog` shows the backlog in order and
+  moves one entry a call, or drops an item, whose ID is never used again. Tests: `tests/agile-records.test.mjs`,
+  `tests/agile-moves.test.mjs`, `tests/agile-sprints.test.mjs`,
+  `tests/agile-backlog.test.mjs`, `tests/agile-next.test.mjs`.
+- **`/cad-next` takes the agile path's next step, and the first is
+  refinement.** One read-only call names the step from the records: refinement,
+  sprint planning, the build, the sprint's review or the retrospective, and the
+  run takes that one step and stops. Refinement runs on the release branch, says
+  how many entries at the top of the backlog it will refine and why, and
+  proposes each item's stories: what each delivers, acceptance lines Cadence can
+  check, the files it will change, the stories it builds on and a size of S, M
+  or L. Nothing is written until you approve the sizes. An L story is split
+  where something is unknown and is never built. Tests:
+  `tests/agile-step.test.mjs`, `tests/agile-next.test.mjs`,
+  `tests/agile-backlog.test.mjs`.
+- **The agile path builds on a release branch off main and a branch per sprint
+  off that.** The first step that needs the release branch makes it from main
+  under the name setup recorded. Each sprint builds on `cadence/sprint-<n>`,
+  made from the release branch, and an accepted sprint merges back into it. A
+  merge that collides stops with the conflicted files listed and HEAD, the index
+  and the tree as they were. `/cad-task` on an agile project is an urgent fix: it
+  branches off main, merges into main and pulls main into the release branch,
+  and on a collision asks whether an agent or you settle it. Tests:
+  `tests/agile-branches.test.mjs`, `tests/agile-merges.test.mjs`,
+  `tests/agile-fix.test.mjs`, `tests/agile-tasks.test.mjs`.
+- **Sprint planning suggests a set of ready stories, and you pick the sprint.**
+  `/cad-next` lists the ready stories in backlog order with their sizes, epics
+  and the stories they build on, and marks a suggested set with its reason once
+  the set passes the script's check. You take it or name your own. The planned
+  sprint keeps the "done when" lines of each item its stories come from. Nothing
+  on the agile path is sized or timed in hours or days: a set's size is its
+  count of S and M stories. Tests: `tests/agile-ready.test.mjs`,
+  `tests/agile-sprint-planning.test.mjs`, `tests/agile-sizes.test.mjs`.
+- **`/cad-next` builds a sprint's stories on its branch, and a story is done
+  only when every acceptance line passes.** Each story is planned just before
+  it's built. The plan checker (`workflow.plan_check`) and the plan, diff and
+  risk reviews run as your settings say, the same for every story whatever its
+  size, and a story that touches a risk surface always gets a blocking risk
+  review. Where a review rules its findings, checker agents do it, as on the
+  old path, never the session that planned the story. Stories that build on nothing unfinished and share no file are built
+  side by side in their own worktrees when `parallelization.enabled` and
+  `parallelization.use_worktrees` are on. The verifier checks each line, and a
+  failed story gets one fix round. A plan over `workflow.max_plan_tasks` holds
+  the story back, unbuilt, for the sprint's review. A story's commits carry the
+  scope `<sprint>-<story ID>`, as in `feat(2-ST-4): ...`, and its record keeps
+  the range it built. A run that plans stories ends once their plans are
+  checked and reviewed, saved in the story records, and the next run builds
+  them. One run builds one wave, and the next run finishes what a stopped one
+  left. Tests: `tests/agile-build.test.mjs`,
+  `tests/agile-wave.test.mjs`, `tests/agile-result.test.mjs`,
+  `tests/agile-hold.test.mjs`, `tests/agile-range.test.mjs`.
+- **The sprint review shows what the sprint delivered, and you accept it or say
+  what isn't right.** With `review.triggers.diff.when` at `phase_end`, one diff
+  review runs over the sprint's branch first. `/cad-next` then shows each story
+  with its acceptance lines and what each check showed, every review's findings
+  and how each was handled, and the "done when" lines the sprint aimed at. An
+  accepted sprint lands on the release branch. When something isn't right you
+  choose, every time: send it back, so the stories you're satisfied with land
+  through a branch whose suite has to pass and the rest return to the backlog as
+  ready, or fix it inside the sprint with a fix story you approve, the sprint
+  staying open until it's accepted. A stopped review picks up where it stopped.
+  Tests: `tests/agile-review.test.mjs`, `tests/agile-landing.test.mjs`,
+  `tests/agile-sprints.test.mjs`, `tests/agile-review-calls.test.mjs`.
+- **`/cad-release` cuts a release when you decide to.** It ships the stories of
+  every sprint whose review has finished since the last release. Each story
+  names the requirements it covers, and a cut fills them from its backlog item.
+  The release shows the stories by epic and which requirements ship and which
+  are still open, without stopping for the open ones. It asks for the version,
+  writes `releases/<version>/release.json` and renders the notes from it,
+  merges the release branch into main with a merge commit and an annotated tag,
+  and moves the release branch to main. It pushes nothing and closes no epic,
+  and a run stopped partway is finished by the next one. Tests:
+  `tests/agile-release.test.mjs`, `tests/agile-release-git.test.mjs`,
+  `tests/agile-release-run.test.mjs`.
+- **`/cad-next` runs the retrospective once a sprint's review has finished.** It
+  runs for an accepted sprint and for a sent-back one, on the release branch,
+  and closes the sprint after it. The script writes the Evidence from the story
+  records and the run record, and you say what went well, what could be better
+  and what to change next. Each Change next line becomes a backlog item with no
+  epic. A lesson becomes a standing rule only once it is linked to a lesson in
+  another sprint's retrospective and cites a commit of the sprint's stories, and
+  every later story's plan and build follow the standing rules. Tests:
+  `tests/agile-retro.test.mjs`, `tests/agile-rules.test.mjs`,
+  `tests/agile-retrospective.test.mjs`, `tests/agile-next.test.mjs`.
+- **`/cad-agile` switches an old-path project once its release has landed,
+  keeps its open work, and converts a 4.5.x agile project.** The switch waits
+  until the release has landed: no open cycle, no deferred finding waiting for
+  a ruling and no carried risk rulings. It copies the open work as it
+  archives: open captures become backlog items, the open requirements and the
+  highest number of each prefix go to `.planning/agile/REQUIREMENTS.md`, and the project file and the
+  two ledgers are copied. The list it shows before asking includes what is
+  copied, and `config.json` and the code map stay where they are.
+  `/cad-agile --brief` refuses a design whose requirement IDs are at or below a
+  carried highest. On a project the agile path of Cadence 4.5.0 to 4.7.0 made,
+  `/cad-agile` offers to convert it: the open release becomes one epic, each
+  unfinished story, and each unfinished epic not yet cut into stories, becomes
+  a backlog item, and finished work is archived inside `.planning/agile/`. Every other command's refusal of such a
+  project names `/cad-agile`, and a conversion stopped partway is finished by
+  the next run. Tests: `tests/agile-carry.test.mjs`,
+  `tests/agile-convert.test.mjs`, `tests/agile-conversion.test.mjs`,
+  `tests/agile-journeys.test.mjs`.
+- **The old path stays supported beside the agile path, and tests now hold two
+  of its promises.** Its commands run as they did. A plan over
+  `workflow.max_plan_bytes` is reported with its figure and `/cad-plan` goes on
+  with no second planner run, as it has since 4.5.0. The task ceiling and the
+  executor brief's limit keep their one re-dispatch. An old-path project keeps
+  its commit-to-main setting, `git.integration_branch: trunk`,
+  `git.auto_branch: off` and `git.on_protected: allow`. Branch advice on `main`
+  answers stay, the guard lets the commit through, and a switch to the agile path
+  leaves those keys in `config.json` as they were. The agile path requires
+  branches, so the same three values don't keep it on `main`. Tests:
+  `tests/workflow-plans.test.mjs`, `tests/git-branch.test.mjs`,
+  `tests/git-guard.test.mjs`, `tests/agile-switch.test.mjs`.
+
 ### Changed
 
+- **The agile path is rebuilt around sprints, and `/cad-agile` no longer runs
+  every step.** In 4.5.0 to 4.7.0, `/cad-agile` started a release, refined an
+  epic, built its stories, asked you to accept the finished epic and closed the
+  release. Now `/cad-agile` adds an epic, `/cad-next` takes each step after it
+  and `/cad-release` cuts a release, and work is built and reviewed a sprint at
+  a time. A project moved to this agile path is marked so Cadence 4.7.0 refuses
+  it and says to update Cadence. Tests: `tests/agile-step.test.mjs`,
+  `tests/agile-next.test.mjs`, `tests/project-state.test.mjs`.
 - **Captures kept by 4.5.0 and 4.5.1 move into the backlog.** On the agile path,
   the captures 4.5.0 and 4.5.1 kept in `.planning/agile/backlog.md` move into
   the backlog as rough items on the first `backlog show`, `backlog add`,
   `backlog move` or `backlog cut`, and the old file is removed. Tests: `tests/agile-backlog.test.mjs`.
-- **The agile path doesn't mark a safe point yet.** 4.6.0 marks one after each
-  `/cad-agile` step. Here `/cad-agile` only starts the path and `/cad-next`
-  takes the steps, so the agile mark comes with `/cad-next`. The old path's
-  commands mark theirs as 4.6.0 does.
+- **`/cad-next` marks the safe point after each step it finishes.** 4.6.0
+  marked one after each `/cad-agile` step. Here `/cad-agile` only adds an epic
+  and `/cad-next` takes the steps, so the mark moved with them: after a
+  refinement, a sprint planning, a wave's planning, a build wave, a review or a
+  retrospective that finished, Headroom's auto-clear is handed
+  `/cadence:cad-next`. It's marked only while `agile.mjs step` names a step, and
+  not again until HEAD, the step or a story record has moved, so a step that
+  keeps stopping gets one retry at most. The old
+  path's commands mark theirs as 4.6.0 does. Tests:
+  `tests/clear-point.test.mjs`.
+
+### Fixed
+
+- **A wave of stories built side by side reaches done.** The check on each story
+  runs at the branch's head, so a merged wave's stories pass it, and a result
+  ruled past a story's last commit is taken when every commit between is
+  accounted for. The verifier no longer rules a line while an uncommitted file
+  sits outside `.planning/`. Before, the stories of a merged wave failed their
+  check and stayed short of done. Tests: `tests/agile-result.test.mjs`,
+  `tests/agile-build.test.mjs`.
+- **A build tells you about commits that aren't the story's, and a done story
+  takes no new range.** A range names the commits it took in that don't carry the
+  story's mark, the build prints them and its report names them, and a recovery
+  close can't close a range another session opened since. Before, those commits
+  went unnoticed and a done story could be handed a new range. Tests:
+  `tests/agile-range.test.mjs`, `tests/agile-build.test.mjs`.
+- **A continuation's reviews cover what its build wrote.** The risk review reads
+  from the first dispatch's start, a story's diff review reads its own final
+  range and no other story's commits, and a run started while a merge is open
+  stops before the wave. Before, a checkpoint's commits could go unreviewed and
+  another story's could be read as the story's own. Tests:
+  `tests/agile-build.test.mjs`.
+- **A story sent back starts its next build with no old range or result.** The
+  story reads ready with no range, mark or result, its record keeps the build
+  that went back, and the retrospective of a sent-back sprint reads that build's
+  checks and commits. Two captures that match under one item number are both
+  kept when the backlogs are combined. Before, the old build's range and result
+  followed the story into its next build. Tests: `tests/agile-build.test.mjs`,
+  `tests/agile-range.test.mjs`, `tests/agile-retro.test.mjs`,
+  `tests/agile-moves.test.mjs`, `tests/agile-records.test.mjs`,
+  `tests/agile-backlog.test.mjs`.
+- **A landing is started again when the release branch moved under it.** A finish
+  that finds the release branch or the sprint's branch moved is refused with
+  nothing merged, and the review starts the landing again, asking first when it
+  was the sprint's branch. A finish merges only onto the release tip its checks
+  accepted, from the merge base the suite ran on, and counts a submodule bump as
+  a change. Before, a finish could merge onto a tip its checks never saw. Tests:
+  `tests/agile-landing.test.mjs`, `tests/agile-review.test.mjs`.
+- **A landing touches only the sprint's own branch and records.** It deletes the
+  sprint's own branch and never another name or a protected one, a second start
+  is refused when the branch or the picks changed since the first, a suite pass
+  is recorded only when the branch head is still the picked commit with a clean
+  tree, and a landing can't be dropped while its finish is writing. The sprint's own held
+  findings and their review files stay off the release branch. Before, a
+  landing could delete or record against the wrong thing. Tests:
+  `tests/agile-landing.test.mjs`.
+- **A merge or a pick refuses before it writes over an ignored file, in a
+  project below the repository's top as well.** The check covers a folder the
+  merge would replace, a conflict's renamed files, a name that differs only in
+  case, and every switch onto the release branch carries
+  `--no-overwrite-ignore`. A branch's committed records are read from the
+  project's folder, so merge-back and a landing work in a project below the
+  repository's top. On Windows a suite past its bound ends with its whole tree.
+  Before, a merge could overwrite an ignored file. Tests:
+  `tests/agile-merges.test.mjs`, `tests/agile-landing.test.mjs`,
+  `tests/agile-branches.test.mjs`, `tests/agile-next.test.mjs`,
+  `tests/agile-build.test.mjs`, `tests/agile-review.test.mjs`,
+  `tests/agile-retrospective.test.mjs`.
+- **A finished sprint stays finished.** A merge-back is proven by its own merge
+  commit read at the release tip, a landing whose records were never committed
+  answers the records commit as next, and a commit added to a merged sprint's
+  branch doesn't reopen its review. Before, a branch both sides had merged read
+  as a merge-back. Tests: `tests/agile-landing.test.mjs`,
+  `tests/agile-merges.test.mjs`.
+- **A release branch or a fix branch that can't be used is refused with what is
+  left to do.** An existing branch that doesn't hold the agile records is
+  refused and nothing moves, a fix branch already merged into main points to
+  `agile.mjs pull-in`, and the sprint's own branch is known from its checkout.
+  Tests: `tests/agile-branches.test.mjs`, `tests/agile-fix.test.mjs`.
+- **The sprint review shows what an advisory review raised.** The findings of an
+  advisory review are listed as raised with no ruling, left out of the
+  retrospective's counts, and paired only with a record or member of the sprint
+  under review. A story's diff review counts only when this sprint fired it, a
+  file swapped for a pipe can't hang the review, and step 4 asks nothing when the
+  settled record can't be read. Before, an advisory review's findings never
+  reached the sprint review. Tests: `tests/agile-review-calls.test.mjs`,
+  `tests/agile-review.test.mjs`, `tests/agile-retro.test.mjs`.
+- **Fixing inside a sprint writes every approved fix story in one write.** A
+  story that builds on one neither done nor in the sprint is refused, as is a
+  link to an ID the same call allocates, and a refusal leaves the sprint in
+  review. Before, each story was written on its own and a refusal partway left
+  some written. Tests: `tests/agile-sprints.test.mjs`,
+  `tests/agile-review.test.mjs`.
+- **A sprint whose accepted work was merged back takes no fix story.**
+  `sprint fix-story` refuses a sprint in review when its accepted work was
+  already merged into the release branch, answering `already-merged`. Before, a
+  fix story's work could be added to a sprint whose merge would never carry it.
+  Tests:
+  `tests/agile-merges.test.mjs`.
+- **A recovery close names the range it closes.** An open range carries a token
+  of its own, and a recovery close takes `--expect-token` beside
+  `--expect-first`, so it can't end a range another run opened at the same tip.
+  A range opened before this has no token and takes `--expect-first` alone.
+  Before, a close could end a range opened again at the same tip. Tests:
+  `tests/agile-range.test.mjs`, `tests/agile-build.test.mjs`.
+- **A landing's suite refuses an untracked file outside `.planning/` before it
+  runs.** The suite call answers `untracked-files` for an untracked, unignored
+  file outside the planning folder, and takes an ignored one. Before, the suite
+  could pass on a file a clean checkout of the branch wouldn't have.
+  Tests: `tests/agile-landing.test.mjs`.
+- **An agent with REPL batches its probes in one script.** Every agent has
+  listed `REPL` since 4.5.2, but nothing said how to use it, so an agent in a
+  Code Mode session kept its direct Bash and Read calls and added a REPL round
+  trip on top. The rule every agent preloads now says to put a step's
+  independent probes in one REPL script. Without REPL, agents batch in one
+  message as before. Files: `skills/cad-shared-rules/SKILL.md`; every agent
+  preloading it is pinned by `tests/rung-agent.test.mjs`.
+- **A story's own risk check needs an outcome for every range it fired on.**
+  `risk-check status`, asked about one story's or plan's range, now also needs
+  a recorded outcome for every other risk review that fired for it, as the
+  sprint-wide and phase-wide check already did. Before, a review over a fix's
+  commits that stopped before its outcome was recorded let its story pass, then
+  held up the next story's move to review. Tests: `tests/risk-diff.test.mjs`.
+- **The sprint review names a review that has no recorded outcome.** A Markdown
+  review file with no adjudication or deferred record beside it is listed as a
+  review that ran and has no recorded outcome, and the review prints it as never
+  settled. Before, the sprint review and the retrospective listed it as a file
+  that failed to parse as JSON. Tests: `tests/agile-review-calls.test.mjs`.
+
+## [4.7.0] - 2026-12-04
+
+### Added
+
+- **DeepInfra can be a cross-model reviewer.** `review.reviewers` accepts
+  `deepinfra`, and a review or consult goes to DeepInfra's OpenAI-compatible
+  Chat Completions endpoint with the schema in the system prompt, checked on
+  return the way DeepSeek's is. The key is `DEEPINFRA_API_KEY` (or
+  `review.key_file`), `detect-models --provider deepinfra` lists what DeepInfra
+  serves, and the tiers are
+  `review.providers.deepinfra.tiers.{flagship,balanced,cheap}`, `null` until
+  set. `/cad-config --review` names it beside the other providers. Tests:
+  `tests/review-provider.test.mjs`, `tests/config.test.mjs`.
+
+### Changed
+
+- **A model id may hold one `/`.** DeepInfra's ids are `org/name`
+  (`zai-org/GLM-5.3`), so the one rule every provider's model id passes now
+  allows a single `/` between two parts. A leading, trailing or doubled `/`, a
+  `..` part and a third part are still refused. Tests:
+  `tests/config.test.mjs`, `tests/route.test.mjs`, `tests/review-provider.test.mjs`.
+
+### Fixed
+
+- **One bad entry in a provider's model list no longer stops the listing.**
+  `detect-models` failed outright when one entry in the provider's list was
+  `null` or not an object, for openai, gemini, deepseek and deepinfra alike. It
+  now skips that entry and lists the rest. Tests:
+  `tests/review-provider.test.mjs`.
 
 ## [4.6.0] - 2026-12-04
 
@@ -3945,6 +4248,7 @@ about the code.
   sample size beside the claim. Counting a field across a corpus is not parsing
   it, and the parse is what fails.
 
+[5.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.0.0
 [4.5.1]: https://github.com/crenshawdev/cadence/releases/tag/v4.5.1
 [4.5.0]: https://github.com/crenshawdev/cadence/releases/tag/v4.5.0
 [4.4.4]: https://github.com/crenshawdev/cadence/releases/tag/v4.4.4

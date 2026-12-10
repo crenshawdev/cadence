@@ -617,8 +617,10 @@ function cmdRiskCheckStatus(dir, opts) {
         ? !asked.staged && asked.base_id !== null && asked.base_id === asked.head_id
           && shaMatches(s.sha, asked.base_id)
         : true);
+    // the row's other fired ranges answer too, or a story passes its own ask and then blocks the next story's phase-wide read
+    const rowRanges = (records.get(k) || []).filter((f) => f.checked);
     const state = asked
-      ? (usable.some(sameRange) ? (fired && !settles(k, satisfying) ? 'unfired' : 'recorded')
+      ? (usable.some(sameRange) ? ((fired && !settles(k, satisfying)) || !settles(k, rowRanges) ? 'unfired' : 'recorded')
         : found.some(sameRange) ? 'unchecked'
           : found.length ? 'stale'
             : skipped.some(skipMatches) ? 'skipped' : 'missing')

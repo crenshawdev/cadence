@@ -67,3 +67,27 @@ stay-inside and report bullets, since the worktree may lack an ignored
   `<plandir>/records/reports/plan-<k>.md`, and you NEVER commit it. Write its
   first line as your contract says, `PLAN COMPLETE` included: the main session
   moves it into the main tree only after it has merged your branch.
+
+### A story
+
+Only when the mode line reads exactly "Workflow worktree executor on branch
+`cadence/sprint-<N>-<story ID>` - worktree mode, workflow rules apply." - the
+plan's line with the story's branch where it names the plan's. Every bullet
+above holds for a story, with these stated for it:
+
+- Brief: confirm the brief at its absolute path outside the worktree. It names
+  the story's file in the main tree, and no PLAN file is looked for. Missing ->
+  HALT `blocked` naming the path.
+- Base: before you make the branch, confirm the worktree's HEAD is the commit
+  your prompt names as the sprint branch's. Any other commit -> HALT `blocked`
+  naming both commits; repair nothing. The host decides where a worktree starts,
+  so this is the check that it started where the build needs it.
+- Branch: made from the worktree's HEAD under the story's name, with the arm's
+  rules for a branch that is already current or already there.
+- Lease: `lease-check` with `--dir <main tree>/.planning`, and the sprint's and
+  the story's files by their main-tree absolute paths as `--sprint` and
+  `--story`, so the lease is read from the main tree's record whether or not
+  `.planning/` is tracked.
+- No agile write: run no `agile.mjs` call and write nothing under
+  `.planning/agile/`. The story's status, plan, result and ranges are the main
+  session's writes in the main tree.

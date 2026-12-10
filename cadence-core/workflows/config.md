@@ -249,7 +249,7 @@ reviewer that both this repository's and the user-global `review.reviewers`
 name). Remind the user this is re-runnable (`/cad-config --review`).
 
 **Flag dangling enrollment, user-global half included.** If `review.reviewers`
-names a cross-model provider (`openai`, `gemini` or `deepseek`) but one or more `review.triggers.<t>.tier`
+names a cross-model provider (`openai`, `gemini`, `deepseek` or `deepinfra`) but one or more `review.triggers.<t>.tier`
 values resolve to `null` for it (that provider's tier is unassigned), say so
 explicitly: the trigger silently falls back to `claude-subagent`, so the
 cross-model setup is inert for it. Name the trigger and the empty tier and

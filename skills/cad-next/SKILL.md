@@ -1,6 +1,6 @@
 ---
 name: cad-next
-description: "Runs the agile path's next step, and refinement is the step it runs so far - it turns the top of the backlog into ready stories"
+description: "Takes the agile path's next step: runs refinement, sprint planning, a build, the sprint's review or the retrospective when one is next"
 argument-hint: ""
 allowed-tools:
   - Read
@@ -9,11 +9,15 @@ allowed-tools:
   - Glob
   - AskUserQuestion
   - PushNotification
+  - Task
+  - Workflow
+  - Workflow(cadence:execute-wave)
+  - Workflow(cadence:review-panel)
 ---
 
 <objective>
-Run the agile path's next step. Refinement is the step it runs: the top of the
-backlog becomes stories in ready, and no other step starts.
+Take the agile path's next step. It runs refinement, sprint planning, a build,
+the sprint's review or the retrospective when one is next. No other step starts.
 </objective>
 
 <execution_context>
@@ -27,4 +31,10 @@ Before any question to the user, send one `PushNotification` naming the
 command, the phase or position line and what is needed, in one line under 200
 characters, and skip it when the host has no such tool
 (`references/seam-ask-user.md` has the full rule).
+
+After a report that finished its step, not a stop's, mark the safe point, a no-op unless the session asked:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/clear-point.mjs" --agile
+```
 </process>

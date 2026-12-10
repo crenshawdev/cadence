@@ -22,7 +22,8 @@ joins a receipt to a record on the run AND the plan, so a receipt without it
 joins nothing and leaves a fired, adjudicated range reading as never fired. Omit
 it only for a fire that is not per-plan (`/cad-debug`, `/cad-task`,
 `/cad-verify`). A story's fire passes `--sprint <sprint> --story <story>` in
-place of `--phase` and `--plan`.
+place of `--phase` and `--plan`, and a sprint's own fire passes `--sprint <sprint>`
+alone.
 
 `--base <base> --sha <head>` name the RANGE this adjudication settled, by the
 range rule in `references/triage-gate.md`.
@@ -53,7 +54,7 @@ At gate `adjudicated`, at `/cad-verify`'s fire and on a `blocking`
 before triage. Compose its payload as a file in this run's scratch directory:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" review-file (--phase <N> | --sprint <sprint> --story <story>) --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--round <round>] [--task <slug>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" review-file (--phase <N> | --sprint <sprint> [--story <story>]) --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--round <round>] [--task <slug>]
 ```
 
 The payload is `{raised, survivors: [...]}`, with `raised` the count of
@@ -115,7 +116,7 @@ None of these is a fourth `ruling` value: what varies is what a `survived`
 entry carries beside the ruling.
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" adjudication (--phase <N> | --sprint <sprint> --story <story>) --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--task <slug>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" adjudication (--phase <N> | --sprint <sprint> [--story <story>]) --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--task <slug>]
 ```
 
 `--task <slug>` is a `/cad-task` fire's on both paths, and required there: that

@@ -2,22 +2,27 @@
 // @ts-check
 // clear-point.mjs - tells a host that clears on its own (Headroom's auto-clear) that this is a safe point to clear,
 // and which command picks up after it. One JSON line.
-//   clear-point.mjs '<next command>'   the done-report's one suggestion, as "/cadence:cad-execute 3"
-// 4.6.0's --agile isn't here: /cad-next takes the agile steps in 5.0, and its mark comes with it.
+//   clear-point.mjs '<next command>'   the old path: the done-report's one suggestion, as "/cadence:cad-execute 3"
+//   clear-point.mjs --agile            the agile path: marks /cadence:cad-next while agile.mjs step names a step
 // It writes only where the session asked, through HEADROOM_CLEAR_POINT; unset, it's a no-op that says so.
-// It won't mark again with nothing moved in the working tree since the last mark, so a step that keeps stopping
-// gets one retry at most, never a clear-and-retry loop.
+// It won't mark again with nothing moved since the last mark: on the old path the working tree, on the agile path
+// HEAD, the step and the story records. So a step that keeps stopping gets one retry at most, never a clear-and-retry loop.
 'use strict';
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { emit, emitCaught } from './lib/seam-io.mjs';
+import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
 import { planningRoot } from './lib/git-segments.mjs';
+import { agileDir, storiesDir } from './lib/agile-paths.mjs';
 import { ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
 import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
 
+const HERE = dirname(fileURLToPath(import.meta.url));
+const AGILE_NEXT = '/cadence:cad-next';
 // the bound agile.mjs gives its own children: a hung git or node can't hold the done step open
 const TIMEOUT_MS = 10000;
 // the same shape Headroom accepts: one slash command, a plugin namespace at most, arguments on the same line.
@@ -42,6 +47,31 @@ const run = (bin, args, env) => execFileSync(bin, args, {
 
 /** git's own path for `name`, absolute: --git-path answers relative to the cwd. @param {string} name */
 const gitPath = (name) => resolve(run('git', ['rev-parse', '--git-path', name]).trim());
+
+const head = () => { try { return run('git', ['rev-parse', 'HEAD']).trim(); } catch { return 'no-commit'; } };
+
+/**
+ * The step /cad-next would take, or why there's none: nothing waiting or a refusal never earns a mark.
+ * @returns {{ next: string, step: string } | { reason: string, detail: string }}
+ */
+function agileStep() {
+  let out;
+  try {
+    out = run(process.execPath, [join(HERE, 'agile.mjs'), 'step']);
+  } catch (e) {
+    // a refusal exits 1 with its JSON on stdout, and that's the part worth showing
+    out = /** @type {{ stdout?: string }} */ (e).stdout;
+  }
+  let got;
+  try {
+    got = JSON.parse(String(out ?? ''));
+  } catch {
+    return { reason: 'agile', detail: 'agile.mjs step gave no answer' };
+  }
+  if (!got.ok) return { reason: 'agile', detail: `agile.mjs step refused: ${got.reason}${got.detail ? ` - ${got.detail}` : ''}` };
+  if (!got.step || got.step === 'nothing') return { reason: 'agile', detail: 'nothing is waiting for /cad-next' };
+  return { next: AGILE_NEXT, step: [got.step, got.sprint ?? ''].join(' ').trim() };
+}
 
 /** A file's size and modification time, or that it's gone; nothing is read or hashed. @param {string} path */
 function stamp(path) {
@@ -75,8 +105,7 @@ function walk(dir, out) {
  */
 function treeState() {
   const top = run('git', ['rev-parse', '--show-toplevel']).trim();
-  const head = (() => { try { return run('git', ['rev-parse', 'HEAD']).trim(); } catch { return 'no-commit'; } })();
-  const lines = [head];
+  const lines = [head()];
   const listed = run('git', ['-C', top, 'status', '--porcelain=v1', '-z', '--untracked-files=all']).split('\0');
   for (let i = 0; i < listed.length; i++) {
     const entry = listed[i];
@@ -94,8 +123,22 @@ function treeState() {
   return lines.join('\n');
 }
 
-/** @param {string} next */
-function mark(next) {
+/**
+ * Each story record's size and time, in name order: a build run that saves its plans and ends commits nothing when the records stay out of git.
+ * @returns {string}
+ */
+function storyStamps() {
+  const root = planningRoot(process.cwd(), (dir, name) => existsSync(join(dir, name)));
+  if (!root) return '';
+  const dir = storiesDir(agileDir(join(root, '.planning')));
+  /** @type {string[]} */
+  let names = [];
+  try { names = readdirSync(dir).sort(); } catch { return ''; }
+  return names.map((n) => `${n} ${stamp(join(dir, n))}`).join('\n');
+}
+
+/** @param {string} next @param {string} [step] the agile step this mark is for, which HEAD, the step or a story record has to move */
+function mark(next, step) {
   const point = process.env.HEADROOM_CLEAR_POINT;
   if (!point) return emit({ ok: true, marked: false, reason: 'off', detail: 'HEADROOM_CLEAR_POINT is unset: no host asked' });
   if (!isAbsolute(point)) {
@@ -113,7 +156,8 @@ function mark(next) {
   } catch {
     return emit({ ok: true, marked: false, reason: 'no-git', detail: 'not in a git repository, so no-progress can\'t be told' });
   }
-  const moved = treeState();
+  // the step alone isn't enough: a build answers build for every wave of its sprint, and HEAD or a story record shows a wave or its plans moved
+  const moved = step === undefined ? treeState() : `${head()}\n${step}\n${storyStamps()}`;
   const now = createHash('sha256').update(`${moved}\n${next}`).digest('hex');
   const before = (() => { try { return readFileSync(last, 'utf8').trim(); } catch { return ''; } })();
   if (now === before) {
@@ -126,13 +170,21 @@ function mark(next) {
 }
 
 const argv = process.argv.slice(2);
+const arg = rowReader(argv, CONTRACTS['clear-point.mjs']);
 
 try {
-  if (argv.length === 1 && !argv[0].startsWith('--')) {
+  const agile = arg('', '--agile');
+  if (agile && argv.length === 1 && !process.env.HEADROOM_CLEAR_POINT) {
+    mark(AGILE_NEXT);
+  } else if (agile && argv.length === 1) {
+    const got = agileStep();
+    if ('next' in got) mark(got.next, got.step);
+    else emit({ ok: true, marked: false, ...got });
+  } else if (!agile && argv.length === 1 && !argv[0].startsWith('--')) {
     mark(argv[0]);
   } else {
-    emit({ ok: false, marked: false, reason: 'usage', detail: "usage: clear-point.mjs '<next command>'",
-      hint: 'pass the one next command; nothing was written' });
+    emit({ ok: false, marked: false, reason: 'usage', detail: "usage: clear-point.mjs '<next command>' | --agile",
+      hint: 'pass one next command or --agile, not both; nothing was written' });
   }
 } catch (e) {
   emitCaught(e);

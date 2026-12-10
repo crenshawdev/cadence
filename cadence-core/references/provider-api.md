@@ -89,6 +89,39 @@ provider ships is selectable even if Cadence has never heard of it.
   `deepseek-chat`/`deepseek-reasoner` names retire 2026-07-24). Discovered live
   via `detect-models`; `model-hints.json` soft-classifies them.
 
+## DeepInfra (Chat Completions API)
+
+- Host `https://api.deepinfra.com/v1/openai`. Auth `Authorization: Bearer $DEEPINFRA_API_KEY`.
+- The same Chat Completions shape as DeepSeek, under the `/v1/openai` prefix, so
+  it shares DeepSeek's request builder (`chatJsonRequest`) and is its own adapter
+  only for the host, the key variable and the model list. Docs read 2026-12-04:
+  <https://docs.deepinfra.com/chat/overview>,
+  <https://docs.deepinfra.com/chat/structured-outputs>,
+  <https://docs.deepinfra.com/chat/reasoning>.
+- **Review:** `POST /chat/completions`.
+  - `messages`: array of `{role, content}` (system instruction + user artifact).
+  - Structured output: `response_format = {type:"json_object"}`, which DeepInfra
+    documents as "any valid JSON object, schema-free". The adapter injects the
+    BARE finding schema into the system prompt, and the shape is asserted on
+    return by `validateFindings`/`validateConsult`, exactly as for DeepSeek.
+  - Effort: `reasoning_effort` (`none|low|medium|high`), honored by DeepInfra's
+    reasoning models (its docs list `zai-org/GLM-5.2`, `moonshotai/Kimi-K3` and
+    DeepSeek V4 builds) and `none` turns reasoning off. The shared config effort
+    enum also allows `minimal` and `xhigh`, which DeepInfra does not document, so
+    the adapter clamps `minimal` up to `low` and `xhigh` down to `high` and sends
+    `none` as is.
+  - Output text: `choices[0].message.content`.
+  - Usage: `usage.prompt_tokens` and `usage.completion_tokens` (the two fields
+    DeepInfra's chat overview reads); `extractUsage` reads exactly those. Whether
+    `completion_tokens` includes reasoning tokens is not stated there, so it is
+    taken as reported.
+- **Detect:** `GET /v1/openai/models` (public) -> `{data:[{id, ...}]}`. IDs live
+  in `data[].id` and are `org/name` (`zai-org/GLM-5.3`), which is why the shared
+  model-id rule allows one `/`. Checked live 2026-12-04: `zai-org/GLM-5.3`,
+  `zai-org/GLM-5.3-Flash`, `zai-org/GLM-5.2`, `moonshotai/Kimi-K3`,
+  `deepseek-ai/DeepSeek-V4-Pro`, `deepseek-ai/DeepSeek-V4-Flash`.
+  `model-hints.json` soft-classifies only the GLM-5.3 pair.
+
 ## Notes on record
 
 - Both providers now promote newer wrapper APIs (OpenAI has always-Responses;
@@ -96,12 +129,12 @@ provider ships is selectable even if Cadence has never heard of it.
   paths above are current and fully supported; revisit if a provider deprecates them.
 - The finding schema (`file, line, severity, claim, failure_scenario`) is defined
   once in the script (`FINDING_SCHEMA`) and sent to every provider in its own
-  dialect - OpenAI strict `json_schema`, Gemini `responseSchema`, DeepSeek as an
+  dialect - OpenAI strict `json_schema`, Gemini `responseSchema`, DeepSeek and DeepInfra as an
   in-prompt schema under json_object mode. Keep the shape we assert on return in
   sync with the shape we send.
 - **Constraint keywords that ride the wire** (checked 2026-08-17). The schema
-  carries `minimum`, `minLength`, `maxLength` and `maxItems`. OpenAI and
-  DeepSeek are sent all four unchanged; Gemini is sent three.
+  carries `minimum`, `minLength`, `maxLength` and `maxItems`. OpenAI,
+  DeepSeek and DeepInfra are sent all four unchanged; Gemini is sent three.
   - OpenAI structured outputs: supported on BASE models, which are the only
     models Cadence dispatches (fine-tuned models carry extra restrictions). The
     UNSUPPORTED set is the composition keywords plus, for objects,
@@ -112,7 +145,7 @@ provider ships is selectable even if Cadence has never heard of it.
   - Gemini `responseSchema` documents `maxItems`, yet refuses the findings
     array's 100 with a bare 400 (measured 2026-10-23). The adapter strips
     `maxItems` and `additionalProperties`, and only for Gemini.
-  - DeepSeek enforces NOTHING server-side (json_object mode has no schema), so
+  - DeepSeek and DeepInfra enforce NOTHING server-side (json_object mode has no schema), so
     the keywords are advisory prose in the system prompt there. That is what
     makes LOCAL validation the guarantee everywhere regardless: `validateFindings`
     mirrors every constraint in this schema, and a test runs both sides against

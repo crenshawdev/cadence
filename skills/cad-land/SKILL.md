@@ -305,27 +305,41 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/git-publish.mjs" authorized --dir <
    report the envelope's reason. Otherwise run `git checkout` on the `base` the
    envelope names, then `git pull`.
 
-   **Release tag on the pulled base (tag-after-merge), before the reap.** When
-   `git.create_tag` is true and the shipped version - on an agile project the
-   `release.version` the `cleanup` call above printed (the newest closed
-   release, checked as the close checks a version; `null` means no tag), else
-   the manifest's `version` (`.claude-plugin/plugin.json` or the project's own
-   manifest), else the version PROJECT.md says just shipped - has no tag yet
-   (`git tag` membership), cut it HERE: write the milestone label to a scratch
-   file and run `git tag -a <version> -F <path>` on the now-current base - the
-   label is a PROJECT.md milestone name, or that call's `release.title` on an
-   agile project, so it reaches git as a PATH (caller-derived text
-   - references/conventions.md). Then ask separately whether to push it
-   (references/git-publish.md rails; never auto-push a tag):
+   **Release tag on the pulled base (tag-after-merge), before the reap.** The
+   shipped version - on an agile project the `release.version` the `cleanup`
+   call above printed (the newest closed release, checked as the close checks a
+   version; `null` means no tag), else the manifest's `version`
+   (`.claude-plugin/plugin.json` or the project's own manifest), else the
+   version PROJECT.md says just shipped - is tagged as follows.
+
+   Off an agile project, when `git.create_tag` is true and that version has no
+   tag yet (`git tag` membership), cut it HERE: write the PROJECT.md milestone
+   name to a scratch file and run `git tag -a <version> -F <path>` on the
+   now-current base, so it reaches git as a PATH (caller-derived text -
+   references/conventions.md).
+
+   On an agile project `/cad-release` has already made that tag, annotated on
+   main's merge commit, so this step makes none, whatever `git.create_tag` says.
+   With no such tag, say in one line that `/cad-release` finishes the release.
+   With the tag here and `git ls-remote --tags origin '<version>'` printing
+   nothing, run `git merge-base --is-ancestor '<version>^{commit}' 'origin/<main>'`
+   (`<main>`: the first `git.protected_branches` entry, which `/cad-release`
+   merged into, whatever the base is): exit 0 goes on to the question below,
+   exit 1 says in one line that main's merge has to reach the remote before the
+   tag, and asks nothing.
+
+   Ask separately whether to push the tag, one this run cut or the one
+   `/cad-release` made (references/git-publish.md rails; never auto-push a tag):
 
    - header: "Push tag"
-   - question: "Do you want to send the release tag you just made to the remote?"
+   - question: "Do you want to send the release tag to the remote?"
    - options:
      - "Push the tag - send it to the remote"
      - "Keep it local - the tag stays on this machine"
 
-   Skip silently when `git.create_tag`
-   is false or the tag already exists.
+   Skip silently when the version is `null`, the repository has no remote, the
+   tag is already on the remote, or off an agile project `git.create_tag` is
+   false or the tag already exists.
 
    Then compute the reap decision against the now-current base:
    `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/land-cleanup.mjs" cleanup --base <base>`.

@@ -1,7 +1,7 @@
 ---
 name: cad-agile
-description: "Starts the agile path - archives an old-path project's files or marks a new project"
-argument-hint: ""
+description: "Adds an epic from a Seldon design or from its own questions; the first run asks the setup questions once, an old-path project whose release has landed is archived and its open work copied first, and a 4.5.0 to 4.7.0 agile project is offered a conversion"
+argument-hint: "[--brief <design folder>]"
 allowed-tools:
   - Read
   - Write
@@ -14,9 +14,10 @@ allowed-tools:
 ---
 
 <objective>
-Start the agile path: an old-path project's files move into
-`.planning/_archive-old-path/` once you say yes, and any other project is
-marked. Adding an epic isn't built yet.
+Add an epic, from a Seldon design with `--brief <folder>` or from its own
+questions. The first run asks the setup questions once, up front, and an
+old-path project's files move into `.planning/_archive-old-path/` once you say
+yes.
 </objective>
 
 <execution_context>

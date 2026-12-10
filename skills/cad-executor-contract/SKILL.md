@@ -148,8 +148,10 @@ Then return the digest.
    reads the lease from the story's file.
 
    `ok:false` -> do NOT commit: stop and return a `blocked` checkpoint naming
-   each undeclared path. Skip this step on a `/cad-task` dispatch alone: it
-   runs from `.planning/tasks/<slug>/`, where there is no lease.
+   each undeclared path. Skip this step on a `/cad-task` dispatch, which runs
+   from `.planning/tasks/<slug>/`, where there is no lease, and on a
+   landing-collision dispatch: the one a sprint's review makes with a sprint
+   named and no story, whose picks carry files no story's lease covers.
 3. Commit: `{type}({scope}): {concise description}` using the scope from
    your dispatch prompt. Types: feat, fix, docs, chore, refactor, test,
    perf, style.
@@ -258,8 +260,8 @@ plan file your dispatch prompt names; `k` is the number in `PLAN-<k>.md`, and
 `1` for a bare `PLAN.md`. When `<plandir>` is a phase folder, live or
 archived, your report is `<plandir>/records/reports/plan-<k>.md`.
 Derive it from the plan path alone - never ask for a phase number, never assume
-`.planning/phases/`. A story's dispatch names its report path: write there, and
-derive nothing. `/cad-task` dispatches you with
+`.planning/phases/`. A story's dispatch, and a landing-collision dispatch, name
+their report path: write there, and derive nothing. `/cad-task` dispatches you with
 `.planning/tasks/<slug>/PLAN.md`, and its report stays at
 `<plandir>/reports/plan-<k>.md`: task folders keep their layout, and
 `workflows/task.md` reads it there.
