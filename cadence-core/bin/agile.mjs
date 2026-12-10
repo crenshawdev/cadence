@@ -556,13 +556,14 @@ function stageSwitch(dir) {
   const wanted = [...new Set([...moved.map((m) => m.copy), ...copied, ...written])];
   /** @type {Set<string>} */
   const ignored = new Set();
-  // git answers each ignored one, and exits 1 with none
-  for (let i = 0; i < wanted.length; i += 200) {
-    for (const p of git(['check-ignore', '-z', '--', ...wanted.slice(i, i + 200)]).stdout.split('\0')) if (p) ignored.add(p);
-  }
+  // git answers each ignored one, and exits 1 with none. check-ignore refuses --literal-pathspecs and takes -z only
+  // with --stdin, so it reads the names there and never goes through `git`
+  const asked = boundedRun('git', ['check-ignore', '--stdin', '-z'], { cwd: root, timeout: CHILD_TIMEOUT_MS, input: `${wanted.join('\0')}\0` });
+  for (const p of asked.stdout.split('\0')) if (p) ignored.add(p);
   const add = wanted.filter((p) => !ignored.has(p));
+  const into = homes.filter(([base]) => moved.some((m) => m.base === base)).map(([, to]) => to);
   for (let i = 0; i < add.length; i += 200) {
-    if (!git(['add', '--', ...add.slice(i, i + 200)]).ok) return failed(`stage the archive's copies under ${archive}`);
+    if (!git(['add', '--', ...add.slice(i, i + 200)]).ok) return failed(`stage the copies under ${into.length ? into.join(' and ') : planning}`);
   }
   // records/ keeps what a switch leaves, so it's named by the entry that moved
   const top = (/** @type {{old: string, base: string}} */ m) => {
