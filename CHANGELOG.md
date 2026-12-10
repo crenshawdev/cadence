@@ -279,6 +279,17 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   independent probes in one REPL script. Without REPL, agents batch in one
   message as before. Files: `skills/cad-shared-rules/SKILL.md`; every agent
   preloading it is pinned by `tests/rung-agent.test.mjs`.
+- **A story's own risk check needs an outcome for every range it fired on.**
+  `risk-check status`, asked about one story's or plan's range, now also needs
+  a recorded outcome for every other risk review that fired for it, as the
+  sprint-wide and phase-wide check already did. Before, a review over a fix's
+  commits that stopped before its outcome was recorded let its story pass, then
+  held up the next story's move to review. Tests: `tests/risk-diff.test.mjs`.
+- **The sprint review names a review that has no recorded outcome.** A Markdown
+  review file with no adjudication or deferred record beside it is listed as a
+  review that ran and has no recorded outcome, and the review prints it as never
+  settled. Before, the sprint review and the retrospective listed it as a file
+  that failed to parse as JSON. Tests: `tests/agile-review-calls.test.mjs`.
 
 ## [4.7.0] - 2026-12-04
 
