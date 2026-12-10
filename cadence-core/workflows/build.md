@@ -350,7 +350,8 @@ A merged story whose range write or move refused is in none of these: it stays
    or `risk-check run` over its pair: the skip when the two ends are one commit, with
    the HEAD before its merge as `--sha`, and otherwise the run with that HEAD as
    `--base` and the HEAD its merge produced as `--head`. The one-time ask for
-   `surfaces-unanswered` is made once.
+   `surfaces-unanswered` is made once. A story rebuilt in the main tree also gets
+   step 9a's clone arm for each clone its `range` holds an entry for.
 3. **Then the fires.** Each `risk_surface` fire a run called for is blocking whatever
    the setting holds, as step 9a states it (D-13), and each story's `diff` review is
    step 9b's, sent only when `review.triggers.diff.when` isn't `phase_end`, with its
@@ -448,6 +449,12 @@ as the base and its `last` as the head, as step 9a states the call:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check status --sprint <the sprint file> --story <the story's file> --base <first> --head <last>
 ```
 
+A clone's entry takes its `repo` as `--repo <dir>` on that call:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check status --sprint <the sprint file> --story <the story's file> --repo <dir> --base <first> --head <last>
+```
+
 A story with no closed range has nothing to pass. A `status` answer is read by its
 rows: a refusal lists every story the call counted, each with its state, and a range
 passes when the asked story's own row reads `recorded` or `skipped`, whatever a
@@ -456,7 +463,8 @@ range to the risk step.
 
 **A range that doesn't pass** gets step 9a's skip or `risk-check run` over that
 range, its `first` as the base and its `last` as the head, and its fire is blocking
-whatever the setting holds (D-13). Its `diff` review follows, below.
+whatever the setting holds (D-13). Its `diff` review follows, below. A clone's entry
+gets the skip or the run as step 9a's clone arm states them, the run with its `repo` as `--repo <dir>`.
 
 **A range that passes still owes its `diff` review when that review never settled**
 (D-18, D-35), and so does one that didn't pass, unless `review.triggers.diff.when` is
@@ -479,7 +487,8 @@ review settles.
 **One order, for one unfinished story or several.** First the `status` over every
 closed range of every unfinished story, each read by its own row. Then the skip or
 `risk-check run` for every range whose own row didn't pass, with the one-time ask for
-`surfaces-unanswered` made once. Then the fires those runs called for and the `diff`
+`surfaces-unanswered` made once. A clone's entry is a range of its own in each of
+these, with its `repo` as `--repo <dir>`. Then the fires those runs called for and the `diff`
 reviews owed, a fix as step 9 states. Then `status` again for each range that didn't
 pass. `risk-check status` counts every story whose executor returned, so no story's
 second `status` comes before every run is made.
@@ -854,8 +863,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story>
 ```
 
 A refused clone start or close is handled as the project's is: print `detail` and
-`hint`, and the story stays `in-progress`. The risk step and the `diff` review, in
-steps 5e, 5f, 9a, 9b and 11, take the entries with no `repo`: they run in the
+`hint`, and the story stays `in-progress`. The risk step, in steps 5e, 5f and 9a,
+takes every entry, a clone's with `--repo <dir>` naming its `repo`. The `diff` review,
+in steps 5e, 5f, 9b and 11, takes the entries with no `repo`: it runs in the
 project's repository, which holds none of a clone's commits.
 
 A range call that writes a closed range answers `unmarked`, the commits it took in
@@ -1024,6 +1034,25 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check status --s
 
 While either refuses, the story is not checked and not done: it isn't moved to
 `review`, and the run goes to step 12 naming it.
+
+**A clone the story's `range` holds an entry for gets this step in its own repository**,
+for each such `<dir>`, beside the project's. Its base is read by the rule above over
+that clone's own entries, and its head is the clone's HEAD, printed once with
+`git -C <dir> rev-parse HEAD`. A clone whose HEAD still prints the base gets the skip
+with that base as `--sha`. Otherwise:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check run --sprint <the sprint file> --story <the story's file> --repo <dir> --base <that clone's base> --head <that clone's head>
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check status --sprint <the sprint file> --story <the story's file> --repo <dir> --base <that clone's base> --head <that clone's head>
+```
+
+A fix's range and a continuation's base are taken the same way over the clone's entries.
+The fire is the project's fire in three things. Its artifact is the clone's range diff,
+read with `git -C <dir> diff <that clone's base> <that clone's head>`. Its adjudication
+record is written with `--repo <dir>`, at every settle, a clean one included, with its
+citations and any `fix_file` spelled as paths inside the clone, as that diff spells
+them. Its receipt names the clone's two ends. The story is not moved to `review` while
+any repository's status refuses.
 </step>
 
 <step name="diff-review">
