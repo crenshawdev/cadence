@@ -12,6 +12,7 @@ import { CENSUSES, censusesAtRisk } from '../lib/census-registry.mjs';
 import { quotePath } from '../lib/codemap-facts.mjs';
 import { covers } from '../lib/lease-grammar.mjs';
 import { nestedRepoOf } from '../lib/nested-repos.mjs';
+import { localGitEnv } from '../lib/publish-authorization.mjs';
 import { parsePlanFiles } from '../lib/planning-files.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
 import { phaseReportsDir } from '../lib/planning-store.mjs';
@@ -25,7 +26,7 @@ import { invalidHint } from './state-import.mjs';
 // the `files:` list is what the parallel gate proves independence from; an unnamed staged path voids it
 // a seam, not a Write/Edit hook: a hook can't tell which plan is writing, and a misfiring rail gets deleted
 // an unprovable lease is never a pass: a missing plan, unreadable staged set or unreadable `files:` is ok:false
-// staged set via `--name-status -z -M`: verbatim paths, both rename sides, and -M since diff.renames is user config
+// staged set via `--name-status -z -M`, `--ignore-submodules=none` so diff.ignoreSubmodules can't hide a gitlink: verbatim paths, both rename sides, and -M since diff.renames is user config
 // split on 0x00 bytes, never decoded: invalid UTF-8 folds to U+FFFD; a path failing the round trip is refused by name
 // an ignored nested repository (tests/, docs/) is its own index: each one a declared file reaches is read too, its paths spelled from the root
 
@@ -253,7 +254,7 @@ function cmdLeaseCheck(dir, opts) {
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
     // no `encoding` on this call, on purpose: paths are bytes, and decoding them here would undo -z
     stagedOut = execFileSync('git',
-      ['-C', top, 'diff', '--cached', '--name-status', '-z', '-M'],
+      ['-C', top, 'diff', '--cached', '--ignore-submodules=none', '--name-status', '-z', '-M'],
       { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: RISK_DIFF_MAX_BUFFER });
   } catch (e) {
     return fail('no-staged-set',
@@ -281,16 +282,18 @@ function cmdLeaseCheck(dir, opts) {
     }
     if (hit.repo !== null) reached.add(hit.repo);
   }
+  // an exported GIT_DIR or GIT_INDEX_FILE would aim these reads back at the root's index, whatever -C says
+  const env = localGitEnv();
   for (const nested of reached) {
     const cwd = join(top, nested);
     let nestedOut;
     try {
       // an empty or broken `.git` makes git walk up to the root's index, and its paths would be read as the clone's
       const prefix = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-prefix'],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+        { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
       if (prefix !== '') throw new Error(`${nested} is not the top of a git repository`);
-      nestedOut = execFileSync('git', ['-C', cwd, 'diff', '--cached', '--name-status', '-z', '-M'],
-        { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: RISK_DIFF_MAX_BUFFER });
+      nestedOut = execFileSync('git', ['-C', cwd, 'diff', '--cached', '--ignore-submodules=none', '--name-status', '-z', '-M'],
+        { env, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: RISK_DIFF_MAX_BUFFER });
     } catch (e) {
       return fail('no-staged-set',
         `could not read the staged set of ${nested}: ${redactUrl(e && e.message ? e.message : String(e))}`,

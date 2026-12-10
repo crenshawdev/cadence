@@ -25,8 +25,9 @@ export function nestedRepoOf(root, path) {
     const dir = parts.slice(0, i).join('/');
     if (!existsSync(join(root, dir, '.git'))) continue;
     try {
+      // --no-index: without it check-ignore also globs the name over the index, so a clone `c[1]` beside a tracked `c1` reads as not ignored; the ignore rules alone decide here
       // `./` keeps a directory named `:(top)x` from being read as pathspec magic
-      execFileSync('git', ['-C', root, 'check-ignore', '-q', '--', `./${dir}`], { stdio: 'pipe' });
+      execFileSync('git', ['-C', root, 'check-ignore', '-q', '--no-index', '--', `./${dir}`], { stdio: 'pipe' });
       return { ok: true, repo: dir };
     } catch (e) {
       if (e && /** @type {{status?: number}} */ (e).status === 1) continue;
