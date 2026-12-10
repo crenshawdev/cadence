@@ -283,7 +283,7 @@ export function convertPlan(planningRoot) {
   if (lstatOf(captures) !== null) {
     const got = textOf(captures);
     if ('why' in got) return no('convert-unreadable', `${captures} ${got.why}, so its captures can't be carried`);
-    for (const name of oldCaptureNames(got.text)) {
+    for (const name of oldCaptureNames(got.text, true)) {
       const added = addItem(backlog, { name, epic: '', done_when: [] });
       if ('reason' in added) return no('convert-unreadable', `${captures} holds a capture that can't be an item: ${added.detail}`);
       const bad = backlogProblem(added.backlog);

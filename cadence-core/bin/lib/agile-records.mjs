@@ -1782,7 +1782,7 @@ export function moveOldCaptures(agile) {
   try { text = readFileSync(old, 'utf8'); } catch (e) {
     return no(`${old} can't be read, so its captures weren't moved into the backlog: ${/** @type {any} */ (e)?.message}`);
   }
-  const names = oldCaptureNames(text);
+  const names = oldCaptureNames(text, true);
   for (const name of names) {
     const wrong = recordProblem({ id: 'BL-1', name, epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] }, ITEM_FIELDS);
     if (wrong) return no(`${old} holds a capture that can't be an item (the item ${wrong}): ${name}`);
