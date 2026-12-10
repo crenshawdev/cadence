@@ -120,9 +120,11 @@ missing, print one line naming it, and the wave builds one at a time in the main
 tree, steps 6 to 11 as written. Nothing is asked about the host's setting: a
 `parallelSafe: false` or an `ok:false` is a missing condition, and the line says so.
 
-**Side by side.** Plan every story of the wave first, steps 6 to 8b for each in the
+**Side by side.** Plan every story of the wave first, steps 6 to 8c for each in the
 answer's order, building none of them in between. A story that isn't built, held or
-not, leaves the wave and the report names it. When fewer than two stories are left,
+not, leaves the wave and the report names it. When this run planned any story, step
+8c sends the run to step 12 after the last one, and the next run makes the moves and
+step 5b. When fewer than two stories are left,
 the ones left build one at a time in the main tree from step 9, and a story planned
 here is never planned again. Otherwise move each story that is left, in the main
 tree, and on `ok:false` print `detail` and `hint`; that story leaves the wave as
@@ -197,7 +199,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --sprint
 ```
 
 Print one line, and build the wave one at a time in the main tree. These stories are
-already planned and already `in-progress`, so steps 6 to 8b and step 9's move aren't
+already planned and already `in-progress`, so steps 6 to 8c and step 9's move aren't
 made again: each starts at step 9's item 2, the range rule's start form, and goes on
 from there, with step 10's check before the next story starts.
 </step>
@@ -541,7 +543,11 @@ launch's story does: it is already planned and already `in-progress`.
 </step>
 
 <step name="plan">
-Step 6. Compose the story's input into the scratch directory, and keep the path
+Step 6. A story the wave answer lists with `planned: true` was planned, checked and
+reviewed by an earlier run, and steps 6 to 8c are skipped for it: it goes on from
+step 9, or side by side to step 5a's moves. Every other story starts here.
+
+Compose the story's input into the scratch directory, and keep the path
 the answer names:
 
 ```
@@ -754,7 +760,7 @@ input, and both ride the fire's `--read` bracket list
 (`references/review-inline.md`).
 
 The gate comes from the fire's own resolve, and a gate resolved `off` fires
-nothing: say so in one line and go on to step 9. The others act as `plan.md`'s
+nothing: say so in one line and go on to step 8c. The others act as `plan.md`'s
 `review` step states them, with the story in place of the plan file:
 
 - **advisory:** fire, and the run goes on without waiting.
@@ -767,6 +773,22 @@ What the user picks, and what a blocking FAIL has fixed, is applied to the plan
 through step 7's `story edit` call as a whole plan before the story is built, and
 followed by step 7's size call again with its hold for a plan over the task
 ceiling. A held story isn't built. Do not run the checker again afterward.
+</step>
+
+<step name="plan-done">
+Step 8c. When the story isn't held, mark its plan checked and reviewed: write
+`{"planned": true}` to a scratch file with the Write tool and run
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story edit --id <story> --payload <file>
+```
+
+On `ok:false`, print `detail` and `hint`, and the story isn't built. Then the run
+ends without building what it planned, so a host that clears on its own can clear
+before the build: one at a time, it goes to step 12 before this story's step 9;
+side by side, it plans the next story, and after the last one goes to step 12
+before step 5a's moves. The plan is saved in the story's record, and the next
+`/cad-next` builds it.
 </step>
 
 <step name="build">
@@ -1168,6 +1190,8 @@ Step 13. Report, in this order:
   with why, including one still in `review` after an unusable check.
   Under a story whose range call listed `unmarked` commits, each one's short id and
   subject.
+- Each story this run planned: its plan is checked and reviewed, and its build is
+  what `/cad-next` does next.
 - The stories the wave left out, each with its reason. A held story is named as
   held, with why, and the sprint's review is where it goes back to be split.
 - The commit.
