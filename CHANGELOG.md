@@ -79,8 +79,10 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   failed story gets one fix round. A plan over `workflow.max_plan_tasks` holds
   the story back, unbuilt, for the sprint's review. A story's commits carry the
   scope `<sprint>-<story ID>`, as in `feat(2-ST-4): ...`, and its record keeps
-  the range it built. One run builds one wave, and the next run finishes what a
-  stopped one left. Tests: `tests/agile-build.test.mjs`,
+  the range it built. A run that plans stories ends once their plans are
+  checked and reviewed, saved in the story records, and the next run builds
+  them. One run builds one wave, and the next run finishes what a stopped one
+  left. Tests: `tests/agile-build.test.mjs`,
   `tests/agile-wave.test.mjs`, `tests/agile-result.test.mjs`,
   `tests/agile-hold.test.mjs`, `tests/agile-range.test.mjs`.
 - **The sprint review shows what the sprint delivered, and you accept it or say
@@ -163,10 +165,11 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 - **`/cad-next` marks the safe point after each step it finishes.** 4.6.0
   marked one after each `/cad-agile` step. Here `/cad-agile` only adds an epic
   and `/cad-next` takes the steps, so the mark moved with them: after a
-  refinement, a sprint planning, a build wave, a review or a retrospective that
-  finished, Headroom's auto-clear is handed `/cadence:cad-next`. It's marked
-  only while `agile.mjs step` names a step, and not again until HEAD or the step
-  has moved, so a step that keeps stopping gets one retry at most. The old
+  refinement, a sprint planning, a wave's planning, a build wave, a review or a
+  retrospective that finished, Headroom's auto-clear is handed
+  `/cadence:cad-next`. It's marked only while `agile.mjs step` names a step, and
+  not again until HEAD, the step or a story record has moved, so a step that
+  keeps stopping gets one retry at most. The old
   path's commands mark theirs as 4.6.0 does. Tests:
   `tests/clear-point.test.mjs`.
 
