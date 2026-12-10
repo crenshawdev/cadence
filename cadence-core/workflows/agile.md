@@ -47,9 +47,10 @@ Ask once, no option recommended:
 On Stop, end the run.
 
 When the check refused with `agile-needs-converting`, say in one line what
-converting does: the open release becomes one epic, unfinished epics and
-stories become backlog items, and finished work is archived inside
-`.planning/agile/`. Ask once, no option recommended:
+converting does: the open release becomes one epic, each unfinished story,
+and each unfinished epic not yet cut into stories, becomes a backlog item, and
+finished work is archived inside `.planning/agile/`. Ask once, no option
+recommended:
 
 - header: "Convert"
 - question: "Convert this project to the agile path of this Cadence? Its other commands refuse it until you do."

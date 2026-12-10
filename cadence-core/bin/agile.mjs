@@ -46,7 +46,7 @@
 // a start does one of four things (action): `switch` an old-path project, `finish` a switch stopped partway, `mark` a
 // project that has nothing of the old path's, or `already` when the project is on this path and nothing is left to do
 // a switch is judged, moved and marked under its own lock, so a second start waits its turn
-// convert makes a project the 4.5.x agile path made (layout 2) a new-path one, once: its open release becomes one epic, its unfinished epics and stories become backlog items, and its finished work goes to an archive inside agile/
+// convert makes a project the 4.5.x agile path made (layout 2) a new-path one, once: its open release becomes one epic, its unfinished stories, and its unfinished epics not yet cut into stories, become backlog items, and its finished work goes to an archive inside agile/
 // it is judged, listed, moved and marked under its own lock, the marker last, and a run stopped partway is finished by the next; check and start refuse such a project and never convert it
 // setup names the setup questions still open, in the order they're asked, and writes nothing on any project, so a first
 // /cad-agile can run it before the switch

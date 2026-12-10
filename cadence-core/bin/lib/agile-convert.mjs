@@ -341,15 +341,16 @@ function openRelease(agile, top) {
     const epic = 'text' in got ? readEpic(got.text) : null;
     if (epic === null) return no('convert-unreadable', `${file} ${'why' in got ? got.why : 'is not an epic file 4.5.1 wrote (it needs a status, a requirements line, a "## Decisions" section and only bullets under "## Done when")'}`);
     if (epic.status === 'done') for (const r of epic.requirements) doneKeys.add(keyOf(r));
-    else {
-      const refused = add(file, { name: epic.title || name, done_when: epic.done_when, outcome: epic.outcome, requirements: epic.requirements });
-      if (refused) return refused;
-    }
     // a story is read under every epic, since one not done under a done epic is unfinished work
     /** @type {string[]} */
     let files = [];
     try { files = readdirSync(join(epicsDir(agile), id)); } catch (e) { return no('convert-unreadable', `${join(epicsDir(agile), id)} can't be read (${/** @type {any} */ (e).code ?? e})`); }
     const stories = files.flatMap((f) => { const n = story45Number(id, f); return n === null ? [] : [{ f, n }]; }).sort((a, b) => a.n - b.n);
+    // an epic already cut into stories is carried by its unfinished stories alone: its own item would bring back the done ones' work too
+    if (epic.status !== 'done' && !stories.length) {
+      const refused = add(file, { name: epic.title || name, done_when: epic.done_when, outcome: epic.outcome, requirements: epic.requirements });
+      if (refused) return refused;
+    }
     for (const { f, n } of stories) {
       const storyFile = join(epicsDir(agile), id, f);
       const read = textOf(storyFile);
