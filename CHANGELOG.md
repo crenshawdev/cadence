@@ -126,9 +126,9 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   copied, and `config.json` and the code map stay where they are.
   `/cad-agile --brief` refuses a design whose requirement IDs are at or below a
   carried highest. On a project the agile path of Cadence 4.5.0 to 4.7.0 made,
-  `/cad-agile` offers to convert it: the open release becomes one epic,
-  unfinished epics and stories become backlog items, and finished work is
-  archived inside `.planning/agile/`. Every other command's refusal of such a
+  `/cad-agile` offers to convert it: the open release becomes one epic, each
+  unfinished story, and each unfinished epic not yet cut into stories, becomes
+  a backlog item, and finished work is archived inside `.planning/agile/`. Every other command's refusal of such a
   project names `/cad-agile`, and a conversion stopped partway is finished by
   the next run. Tests: `tests/agile-carry.test.mjs`,
   `tests/agile-convert.test.mjs`, `tests/agile-conversion.test.mjs`,
