@@ -618,8 +618,10 @@ Read before planning:
 
 The story input's `## Standing rules` bind the plan; an input with no such section has none.
 
-Return the plan and write no file. The plan's `files:` names no path outside the
-story's `files`, and a task's `Decisions` names spine decisions from the story input.
+Return the plan and write no file. When the work needs a file the story's `files`
+doesn't hold, plan it with that file and list it under `Files to add:` with why. The
+plan's `files:` names no other path outside the story's `files`, and a task's
+`Decisions` names spine decisions from the story input.
 </planning_context>
 ```
 
@@ -639,7 +641,8 @@ the return's figures. An unmarked return goes to a scratch file and rides
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint <the sprint file> --story <the story's file> --role cad-planner --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
 ```
 
-- `## PLANNING COMPLETE`: step 7.
+- `## PLANNING COMPLETE`: step 7, after the files ask below when the plan lists
+  `Files to add:`.
 - `## PHASE TOO BIG`: hold the story with what the planner said as why, and it
   isn't built. That reason is agent output, so it rides a file: write it with the
   Write tool to `<the scratch directory>/<story>-why.txt` and run
@@ -649,6 +652,26 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint 
   ```
 - An empty or unmarked return: the story isn't built and isn't held. Name it with
   what came back.
+
+**Files to add.** A plan that lists `Files to add:` needs files the story's `files`
+doesn't hold, and a plan this session wrote that needs one lists it the same way. The
+story isn't sent to the sprint's review for that. Print each path with its why and ask
+once, through the ask-user seam (`references/seam-ask-user.md`), with no option
+recommended:
+
+- header: "Files"
+- question: "The plan for {story} needs these files added to the story. Add them, or hold the story? Nothing is written until you answer."
+- options:
+  - "Add them - the story takes these files and its plan goes on"
+  - "Hold the story - it isn't built, and the sprint's review is where its files are settled"
+
+On "Add them", write the story's whole `files` list with the new paths at its end, as
+the `files` field of one JSON object, to a scratch file with the Write tool, and run
+step 7's `story edit` call with it before the plan is written. On `ok:false`, print
+`detail` and `hint`, and the story isn't built. Side by side, when an added file is in
+the `files` of another story of this wave, this story leaves the wave once step 8c has
+marked its plan, and the next run's wave call places it. On "Hold the story", take the
+`## PHASE TOO BIG` arm above, with the files and that answer as why.
 </step>
 
 <step name="plan-write">

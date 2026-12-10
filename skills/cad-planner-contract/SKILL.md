@@ -186,6 +186,15 @@ several plans and its tasks are not compressed: return `## PHASE TOO BIG`
 (read it as story too big) asking for the story to be split at refinement, and
 return no plan.
 
+**A story's files that fall short are added, never refused.** When the work
+needs a file the story's `files` doesn't hold, plan the story with that file and
+close the plan with a `Files to add:` list, one path a line with why the work
+needs it. The build asks the user before it adds them. For a story, return
+`## PHASE TOO BIG` only when its tasks pass the ceiling, or when it needs work
+that no story it builds on delivers, and open the reason with which of the two
+it is: `Too big` or `Needs a story first`. A story that needs one first names
+the work that story has to deliver.
+
 **For a phase, one PLAN.md is the default.** Write more plans, PLAN-1.md,
 PLAN-2.md ..., when the tasks pass the `Task ceiling` or when a slice of the
 work can be built and verified on its own. Plans may share files: a plan runs

@@ -556,7 +556,7 @@ there once what the answer names is settled.
 
 **The report.** The stories that landed and the merge commit the finish names in
 `commit`. The stories that went back, and that they wait at the top of the backlog as
-ready. A held story is named as held, with refinement as where it is split. When the
+ready. A held story is named as held, with refinement as where its hold is settled. When the
 answer's `renumbered` lists items, print one line for each: `BL-<old> is now
 BL-<new>`, its number on the sprint's branch and its new one. When it lists none,
 print nothing about it. When the answer's `left_behind` names members, print one line for
