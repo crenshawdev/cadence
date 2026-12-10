@@ -543,6 +543,8 @@ export const CONTRACTS = {
       // --task is 4.5.1's story form, whose member sits beside its REVIEW file for the land there to read; the old path's
       // land walks the two phase homes only, so the handler refuses it on an old-path project
       '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // the ignored nested clone the range was made in: both refs resolve there, and the member still lands in the project
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // The queue as a whole: every member with no ADJUDICATION sibling, across both homes. --phase is optional here
     // because the writers name one fire and this reader answers about the tree. Present, it takes the phase type so
