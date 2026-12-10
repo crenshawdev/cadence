@@ -35,7 +35,7 @@ export const SPRINT_REVIEWS = Object.freeze(['', 'accepted', 'sent-back']);
 const STORY_FIELDS = {
   id: 'story-id', delivers: 'text', acceptance: 'texts', files: 'paths', builds_on: 'story-ids', epic: 'epic-or-empty',
   size: 'size', item: 'item-or-empty', plan: 'text', result: 'text', status: STORY_STATUSES, range: 'commit-ranges', no_commit: 'flag', held: 'text', went_back: 'went-back',
-  requirements: 'requirement-ids',
+  requirements: 'requirement-ids', planned: 'flag',
 };
 
 /**
@@ -50,15 +50,17 @@ const noRanges = () => [];
 
 /**
  * What a story made new holds of its build: no range, no mark and no hold. The mark says the story's build came back with no commit (D-33). `held` is why the story
- * is held for its sprint's review, empty when it isn't (D-31); only `holdStory` writes it.
+ * is held for its sprint's review, empty when it isn't (D-31); only `holdStory` writes it. `planned` says the build checked and reviewed the plan the
+ * story holds now, so a later run builds it without planning it again; any change to the plan takes it away.
  */
-const freshBuild = () => ({ range: noRanges(), no_commit: false, held: '', went_back: [] });
+const freshBuild = () => ({ range: noRanges(), no_commit: false, held: '', went_back: [], planned: false });
 
 /**
  * A story file phase 2's code wrote has neither of these, and the read takes them as empty (D-22); one before the mark has it unset (D-33).
- * A file that phase 5's code wrote holds one pair in `range`: `legacyRange` reads it as the list it stands for. One from before releases has no `requirements` (D-09).
+ * A file that phase 5's code wrote holds one pair in `range`: `legacyRange` reads it as the list it stands for. One from before releases has no `requirements` (D-09),
+ * and one from before 5.0's release has no `planned`, which reads as a plan still to check.
  */
-const STORY_FILL = { size: '', item: '', range: Object.freeze(noRanges()), no_commit: false, held: '', went_back: Object.freeze([]), requirements: Object.freeze([]) };
+const STORY_FILL = { size: '', item: '', range: Object.freeze(noRanges()), no_commit: false, held: '', went_back: Object.freeze([]), requirements: Object.freeze([]), planned: false };
 
 /**
  * A story's `range` as phase 5's code wrote it, one `{first, last}` pair: an empty pair reads as the empty list and a filled one as a list of that
@@ -102,7 +104,7 @@ const ITEM_FIELDS = {
   id: 'item-id', name: 'text', epic: 'epic-or-empty', done_when: 'texts', outcome: 'text', requirements: 'requirement-ids', spine_decisions: 'spine-decisions',
 };
 
-const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'size', 'plan', 'result', 'requirements'];
+const STORY_CONTENT = ['delivers', 'acceptance', 'files', 'builds_on', 'size', 'plan', 'result', 'requirements', 'planned'];
 
 /** @param {unknown} v */
 const plain = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -632,6 +634,8 @@ export function editStory(agile, id, input) {
     const rec = { ...had.record, ...given };
     // a result was written for the acceptance lines as they stood, so new lines drop it unless the payload carries one: a stale check never pairs with an edited line
     if ('acceptance' in given && !('result' in given) && JSON.stringify(given.acceptance) !== JSON.stringify(had.record.acceptance)) rec.result = '';
+    // a checked and reviewed plan is that plan only: a new one has to go through both again
+    if ('plan' in given && !('planned' in given) && given.plan !== had.record.plan) rec.planned = false;
     const wrong = recordProblem(rec, STORY_FIELDS);
     if (wrong) return no(`the story ${wrong}`);
     const unbuilt = 'builds_on' in given ? buildsOnRefusal(agile, id, rec.builds_on) : null;
@@ -1036,7 +1040,7 @@ export function moveStory(agile, id, to, sprint) {
     if (sentBack) {
       // the build goes into the record's `went_back` under this sprint, and the story starts its next build with none (D-06)
       const { range, no_commit, result } = had.record;
-      Object.assign(moved, { range: noRanges(), no_commit: false, result: '', went_back: [...had.record.went_back, { sprint: Number(sprint), range, no_commit, result }] });
+      Object.assign(moved, { range: noRanges(), no_commit: false, result: '', planned: false, went_back: [...had.record.went_back, { sprint: Number(sprint), range, no_commit, result }] });
       // the story was committed from the top of the order, so it goes back there unless the order lists it already (D-12)
       const listed = readBacklogOrSeed(agile);
       if (listed.ok === false) return listed;

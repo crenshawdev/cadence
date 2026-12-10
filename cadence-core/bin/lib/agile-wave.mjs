@@ -11,13 +11,13 @@ import { notDone, readSprint, readStory, underAgileLock } from './agile-records.
 import { sprintFile, storyRecord } from './agile-paths.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
-/** @typedef {{id: string, status: string, files: string[], file: string}} Member */
+/** @typedef {{id: string, status: string, files: string[], file: string, planned: boolean}} Member */
 
 /**
  * @param {string} agile @param {Record<string, any>} rec
  * @returns {Member}
  */
-const member = (agile, rec) => ({ id: rec.id, status: rec.status, files: rec.files, file: storyRecord(agile, rec.id) });
+const member = (agile, rec) => ({ id: rec.id, status: rec.status, files: rec.files, file: storyRecord(agile, rec.id), planned: rec.planned });
 
 /**
  * The wave of one sprint. `kind` is `unfinished` when a story of the sprint is in-progress or in review: those stories, in the sprint's order, and no
