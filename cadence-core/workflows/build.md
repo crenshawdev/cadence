@@ -109,13 +109,16 @@ when ALL of these hold:
   main tree.
 - `parallelization.enabled` and `parallelization.use_worktrees` are both true.
 - the `Workflow` tool is in this session's tool list.
+- no story of the answer has `main_tree` true, which the wave call gives a story whose
+  files reach a nested repository, a git repository inside the project that the project
+  ignores, since a worktree holds no ignored clone.
 - the host forks a worktree from HEAD, which is this call answering `parallelSafe: true`:
 
   ```
   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/worktree-base.mjs" resolve
   ```
 
-Make that call last, and only when the other three hold. When a condition is
+Make that call last, and only when the other four hold. When a condition is
 missing, print one line naming it, and the wave builds one at a time in the main
 tree, steps 6 to 11 as written. Nothing is asked about the host's setting: a
 `parallelSafe: false` or an `ok:false` is a missing condition, and the line says so.
