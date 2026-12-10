@@ -1834,7 +1834,7 @@ function storyRangeCall(dir, f) {
     f.repo === undefined ? {
       tip: (branch) => readBranch(root, branch), commit: (value) => readCommit(root, value),
       read: (tip, range) => readRange(root, tip, range), line: (range) => rangeLine(root, range), subjects: (tip, range) => rangeSubjects(root, tip, range),
-    } : cloneRangeGit(join(root, f.repo), f.repo));
+    } : cloneRangeGit(join(root, f.repo), f.repo, f.start));
   if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || `fix what the detail names, ${nothing}` });
   // the clones a build reaches are the ones the story's files sit in, as `sprint wave` reads them; git failing to say reads as reaching the directory it names
   const repos = f.repo !== undefined ? undefined : [...new Set(/** @type {string[]} */ (done.record.files).flatMap((file) => { const r = nestedRepoOf(root, file); return r.repo === null ? [] : [r.repo]; }))];
@@ -1844,11 +1844,17 @@ function storyRangeCall(dir, f) {
 /**
  * The reads a range call for a nested clone hands `recordStoryRange`, all made in the clone and read-only. The tip is the commit the clone has checked out, not a sprint branch, and a
  * commit that tip doesn't hold is refused in the clone's own words before `readRange` words it as the sprint's branch.
- * @param {string} at the clone's directory @param {string} repo its root-relative name
+ * A start in a clone whose checked-out branch has no commit yet is refused in its own words: a range has no first commit to start from.
+ * @param {string} at the clone's directory @param {string} repo its root-relative name @param {boolean} start the call is a start
  */
-function cloneRangeGit(at, repo) {
+function cloneRangeGit(at, repo, start) {
   return {
-    tip: () => headCommit(at), commit: (/** @type {string} */ value) => readCommit(at, value), line: (/** @type {{first: string, last: string}} */ range) => rangeLine(at, range),
+    tip: () => {
+      const head = headCommit(at);
+      if (head.ok || !start || !unbornBranch(at)) return head;
+      return { ok: /** @type {const} */ (false), reason: 'clone-no-commit', detail: `${repo}'s checked-out branch has no commit yet, so a range has no first commit to start from`,
+        hint: `make a first commit in ${JSON.stringify(repo)}, then re-run; nothing was written` };
+    }, commit: (/** @type {string} */ value) => readCommit(at, value), line: (/** @type {{first: string, last: string}} */ range) => rangeLine(at, range),
     subjects: (/** @type {string} */ tip, /** @type {{first: string, last: string}} */ range) => rangeSubjects(at, tip, range),
     read: (/** @type {string} */ tip, /** @type {{first: string, last: string}} */ range) => {
       for (const sha of [range.first, range.last]) {
@@ -1859,6 +1865,18 @@ function cloneRangeGit(at, repo) {
       return readRange(at, tip, range);
     },
   };
+}
+
+/** Whether HEAD names a branch with no ref yet. A broken ref file, a HEAD git can't read and any other git failure are not that. @param {string} at */
+function unbornBranch(at) {
+  const named = boundedRun('git', ['symbolic-ref', '-q', 'HEAD'], { cwd: at, timeout: CHILD_TIMEOUT_MS });
+  const ref = named.stdout.trim();
+  if (!named.ok || ref === '') return false;
+  // `for-each-ref` skips a ref it can't read, so a loose ref file that exists is a broken ref and not an unborn branch
+  const held = boundedRun('git', ['for-each-ref', '--format=%(refname)', ref], { cwd: at, timeout: CHILD_TIMEOUT_MS });
+  const loose = boundedRun('git', ['rev-parse', '--git-path', ref], { cwd: at, timeout: CHILD_TIMEOUT_MS });
+  if (!held.ok || held.stdout.trim() !== '' || !loose.ok) return false;
+  try { lstatSync(resolve(at, loose.stdout.trim())); return false; } catch { return true; }
 }
 
 /** @param {string} dir @param {string | undefined} id @param {string | undefined} back */
