@@ -296,6 +296,16 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   cleared a hold: a send-back kept it and sprint planning skipped the story, so a
   story held over a missing file could never be built. The build's report and
   the sprint review's question name the call. Tests: `tests/agile-hold.test.mjs`.
+- **A story whose file list falls short no longer stops its sprint.** The planner
+  now plans the story with the file it needs and lists it under `Files to add:`,
+  and the build asks once whether to add those files or hold the story. Before,
+  the planner returned no plan, the build held the story as too big, and
+  refinement split every held story whatever its reason said. A story's planner
+  now refuses only when the story is too big or needs work no story delivers, and
+  says which. Refinement splits the first by its rule, splits the second into
+  that work and the story as it was, and gives a story held over its files
+  those files and lifts the hold. Tests: `tests/agile-build.test.mjs`,
+  `tests/agile-next.test.mjs`, `tests/agile-review.test.mjs`.
 
 ## [4.7.0] - 2026-12-04
 
