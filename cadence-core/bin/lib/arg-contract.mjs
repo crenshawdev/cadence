@@ -427,6 +427,8 @@ export const CONTRACTS = {
       '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--head': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--staged': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      // the ignored nested clone the named range is read in, as on the run row; it goes with the named range, never the phase-wide answer
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // The adjudication record a blocking or adjudicated fire leaves beside its REVIEW-<trigger>-<discriminator>.md.
     adjudication: {

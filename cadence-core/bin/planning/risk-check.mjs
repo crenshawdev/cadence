@@ -329,8 +329,20 @@ function cmdRiskCheckStatus(dir, opts) {
   const given = ['plan', 'base', 'head', 'staged'].filter(named);
   const staged = 'staged' in opts;
   const planFlag = agile ? '--story' : '--plan';
+
+  // judged like `run`'s, before anything is read: the value reaches `git -C`
+  const clone = judgeRepo('risk-check status', dir, opts);
+  if (!clone.ok) return;
+  // the phase-wide answer names no repository, so --repo is part of a named range or nothing
+  if (clone.repo !== null && !given.length) {
+    return fail('bad-args',
+      'risk-check status --repo says where --base and --head are read, so it goes with the named range'
+      + ` (${agile ? '--story <file>' : '--plan <k>'} --base <ref> and one of --head <ref> or --staged)`,
+      `name the range in that clone with ${planFlag}, --base and one scope, or drop --repo for the`
+      + ` ${agile ? 'sprint' : 'phase'}-wide answer, which has no repository`);
+  }
   /** @type {{plan: string, base: string, head: string|null, base_id: string,
-   *   head_id: string|null, staged?: boolean, index_id?: string|null} | null} */
+   *   head_id: string|null, repo?: string, staged?: boolean, index_id?: string|null} | null} */
   let wanted = null;
   if (given.length) {
     const scopes = ['head', 'staged'].filter((f) => f in opts);
@@ -365,7 +377,7 @@ function cmdRiskCheckStatus(dir, opts) {
     let headId = null;
     let indexId = null;
     if (staged) {
-      const b = resolveRef('base', base);
+      const b = resolveRef('base', base, clone.top);
       // the staged scope has two ends, the index second: a base-only match is the hole an unscanned index slipped in
       // one refusal for both: a bad `--base` answers with its own detail, an unnameable index names `index`
       const ix = b.ok ? resolveIndex(b.top) : { ok: false, id: '', error: b.error };
@@ -389,7 +401,7 @@ function cmdRiskCheckStatus(dir, opts) {
       baseId = b.id;
       indexId = ix.id;
     } else {
-      const resolved = resolveRange(base, head);
+      const resolved = resolveRange(base, head, clone.top);
       if (!resolved.ok) {
         return emit({
           ok: false,
@@ -406,6 +418,7 @@ function cmdRiskCheckStatus(dir, opts) {
       headId = resolved.head;
     }
     wanted = { plan: parsedPlan.key, base, head, base_id: baseId, head_id: headId,
+      ...(clone.repo === null ? {} : { repo: clone.repo }),
       ...(staged ? { staged: true, index_id: indexId } : {}) };
   }
 
@@ -500,6 +513,8 @@ function cmdRiskCheckStatus(dir, opts) {
       // resolved ids the range is identified by; null when the record has none, and null never matches, so it's `stale`
       base_id: typeof e.base_id === 'string' && e.base_id ? e.base_id : null,
       head_id: typeof e.head_id === 'string' && e.head_id ? e.head_id : null,
+      // null is the project's own repository: a record answers an ask only when both name the same one
+      repo: typeof e.repo === 'string' && e.repo ? e.repo : null,
       // `=== true` because a ref-range row has no such field; it keeps the two scopes from satisfying each other
       staged: e.staged === true,
       // the index a staged record was written over; null on a ref range or an older row, and null never matches
@@ -602,14 +617,15 @@ function cmdRiskCheckStatus(dir, opts) {
     const usable = found.filter((f) => f.checked);
     const asked = asked0
       ? { base: wanted.base, head: wanted.head, base_id: wanted.base_id, head_id: wanted.head_id,
+        ...(wanted.repo === undefined ? {} : { repo: wanted.repo }),
         ...(wanted.staged ? { staged: true, index_id: wanted.index_id } : {}) }
       : null;
     // commit ids on both sides: comparing spellings let a record under `--head HEAD` satisfy a later, wider one
     // a staged ask matches a staged row only; a staged row's head_id is null, so the ref arm's two-id test refuses it
     // the index is the second end: without it a benign index's record answered for every later index over that base
     const sameRange = (/** @type {{base_id: string|null, head_id: string|null,
-     *   staged: boolean, index_id: string|null}} */ f) =>
-      (asked.staged
+     *   staged: boolean, index_id: string|null, repo: string|null}} */ f) =>
+      f.repo === (asked.repo ?? null) && (asked.staged
         ? f.staged && f.base_id !== null && f.base_id === asked.base_id
           && f.index_id !== null && f.index_id === asked.index_id
         : f.base_id !== null && f.head_id !== null
@@ -640,7 +656,8 @@ function cmdRiskCheckStatus(dir, opts) {
           : skipped.some(skipMatches) ? 'skipped' : 'missing');
     // matched_unnamed is this reader's own flag, not something a caller wrote, so it stays out of the reported shape
     // report what the trace holds.
-    const pub = found.map(({ matched_unnamed: _u, ...rest }) => rest);
+    // a record of the project's own repository keeps the shape it had: `repo` is reported only where there is one
+    const pub = found.map(({ matched_unnamed: _u, repo, ...rest }) => (repo === null ? rest : { ...rest, repo }));
     // skips ride the row only where one exists, so a row without them keeps the shape every reader of it already pins
     return {
       ...row, state, records: pub,
