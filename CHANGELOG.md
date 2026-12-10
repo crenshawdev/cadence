@@ -20,8 +20,10 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   run asks, before anything is written, every setup question the project hasn't
   answered: the outside reviewers, the forge, the risk surfaces, the release
   branch's name (`git.release_branch_name`), a git name and email when git has
-  none, written to this repository's git config only, and the testing policy. A
-  later step that finds one unanswered refuses and names `/cad-agile`. On an
+  none, written to this repository's git config only, whether to keep the
+  records local when git ignores the planning folder and records are set to be
+  committed (`planning.commit_docs`), and the testing policy. A later step that
+  finds one unanswered refuses and names `/cad-agile`. On an
   old-path project the old files move into `.planning/_archive-old-path/` byte
   for byte. Tests: `tests/agile-intake.test.mjs`, `tests/agile-setup.test.mjs`,
   `tests/agile-step.test.mjs`, `tests/agile-switch.test.mjs`.
@@ -33,7 +35,7 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   one epic's stories plus any standalone ones, and goes to review only once each
   story is done or held back by the build. `/cad-capture` on an agile project
   adds a backlog item, and the new `/cad-backlog` shows the backlog in order and
-  moves one entry a call. Tests: `tests/agile-records.test.mjs`,
+  moves one entry a call, or drops an item, whose ID is never used again. Tests: `tests/agile-records.test.mjs`,
   `tests/agile-moves.test.mjs`, `tests/agile-sprints.test.mjs`,
   `tests/agile-backlog.test.mjs`, `tests/agile-next.test.mjs`.
 - **`/cad-next` takes the agile path's next step, and the first is
@@ -70,7 +72,8 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   it's built. The plan checker (`workflow.plan_check`) and the plan, diff and
   risk reviews run as your settings say, the same for every story whatever its
   size, and a story that touches a risk surface always gets a blocking risk
-  review. Stories that build on nothing unfinished and share no file are built
+  review. Where a review rules its findings, checker agents do it, as on the
+  old path, never the session that planned the story. Stories that build on nothing unfinished and share no file are built
   side by side in their own worktrees when `parallelization.enabled` and
   `parallelization.use_worktrees` are on. The verifier checks each line, and a
   failed story gets one fix round. A plan over `workflow.max_plan_tasks` holds
