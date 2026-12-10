@@ -50,7 +50,7 @@ const noRanges = () => [];
 
 /**
  * What a story made new holds of its build: no range, no mark and no hold. The mark says the story's build came back with no commit (D-33). `held` is why the story
- * is held for its sprint's review, empty when it isn't (D-31); only `holdStory` writes it. `planned` says the build checked and reviewed the plan the
+ * is held for its sprint's review, empty when it isn't (D-31); only `holdStory` sets it, and `unholdStory` empties it. `planned` says the build checked and reviewed the plan the
  * story holds now, so a later run builds it without planning it again; any change to the plan takes it away.
  */
 const freshBuild = () => ({ range: noRanges(), no_commit: false, held: '', went_back: [], planned: false });
@@ -942,7 +942,7 @@ function startRefusal(agile, id) {
 /**
  * Hold a story for its sprint's review (D-31): `why` is written into the record's `held` field and nothing else changes, so the story stays `ready`. Only a
  * `ready` story an open sprint lists can be held, judged as a start judges it; no other story has a build to be held from. Every check and the write run inside
- * the agile lock. Nothing here lifts a hold: sending a held story back is the sprint review's (E-08).
+ * the agile lock. `unholdStory` lifts a hold whose fix needed no split.
  * @param {string} agile @param {string} id @param {unknown} why
  * @returns {{ok: true, record: AgileRecord} | Refused}
  */
@@ -956,6 +956,23 @@ export function holdStory(agile, id, why) {
     const unheld = startRefusal(agile, id);
     if (unheld) return unheld;
     writeRecord(storyRecord(agile, id), { ...had.record, held: why });
+    return readStory(agile, id);
+  });
+}
+
+/**
+ * Lift a story's hold once what held it is fixed without a split, such as a file `story edit` added to its `files`: `held` is emptied and nothing else changes,
+ * in an open sprint or after a send-back alike. A story that isn't held is refused. The check and the write run inside the agile lock.
+ * @param {string} agile @param {string} id
+ * @returns {{ok: true, record: AgileRecord} | Refused}
+ */
+export function unholdStory(agile, id) {
+  if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
+  return underAgileLock(agile, () => {
+    const had = readStory(agile, id);
+    if (!had.ok) return had;
+    if (had.record.held === '') return no(`${id} isn't held`, 'not-held');
+    writeRecord(storyRecord(agile, id), { ...had.record, held: '' });
     return readStory(agile, id);
   });
 }

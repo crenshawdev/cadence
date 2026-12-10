@@ -54,9 +54,11 @@ story in `left_out` with its `reason`, and end with nothing written.
 
 - A story marked `held` is named as held, with why, and the run says the sprint's
   review is where it goes back to be split. It is never planned again here: the
-  wave leaves it out. When every story left is held or builds on a held one
-  (`held_on`), also say that nothing more builds in this sprint, that the sprint's
-  review is next, and to run `/cad-next` again.
+  wave leaves it out. When its fix needs no split, such as a file `story edit` adds
+  to its `files`, the run says that `agile.mjs story unhold --id <story>` lifts the
+  hold after that edit and the next `/cad-next` plans it. When every story left is
+  held or builds on a held one (`held_on`), also say that nothing more builds in
+  this sprint, that the sprint's review is next, and to run `/cad-next` again.
 - With no story left out, every story is done: say the sprint's review is next and
   to run `/cad-next` again.
 </step>
@@ -1196,7 +1198,8 @@ Step 13. Report, in this order:
 - Each story this run planned: its plan is checked and reviewed, and its build is
   what `/cad-next` does next.
 - The stories the wave left out, each with its reason. A held story is named as
-  held, with why, and the sprint's review is where it goes back to be split.
+  held, with why, and the sprint's review is where it goes back to be split. A hold
+  whose fix needs no split also names `story unhold`, as step 3 says.
 - The commit.
 - What is next: `/cad-next` again while a story that isn't held is still to be
   built, and the sprint's review once every story is done. When the only stories

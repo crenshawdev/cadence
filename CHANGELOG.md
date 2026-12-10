@@ -290,6 +290,12 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   review that ran and has no recorded outcome, and the review prints it as never
   settled. Before, the sprint review and the retrospective listed it as a file
   that failed to parse as JSON. Tests: `tests/agile-review-calls.test.mjs`.
+- **A story's hold can be lifted.** `agile.mjs story unhold --id <story>`
+  empties a story's hold and changes nothing else, for a hold whose fix needs no
+  split, such as a file `story edit` adds to its `files`. Before, only a split
+  cleared a hold: a send-back kept it and sprint planning skipped the story, so a
+  story held over a missing file could never be built. The build's report and
+  the sprint review's question name the call. Tests: `tests/agile-hold.test.mjs`.
 
 ## [4.7.0] - 2026-12-04
 
