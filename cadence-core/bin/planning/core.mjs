@@ -13,6 +13,7 @@ import { CONTRACTS } from '../lib/arg-contract.mjs';
 import { readFacts } from '../lib/codemap-facts.mjs';
 import { entryFile, moduleState, partition } from '../lib/codemap-partition.mjs';
 import { mergeLayers } from '../lib/config-merge.mjs';
+import { nestedRepoOf } from '../lib/nested-repos.mjs';
 import { isQueueName, queueIdentity } from '../lib/deferred-queue.mjs';
 import { PLAN_FILE, planFilesIn, planFilesOf, planNumber } from '../lib/phase-plans.mjs';
 import { classifyPhaseList, parseRequirements, parseUat, uatComplete } from '../lib/planning-files.mjs';
@@ -460,11 +461,12 @@ function resolveIndex(top) {
  * An unresolvable ref is a refusal at both call sites, never a match.
  * `base` and `head` hold the id of the end that resolved and '' for the one that didn't; `error` names the failing end.
  * One shape, no `ok` union: CI typechecks with strict off, where JSDoc unions don't narrow and callers need casts.
- * @param {string} base @param {string} head
+ * `top` names the repository to resolve in, a clone's directory; left off, it is the current directory's toplevel.
+ * @param {string} base @param {string} head @param {string} [top]
  * @returns {{ok: boolean, top: string, base: string, head: string, error: string}}
  */
-function resolveRange(base, head) {
-  const probe = gitLine(['rev-parse', '--show-toplevel']);
+function resolveRange(base, head, top) {
+  const probe = top === undefined ? gitLine(['rev-parse', '--show-toplevel']) : { ok: true, out: top, error: '' };
   if (!probe.ok) return { ok: false, top: '', base: '', head: '', error: probe.error };
   const b = resolveRef('base', base, probe.out);
   const h = resolveRef('head', head, probe.out);
@@ -476,6 +478,30 @@ function resolveRange(base, head) {
     // both failures joined, base first: told about one bad end, a caller fixes it and meets the second next run
     error: [b, h].filter((e) => !e.ok).map((e) => e.error).join('; '),
   };
+}
+
+/**
+ * A call's `--repo`, judged: the root-relative directory of an ignored nested repository, as `story range --repo` judges it.
+ * The value reaches `git -C`, so anything `nestedRepoOf` doesn't answer for that same directory is refused `bad-args`.
+ * Absent is the project's own repository: `repo` and `top` come back null. A refusal is emitted here and answers `ok:false`.
+ * One shape, as resolveRange has: strict is off in CI, where a JSDoc union doesn't narrow.
+ * @param {string} face @param {string} dir the planning directory @param {any} opts
+ * @returns {{ok: boolean, repo: string | null, top: string | undefined}}
+ */
+function judgeRepo(face, dir, opts) {
+  if (!('repo' in opts)) return { ok: true, repo: null, top: undefined };
+  const root = dirname(resolvePath(dir));
+  const clone = typeof opts.repo === 'string' ? nestedRepoOf(root, `${opts.repo}/`) : null;
+  if (clone === null || clone.ok === false || clone.repo !== opts.repo) {
+    fail('bad-args',
+      clone !== null && clone.ok === false
+        ? `${face} --repo: git couldn't say whether ${JSON.stringify(opts.repo)} is an ignored nested repository: ${redactUrl(clone.detail)}`
+        : `${face} --repo needs the root-relative directory of a nested repository the project ignores, got ${typeof opts.repo === 'string' ? JSON.stringify(opts.repo) : 'nothing'}`,
+      'give --repo the directory of an ignored clone inside the project, like tests, or drop it for the project\'s own repository'
+      + ' - nothing was recorded');
+    return { ok: false, repo: null, top: undefined };
+  }
+  return { ok: true, repo: clone.repo, top: join(root, clone.repo) };
 }
 
 /**
@@ -1222,6 +1248,7 @@ export {
   fireTargetTaken,
   flagSentence,
   intFlag,
+  judgeRepo,
   listPlanFiles,
   memoryBackend,
   noticeTotals,

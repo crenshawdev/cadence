@@ -410,6 +410,8 @@ export const CONTRACTS = {
       '--head': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--staged': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
       '--surfaces': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // the ignored nested clone the range was made in, as `story range --repo` names it: the seam reads both refs and the diff there and refuses any other directory
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // The completion gate. --phase alone keeps plan-level matching; the optional named range (--plan --base plus
     // exactly one of --head and --staged) needs a record for that scope, so an earlier narrower range can't satisfy a

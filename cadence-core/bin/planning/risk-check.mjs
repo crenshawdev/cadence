@@ -8,7 +8,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import {
-  RISK_DIFF_MAX_BUFFER, fail, ok, planKey, resolveIndex, resolveRange, resolveRef, riskRef,
+  RISK_DIFF_MAX_BUFFER, fail, judgeRepo, ok, planKey, resolveIndex, resolveRange, resolveRef, riskRef,
   routeLadder,
 } from './core.mjs';
 import { isPlainObject, mergeLayers } from '../lib/config-merge.mjs';
@@ -76,6 +76,10 @@ function agileScope(face, dir, opts) {
   return { refused: false, sprint: judged.sprint, story: judged.story };
 }
 
+// a clone's diff spells each path from the project root, `a/<clone>/<path>`, because that is the spelling the surface signals read
+const projectPrefixes = (/** @type {string | null} */ repo) =>
+  (repo === null ? [] : [`--src-prefix=a/${repo}/`, `--dst-prefix=b/${repo}/`]);
+
 function cmdRiskCheckRun(dir, opts) {
   const agile = agileScope('risk-check run', dir, opts);
   if (agile && agile.refused) return;
@@ -122,6 +126,10 @@ function cmdRiskCheckRun(dir, opts) {
       'name the scope this check covers - --head <ref> for a committed range, or --staged for the'
       + ' index against --base - then re-run this check');
   }
+
+  // before the surface read and the append: a refused --repo leaves no record, as a bad --surfaces token leaves none
+  const clone = judgeRepo('risk-check run', dir, opts);
+  if (!clone.ok) return;
 
   // mergeLayers warnings[]: a torn layer is refused whatever the caller passed, and the detail names what tore
   // ahead of the --surfaces branch so a flag can't step around a torn layer
@@ -193,7 +201,7 @@ function cmdRiskCheckRun(dir, opts) {
     // resolveRef is the single-ref half resolveRange is built on, so both arms share one refusal vocabulary
     // the scope is the index against the base: the gate fires before the commit, so unadded worktree files are outside
     // the diff names the index by the write-tree object and not `--cached`, for the reason below
-    const b = resolveRef('base', base);
+    const b = resolveRef('base', base, clone.top);
     baseId = b.id || null;
     if (!b.ok) diffError = b.error;
     else {
@@ -204,17 +212,17 @@ function cmdRiskCheckRun(dir, opts) {
       indexId = ix.id || null;
       if (!ix.ok) diffError = ix.error;
       else {
-        diffArgs = ['-C', b.top, 'diff', '--no-ext-diff', '--no-textconv', b.id, ix.id, '--',
+        diffArgs = ['-C', b.top, 'diff', '--no-ext-diff', '--no-textconv', ...projectPrefixes(clone.repo), b.id, ix.id, '--',
           ...REVIEWER_TEXT_PATHSPECS];
       }
     }
   } else {
-    const range = resolveRange(base, head);
+    const range = resolveRange(base, head, clone.top);
     baseId = range.base || null;
     headId = range.head || null;
     if (!range.ok) diffError = range.error;
     else {
-      diffArgs = ['-C', range.top, 'diff', '--no-ext-diff', '--no-textconv', baseId, headId, '--',
+      diffArgs = ['-C', range.top, 'diff', '--no-ext-diff', '--no-textconv', ...projectPrefixes(clone.repo), baseId, headId, '--',
         ...REVIEWER_TEXT_PATHSPECS];
     }
   }
@@ -237,6 +245,8 @@ function cmdRiskCheckRun(dir, opts) {
     family: 'outcome',
     event: 'risk_check',
     ...(plan === undefined ? {} : { plan }),
+    // the clone's directory: a record of its range never answers the project's ask, and absent is the project's own repository
+    ...(clone.repo === null ? {} : { repo: clone.repo }),
     // both spellings and both ids, written even when null, so an unresolved run is visibly unidentifiable
     base,
     // null on the staged arm: the index isn't a commit, and an `undefined` flag would drop the field a reader checks
@@ -261,6 +271,7 @@ function cmdRiskCheckRun(dir, opts) {
   const envelope = {
     phase: n,
     ...(plan === undefined ? {} : { plan }),
+    ...(clone.repo === null ? {} : { repo: clone.repo }),
     base,
     head: staged ? null : head,
     base_id: baseId,
