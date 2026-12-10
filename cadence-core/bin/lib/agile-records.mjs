@@ -1125,8 +1125,9 @@ function pastBuild(agile, id, { last, built, stale }, git) {
   for (const other of sprint.record.stories) {
     const theirs = readStory(agile, other);
     if (theirs.ok === false) return no(`sprint ${sprint.record.number} lists ${other}, which doesn't read valid: ${theirs.detail}`, 'invalid-record');
+    // a clone's commits are no commits of this repository, and a sha read in the wrong one is a git failure
     for (const r of theirs.record.range) {
-      if (r.last === '') continue;
+      if (r.last === '' || r.repo !== undefined) continue;
       const line = git.line(r);
       if (line.ok === false) return line;
       // a merge on a range's line is held by no landing: its pick drops merges, so a ruling over one covers a commit the landing leaves out
@@ -1153,8 +1154,10 @@ export function recordStoryResult(agile, id, input, git) {
     if (!had.ok) return had;
     const rec = had.record;
     if (rec.status !== 'review') return no(`${id} is ${rec.status}, and only a story in review takes a verifier's result`, 'bad-move');
-    const last = rec.range[rec.range.length - 1];
-    if (last && last.last === '') return no(`${id}'s last commit range is still open, so a build dispatched for it hasn't come back`, 'range-open');
+    const tail = rec.range[rec.range.length - 1];
+    if (tail && tail.last === '') return no(`${id}'s last commit range is still open, so a build dispatched for it hasn't come back`, 'range-open');
+    // the build is the project's own: a clone's entry holds commits this repository doesn't have
+    const last = rec.range.findLast((/** @type {{repo?: string}} */ r) => r.repo === undefined);
     const given = /** @type {AgileRecord} */ (input);
     if (!plain(given) || !onlyKeys(given, ['built', 'lines']) || typeof given.built !== 'string' || !Array.isArray(given.lines)) return bad('the result is not one JSON object holding built, the commit the story was built to, and a lines list');
     const built = last ? last.last : '';

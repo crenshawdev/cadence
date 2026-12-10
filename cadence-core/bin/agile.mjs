@@ -1738,8 +1738,10 @@ function landingStart(c, had) {
   const picks = {};
   /** @type {Record<string, number>} */
   const rank = {};
-  // a story whose build made no commit has nothing to pick, and the record says so (D-33)
-  const landable = accepted.filter((/** @type {string} */ s) => !(byId[s].no_commit && byId[s].range.length === 0));
+  // a clone's commits are no commits of this repository, so only the entries naming no clone are picked
+  const ownOf = (/** @type {string} */ s) => byId[s].range.filter((/** @type {{repo?: string}} */ r) => r.repo === undefined);
+  // a story whose build made no commit, or made them only in a clone, has nothing to pick, and the record says so (D-33)
+  const landable = accepted.filter((/** @type {string} */ s) => !(ownOf(s).length === 0 && (byId[s].no_commit || byId[s].range.length > 0)));
   if (landable.length) {
     const gone = landable.filter((/** @type {string} */ s) => byId[s].range.length === 0);
     if (gone.length) {
@@ -1752,7 +1754,7 @@ function landingStart(c, had) {
     const bad = [];
     for (const story of landable) {
       /** @type {{first: string, last: string}[]} */
-      const ranges = byId[story].range;
+      const ranges = ownOf(story);
       picks[story] = [];
       for (const [i, range] of ranges.entries()) {
         const at = ranges.length > 1 ? `${story} (range ${i + 1})` : story;
