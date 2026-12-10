@@ -420,7 +420,9 @@ unfinished story's `story show --id <story>` answer, the open range's ask first.
   entry's `first` and its `token`, when it has one, as `story show` printed them with
   `--expect-first` and `--expect-token`, so the commits a stopped review fix made join
   its ranges and meet the gate, and a story
-  `in-progress` keeps its open range for the dispatch below.
+  `in-progress` keeps its open range for the dispatch below. Every open entry of the
+  story is closed so: the project's with no `--repo` and each clone's with its own
+  `--repo`, each with its own `--expect-first` and `--expect-token`.
 - **A merged branch with no range** (D-23). When the story's branch
   `cadence/sprint-<N>-<story ID>` is still there, its record holds no range,
   `git merge-base --is-ancestor '<branch>' HEAD` holds, and the first line of
@@ -818,6 +820,21 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story>
 A close that answers `ok:false` prints `detail` and `hint`, and the story stays
 `in-progress` with its range open: it is never moved to `review` on an open range.
 
+The start's answer holds `repos`, the ignored nested clones the story's `files` reach.
+After the start the run makes the same start with `--repo` for each directory there,
+and once the executor is back it makes the close beside the one above, where `HEAD`
+is the clone's:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story> --repo <dir> --start
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story> --repo <dir> --last HEAD
+```
+
+A refused clone start or close is handled as the project's is: print `detail` and
+`hint`, and the story stays `in-progress`. The risk step and the `diff` review, in
+steps 5e, 5f, 9a, 9b and 11, take the entries with no `repo`: they run in the
+project's repository, which holds none of a clone's commits.
+
 A range call that writes a closed range answers `unmarked`, the commits it took in
 whose subject doesn't carry the story's commit scope. When that list isn't empty,
 the run prints each one's short id and subject, says the story's range took in a
@@ -1052,7 +1069,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story>
 
 Then `story show --id <story>`. When its `range` holds an entry, `built` is HEAD,
 read with `git rev-parse HEAD` just before the verifier is dispatched, and an
-empty string when `range` holds none. On `ok:false` from either
+empty string when `range` holds none. A clone's entry names its `repo` and is no
+commit of this repository: `built` is HEAD when `range` holds an entry with no
+`repo`, and the empty string otherwise. On `ok:false` from either
 call, print `detail` and `hint`; nothing reads as a pass, so go to the arm for an
 unusable check below.
 
@@ -1169,6 +1188,8 @@ the range when no commit followed the start:
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story> --last HEAD
 ```
+
+A clone's open entry gets the same close with its `--repo <dir>`, where `HEAD` is the clone's.
 
 A start whose dispatch never happened, or whose close was refused, would stay open
 under the records commit, and the story's next close would take that commit as its
