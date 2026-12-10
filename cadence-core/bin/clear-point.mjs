@@ -6,7 +6,7 @@
 //   clear-point.mjs --agile            the agile path: marks /cadence:cad-next while agile.mjs step names a step
 // It writes only where the session asked, through HEADROOM_CLEAR_POINT; unset, it's a no-op that says so.
 // It won't mark again with nothing moved since the last mark: on the old path the working tree, on the agile path
-// HEAD and the step. So a step that keeps stopping gets one retry at most, never a clear-and-retry loop.
+// HEAD, the step and the story records. So a step that keeps stopping gets one retry at most, never a clear-and-retry loop.
 'use strict';
 
 import { execFileSync } from 'node:child_process';
@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
 import { planningRoot } from './lib/git-segments.mjs';
+import { agileDir, storiesDir } from './lib/agile-paths.mjs';
 import { ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
 import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
 
@@ -122,7 +123,21 @@ function treeState() {
   return lines.join('\n');
 }
 
-/** @param {string} next @param {string} [step] the agile step this mark is for, which HEAD or the step has to move */
+/**
+ * Each story record's size and time, in name order: a build run that saves its plans and ends commits nothing when the records stay out of git.
+ * @returns {string}
+ */
+function storyStamps() {
+  const root = planningRoot(process.cwd(), (dir, name) => existsSync(join(dir, name)));
+  if (!root) return '';
+  const dir = storiesDir(agileDir(join(root, '.planning')));
+  /** @type {string[]} */
+  let names = [];
+  try { names = readdirSync(dir).sort(); } catch { return ''; }
+  return names.map((n) => `${n} ${stamp(join(dir, n))}`).join('\n');
+}
+
+/** @param {string} next @param {string} [step] the agile step this mark is for, which HEAD, the step or a story record has to move */
 function mark(next, step) {
   const point = process.env.HEADROOM_CLEAR_POINT;
   if (!point) return emit({ ok: true, marked: false, reason: 'off', detail: 'HEADROOM_CLEAR_POINT is unset: no host asked' });
@@ -141,8 +156,8 @@ function mark(next, step) {
   } catch {
     return emit({ ok: true, marked: false, reason: 'no-git', detail: 'not in a git repository, so no-progress can\'t be told' });
   }
-  // the step alone isn't enough: a build answers build for every wave of its sprint, and only HEAD shows a wave landed
-  const moved = step === undefined ? treeState() : `${head()}\n${step}`;
+  // the step alone isn't enough: a build answers build for every wave of its sprint, and HEAD or a story record shows a wave or its plans moved
+  const moved = step === undefined ? treeState() : `${head()}\n${step}\n${storyStamps()}`;
   const now = createHash('sha256').update(`${moved}\n${next}`).digest('hex');
   const before = (() => { try { return readFileSync(last, 'utf8').trim(); } catch { return ''; } })();
   if (now === before) {
