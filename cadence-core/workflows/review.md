@@ -300,7 +300,8 @@ nothing out from the backlog or the story files.
   with no fires has no review record: say that, and never that it had no
   findings.
 - Each entry of `unreadable`, with its story (the sprint's own when the story is
-  empty), its path and its detail, as something that could not be read.
+  empty), its path and its detail, as something that could not be read. A review
+  with no recorded outcome is printed as one that ran and was never settled.
 </step>
 
 <step name="ask">

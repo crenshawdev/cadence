@@ -78,6 +78,9 @@ function reviewIdentity(stem) {
   return dash < 0 ? { trigger: rest, discriminator: '', round } : { trigger: rest.slice(0, dash), discriminator: rest.slice(dash + 1), round };
 }
 
+/** What a Markdown review with no record beside it is: `review-file` writes it before triage, so a fire that stopped there left no outcome. */
+const NO_OUTCOME = 'a review that ran and has no recorded outcome: no ADJUDICATION or DEFERRED record sits beside it';
+
 /** The range a fire covered, by the commit ids it resolved to and else the spellings it was called with. @param {Record<string, any>} r */
 const rangeOf = (r) => ({ base: String(r.base_id ?? r.base ?? ''), head: String(r.head_id ?? r.head ?? '') });
 
@@ -91,6 +94,7 @@ const sprintOf = (phase) => (typeof phase === 'string' ? phase : '');
  * An advisory fire writes no record, so it is listed from the findings file its reviewer left, a `REVIEW-` file with neither a record nor a queue member of its name beside it: its findings
  * are marked `raised` and carry no ruling, and one that doesn't hold the reviewer's object is unreadable. In a story's folder only a record or member of the sprint under review
  * pairs with it: another sprint's of the same name leaves the file listed as raised, unless it isn't JSON, which is that other sprint's adjudicated Markdown review.
+ * A Markdown review with nothing beside it is a fire that stopped before its outcome was recorded, and it is listed as unreadable with a detail that says so.
  * @param {string} agile @param {string} home a story's or the sprint's records folder @param {boolean} storyHome whether `home` is a story's, shared by every sprint it passes through
  * @param {string} sprintKey the sprint under review, spelled as a record's `phase` spells it
  * @returns {{fires: Record<string, any>[], unreadable: Unreadable[]}}
@@ -186,7 +190,7 @@ function readFires(agile, home, storyHome, sprintKey) {
     let r;
     try { r = JSON.parse(text); } catch (e) {
       // another sprint's record of the stem: a Markdown review that read cleanly is that sprint's adjudicated one, and only a findings object is this sprint's advisory file
-      if (beside.length === 0) unreadable.push({ path: at(join(home, name)), detail: why(e) });
+      if (beside.length === 0) unreadable.push({ path: at(join(home, name)), detail: text.startsWith('# Review ') ? NO_OUTCOME : why(e) });
       continue;
     }
     if (!isPlainObject(r) || !Array.isArray(r.findings) || !r.findings.every(isPlainObject)) {
