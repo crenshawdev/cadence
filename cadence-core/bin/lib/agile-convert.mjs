@@ -207,7 +207,7 @@ export function convertPlan(planningRoot) {
   try { names = readdirSync(releasesDir(agile)); } catch (e) {
     if (/** @type {any} */ (e).code !== 'ENOENT') return no('convert-unreadable', `${releasesDir(agile)} can't be read (${/** @type {any} */ (e).code ?? e})`);
   }
-  const closings = names.map(closingVersion).filter((v) => v !== null).sort();
+  const closings = names.map(closingVersion).filter((v) => v !== null).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (closings.length > 1) return no('convert-unreadable', `${releasesDir(agile)} holds more than one close under way: ${closings.join(', ')}`);
   const closing = closings[0] ?? null;
   if (closing !== null && !tagSafeVersion(closing)) return no('convert-unreadable', `${closingDir(agile, closing)} is not a close of a version git would take as a tag`);

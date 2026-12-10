@@ -1715,7 +1715,7 @@ export function buildOrder(accepted, byId, rank) {
     const free = [...left].filter((id) => !byId[id].builds_on.some((/** @type {string} */ b) => left.has(b)));
     // a cycle can't be written, so a hand-edited one is the only way none is free, and it still ends
     const pool = free.length ? free : [...left];
-    const next = pool.reduce((a, b) => (rank[b] - rank[a] || Number(storyIdNumber(b)) - Number(storyIdNumber(a))) < 0 ? b : a);
+    const next = pool.reduce((a, b) => (rank[b] - rank[a] || Number(storyIdNumber(b)) - Number(storyIdNumber(a))) < 0 ? b : a, pool[0]);
     out.push(next);
     left.delete(next);
   }

@@ -37,7 +37,7 @@ export function highestIds(ids) {
   const top = new Map();
   for (const id of ids) {
     const prefix = prefixOf(id);
-    const n = prefix === null ? NaN : Number(id.slice(prefix.length));
+    const n = prefix === null ? Number.NaN : Number(id.slice(prefix.length));
     if (prefix !== null && Number.isSafeInteger(n) && n >= (top.get(prefix)?.n ?? -1)) top.set(prefix, { id, n });
   }
   return [...top.values()].map((t) => t.id);
@@ -126,8 +126,10 @@ function sectionBodyOf(lines, heading) {
     if (/^## /.test(lines[i]) || (heading.startsWith('### ') && /^### /.test(lines[i]))) { end = i; break; }
   }
   if (start < 0) return '';
+  const body = lines.slice(start + 1, end).join('\n').trimEnd();
   // the template's footer closes the file, not Key Decisions
-  return lines.slice(start + 1, end).join('\n').replace(/\n-{3,}\s*\n\*Last updated:[^\n]*\*\s*$/, '').replace(/^\s*\n|\s+$/g, '');
+  const footer = /\n-{3,}(?:[^\S\n]*\n)+\*Last updated:[^\n]*$/.exec(body);
+  return (footer && body.endsWith('*') ? body.slice(0, footer.index) : body).replace(/^(?:[^\S\n]*\n)+/, '').trimEnd();
 }
 
 /** A carried body with any code fence it opens closed, by fenceScanner's rule: left open it would fence every heading after it. @param {string} body */
@@ -135,10 +137,11 @@ function fenceClosed(body) {
   /** @type {string | null} */
   let open = null;
   for (const line of body.split('\n')) {
-    const f = /^ {0,3}(`{3,}|~{3,})\s*(.*)$/.exec(line);
+    // the run can't give marks back and the info string starts at its first non-space, so a long line never backtracks
+    const f = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))\s*(\S.*)?$/.exec(line);
     if (!f) continue;
     if (open === null) open = f[1];
-    else if (f[1][0] === open[0] && f[1].length >= open.length && !f[2].trim()) open = null;
+    else if (f[1][0] === open[0] && f[1].length >= open.length && !f[2]) open = null;
   }
   return open === null ? body : `${body}\n${open}`;
 }

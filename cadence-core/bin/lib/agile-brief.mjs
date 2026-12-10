@@ -23,9 +23,18 @@ export const STORY_ROLES = Object.freeze({
 /** @param {string} detail @param {string} reason @param {string} [hint] @returns {Refused} */
 const no = (detail, reason, hint) => ({ ok: false, reason, detail, ...(hint ? { hint } : {}) });
 
+/** `s` with its trailing run of `ch` taken off, walked by hand since `ch+$` backtracks on a long run that isn't at the end. @param {string} s @param {string} ch */
+function trimTrailing(s, ch) {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === ch) end -= 1;
+  return s.slice(0, end);
+}
+
 /** The finished text, one trailing newline, and its byte count. @param {string[]} out */
 function finish(out) {
-  const text = out.join('\n').replace(/\n+$/, '\n');
+  const joined = out.join('\n');
+  const body = trimTrailing(joined, '\n');
+  const text = body.length === joined.length ? joined : `${body}\n`;
   return { ok: /** @type {const} */ (true), text, bytes: Buffer.byteLength(text) };
 }
 
@@ -56,7 +65,7 @@ export function composeStoryInput(agile, id, sprint, role, mainRoot) {
 
     const planning = resolve(agile, '..');
     const rel = (/** @type {string} */ abs) => join(basename(planning), relative(planning, abs)).split(sep).join('/');
-    const at = (/** @type {string} */ abs) => (mainRoot === null ? rel(abs) : `${mainRoot.replace(/\/+$/, '')}/${rel(abs)}`);
+    const at = (/** @type {string} */ abs) => (mainRoot === null ? rel(abs) : `${trimTrailing(mainRoot, '/')}/${rel(abs)}`);
     const storyAt = at(storyRecord(agile, id));
 
     /** @type {import('./agile-backlog.mjs').Item | null} */

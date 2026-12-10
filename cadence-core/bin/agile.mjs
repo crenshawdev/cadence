@@ -2208,8 +2208,8 @@ function finishWriting(dir, id, ground) {
   if (aside.ok === false) return refuse(aside);
   const own = inAgileOf(agile, storyRecordsDir(sprintFile(agile, sprint)));
   const leftBehind = {
-    members: [...new Set([...gate.left.members, ...aside.members.map((n) => `${own}/${n}`)])].sort().map((f) => join(agileFrom, f)),
-    review_files: [...new Set([...gate.left.reviews, ...aside.reviews.map((n) => `${own}/${n}`)])].sort().map((f) => join(agileFrom, f)),
+    members: [...new Set([...gate.left.members, ...aside.members.map((n) => `${own}/${n}`)])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((f) => join(agileFrom, f)),
+    review_files: [...new Set([...gate.left.reviews, ...aside.reviews.map((n) => `${own}/${n}`)])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map((f) => join(agileFrom, f)),
   };
   /** @type {string[]} */
   const moved = [];
