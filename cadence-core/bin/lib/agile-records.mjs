@@ -128,14 +128,16 @@ const repoDir = (v) => typeof v === 'string' && v !== '' && v.split('/').every((
 
 /**
  * What is wrong with a story's list of ranges, or null: each entry a `first` and a `last`, each a full object ID, and an empty `last`
- * only on the list's last entry, where it is the open range (D-30). The open range may also hold a `token`; an entry a start of an older run wrote has none.
+ * only on an open range (D-30). The open ranges are the list's tail, after every closed one, and a repository has at most one. An open range may also hold a `token`; an entry a start of an older run wrote has none.
  * An entry of a nested repository also holds `repo`, its directory; the project's own entry holds none.
  * @param {unknown} v
  */
 function rangesProblem(v) {
   const shape = 'must be a list of {first, last}, two commit IDs each, and a nested repository\'s entry also its repo directory';
   if (!Array.isArray(v)) return shape;
-  for (const [i, e] of v.entries()) {
+  /** @type {Set<unknown>} the repositories whose open range was seen; the project's is `undefined` */
+  const opened = new Set();
+  for (const e of v) {
     if (!plain(e)) return shape;
     const [token, repo] = [Object.hasOwn(e, 'token'), Object.hasOwn(e, 'repo')];
     if (!onlyKeys(/** @type {object} */ (e), ['first', 'last', ...(token ? ['token'] : []), ...(repo ? ['repo'] : [])])) return shape;
@@ -144,7 +146,11 @@ function rangesProblem(v) {
     if (token && (last !== '' || !RANGE_TOKEN.test(String(/** @type {Record<string, unknown>} */ (e).token)))) return 'must hold a token of 16 hex characters only on its open range';
     const full = (/** @type {unknown} */ id) => typeof id === 'string' && OBJECT_ID.test(id);
     if (!full(first)) return 'must hold full commit IDs (40 or 64 hex characters), and a range has a first';
-    if (last === '' ? i !== v.length - 1 : !full(last)) return 'must hold full commit IDs (40 or 64 hex characters), and only its last range may be open';
+    if (last === '') {
+      const at = /** @type {Record<string, unknown>} */ (e).repo;
+      if (opened.has(at)) return 'must hold at most one open range for each repository';
+      opened.add(at);
+    } else if (!full(last) || opened.size) return 'must hold full commit IDs (40 or 64 hex characters), and only the ranges at its end may be open';
   }
   return null;
 }
@@ -1515,10 +1521,12 @@ function openSprintOf(agile, id) {
 
 /**
  * Record the commits made for a story (D-23, D-25, D-30, D-33), under the agile lock. The form is one of three:
- * `{start: true}` opens a range at the tip of the story's sprint branch, `{last}` closes the open range at that commit (only when its `first` is `expectFirst` and its `token` is `expectToken`, whichever is given), and `{first, last}` records a pair.
+ * `{start: true}` opens a range at the tip of the story's sprint branch (a clone's: the commit it has checked out), `{last}` closes the open range at that commit (only when its `first` is `expectFirst` and its `token` is `expectToken`, whichever is given), and `{first, last}` records a pair.
  * A pair extends the story's last range when its `first` is that range's `last`, and joins the list otherwise. A range the landing couldn't read is refused,
  * judged against the sprint branch's tip as passed and as stored, and a call that adds nothing new writes nothing. A call naming a nested repository (`repo`) keeps and judges
  * only that repository's entries, each stored with its `repo`, and `git` is the one the caller made for that repository: its `tip` is the commit the clone has checked out.
+ * A story holds one open range for each repository, so a start is refused only against another story's open range in its own repository; the open ranges stay the list's tail.
+ * The no-commit mark is set only when a close leaves the story with no closed range of any repository, and any closed range written clears it.
  * The answer is the record, and `unmarked`:
  * the commits a range it wrote took in whose subject doesn't carry the story's commit scope `{sprint}-{story ID}` (named, never refused), none when it wrote no range.
  * @param {string} agile @param {string} id @param {{start?: boolean, first?: string, last?: string, expectFirst?: string, expectToken?: string, repo?: string}} form @param {StoryGit} git
@@ -1576,13 +1584,15 @@ export function recordStoryRange(agile, id, form, git) {
         if (other === id) continue;
         const theirs = readStory(agile, other);
         if (theirs.ok === false) return no(`sprint ${number} lists ${other}, which doesn't read valid: ${theirs.detail}`, 'invalid-record');
-        const r = theirs.record.range;
-        if (r.length && r[r.length - 1].last === '') {
-          return { ...no(`${other} holds an open range from ${r[r.length - 1].first} in sprint ${number}, and only one story's build is open at a time`, 'range-open'),
-            hint: `close ${other}'s range with story range --id ${other} --last <the tip> --expect-first ${r[r.length - 1].first}${r[r.length - 1].token ? ` --expect-token ${r[r.length - 1].token}` : ''}, then re-run; nothing was written` };
+        // one story's build is open at a time in each repository, so only an open range of this call's repository stops the start
+        const held = theirs.record.range.find((/** @type {{last: string, repo?: string}} */ r) => r.last === '' && r.repo === form.repo);
+        if (held) {
+          const where = form.repo === undefined ? '' : ` in ${form.repo}`;
+          return { ...no(`${other} holds an open range${where} from ${held.first} in sprint ${number}, and only one story's build is open at a time${where}`, 'range-open'),
+            hint: `close ${other}'s range with story range --id ${other}${form.repo === undefined ? '' : ` --repo ${form.repo}`} --last <the tip> --expect-first ${held.first}${held.token ? ` --expect-token ${held.token}` : ''}, then re-run; nothing was written` };
         }
       }
-      return write([...list, { first: tip.sha, last: '', token: randomBytes(8).toString('hex') }], rec.no_commit);
+      return write([...list, { first: tip.sha, last: '', token: randomBytes(8).toString('hex'), ...(form.repo === undefined ? {} : { repo: form.repo }) }], rec.no_commit);
     }
 
     const last = named(/** @type {string} */ (form.last));

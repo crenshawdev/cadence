@@ -18,7 +18,7 @@
 //        agile.mjs story unhold --id <story ID>   (lifts a hold whose fix needed no split, such as a file story edit added to its files; empties held and changes nothing else)
 //        agile.mjs story brief --id <story ID> --sprint <sprint number> --role <story|executor|verifier> [--out-dir <folder>] [--main-root <folder>]   (what that role reads for the story; written to --out-dir, which is outside the agile folder, or checked and not written)
 //        agile.mjs story size --id <story ID> [--max-tasks <whole number>] [--max-bytes <whole number>]   (the story's plan tasks and declared bytes against the ceilings given; read-only)
-//        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit> [--expect-first <commit>] [--expect-token <token>]   (--first with --last also takes --repo <an ignored nested repository's directory>: the commits were made in that clone)
+//        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit> [--expect-first <commit>] [--expect-token <token>]   (each form also takes --repo <an ignored nested repository's directory>: the commits were made in that clone; a call without it answers `repos`, the clones the story's files reach)
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
 //        agile.mjs sprint move --id <sprint number> --to <state>
 //        agile.mjs sprint fix-story --id <sprint number> --payload <file>   (D-39: one write for fix-inside: the payload is one story or a set {stories: [...]}; each is made ready and standalone, put last in a sprint in review or building in the set's order, and a sprint in review moved back to building; a story builds only on a done story or one in the sprint; a refusal writes nothing)
@@ -1807,6 +1807,7 @@ function landingStart(c, had) {
  * A story's commit range (D-23, D-25, D-30): the pair of commits a build made, or the start or close of a main-tree build's open range. It reads no
  * config and needs no release branch name, only the records and the repository. The call's form is judged before anything is read.
  * With `--repo` the commits are a nested clone's: judged against the commit the clone has checked out, by reads that make no ref, move no HEAD and merge nothing there.
+ * A call without it also answers `repos`, the nested clones the story's files reach, which the build makes the same call for with `--repo`.
  * @param {string} dir @param {{id: string | undefined, first: string | undefined, last: string | undefined, start: boolean, expectFirst: string | undefined, expectToken: string | undefined, repo: string | undefined}} f
  */
 function storyRangeCall(dir, f) {
@@ -1817,9 +1818,6 @@ function storyRangeCall(dir, f) {
   if (form === '' || (f.start && (f.first !== undefined || f.last !== undefined)) || (f.first !== undefined && f.last === undefined) || ((f.expectFirst !== undefined || f.expectToken !== undefined) && form !== 'close')) {
     return refuse({ reason: 'range-form', detail: 'story range takes --start, or --last alone (with --expect-first and --expect-token, if wanted), or --first with --last',
       hint: `give one of those, ${nothing}` });
-  }
-  if (f.repo !== undefined && form !== 'pair') {
-    return refuse({ reason: 'range-form', detail: 'story range takes --repo with --first and --last only', hint: `give --first and --last, or leave --repo out, ${nothing}` });
   }
   const refused = recordRefusal(dir);
   if (refused) return refuse(refused);
@@ -1838,7 +1836,9 @@ function storyRangeCall(dir, f) {
       read: (tip, range) => readRange(root, tip, range), line: (range) => rangeLine(root, range), subjects: (tip, range) => rangeSubjects(root, tip, range),
     } : cloneRangeGit(join(root, f.repo), f.repo));
   if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || `fix what the detail names, ${nothing}` });
-  emit({ ok: true, record: done.record, unmarked: done.unmarked });
+  // the clones a build reaches are the ones the story's files sit in, as `sprint wave` reads them; git failing to say reads as reaching the directory it names
+  const repos = f.repo !== undefined ? undefined : [...new Set(/** @type {string[]} */ (done.record.files).flatMap((file) => { const r = nestedRepoOf(root, file); return r.repo === null ? [] : [r.repo]; }))];
+  emit({ ok: true, record: done.record, unmarked: done.unmarked, ...(repos === undefined ? {} : { repos }) });
 }
 
 /**
