@@ -134,8 +134,11 @@ Then return the digest.
 </process>
 
 <commit_protocol>
-1. `git status --short`. Stage the specific files you changed, individually.
-   Never `git add -A`, never `git add .`.
+1. `git status --short`. Your files reach the project's own repository and each
+   nested repository (a git repository inside the project that the project
+   ignores) holding one of your declared files. Stage the specific files you
+   changed, individually, in the repository that holds each, with
+   `git -C <repository>`. Never `git add -A`, never `git add .`.
 2. Lease gate: your plan's declared `files:` list is a lease, and a file it
    never named may not ride your commit.
 
@@ -146,15 +149,17 @@ Then return the digest.
    On a story dispatch, pass the sprint and story your dispatch names in place
    of `--phase` and `--plan`: `lease-check --sprint <sprint> --story <story>`
    reads the lease from the story's file.
+   It runs once, from the project root, before any commit: it reads every
+   reached repository's staged set and names each path by its project path.
 
    `ok:false` -> do NOT commit: stop and return a `blocked` checkpoint naming
    each undeclared path. Skip this step on a `/cad-task` dispatch, which runs
    from `.planning/tasks/<slug>/`, where there is no lease, and on a
    landing-collision dispatch: the one a sprint's review makes with a sprint
    named and no story, whose picks carry files no story's lease covers.
-3. Commit: `{type}({scope}): {concise description}` using the scope from
-   your dispatch prompt. Types: feat, fix, docs, chore, refactor, test,
-   perf, style.
+3. Commit in each repository with staged files: `{type}({scope}): {concise
+   description}` using the scope from your dispatch prompt. Types: feat, fix,
+   docs, chore, refactor, test, perf, style.
 4. Record the short hash for your report.
 5. Post-commit glance: no unexpected file deletions in the commit
    (`git diff --diff-filter=D --name-only HEAD~1 HEAD`); no generated files
