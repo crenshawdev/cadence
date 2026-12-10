@@ -483,8 +483,9 @@ prints it:
 
 A clone's closed entry owes its `diff` review as a project entry does, and its
 settled-record test uses the same two file names in the story's records folder, with
-the short shas printed by `git -C <dir> rev-parse --short`. Its fire is step 9b's
-clone arm.
+the short shas printed by `git -C <dir> rev-parse --short=16`: the records folder is
+shared by the project and every clone, and the name carries no repository, so a
+clone's ends are spelled 16 long. Its fire is step 9b's clone arm.
 
 That record is written only after the fixes the user picked have closed (step 9b), so
 its presence means the picks are settled too. The story isn't checked until the
@@ -1128,11 +1129,16 @@ ones a continuation takes, and the fix's own range in a fix round.
   `git -C <dir> diff <first>..<last>`, with `<dir>` and both ends filled in. That
   one text is the artifact the reviewer resolves, the value of the inline bracket's
   `--read`, and the string the workflow path passes as `artifact`, whichever path
-  `references/review-triggers.md` step 4 sends the fire down.
+  `references/review-triggers.md` step 4 sends the fire down. In this file's every
+  `git -C <dir>` command, step 9a's and step 5f's included, `<dir>` is filled in
+  single-quoted, a `'` inside it written as `'\''`, because a clone's directory may
+  hold a space and the reviewer runs the reference as given.
 - **The discriminator** is `<short first>-<short last>`, each end as
-  `git -C <dir> rev-parse --short` prints it. The project's repository can't shorten a
-  clone's sha, and step 5f tests the record's name by this same spelling. Any other
-  spelling makes a resume fire the review again every time.
+  `git -C <dir> rev-parse --short=16` prints it. The records folder is shared by the
+  project and every clone and the name carries no repository, so a clone's ends are
+  spelled 16 long. The project's repository can't shorten a clone's sha, and step 5f
+  tests the record's name by this same spelling. Any other spelling makes a resume
+  fire the review again every time.
 - **The settle is written with `--repo <dir>`**: the adjudication record at `blocking`
   and `adjudicated`, the `deferred record` member at `deferred`. The fire's `--base`
   and `--head` are the clone's two ends, and citations and any `fix_file` are spelled

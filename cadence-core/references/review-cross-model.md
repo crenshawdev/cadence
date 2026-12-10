@@ -47,7 +47,9 @@ the branch is taken, and nothing else in the review subsystem reads it.
   A refs fire whose site names a repository `<dir>` (a clone's range, which the
   provider can't resolve either) redirects `git -C <dir> diff` over the two refs
   into that artifact file in place of the range diff, and the composing step is
-  unchanged.
+  unchanged. In this file's every `git -C <dir>`, `<dir>` is filled in
+  single-quoted, a `'` inside it written as `'\''`, because a clone's directory may
+  hold a space.
   NEVER hand-assemble that JSON with `echo` or a heredoc - one unescaped quote
   or backslash in a diff makes the payload unparseable, which comes back as
   `bad-payload`. Both files are the model's own scratch inside that run
