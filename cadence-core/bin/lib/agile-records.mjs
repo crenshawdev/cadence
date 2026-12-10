@@ -1588,8 +1588,10 @@ export function recordStoryRange(agile, id, form, git) {
         const held = theirs.record.range.find((/** @type {{last: string, repo?: string}} */ r) => r.last === '' && r.repo === form.repo);
         if (held) {
           const where = form.repo === undefined ? '' : ` in ${form.repo}`;
+          // a directory with a space or a shell character reaches the suggested command as one argument
+          const repoArg = form.repo === undefined ? '' : /^[\w./-]+$/.test(form.repo) ? ` --repo ${form.repo}` : ` --repo '${form.repo.replaceAll("'", "'\\''")}'`;
           return { ...no(`${other} holds an open range${where} from ${held.first} in sprint ${number}, and only one story's build is open at a time${where}`, 'range-open'),
-            hint: `close ${other}'s range with story range --id ${other}${form.repo === undefined ? '' : ` --repo ${form.repo}`} --last <the tip> --expect-first ${held.first}${held.token ? ` --expect-token ${held.token}` : ''}, then re-run; nothing was written` };
+            hint: `close ${other}'s range with story range --id ${other}${repoArg} --last <the tip> --expect-first ${held.first}${held.token ? ` --expect-token ${held.token}` : ''}, then re-run; nothing was written` };
         }
       }
       return write([...list, { first: tip.sha, last: '', token: randomBytes(8).toString('hex'), ...(form.repo === undefined ? {} : { repo: form.repo }) }], rec.no_commit);
