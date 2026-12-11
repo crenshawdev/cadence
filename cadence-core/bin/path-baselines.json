@@ -7,6 +7,7 @@
       "files": [
         "skills/cad-plan/SKILL.md",
         "cadence-core/workflows/plan.md",
+        "cadence-core/workflows/plan-spawn.md",
         "cadence-core/references/git-guard.md"
       ],
       "baseline": 49273
