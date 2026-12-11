@@ -56,9 +56,9 @@ export const TEXT_TRANSPORT = Object.freeze([
   row({ surface: 'cadence-core/workflows/minimalism-review.md', flag: '--detail', value: '<what failed>', derived: true }),
   // moved to review-inline.md with step 4's by-hand reviewer dispatch
   row({ surface: 'cadence-core/references/review-inline.md', flag: '--detail', value: '<what failed>', derived: true }),
-  // one row per file: handle_return's close moved to plan-spawn.md and the checker's close is still here, the same prescription written twice
+  // one row per file: handle_return's close is in plan-spawn.md and the checker's close is in plan-checks.md, the same prescription written twice
   row({ surface: 'cadence-core/workflows/plan-spawn.md', flag: '--detail', value: '<empty or unmarked return>', derived: true }),
-  row({ surface: 'cadence-core/workflows/plan.md', flag: '--detail', value: '<empty or unmarked return>', derived: true }),
+  row({ surface: 'cadence-core/workflows/plan-checks.md', flag: '--detail', value: '<empty or unmarked return>', derived: true }),
   row({
     surface: 'cadence-core/references/plan-revision.md', flag: '--detail', value: '<empty or unmarked revision return>', derived: true,
   }),
