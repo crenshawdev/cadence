@@ -64,6 +64,21 @@ export const DEFERRED_READS = Object.freeze([
     ['Roles interview (`--roles`)', 'Stakes migration (a retired routing key is still on disk)'], 2, 'cadence-core/workflows/config.md'),
   row('cad-new-project', 'workflows/config-roles.md', ['setup(4)'], 1, 'cadence-core/workflows/new-project.md'),
   row('cad-adopt', 'workflows/config-roles.md', ['setup(3)'], 1, 'cadence-core/workflows/adopt.md'),
+  // build.md's section files: one row per reading file and section, so deleting one Read fails on its own
+  row('cad-next', 'workflows/build-wave.md', ['wave-mode'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-unfinished.md', ['first'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-plan.md', ['scratch'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-review.md', ['build(5)'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-check.md', ['build(6)'], 1, 'cadence-core/workflows/build.md'),
+  // a section that hands off to another section has its own row: a run reaches it without passing the core's Read
+  row('cad-next', 'workflows/build-wave.md', ['unfinished'], 1, 'cadence-core/workflows/build-unfinished.md'),
+  row('cad-next', 'workflows/build-review.md', ['unfinished'], 1, 'cadence-core/workflows/build-unfinished.md'),
+  row('cad-next', 'workflows/build-check.md', ['unfinished'], 1, 'cadence-core/workflows/build-unfinished.md'),
+  row('cad-next', 'workflows/build-review.md', ['after-merge'], 1, 'cadence-core/workflows/build-wave.md'),
+  row('cad-next', 'workflows/build-check.md', ['after-merge(5)'], 1, 'cadence-core/workflows/build-wave.md'),
+  row('cad-next', 'workflows/build-review.md', ['fix'], 1, 'cadence-core/workflows/build-check.md'),
+  // check's and fix's done bullets each send the next story to step 6, and a story the wave answers planned: true skipped the core's Read of it
+  row('cad-next', 'workflows/build-plan.md', ['check', 'fix'], 2, 'cadence-core/workflows/build-check.md'),
 ]);
 
 /** Sentences split on a terminator plus whitespace, a heuristic: one before markup (.** or .md) does not split. */

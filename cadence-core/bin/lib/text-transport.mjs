@@ -157,9 +157,9 @@ export const TEXT_TRANSPORT = Object.freeze([
   }),
 
   // --- a story's hold: the reason is the workflow's figures or the planner's words ------
-  // build.md's PHASE TOO BIG arm passes the planner's reason as --why-file, which no row is needed for; this one inline site is the over-ceiling hold
+  // build-plan.md's PHASE TOO BIG arm passes the planner's reason as --why-file, which no row is needed for; this one inline site is the over-ceiling hold
   row({
-    surface: 'cadence-core/workflows/build.md', flag: '--why', value: "<the plan's tasks against the ceiling>", derived: false,
+    surface: 'cadence-core/workflows/build-plan.md', flag: '--why', value: "<the plan's tasks against the ceiling>", derived: false,
     reason: "the workflow composes this from two whole numbers the story size call answered, the plan's task count and the ceiling, so nothing the planner or the repository wrote reaches the shell word",
   }),
 
