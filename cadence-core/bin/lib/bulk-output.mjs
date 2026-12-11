@@ -144,11 +144,11 @@ export const BULK_OUTPUT = Object.freeze([
   // composition block; the row moved, the prescription is byte-identical
   gitDiffSite('cadence-core/references/review-cross-model.md', 'git diff <base_ref>..<head_ref>', 'redirect'),
   gitDiffSite('cadence-core/references/review-triggers.md', 'git diff <pre-plan HEAD>..HEAD', 'file',
-    'shape (c) DESCRIBES what the fire site already did - the orchestrator writes the range to a file and passes that path - so the destination is in the sentence rather than on the call, and workflows/execute.md is the surface that issues it'),
-  gitDiffSite('cadence-core/workflows/execute.md', 'git diff {pre-plan HEAD}..HEAD', 'file',
+    'shape (c) DESCRIBES what the fire site already did - the orchestrator writes the range to a file and passes that path - so the destination is in the sentence rather than on the call, and workflows/execute-review.md is the surface that issues it'),
+  gitDiffSite('cadence-core/workflows/execute-review.md', 'git diff {pre-plan HEAD}..HEAD', 'file',
     'the step writes it to `<plandir>/records/reports/plan-<k>-risk.diff` and fires with that path; the destination is on the next line of the same sentence, which is why the row settles the occurrence and the scan does not'),
   gitDiffSite('cadence-core/workflows/task.md', 'git diff <the echoed start sha>..HEAD', 'file',
-    'the step writes it to `.planning/tasks/{slug}/risk-task-{slug}.diff` and fires with that path, exactly as execute.md does'),
+    'the step writes it to `.planning/tasks/{slug}/risk-task-{slug}.diff` and fires with that path, exactly as execute-review.md does'),
 
   // --- git diff: the three that describe a call another agent runs -----------
   // a Task-dispatched reviewer inherits the cwd and re-runs the command in
