@@ -59,6 +59,7 @@
       "files": [
         "skills/cad-verify/SKILL.md",
         "cadence-core/workflows/verify.md",
+        "cadence-core/workflows/verify-walk.md",
         "cadence-core/workflows/verify-deep.md",
         "cadence-core/references/seam-spawn-agent.md"
       ],
@@ -70,6 +71,7 @@
       "files": [
         "skills/cad-verify/SKILL.md",
         "cadence-core/workflows/verify.md",
+        "cadence-core/workflows/verify-walk.md",
         "cadence-core/references/git-guard.md"
       ],
       "baseline": 37791

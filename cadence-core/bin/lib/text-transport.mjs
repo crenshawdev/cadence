@@ -86,10 +86,10 @@ export const TEXT_TRANSPORT = Object.freeze([
 
   // --- uat record: the free-text half of a failing item ----------------------
   row({
-    surface: 'cadence-core/workflows/verify.md', flag: '--evidence', value: '<the command and the output that settles it>', derived: true,
+    surface: 'cadence-core/workflows/verify-walk.md', flag: '--evidence', value: '<the command and the output that settles it>', derived: true,
   }),
-  row({ surface: 'cadence-core/workflows/verify.md', flag: '--reported', value: '<verbatim reply>', derived: true }),
-  row({ surface: 'cadence-core/workflows/verify.md', flag: '--reason', value: '<why>', derived: true }),
+  row({ surface: 'cadence-core/workflows/verify-walk.md', flag: '--reported', value: '<verbatim reply>', derived: true }),
+  row({ surface: 'cadence-core/workflows/verify-walk.md', flag: '--reason', value: '<why>', derived: true }),
   row({ surface: 'cadence-core/workflows/verify.md', flag: '--cause', value: '<root cause>', derived: true }),
   row({
     surface: 'cadence-core/workflows/verify.md', flag: '--fix', value: '{hash}, retest', derived: false,

@@ -91,6 +91,10 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-next', 'workflows/build-review.md', ['fix'], 1, 'cadence-core/workflows/build-check.md'),
   // check's and fix's done bullets each send the next story to step 6, and a story the wave answers planned: true skipped the core's Read of it
   row('cad-next', 'workflows/build-plan.md', ['check', 'fix'], 2, 'cadence-core/workflows/build-check.md'),
+  // verify.md's section files: one row per reading file and section
+  row('cad-verify', 'workflows/verify-walk.md', ['walk'], 1, 'cadence-core/workflows/verify.md'),
+  // the deep pass needs the suite-command rule before the core's walk Read
+  row('cad-verify', 'workflows/verify-walk.md', ['dispatch'], 1, 'cadence-core/workflows/verify-deep.md'),
 ]);
 
 /** Sentences split on a terminator plus whitespace, a heuristic: one before markup (.** or .md) does not split. */
