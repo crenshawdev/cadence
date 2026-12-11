@@ -164,7 +164,7 @@ export const BULK_OUTPUT = Object.freeze([
     'the arm names the command the REVIEWER re-runs in the cwd it inherits, and where shape (b) redirects it into the payload scratch file it is that same prescription written again, so this surface issues nothing of its own'),
   reviewerDiffSite('cadence-core/workflows/debug.md',
     'a description of the command the reviewer runs in the cwd it inherits, never one this workflow issues'),
-  reviewerDiffSite('cadence-core/workflows/verify.md',
+  reviewerDiffSite('cadence-core/workflows/verify-failures.md',
     'a description of the command the reviewer runs in the cwd it inherits, never one this workflow issues'),
 
   // --- git diff: the examined sites that prescribe no bulk output ------------

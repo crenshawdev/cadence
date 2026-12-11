@@ -72,6 +72,7 @@
         "skills/cad-verify/SKILL.md",
         "cadence-core/workflows/verify.md",
         "cadence-core/workflows/verify-walk.md",
+        "cadence-core/workflows/verify-failures.md",
         "cadence-core/references/git-guard.md"
       ],
       "baseline": 37791

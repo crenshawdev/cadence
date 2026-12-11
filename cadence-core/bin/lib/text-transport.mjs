@@ -90,13 +90,13 @@ export const TEXT_TRANSPORT = Object.freeze([
   }),
   row({ surface: 'cadence-core/workflows/verify-walk.md', flag: '--reported', value: '<verbatim reply>', derived: true }),
   row({ surface: 'cadence-core/workflows/verify-walk.md', flag: '--reason', value: '<why>', derived: true }),
-  row({ surface: 'cadence-core/workflows/verify.md', flag: '--cause', value: '<root cause>', derived: true }),
+  row({ surface: 'cadence-core/workflows/verify-failures.md', flag: '--cause', value: '<root cause>', derived: true }),
   row({
-    surface: 'cadence-core/workflows/verify.md', flag: '--fix', value: '{hash}, retest', derived: false,
+    surface: 'cadence-core/workflows/verify-failures.md', flag: '--fix', value: '{hash}, retest', derived: false,
     reason: 'the workflow authors this string; its one interpolation is the hash of the commit it just made, which is hex from git and carries no shell metacharacter',
   }),
   row({
-    surface: 'cadence-core/workflows/verify.md', flag: '--fix', value: 'routed to /cad-plan', derived: false,
+    surface: 'cadence-core/workflows/verify-failures.md', flag: '--fix', value: 'routed to /cad-plan', derived: false,
     reason: 'a literal the workflow authors, with nothing interpolated into it at all',
   }),
 

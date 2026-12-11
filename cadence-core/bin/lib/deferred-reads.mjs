@@ -95,6 +95,7 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-verify', 'workflows/verify-walk.md', ['walk'], 1, 'cadence-core/workflows/verify.md'),
   // the deep pass needs the suite-command rule before the core's walk Read
   row('cad-verify', 'workflows/verify-walk.md', ['dispatch'], 1, 'cadence-core/workflows/verify-deep.md'),
+  row('cad-verify', 'workflows/verify-failures.md', ['route_failures'], 1, 'cadence-core/workflows/verify.md'),
 ]);
 
 /** Sentences split on a terminator plus whitespace, a heuristic: one before markup (.** or .md) does not split. */
