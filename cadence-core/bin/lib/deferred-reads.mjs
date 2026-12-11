@@ -73,6 +73,7 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-adopt', 'workflows/config-roles.md', ['setup(3)'], 1, 'cadence-core/workflows/adopt.md'),
   // new-project.md's section files: one row per reading file and section
   row('cad-new-project', 'workflows/new-project-setup.md', ['setup(6)'], 1, 'cadence-core/workflows/new-project.md'),
+  row('cad-new-project', 'workflows/new-project-roadmap.md', ['roadmap'], 1, 'cadence-core/workflows/new-project.md'),
   // /cad-agile reaches the forge pick without passing new-project.md's Read, so it has its own row
   row('cad-agile', 'workflows/new-project-setup.md', ['ask'], 1, 'cadence-core/workflows/agile-setup.md'),
   // build.md's section files: one row per reading file and section, so deleting one Read fails on its own
