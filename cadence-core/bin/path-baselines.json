@@ -112,6 +112,7 @@
         "skills/cad-new-project/SKILL.md",
         "cadence-core/workflows/new-project.md",
         "cadence-core/workflows/config-roles.md",
+        "cadence-core/workflows/new-project-setup.md",
         "cadence-core/workflows/config-testing.md",
         "cadence-core/references/risk-surface.md",
         "cadence-core/references/test-policy.md",
