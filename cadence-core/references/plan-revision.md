@@ -1,6 +1,6 @@
 # The plan-checker BLOCKER revision
 
-Read at `<step name="check_gate">` in `cadence-core/workflows/plan.md`, on the
+Read at `<step name="check_gate">` in `cadence-core/workflows/plan-checks.md`, on the
 one arm that reaches it: the checker returned `## ISSUES FOUND` with at least
 one BLOCKER.
 

@@ -119,7 +119,7 @@ export const BULK_OUTPUT = Object.freeze([
   // --- recall: three consumers and the reference that documents the envelope -
   recallSite('cadence-core/workflows/context.md', 'recall "<key terms from the phase goal>"',
     'under the 10,000-byte threshold, and the step branches on the hits themselves - a digest of a recall result is the recall result'),
-  recallSite('cadence-core/workflows/plan.md', 'recall "<key terms from the phase goal>"',
+  recallSite('cadence-core/workflows/plan-spawn.md', 'recall "<key terms from the phase goal>"',
     'under the threshold, same call and same reason as the context.md site'),
   recallSite('cadence-core/workflows/debug.md', 'recall "<key terms from the symptom / bug description>"',
     'under the threshold, same reason as the other two consumers'),
