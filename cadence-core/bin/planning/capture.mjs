@@ -55,14 +55,16 @@ function cmdCapture(dir, opts) {
         + ' filed');
     }
   }
+  // the agile path keeps a backlog and no capture file; --file is the --cadence queue, which is nobody's project
+  if (typeof opts.file !== 'string' && onAgilePath(dir)) {
+    const missing = missingRelease(dir);
+    if (missing !== null) return fail('no-release', missing, 'finish the start, then capture it again - nothing was captured');
+    return fail('bad-args', 'capture writes a capture file, and the agile path keeps a backlog and no capture file',
+      '/cad-capture adds this sentence as an item at the bottom of the backlog - run it instead; nothing was captured');
+  }
   /** @type {string|undefined} */
   let phase;
   if ('phase' in opts) {
-    // first, or a seed is told to go in as a todo, which this path refuses too
-    if (typeof opts.file !== 'string' && onAgilePath(dir)) {
-      return fail('bad-args', 'capture --phase is for a project with phases, and this one is on the agile path',
-        'drop --phase and re-run - the next refinement reads the whole backlog; nothing was captured');
-    }
     // todo only: a seed or note with --phase would be written untagged and the caller would think it tagged
     if (kind !== 'todo') {
       return fail('bad-args', 'capture --phase is admitted only with --kind todo'
@@ -86,11 +88,6 @@ function cmdCapture(dir, opts) {
     return fail('bad-args', 'capture --file needs a path after it: --file <path to CAPTURE.md>',
       'name the CAPTURE.md to append to, or drop --file to use the one under --dir - nothing was'
       + ' captured');
-  }
-  // the other queue's file is its caller's, so nothing about this project is asked
-  if (typeof opts.file !== 'string') {
-    const missing = missingRelease(dir);
-    if (missing !== null) return fail('no-release', missing, 'finish the start, then capture it again - nothing was captured');
   }
   const file = typeof opts.file === 'string' ? opts.file : captureHome(dir);
   // --file is the /cad-capture --cadence arm and its `host: <origin URL>` can carry credentials, so strip once here

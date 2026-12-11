@@ -1,7 +1,7 @@
 // @ts-check
 // global-only-keys.mjs - the config keys honoured from the user-global layer alone, and the strip that enforces it.
 // .planning/config.json arrives with a clone, and these three pick what Cadence runs or where a key is read from.
-// Enforced at the merge, not in prose: no .mjs reads these today, so patching prose would leave the value live.
+// Enforced at the merge, not in prose, so patching prose would leave the value live. agile.mjs's sprint landing-suite reads workflow.test_command from the merged config, which is why the strip matters.
 // Hand-maintained, not read off config.schema.json: this runs in git-guard's PreToolUse hook on every Bash call,
 // and a schema override would un-mark every protected key. self-verify cross-checks both ways.
 // Pure: no fs, no emit, no process, no Date, no randomness.

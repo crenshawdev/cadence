@@ -3,7 +3,7 @@
 'use strict';
 
 import { join, relative } from 'node:path';
-import { fail, fireHome, fireIdentity, firePayload, fireRange, fireTargetTaken, ok } from './core.mjs';
+import { fail, fireHome, fireIdentity, firePayload, fireRange, fireTargetTaken, judgeRepo, ok } from './core.mjs';
 import { buildQueue, queueName } from '../lib/deferred-queue.mjs';
 import { onAgilePath } from '../lib/project-homes.mjs';
 import { atomicWrite, makeDir } from '../lib/planning-store.mjs';
@@ -12,12 +12,16 @@ import { atomicWrite, makeDir } from '../lib/planning-store.mjs';
 function cmdDeferredRecord(dir, opts) {
   const id = fireIdentity('deferred record', dir, opts);
   if (!id) return;
-  const { n, trigger, discriminator, round, base, head, task } = id;
+  const { n, trigger, discriminator, round, base, head, task, story } = id;
   // the old path's land reads the phase homes alone, so a member under a task slug there would never be answered
   if (task !== undefined && !onAgilePath(dir)) {
     return fail('task-not-agile', `deferred record --task ${task}: a task's queue member is read on the agile path only, and this project is on the old one`,
       'record the fire under its phase, with --phase and no --task - nothing was queued');
   }
+
+  // before the payload is read or the range resolved: the value reaches `git -C`
+  const clone = judgeRepo('deferred record', dir, opts);
+  if (!clone.ok) return;
 
   // a file, as for the adjudication record: one stray quote in a heredoc makes verbatim reviewer text unparseable
   const payload = firePayload(opts,
@@ -35,10 +39,11 @@ function cmdDeferredRecord(dir, opts) {
 
   // resolved, never the caller's spelling: land time is another session, where HEAD names a different commit
   // an unresolvable range refuses, since a head that can't be checked out can't be triaged
-  const range = fireRange(n, base, head);
+  // with --repo both refs resolve in the clone; the member still lands in the project
+  const range = fireRange(n, base, head, clone.top);
   if (!range) return;
 
-  const pdir = fireHome(dir, n, 'queue member', task);
+  const pdir = fireHome(dir, n, 'queue member', task, story);
   if (!pdir) return;
 
   const name = queueName(trigger, discriminator, round);
@@ -59,6 +64,8 @@ function cmdDeferredRecord(dir, opts) {
     head,
     base_id: range.base,
     head_id: range.head,
+    // the clone the two ids belong to, absent for the project's own repository, as on the adjudication record
+    ...(clone.repo === null ? {} : { repo: clone.repo }),
     // verbatim, not counted: /cad-milestone deletes the sibling REVIEW file, so a bare count would be untriageable
     findings: queued.findings,
   };
@@ -76,6 +83,7 @@ function cmdDeferredRecord(dir, opts) {
     head,
     base_id: range.base,
     head_id: range.head,
+    ...(clone.repo === null ? {} : { repo: clone.repo }),
     findings: queued.findings.length,
   });
 }

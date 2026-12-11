@@ -7,6 +7,9 @@
       "files": [
         "skills/cad-plan/SKILL.md",
         "cadence-core/workflows/plan.md",
+        "cadence-core/workflows/plan-spawn.md",
+        "cadence-core/workflows/plan-checks.md",
+        "cadence-core/workflows/plan-review.md",
         "cadence-core/references/git-guard.md"
       ],
       "baseline": 49273
@@ -17,6 +20,8 @@
       "files": [
         "skills/cad-execute/SKILL.md",
         "cadence-core/workflows/execute.md",
+        "cadence-core/workflows/execute-review.md",
+        "cadence-core/workflows/execute-close.md",
         "cadence-core/references/git-guard.md",
         "cadence-core/references/execute-workflow.md",
         "cadence-core/references/execute-parallel.md",
@@ -54,7 +59,9 @@
       "files": [
         "skills/cad-verify/SKILL.md",
         "cadence-core/workflows/verify.md",
+        "cadence-core/workflows/verify-walk.md",
         "cadence-core/workflows/verify-deep.md",
+        "cadence-core/workflows/verify-complete.md",
         "cadence-core/references/seam-spawn-agent.md"
       ],
       "baseline": 62373
@@ -65,6 +72,9 @@
       "files": [
         "skills/cad-verify/SKILL.md",
         "cadence-core/workflows/verify.md",
+        "cadence-core/workflows/verify-walk.md",
+        "cadence-core/workflows/verify-failures.md",
+        "cadence-core/workflows/verify-complete.md",
         "cadence-core/references/git-guard.md"
       ],
       "baseline": 37791
@@ -107,6 +117,8 @@
         "skills/cad-new-project/SKILL.md",
         "cadence-core/workflows/new-project.md",
         "cadence-core/workflows/config-roles.md",
+        "cadence-core/workflows/new-project-setup.md",
+        "cadence-core/workflows/new-project-roadmap.md",
         "cadence-core/workflows/config-testing.md",
         "cadence-core/references/risk-surface.md",
         "cadence-core/references/test-policy.md",

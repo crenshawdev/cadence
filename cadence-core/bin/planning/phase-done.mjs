@@ -1,5 +1,5 @@
 // @ts-check
-// planning/phase-done.mjs - `phase-done`, the two status flips verify.md owns (and undo reverses)
+// planning/phase-done.mjs - `phase-done`, the two status flips verify-complete.md owns (and undo reverses)
 // it records phase N complete (or, undone, what its artifacts derive) and sets its requirement rows, in one call
 // both are the state's; the ROADMAP list, the traceability table and STATE.md are rendered from it, never flipped
 // deferred rows are never touched unless --reqs names them

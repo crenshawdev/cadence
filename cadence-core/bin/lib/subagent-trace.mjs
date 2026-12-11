@@ -121,8 +121,9 @@ function startedAt(entries) {
 }
 
 /**
- * This worker's dispatch on an agile project, where every run is phase 0 and several can be live, so "the newest run"
- * scopes nothing. It's the newest of its role sent before the worker started, open or already closed, so a dead run's
+ * This worker's dispatch on an agile project, where several stories' runs can be live in one sprint, so "the newest run"
+ * scopes nothing. Each run has its own `corr`, and its rows carry the sprint and story as the router recorded them. It's
+ * the newest of its role sent before the worker started, open or already closed, so a dead run's
  * leftover or a reused id's old bracket is never it. With no start known, only a lone open one, or this id's own close.
  * @param {any} render @param {string} role @param {string|null} id @param {number|null} started
  * @returns {{row: any, open: boolean}|null} `open` false says don't adopt it, only file the figures there; null when

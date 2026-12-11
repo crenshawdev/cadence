@@ -5,7 +5,7 @@
 //   decide [--dir <path>] [--branch <name>]
 //     --dir is the planning root: absent means cwd, an empty or valueless one refuses (true of `tags` too).
 //     It reads the tag list because no integration branch may be named after a published version.
-//     On an agile project the branch carries the release's name, and no version is read.
+//     On an agile project the branch is git.release_branch_name alone, trunk and auto_branch off don't exempt it, and no version is read.
 //     --branch overrides the current branch.
 //   tags [--dir <path>]
 //     Prints `tags[]` for that root, read-only. Any failure is an empty list, not an enclosing repo's releases.
@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 import { adviseBranch } from './lib/branch-advice.mjs';
+import { answeredReleaseBranch } from './lib/agile-setup.mjs';
 // shared with the audit so the two can't drift apart
 import { readTags } from './lib/git-tags.mjs';
 // no flag rule here: arg-contract declares them. `--dir` refuses though this seam mutates nothing, since an advisory
@@ -23,8 +24,8 @@ import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
 
 function decide(dir, branchOverride) {
   // warnings[] rides every result: a torn layer means the advice came from defaults, and the caller has to see that
-  const { config, warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
-  emit({ ok: true, ...adviseBranch(dir, config.git || {}, { branch: branchOverride }), warnings });
+  const { config, layers, warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
+  emit({ ok: true, ...adviseBranch(dir, config.git || {}, { branch: branchOverride, releaseBranch: answeredReleaseBranch({ layers }) }), warnings });
 }
 
 /**

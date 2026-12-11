@@ -140,21 +140,6 @@ export function integrationBranchName(projectText, roadmapText, configured) {
 }
 
 /**
- * The same branch on the agile path: the configured one, or `cadence/` and the release's name in lowercase letters,
- * digits and dashes. It takes the title because a start suggests the name before the release is on disk.
- * @param {string} title @param {unknown} [configured]
- * @returns {string | null}
- */
-export function releaseBranchName(title, configured) {
-  return branchName(slugOf(title), configured);
-}
-
-/** A title as lowercase letters, digits and hyphens, for a branch or a folder; '' when it holds neither. @param {string} title */
-export function slugOf(title) {
-  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-}
-
-/**
  * The milestone version in prose, `PROJECT.md ### Active` first and the `ROADMAP.md` title as fallback, or null.
  * The already-published guard reads this directly, whatever the branch is called.
  * @param {string} projectText @param {string} roadmapText

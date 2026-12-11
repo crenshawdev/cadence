@@ -74,6 +74,8 @@ whose fire found no blocker becomes permanently unclearable:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase <N> --family outcome --event gate_pass --trigger <trigger> --plan <k> --base <base> --sha <head> --survivors <n> --downgraded <n> --refuted <n> [--round <round>] [--anchor <sha>]
 ```
 
+A story's fire passes `--sprint <sprint> --story <story>` in place of `--phase <N>` and `--plan` on this receipt and the override one below.
+
 The user explicitly overrides a FAIL - record that instead. The reason is the
 user's own words, so it rides `--detail-file <path>` and never an inline
 `--detail` (references/conventions.md states the transport). An `override` with

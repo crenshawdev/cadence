@@ -14,11 +14,12 @@ import { join } from 'node:path';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { autoCloseLayers } from './lib/repo-auto-close.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
-import { integrationBranchName, configuredNameProblem, releaseBranchName } from './lib/branch-decision.mjs';
-import { agileDir, releaseFile, releasesDir, tagSafeVersion } from './lib/agile-paths.mjs';
+import { integrationBranchName, configuredNameProblem } from './lib/branch-decision.mjs';
+import { answeredReleaseBranch } from './lib/agile-setup.mjs';
+import { agileDir, releasesDir, tagSafeVersion } from './lib/agile-paths.mjs';
 import { newerRelease } from './lib/release-decision.mjs';
-import { readReleaseFile } from './lib/agile-read.mjs';
-import { onAgilePath } from './lib/project-homes.mjs';
+import { readRelease } from './lib/agile-release.mjs';
+import { convertingRefusal, onAgilePath } from './lib/project-homes.mjs';
 import { resolveReapBranch, decideCleanup, decideGateHalt } from './lib/close-decision.mjs';
 // the one statement of what an entry means to a settling fire; here because lib/close-decision.mjs has no deps or I/O
 import { unfixedFromEntries } from './lib/filing-decision.mjs';
@@ -90,7 +91,7 @@ function readFindings() {
 
 function cleanup(dir, branchArg, baseArg, mergedArg) {
   // warnings ride the envelope: a torn layer means this advice is the default cleanup, not the user's
-  const { config, warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
+  const { config, layers, warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
   const git = config.git || {};
   const onLandCleanup = git.on_land_cleanup !== false; // default true
   // one coercion for all readers, so protected_branches: "release" also makes release the base, like git-guard
@@ -104,6 +105,13 @@ function cleanup(dir, branchArg, baseArg, mergedArg) {
       baseRefused: true, branch: null, clearIntegrationName: false, reason: `${refused}: leave HEAD and the integration branch in place`,
       base, warnings });
   }
+  // a 4.5.1 agile project's branch lives in its release folder, which this Cadence no longer reads: guessing one from PROJECT.md could reap the wrong branch
+  const converting = convertingRefusal(join(dir, '.planning'));
+  if (converting !== null) {
+    return emit({ ok: true, action: 'skip', returnToBase: false, pull: false, reap: false,
+      baseRefused: false, branch: null, clearIntegrationName: false,
+      reason: `${converting.hint}: leave HEAD and the integration branch in place`, base, warnings });
+  }
   const mergedList = readMergedBranches(dir, base);
   // a hand-edited layer never met `config.mjs set`, so a name failing the grammar counts as unset and is named
   // it would otherwise reach `git branch -D`
@@ -113,13 +121,18 @@ function cleanup(dir, branchArg, baseArg, mergedArg) {
     ? git.integration_branch_name : null;
   const agile = onAgilePath(join(dir, '.planning')) ? agileDir(join(dir, '.planning')) : null;
   const closed = agile === null ? null : newestClosed(agile, warnings);
-  const derived = branchArg !== undefined ? branchArg
-    : agile !== null ? agileBranch(agile, closed)
-    : integrationBranchName(
-      readText(join(dir, '.planning', 'PROJECT.md')),
-      readText(join(dir, '.planning', 'ROADMAP.md')),
-    );
-  const branch = resolveReapBranch(derived, mergedList, configured);
+  // an agile project reaps the answered release branch (D-07) or the `--branch` one, and only when git lists it merged:
+  // no integration_branch_name and no `cadence/*` guess, since either could name a branch that isn't the release branch
+  // and the value reaches `git branch -D`
+  const named = branchArg !== undefined ? branchArg : answeredReleaseBranch({ layers });
+  const branch = agile !== null
+    ? (named !== null && mergedList.includes(named) ? named : null)
+    : resolveReapBranch(
+      branchArg !== undefined ? branchArg : integrationBranchName(
+        readText(join(dir, '.planning', 'PROJECT.md')),
+        readText(join(dir, '.planning', 'ROADMAP.md')),
+      ),
+      mergedList, configured);
   const mergedIntoBase = mergedArg !== undefined
     ? mergedArg === 'true'
     : (branch !== null && mergedList.includes(branch));
@@ -132,7 +145,7 @@ function cleanup(dir, branchArg, baseArg, mergedArg) {
 /**
  * The newest closed release, `{version, title}`, for the land's tag and branch, or null before any close. The highest
  * version wins, since a fresh clone gives every folder one mtime; mtime only orders folders that aren't semver.
- * A folder name is untrusted, so one git wouldn't take as a tag is passed over and named.
+ * A folder name is untrusted, so one git wouldn't take as a tag is passed over and named; a record that can't be trusted answers a null title, never a failure.
  * @param {string} agile @param {string[]} warnings
  */
 function newestClosed(agile, warnings) {
@@ -146,17 +159,9 @@ function newestClosed(agile, warnings) {
   }
   const newest = candidates.sort(newerRelease)[0];
   if (!newest) return null;
-  return { version: newest.version, title: readReleaseFile(readText(releaseFile(join(releasesDir(agile), newest.version))) ?? '')?.title ?? null };
-}
-
-/**
- * The branch an agile release was built on, the name its start suggested: the open release's title, else the newest
- * closed one's, or null when neither reads.
- * @param {string} agile @param {{title: string|null}|null} closed
- */
-function agileBranch(agile, closed) {
-  const title = readReleaseFile(readText(releaseFile(agile)) ?? '')?.title ?? closed?.title;
-  return title ? releaseBranchName(title) : null;
+  // the title comes from the record the script wrote (D-11); a record the reader refuses, or that isn't this folder's, names no title
+  const got = readRelease(agile, newest.version);
+  return { version: newest.version, title: got.ok === true ? got.record.title : null };
 }
 
 function gate(dir) {
