@@ -200,7 +200,7 @@ a `blocked` halt never merged and has no such pair: its range is the one step 9a
 "Its range" states for a build, read with `story show --id <story>` after its close.
 A merged story whose range write or move refused is in none of these: it stays
 `in-progress`, and the next run's step 5f takes it.
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-review.md` once, for steps 9a and 9b.
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-review.md` once (one consult site - this step), for steps 9a and 9b.
 
 1. **The suite** runs once after the wave's merges. Read the command here:
    `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.test_command`,
@@ -235,7 +235,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-review.md` once, for st
    line. Where steps 10 and 11 send the run to the next story of the answer or to
    step 12, this step's next story is checked instead, and the run goes to step 12
    after the last one. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-check.md`
-   once, for steps 10 and 11.
+   once (one consult site - this step), for steps 10 and 11.
 
 **A fix made here** is a `cad-executor` dispatch in the main tree, so it follows
 step 9's range rule and step 9a's risk rule: the start before it, the close after it,

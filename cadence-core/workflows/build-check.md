@@ -63,7 +63,7 @@ The run makes no move after a check, and the build's six files hold no move to `
 result call is the only way there. Read the answer's `record.status`:
 
 - `done`: the story is finished, and the next story of the answer goes on from
-  step 6. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-plan.md` first when
+  step 6. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-plan.md` (one consult site - this step) first when
   this run hasn't.
 - `in-progress`: a line failed, and the answer's `failed` holds the numbers of the
   lines. The story goes to step 11 for its one fix round, with the verifier's file
@@ -100,7 +100,7 @@ changes:
 The `diff` review below is step 9b's, so it is sent only when
 `review.triggers.diff.when` isn't `phase_end`, and at `phase_end` the risk step alone
 comes before the move. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-review.md`
-once, for steps 9a and 9b.
+once (one consult site - this step), for steps 9a and 9b.
 
 On `PLAN COMPLETE`, and only when the close answered `ok:true`, run step 9a's risk
 step over the fix's range first, then step 9b's `diff` review over the same range.
@@ -117,7 +117,7 @@ as the verifier's file. The second result replaces the first. A checkpoint, a
 goes to step 12 naming the story.
 
 - `done`: the fix worked, and the next story of the answer goes on from step 6.
-  Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-plan.md` first when this run hasn't.
+  Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-plan.md` (one consult site - this step) first when this run hasn't.
 - `in-progress`: it still fails. There is no second round. The run plans and builds
   no further story and goes to step 12 naming the story and its failing lines.
 - An unusable check reads as step 10 says: the story stays in `review`, and the run

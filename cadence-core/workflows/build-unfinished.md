@@ -49,7 +49,7 @@ unfinished story's `story show --id <story>` answer, the open range's ask first.
   and its tip, as 5d states them, then the branch is deleted, and the story goes through
   step 5e by that pair, which moves it to `review` once its risk status and `diff`
   review have cleared. No executor is dispatched for it.
-  Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-wave.md` once, for steps 5d and 5e.
+  Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-wave.md` once (one consult site - this step), for steps 5d and 5e.
   A branch no merge of the
   sprint's line took is a build that stopped, continued below, and the report names
   the branch left behind.
@@ -57,7 +57,7 @@ unfinished story's `story show --id <story>` answer, the open range's ask first.
 **The gate comes first for every unfinished story** (D-13). The session that built
 a story is gone, so no start form names a base for what it left: the ranges in its
 record do (D-30). Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-review.md`
-once, for steps 9a and 9b. `agile.mjs story show --id <story>` for the story, then
+once (one consult site - this step), for steps 9a and 9b. `agile.mjs story show --id <story>` for the story, then
 `risk-check status` for each closed range of its `range`, with the entry's `first`
 as the base and its `last` as the head, as step 9a states the call:
 
@@ -128,7 +128,7 @@ the next story.
 check, and to step 11's one fix round on a failing line. Where steps 10 and 11 send the
 run to the next story of the answer, this step's next story is taken instead, and the
 run goes to step 12 after the last one.
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-check.md` once, for steps 10 and 11.
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-check.md` once (one consult site - this step), for steps 10 and 11.
 A story that still fails after its fix round doesn't stop the others.
 
 **A story `in-progress` whose `result` holds a failed line** is one an earlier run's

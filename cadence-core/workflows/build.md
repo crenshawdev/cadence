@@ -78,7 +78,7 @@ sprint makes no move.
 
 An answer whose `kind` is `unfinished` goes to step 5f from here, and steps 5 to 11
 are not made for it. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-unfinished.md`
-once, for step 5f.
+once (one consult site - this step), for step 5f.
 </step>
 
 <step name="scratch">
@@ -104,7 +104,7 @@ and the report names it. After the last story, or where a step sends the run to 
 12, the run commits its records there and reports.
 
 Steps 6 to 8c plan a story, and a story the answer lists with `planned: true` skips
-them. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-plan.md` once, for
+them. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-plan.md` once (one consult site - this step), for
 steps 6 to 8c, before the first story the answer lists without it.
 </step>
 
@@ -147,7 +147,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> 
 ```
 
 Then step 5b launches the wave. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-wave.md`
-once, for steps 5b to 5e, and again when the wave's notice resumes the run at step 5c,
+once (one consult site - this step), for steps 5b to 5e, and again when the wave's notice resumes the run at step 5c,
 a turn that starts with nothing remembered.
 </step>
 
@@ -267,7 +267,7 @@ Then, for the story:
 
    On `PLAN COMPLETE`, and only when the close answered `ok:true`, step 9a's risk
    step runs after this close, then step 9b's diff review, both before item 6's move.
-   Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-review.md` once, for
+   Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-review.md` once (one consult site - this step), for
    steps 9a and 9b.
 6. On `PLAN COMPLETE`, and only when the close answered `ok:true`, move the story,
    and on `ok:false` print `detail` and `hint` and leave it `in-progress`:
@@ -277,7 +277,7 @@ Then, for the story:
    ```
 
    Then step 10 checks the story. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-check.md`
-   once, for steps 10 and 11.
+   once (one consult site - this step), for steps 10 and 11.
 
    On a checkpoint, a `PLAN PARTIAL`, a turn cap or an unusable return, take the
    arm `execute.md` states in `execute_sequential` and `handle_checkpoint`, with
