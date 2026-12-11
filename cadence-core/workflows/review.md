@@ -4,8 +4,8 @@ handed the sprint number the `step` call answered, written N below. The run
 switches to the sprint's branch, moves a building sprint to in-review once, with
 `review.triggers.diff.when` at `phase_end` fires one diff review over the sprint's
 branch, shows what the sprint delivered from one read-only call and asks whether
-it is accepted. Every call runs in the main tree on the sprint's branch, and a script
-makes every write. It starts by asking where the sprint's review stands, so a run that
+it is accepted. Every call runs in the main tree, on the sprint's branch until a step
+switches to the release branch or a landing branch, and a script makes every write. It starts by asking where the sprint's review stands, so a run that
 stopped after the outcome was recorded is taken up again from where it stopped.
 </purpose>
 

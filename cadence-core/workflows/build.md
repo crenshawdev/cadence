@@ -2,9 +2,9 @@
 The agile path's build, the body of `/cad-next`'s `build` arm. It is handed the
 sprint number the `step` call answered, written N below. The run switches to the
 sprint's branch, asks the script for the wave, moves a planned sprint to
-building, then plans, builds and checks each story of the wave, commits the
-records and ends: one wave a run. Every call runs in the main tree on the sprint's
-branch, and a script makes every write. The steps a run doesn't always make sit in five
+building, then plans, builds and checks the wave's stories, commits the records
+and ends: one wave a run. A run that plans a story ends before building it, and the
+next run builds it. Every call runs in the main tree on the sprint's branch, and a script makes every write. The steps a run doesn't always make sit in five
 section files, `build-wave.md`, `build-unfinished.md`, `build-plan.md`, `build-review.md`
 and `build-check.md`, and the step that sends the run to one Reads it.
 </purpose>
@@ -333,8 +333,8 @@ Step 13. Report, in this order:
   with why, including one still in `review` after an unusable check.
   Under a story whose range call listed `unmarked` commits, each one's short id and
   subject.
-- Each story this run planned: its plan is checked and reviewed, and its build is
-  what `/cad-next` does next.
+- Each story this run planned: its plan is saved, and its build is what `/cad-next`
+  does next.
 - The stories the wave left out, each with its reason. A held story is named as
   held, with why, and the sprint's review is where it goes back to be split. A hold
   whose fix needs no split also names `story unhold`, as step 3 says.

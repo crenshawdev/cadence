@@ -251,8 +251,8 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   on, a release no longer goes on to land. Source:
   `cadence-core/workflows/release.md`.
 - **`git.release_branch_name` names the agile path's branch.**
-  `git.integration_branch_name` named it in 4.5.0 to 4.7.0, and is now the old
-  path's alone. Source: `cadence-core/config.schema.json`.
+  `git.integration_branch_name` named it in 4.5.0 to 4.7.0, and names no branch
+  on an agile project. Source: `cadence-core/config.schema.json`.
 - **The docs describe both paths as 5.0 runs them.** The guide has a section on
   the agile path, with pages on starting with `/cad-agile`, the backlog and
   refinement, sprint planning, the build, the sprint review, the retrospective,
