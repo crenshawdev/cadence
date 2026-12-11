@@ -143,7 +143,7 @@ A run whose `verify-deep.md` `dispatch` already Read it on this run follows it w
 </step>
 
 <step name="route_failures">
-Read
+With no item at `status: fail`, go on to `complete` without reading the failure file. Otherwise Read
 `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/verify-failures.md` (one
 consult site - this step) and follow it.
 </step>
