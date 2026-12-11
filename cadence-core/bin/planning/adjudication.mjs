@@ -14,7 +14,7 @@ import { redactUrl } from '../lib/redact-url.mjs';
 // one entry per finding per raising voice in the reviewer's own words: `git checkout <head_id>` then open file:line
 // lib/adjudication-record.mjs holds the grammar and what touches the world lives here, so it tests without a repo
 // the payload is a file: it's verbatim reviewer quoting, and one stray quote in a heredoc leaves it unparseable
-// the caller's id spelling isn't trusted (receipts carry 7 chars, execute.md passes `HEAD`): unresolvable refuses
+// the caller's id spelling isn't trusted (receipts carry 7 chars, execute-review.md passes `HEAD`): unresolvable refuses
 
 /**
  * Which entries cite a `file` that doesn't exist at `headId`, and whether the question could be asked at all.
