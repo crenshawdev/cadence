@@ -51,8 +51,9 @@ When none answered, ask only this:
 Hold the answer as the list `["claude-subagent", ...the providers chosen]`.
 There is no way to leave it unanswered, so a later run never asks it again.
 
-**forge.** Follow item 6, Pick a forge, of
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/new-project.md` from the detect
+**forge.** Read
+`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/new-project-setup.md` (one
+consult site - this step) and follow its item 6, Pick a forge, from the detect
 line above: questions a, b and c, and its Create repo question when `origin`
 names nothing. "None of these" stops the run with nothing written. Hold the
 provider, the repository, the host when asked, and whether to create it. Run
@@ -169,7 +170,7 @@ its `detail` and `hint`.
    ```
 
    `--remote-url` is passed on forgejo and github and left off on gitlab, as
-   item 6 of `new-project.md` states. On `ok:false`, stop.
+   item 6 of `new-project-setup.md` states. On `ok:false`, stop.
 
 6. Item 4 of the testing arm, only when testing was asked: its `config.mjs set`,
    then:
