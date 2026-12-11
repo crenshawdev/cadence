@@ -169,50 +169,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-checks.md` (one consult 
 </step>
 
 <step name="review">
-Fire the `plan` review trigger per references/review-triggers.md with the
-payload the stretch below names. A refused
-compose's payload is the PLAN file(s) plus the three artifacts the reviewer
-checks them against: `.planning/ROADMAP.md`, `.planning/REQUIREMENTS.md` and
-`.planning/phases/{N}/CONTEXT.md`. Every entry is a REFERENCE PATH the reviewer
-resolves itself, never inlined text, and every entry rides the fire's
-`--read` bracket list (references/review-inline.md).
-
-`.planning/phases/{N}/CONTEXT.md` may be absent for a phase - name it optional
-in the payload, as `check_gate` does. Its absence is not a resolve failure and
-must not come back as the `blocker` an unresolvable reference earns.
-
-The payload is the PLAN file(s) plus the phase input in place of the three artifacts.
-
-- **Input.** Name the phase input `spawn_planner`'s stretch composed. When no earlier step of this run composed it, run that stretch's compose step first as it is written there, its directory and its call, and never spell the call here.
-- **Bracket.** That path rides the fire's `--read` bracket list in place of the three, beside the PLAN file(s).
-- **A refused or unreadable answer.** Print one line with what it names, and fire with the three artifacts as the paragraphs above name them.
-
-The gate comes from the routing bundle; act on it.
-The schema default is `advisory`, raised to `blocking` by the plan-time risk
-floor and beaten by any `review.triggers.plan.gate` a layer sets. A gate
-resolved `off` fires nothing (review-triggers.md step 1), and `done`'s Review
-line reports it as off, not as a pass:
-
-- **advisory** (the default) -> fire in the SAME message as the
-  `commit` step's seam calls rather than waiting. The dispatch carries the
-  advisory persistence tail (references/review-inline.md): the reviewer writes its
-  findings to `.planning/phases/<N>/records/REVIEW-plan.md` and closes its own
-  bracket. `done` reads
-  that file if it is on disk by then; otherwise its Review line names the path
-  as in flight - never a clean pass.
-- **blocking** -> fire and WAIT; halt on FAIL until findings are fixed or the
-  user overrides.
-- **adjudicated** -> fire and WAIT - triage precedes the commit.
-  Triage the survivors, then apply ONLY the ones the user picked to the plan
-  file(s) and leave the rest recorded in this step's report. The survivors are
-  a numbered list with NONE as the default - RE-READ
-  `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/triage-gate.md`
-  before presenting. On the workflow
-  path (`references/review-workflow.md`) that wait is the launch ending the
-  turn and the notice resuming this step, with nothing else dispatched in
-  between, and the triage and the applying continue from the notice.
-
-Do not re-enter the checker loop afterward.
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-review.md` (one consult site - this step) and follow it.
 </step>
 
 <step name="commit">

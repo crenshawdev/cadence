@@ -9,6 +9,7 @@
         "cadence-core/workflows/plan.md",
         "cadence-core/workflows/plan-spawn.md",
         "cadence-core/workflows/plan-checks.md",
+        "cadence-core/workflows/plan-review.md",
         "cadence-core/references/git-guard.md"
       ],
       "baseline": 49273

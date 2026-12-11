@@ -59,6 +59,7 @@ export const DEFERRED_READS = Object.freeze([
   // one consult site, two anchors: route sends a run to spawn_planner or inline_plan and never both, and each needs its own Read
   row('cad-plan', 'workflows/plan-spawn.md', ['spawn_planner', 'inline_plan'], 2, 'cadence-core/workflows/plan.md'),
   row('cad-plan', 'workflows/plan-checks.md', ['check_size'], 1, 'cadence-core/workflows/plan.md'),
+  row('cad-plan', 'workflows/plan-review.md', ['review'], 1, 'cadence-core/workflows/plan.md'),
   // one site: the route, the walk's pick and the menu are three doors into the one section
   row('cad-config', 'workflows/config-surfaces.md', ['Risk surfaces (`--surfaces`)'], 1, 'cadence-core/workflows/config.md'),
   row('cad-config', 'workflows/config-testing.md', ['Testing policy (`--testing`)'], 1, 'cadence-core/workflows/config.md'),
