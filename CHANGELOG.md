@@ -147,6 +147,24 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   branches, so the same three values don't keep it on `main`. Tests:
   `tests/workflow-plans.test.mjs`, `tests/git-branch.test.mjs`,
   `tests/git-guard.test.mjs`, `tests/agile-switch.test.mjs`.
+- **A story whose files sit in a nested repository goes through the same
+  gates.** A nested repository is a git repository inside the project that the
+  project's own repository ignores, such as a clone holding the tests or the
+  docs. The lease check reads the staged files of every nested repository a
+  declared file reaches, so an undeclared file staged in a clone is refused by
+  its project path. A story records a commit range for each repository it
+  committed in: `agile.mjs story range` takes `--repo <dir>`, the entry names
+  the repository, and a clone's commits are checked against what the clone has
+  checked out, with no branch made and no merge done in the clone. The build
+  runs the risk check and the diff review once for each range entry, with
+  `--repo` on `risk-check run`, `risk-check status`, `adjudication` and
+  `deferred record`, and a clone's review records stay in the project's story
+  records. A story whose files reach a nested repository builds in the main
+  tree, one at a time, since a worktree holds no ignored clone. Tests:
+  `tests/planning-lease-check.test.mjs`, `tests/agile-range.test.mjs`,
+  `tests/risk-diff.test.mjs`, `tests/agile-review-calls.test.mjs`,
+  `tests/agile-wave.test.mjs`, `tests/planning-adjudication.test.mjs`,
+  `tests/planning-deferred.test.mjs`, `tests/arg-contract.test.mjs`.
 
 ### Changed
 
@@ -172,6 +190,31 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   keeps stopping gets one retry at most. The old
   path's commands mark theirs as 4.6.0 does. Tests:
   `tests/clear-point.test.mjs`.
+- **Five workflow files are each a core that reads its other steps when a run
+  reaches them.** `build.md`, `execute.md`, `plan.md`, `new-project.md` and
+  `verify.md` each keep their main steps. The rest moved into 16 section files,
+  five for `build.md`, three each for `execute.md`, `plan.md` and `verify.md`
+  and two for `new-project.md`, and the session reads one at the step that
+  needs it. A run that never reaches a step never reads its section, so
+  `verify.md` reads `verify-failures.md` only when an item failed. Every command
+  these workflows drive runs as before. Tests: `tests/deferred-reads.test.mjs`,
+  `tests/text-transport.test.mjs`, `tests/agile-build.test.mjs`,
+  `tests/seam-calls.test.mjs`.
+- **The docs describe both paths as 5.0 runs them.** The guide has a section on
+  the agile path, with pages on starting with `/cad-agile`, the backlog and
+  refinement, sprint planning, the build, the sprint review, the retrospective,
+  releasing with `/cad-release`, and switching or converting a project. Its
+  front page names 5.0.0 and both paths, getting started explains how to choose
+  one, each old-path page says it describes the old path, the command reference
+  names the path each command runs on, the records page covers
+  `.planning/agile/`, and the git settings page describes main, the release
+  branch, sprint branches and urgent fixes. `WORKFLOW.md` and `EXAMPLE.md` give
+  each path its own section, `METHOD.md` describes what runs inside the agile
+  path's commands, `INTERNALS.md` is corrected where 5.0 changed what it
+  describes, and `COST.md` states the path and version each figure was measured
+  on, with no figure changed. The docs are in
+  [crenshawdev/cadence-docs](https://github.com/crenshawdev/cadence-docs).
+  Tests: `tests/audience.test.mjs`, `tests/plain-asks.test.mjs`.
 
 ### Fixed
 
