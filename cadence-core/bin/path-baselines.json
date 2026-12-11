@@ -17,6 +17,7 @@
       "files": [
         "skills/cad-execute/SKILL.md",
         "cadence-core/workflows/execute.md",
+        "cadence-core/workflows/execute-close.md",
         "cadence-core/references/git-guard.md",
         "cadence-core/references/execute-workflow.md",
         "cadence-core/references/execute-parallel.md",

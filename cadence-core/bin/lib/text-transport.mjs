@@ -139,7 +139,7 @@ export const TEXT_TRANSPORT = Object.freeze([
     reason: 'a literal slash command this workflow authors, interpolating only the phase number (D-02)',
   }),
   row({
-    surface: 'cadence-core/workflows/execute.md', flag: '--next', value: '/cad-verify <N>', derived: false,
+    surface: 'cadence-core/workflows/execute-close.md', flag: '--next', value: '/cad-verify <N>', derived: false,
     reason: 'a literal slash command this workflow authors, interpolating only the phase number (D-02)',
   }),
   row({
