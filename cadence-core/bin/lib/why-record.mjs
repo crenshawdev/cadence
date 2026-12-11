@@ -237,7 +237,7 @@ const DEVIATIONS_HEADING = '## Deviations';
 
 /** Printed beside every resolved entry's deviation bullets; it spells the marker literally so a reader can grep it. */
 export const MARKER_GAP = 'the `corrected by plan-<k> deviation:` marker '
-  + '`workflows/execute.md` prescribes for a deviation that refutes a decision '
+  + '`workflows/execute-close.md` prescribes for a deviation that refutes a decision '
   + 'is absent from the whole record, so no deviation below is joined to a '
   + 'decision - the edge is missing on the WRITE side, not empty here';
 

@@ -15,15 +15,16 @@
 //        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]   (never --to done: only story result reaches done)
 //        agile.mjs story result --id <story ID> --payload <file>   (the verifier's result for a story in review: the one call that moves a story to done)
 //        agile.mjs story hold --id <story ID> --why <reason> | story hold --id <story ID> --why-file <file>   (the file carries a reason drawn from agent output; records on a ready story of an open sprint that it is held for the sprint's review; it stays ready)
+//        agile.mjs story unhold --id <story ID>   (lifts a hold whose fix needed no split, such as a file story edit added to its files; empties held and changes nothing else)
 //        agile.mjs story brief --id <story ID> --sprint <sprint number> --role <story|executor|verifier> [--out-dir <folder>] [--main-root <folder>]   (what that role reads for the story; written to --out-dir, which is outside the agile folder, or checked and not written)
 //        agile.mjs story size --id <story ID> [--max-tasks <whole number>] [--max-bytes <whole number>]   (the story's plan tasks and declared bytes against the ceilings given; read-only)
-//        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit> [--expect-first <commit>] [--expect-token <token>]
+//        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit> [--expect-first <commit>] [--expect-token <token>]   (each form also takes --repo <an ignored nested repository's directory>: the commits were made in that clone; a call without it answers `repos`, the clones the story's files reach)
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
 //        agile.mjs sprint move --id <sprint number> --to <state>
 //        agile.mjs sprint fix-story --id <sprint number> --payload <file>   (D-39: one write for fix-inside: the payload is one story or a set {stories: [...]}; each is made ready and standalone, put last in a sprint in review or building in the set's order, and a sprint in review moved back to building; a story builds only on a done story or one in the sprint; a refusal writes nothing)
 //        agile.mjs sprint outcome --id <sprint number> --to <accepted|sent-back>   (the review's outcome, written to the sprint's file; only an in-review sprint takes one, and accepted only once every story is done)
 //        agile.mjs sprint ready [--set <story IDs, comma separated>]   (the ready stories in backlog order; with --set, the set's check; read-only)
-//        agile.mjs sprint wave --id <sprint number>   (the stories the sprint builds now, or the unfinished ones a stopped run left, and each story left out with why; read-only)
+//        agile.mjs sprint wave --id <sprint number>   (the stories the sprint builds now, or the unfinished ones a stopped run left, each saying whether it builds in the main tree, and each story left out with why; read-only)
 //        agile.mjs sprint review --id <sprint number>   (what the sprint delivered: its done-when lines and each story's lines, checks and marks; read-only)
 //        agile.mjs sprint retro --id <sprint number>   (the Evidence a retrospective would store, or once written the stored retrospective rendered; read-only)
 //        agile.mjs sprint retro-write --id <sprint number> --payload <file>   (D-18: writes the retrospective and an item for each Change next line, in one journaled write; the Evidence is the script's, and a payload that holds it is refused)
@@ -85,6 +86,7 @@ import { promoteLesson, writeRetro } from './lib/agile-retro-write.mjs';
 import { releaseGather, releaseNotes } from './lib/agile-release.mjs';
 import { forwardRelease, mergeRelease, tagRelease, writeRelease } from './lib/agile-release-write.mjs';
 import { sprintWave } from './lib/agile-wave.mjs';
+import { nestedRepoOf } from './lib/nested-repos.mjs';
 import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
@@ -98,7 +100,7 @@ import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './l
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, unholdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -718,7 +720,7 @@ function planningDir(given) {
 /** Each record call and the flags it reads. */
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
   'epic add': ['--payload'], 'epic intake': ['--payload', '--brief'], 'epic show': ['--id'], 'epic close': ['--id'],
-  'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story split': ['--id', '--payload'],
+  'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story unhold': ['--id'], 'story split': ['--id', '--payload'],
   'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'], 'sprint fix-story': ['--id', '--payload'], 'sprint outcome': ['--id', '--to'],
   'backlog show': [], 'backlog add': ['--payload'], 'backlog move': ['--id', '--to', '--before', '--after'],
   'backlog cut': ['--id', '--payload'], 'backlog drop': ['--id'],
@@ -886,6 +888,7 @@ function recordCall(key, dir, flags) {
             : key === 'story move' ? moveStory(agile, id, String(flags['--to']), flags['--sprint'])
             : key === 'story result' ? recordStoryResult(agile, id, body, resultGit(dir))
             : key === 'story hold' ? holdStory(agile, id, why)
+            : key === 'story unhold' ? unholdStory(agile, id)
             : key === 'sprint add' ? makeSprint(agile, body)
               : key === 'sprint add-story' ? addStoryToSprint(agile, id, String(flags['--story']))
                 : key === 'sprint move' ? moveSprint(agile, id, String(flags['--to']))
@@ -1094,7 +1097,10 @@ function waveCall(dir, id) {
   if (refused) return refuse(refused);
   const got = sprintWave(agileDir(dir), id);
   if (got.ok === false) return refuse({ reason: got.reason, detail: got.detail, hint: got.hint || RECORD_HINTS[got.reason] || 'fix what the detail names, then re-run; nothing was written' });
-  emit(got);
+  // a worktree holds no ignored clone, so a story reaching one builds in the main tree; git failing to say reads as reaching one
+  const root = dirname(resolve(dir));
+  const reaches = (/** @type {string[]} */ files) => files.some((f) => { const r = nestedRepoOf(root, f); return !r.ok || r.repo !== null; });
+  emit({ ...got, stories: got.stories.map((s) => ({ ...s, main_tree: reaches(s.files) })) });
 }
 
 /**
@@ -1732,8 +1738,10 @@ function landingStart(c, had) {
   const picks = {};
   /** @type {Record<string, number>} */
   const rank = {};
-  // a story whose build made no commit has nothing to pick, and the record says so (D-33)
-  const landable = accepted.filter((/** @type {string} */ s) => !(byId[s].no_commit && byId[s].range.length === 0));
+  // a clone's commits are no commits of this repository, so only the entries naming no clone are picked
+  const ownOf = (/** @type {string} */ s) => byId[s].range.filter((/** @type {{repo?: string}} */ r) => r.repo === undefined);
+  // a story whose build made no commit, or made them only in a clone, has nothing to pick, and the record says so (D-33)
+  const landable = accepted.filter((/** @type {string} */ s) => !(ownOf(s).length === 0 && (byId[s].no_commit || byId[s].range.length > 0)));
   if (landable.length) {
     const gone = landable.filter((/** @type {string} */ s) => byId[s].range.length === 0);
     if (gone.length) {
@@ -1746,7 +1754,7 @@ function landingStart(c, had) {
     const bad = [];
     for (const story of landable) {
       /** @type {{first: string, last: string}[]} */
-      const ranges = byId[story].range;
+      const ranges = ownOf(story);
       picks[story] = [];
       for (const [i, range] of ranges.entries()) {
         const at = ranges.length > 1 ? `${story} (range ${i + 1})` : story;
@@ -1798,7 +1806,9 @@ function landingStart(c, had) {
 /**
  * A story's commit range (D-23, D-25, D-30): the pair of commits a build made, or the start or close of a main-tree build's open range. It reads no
  * config and needs no release branch name, only the records and the repository. The call's form is judged before anything is read.
- * @param {string} dir @param {{id: string | undefined, first: string | undefined, last: string | undefined, start: boolean, expectFirst: string | undefined, expectToken: string | undefined}} f
+ * With `--repo` the commits are a nested clone's: judged against the commit the clone has checked out, by reads that make no ref, move no HEAD and merge nothing there.
+ * A call without it also answers `repos`, the nested clones the story's files reach, which the build makes the same call for with `--repo`.
+ * @param {string} dir @param {{id: string | undefined, first: string | undefined, last: string | undefined, start: boolean, expectFirst: string | undefined, expectToken: string | undefined, repo: string | undefined}} f
  */
 function storyRangeCall(dir, f) {
   const nothing = 'then re-run; nothing was written';
@@ -1814,12 +1824,59 @@ function storyRangeCall(dir, f) {
   const root = dirname(resolve(dir));
   const repo = checkRepo(root);
   if (repo.ok === false) return refuse(repo);
-  const done = recordStoryRange(agileDir(dir), f.id, { start: f.start, first: f.first, last: f.last, expectFirst: f.expectFirst, expectToken: f.expectToken }, {
-    tip: (branch) => readBranch(root, branch), commit: (value) => readCommit(root, value),
-    read: (tip, range) => readRange(root, tip, range), line: (range) => rangeLine(root, range), subjects: (tip, range) => rangeSubjects(root, tip, range),
-  });
+  // the value reaches `git -C`, so it is a nested repository's own directory as `nestedRepoOf` answers it, or nothing is read
+  const clone = f.repo === undefined ? null : nestedRepoOf(root, `${f.repo}/`);
+  if (clone !== null && (clone.ok === false || clone.repo !== f.repo)) {
+    return refuse({ reason: 'bad-repo', detail: clone.ok === false ? `git couldn't say whether ${JSON.stringify(f.repo)} is an ignored nested repository: ${clone.detail}` : `${JSON.stringify(f.repo)} is not the root-relative directory of a nested repository the project ignores`,
+      hint: `give --repo the directory of an ignored clone inside the project, like tests, ${nothing}` });
+  }
+  const done = recordStoryRange(agileDir(dir), f.id, { start: f.start, first: f.first, last: f.last, expectFirst: f.expectFirst, expectToken: f.expectToken, ...(f.repo === undefined ? {} : { repo: f.repo }) },
+    f.repo === undefined ? {
+      tip: (branch) => readBranch(root, branch), commit: (value) => readCommit(root, value),
+      read: (tip, range) => readRange(root, tip, range), line: (range) => rangeLine(root, range), subjects: (tip, range) => rangeSubjects(root, tip, range),
+    } : cloneRangeGit(join(root, f.repo), f.repo, f.start));
   if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, hint: done.hint || RECORD_HINTS[done.reason] || `fix what the detail names, ${nothing}` });
-  emit({ ok: true, record: done.record, unmarked: done.unmarked });
+  // the clones a build reaches are the ones the story's files sit in, as `sprint wave` reads them; git failing to say reads as reaching the directory it names
+  const repos = f.repo !== undefined ? undefined : [...new Set(/** @type {string[]} */ (done.record.files).flatMap((file) => { const r = nestedRepoOf(root, file); return r.repo === null ? [] : [r.repo]; }))];
+  emit({ ok: true, record: done.record, unmarked: done.unmarked, ...(repos === undefined ? {} : { repos }) });
+}
+
+/**
+ * The reads a range call for a nested clone hands `recordStoryRange`, all made in the clone and read-only. The tip is the commit the clone has checked out, not a sprint branch, and a
+ * commit that tip doesn't hold is refused in the clone's own words before `readRange` words it as the sprint's branch.
+ * A start in a clone whose checked-out branch has no commit yet is refused in its own words: a range has no first commit to start from.
+ * @param {string} at the clone's directory @param {string} repo its root-relative name @param {boolean} start the call is a start
+ */
+function cloneRangeGit(at, repo, start) {
+  return {
+    tip: () => {
+      const head = headCommit(at);
+      if (head.ok || !start || !unbornBranch(at)) return head;
+      return { ok: /** @type {const} */ (false), reason: 'clone-no-commit', detail: `${repo}'s checked-out branch has no commit yet, so a range has no first commit to start from`,
+        hint: `make a first commit in ${JSON.stringify(repo)}, then re-run; nothing was written` };
+    }, commit: (/** @type {string} */ value) => readCommit(at, value), line: (/** @type {{first: string, last: string}} */ range) => rangeLine(at, range),
+    subjects: (/** @type {string} */ tip, /** @type {{first: string, last: string}} */ range) => rangeSubjects(at, tip, range),
+    read: (/** @type {string} */ tip, /** @type {{first: string, last: string}} */ range) => {
+      for (const sha of [range.first, range.last]) {
+        const held = commitHolds(at, tip, sha);
+        if (held.ok === false) return held;
+        if (!held.held) return { ok: false, why: `${repo}'s checked-out branch doesn't hold ${sha.slice(0, 10)}` };
+      }
+      return readRange(at, tip, range);
+    },
+  };
+}
+
+/** Whether HEAD names a branch with no ref yet. A broken ref file, a HEAD git can't read and any other git failure are not that. @param {string} at */
+function unbornBranch(at) {
+  const named = boundedRun('git', ['symbolic-ref', '-q', 'HEAD'], { cwd: at, timeout: CHILD_TIMEOUT_MS });
+  const ref = named.stdout.trim();
+  if (!named.ok || ref === '') return false;
+  // `for-each-ref` skips a ref it can't read, so a loose ref file that exists is a broken ref and not an unborn branch
+  const held = boundedRun('git', ['for-each-ref', '--format=%(refname)', ref], { cwd: at, timeout: CHILD_TIMEOUT_MS });
+  const loose = boundedRun('git', ['rev-parse', '--git-path', ref], { cwd: at, timeout: CHILD_TIMEOUT_MS });
+  if (!held.ok || held.stdout.trim() !== '' || !loose.ok) return false;
+  try { lstatSync(resolve(at, loose.stdout.trim())); return false; } catch { return true; }
 }
 
 /** @param {string} dir @param {string | undefined} id @param {string | undefined} back */
@@ -2300,7 +2357,7 @@ try {
   else if (argv[0] === 'setup') emit({ ok: true, ...setupOpen(planningDir(arg('setup', '--dir'))) });
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
-  else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start'), expectFirst: arg(key, '--expect-first'), expectToken: arg(key, '--expect-token') });
+  else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start'), expectFirst: arg(key, '--expect-first'), expectToken: arg(key, '--expect-token'), repo: arg(key, '--repo') });
   else if (key === 'sprint ready') readyCall(planningDir(arg(key, '--dir')), arg(key, '--set'));
   else if (key === 'story size') storySizeCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--max-tasks'), arg(key, '--max-bytes'));
   else if (key === 'story brief') {
@@ -2329,7 +2386,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop | release gather|write|notes|merge|tag|forward' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop | release gather|write|notes|merge|tag|forward' });
   }
 } catch (e) {
   emitCaught(e);

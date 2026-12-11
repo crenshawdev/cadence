@@ -451,7 +451,9 @@ Then ask once, through the ask-user seam, with no option recommended:
 
 **A held story is named in the ask** (D-29). When a story in step 3's `stories` has a
 `held` reason, the question says, before the two options, which story is held, that it
-can't be built in this sprint, and that only a send-back takes it out of the sprint.
+can't be built in this sprint while it is held, that `story unhold --id <story>` lifts a
+hold whose fix needs no split once that fix is made, and that only a send-back takes it
+out of the sprint.
 Both options are still offered, and fixing inside stays a choice the user can make.
 
 **The ask is made every time** (D-19), at every way into this step, and the run never
@@ -554,7 +556,7 @@ there once what the answer names is settled.
 
 **The report.** The stories that landed and the merge commit the finish names in
 `commit`. The stories that went back, and that they wait at the top of the backlog as
-ready. A held story is named as held, with refinement as where it is split. When the
+ready. A held story is named as held, with refinement as where its hold is settled. When the
 answer's `renumbered` lists items, print one line for each: `BL-<old> is now
 BL-<new>`, its number on the sprint's branch and its new one. When it lists none,
 print nothing about it. When the answer's `left_behind` names members, print one line for

@@ -11,6 +11,8 @@ import { RISK_DIFF_MAX_BUFFER, fail, intFlag, phaseGuard, ok, read } from './cor
 import { CENSUSES, censusesAtRisk } from '../lib/census-registry.mjs';
 import { quotePath } from '../lib/codemap-facts.mjs';
 import { covers } from '../lib/lease-grammar.mjs';
+import { nestedRepoOf } from '../lib/nested-repos.mjs';
+import { localGitEnv } from '../lib/publish-authorization.mjs';
 import { parsePlanFiles } from '../lib/planning-files.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
 import { phaseReportsDir } from '../lib/planning-store.mjs';
@@ -24,8 +26,9 @@ import { invalidHint } from './state-import.mjs';
 // the `files:` list is what the parallel gate proves independence from; an unnamed staged path voids it
 // a seam, not a Write/Edit hook: a hook can't tell which plan is writing, and a misfiring rail gets deleted
 // an unprovable lease is never a pass: a missing plan, unreadable staged set or unreadable `files:` is ok:false
-// staged set via `--name-status -z -M`: verbatim paths, both rename sides, and -M since diff.renames is user config
+// staged set via `--name-status -z -M`, `--ignore-submodules=none` so diff.ignoreSubmodules can't hide a gitlink: verbatim paths, both rename sides, and -M since diff.renames is user config
 // split on 0x00 bytes, never decoded: invalid UTF-8 folds to U+FFFD; a path failing the round trip is refused by name
+// an ignored nested repository (tests/, docs/) is its own index: each one a declared file reaches is read too, its paths spelled from the root
 
 /** A path made repo-relative and separator-normalized, for comparison with git. */
 function repoRel(top, p) {
@@ -251,7 +254,7 @@ function cmdLeaseCheck(dir, opts) {
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
     // no `encoding` on this call, on purpose: paths are bytes, and decoding them here would undo -z
     stagedOut = execFileSync('git',
-      ['-C', top, 'diff', '--cached', '--name-status', '-z', '-M'],
+      ['-C', top, 'diff', '--cached', '--ignore-submodules=none', '--name-status', '-z', '-M'],
       { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: RISK_DIFF_MAX_BUFFER });
   } catch (e) {
     return fail('no-staged-set',
@@ -266,6 +269,46 @@ function cmdLeaseCheck(dir, opts) {
       'inspect what is staged by hand with `git diff --cached --name-status` and compare it against'
       + " the plan's files: list - the gate could not read it, so it is not saying the commit is"
       + ' clean');
+  }
+  // the root's index never holds a file inside an ignored clone, so each clone a declared file reaches is read beside it
+  // a clone no declared file reaches is not read: nothing in it is this lease's to judge
+  const reached = new Set();
+  for (const d of declared) {
+    const hit = nestedRepoOf(top, d);
+    if (hit.ok === false) {
+      return fail('no-staged-set',
+        `could not tell whether ${hit.repo} is a nested repository: ${redactUrl(hit.detail)}`,
+        'a declared file sits under a directory whose ignore status git could not read - the gate is not saying the commit is clean');
+    }
+    if (hit.repo !== null) reached.add(hit.repo);
+  }
+  // an exported GIT_DIR or GIT_INDEX_FILE would aim these reads back at the root's index, whatever -C says
+  const env = localGitEnv();
+  for (const nested of reached) {
+    const cwd = join(top, nested);
+    let nestedOut;
+    try {
+      // an empty or broken `.git` makes git walk up to the root's index, and its paths would be read as the clone's
+      const prefix = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-prefix'],
+        { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      if (prefix !== '') throw new Error(`${nested} is not the top of a git repository`);
+      nestedOut = execFileSync('git', ['-C', cwd, 'diff', '--cached', '--ignore-submodules=none', '--name-status', '-z', '-M'],
+        { env, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: RISK_DIFF_MAX_BUFFER });
+    } catch (e) {
+      return fail('no-staged-set',
+        `could not read the staged set of ${nested}: ${redactUrl(e && e.message ? e.message : String(e))}`,
+        `run this where ${nested} is a working git repository - a declared file lives there, and this gate`
+        + ' is not saying the commit is clean');
+    }
+    const inner = parseStagedNameStatus(nestedOut);
+    if (inner === null) {
+      return fail('no-staged-set', `the staged set of ${nested} could not be parsed: git --name-status -z returned a truncated record`,
+        `inspect what is staged in ${nested} by hand - the gate could not read it, so it is not saying the commit is clean`);
+    }
+    const at = (/** @type {string} */ p) => `${nested}/${p}`;
+    parsed.entries.push(...inner.entries.map((e) => ({ ...e, path: at(e.path), source: e.source === null ? null : at(e.source) })));
+    // already in git's quoted spelling, so the repository goes inside the quotes
+    parsed.unrepresentable.push(...inner.unrepresentable.map((p) => `"${nested}/${p.slice(1)}`));
   }
   if (parsed.unrepresentable.length) {
     // neither side can spell these bytes, so refuse instead of matching two replacement characters

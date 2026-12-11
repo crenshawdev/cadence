@@ -56,8 +56,9 @@ export const TEXT_TRANSPORT = Object.freeze([
   row({ surface: 'cadence-core/workflows/minimalism-review.md', flag: '--detail', value: '<what failed>', derived: true }),
   // moved to review-inline.md with step 4's by-hand reviewer dispatch
   row({ surface: 'cadence-core/references/review-inline.md', flag: '--detail', value: '<what failed>', derived: true }),
-  // one row, two occurrences (handle_return and the checker's close): the same prescription written twice
-  row({ surface: 'cadence-core/workflows/plan.md', flag: '--detail', value: '<empty or unmarked return>', derived: true }),
+  // one row per file: handle_return's close is in plan-spawn.md and the checker's close is in plan-checks.md, the same prescription written twice
+  row({ surface: 'cadence-core/workflows/plan-spawn.md', flag: '--detail', value: '<empty or unmarked return>', derived: true }),
+  row({ surface: 'cadence-core/workflows/plan-checks.md', flag: '--detail', value: '<empty or unmarked return>', derived: true }),
   row({
     surface: 'cadence-core/references/plan-revision.md', flag: '--detail', value: '<empty or unmarked revision return>', derived: true,
   }),
@@ -85,23 +86,23 @@ export const TEXT_TRANSPORT = Object.freeze([
 
   // --- uat record: the free-text half of a failing item ----------------------
   row({
-    surface: 'cadence-core/workflows/verify.md', flag: '--evidence', value: '<the command and the output that settles it>', derived: true,
+    surface: 'cadence-core/workflows/verify-walk.md', flag: '--evidence', value: '<the command and the output that settles it>', derived: true,
   }),
-  row({ surface: 'cadence-core/workflows/verify.md', flag: '--reported', value: '<verbatim reply>', derived: true }),
-  row({ surface: 'cadence-core/workflows/verify.md', flag: '--reason', value: '<why>', derived: true }),
-  row({ surface: 'cadence-core/workflows/verify.md', flag: '--cause', value: '<root cause>', derived: true }),
+  row({ surface: 'cadence-core/workflows/verify-walk.md', flag: '--reported', value: '<verbatim reply>', derived: true }),
+  row({ surface: 'cadence-core/workflows/verify-walk.md', flag: '--reason', value: '<why>', derived: true }),
+  row({ surface: 'cadence-core/workflows/verify-failures.md', flag: '--cause', value: '<root cause>', derived: true }),
   row({
-    surface: 'cadence-core/workflows/verify.md', flag: '--fix', value: '{hash}, retest', derived: false,
+    surface: 'cadence-core/workflows/verify-failures.md', flag: '--fix', value: '{hash}, retest', derived: false,
     reason: 'the workflow authors this string; its one interpolation is the hash of the commit it just made, which is hex from git and carries no shell metacharacter',
   }),
   row({
-    surface: 'cadence-core/workflows/verify.md', flag: '--fix', value: 'routed to /cad-plan', derived: false,
+    surface: 'cadence-core/workflows/verify-failures.md', flag: '--fix', value: 'routed to /cad-plan', derived: false,
     reason: 'a literal the workflow authors, with nothing interpolated into it at all',
   }),
 
   // --- outcome details the workflow authors ---------------------------------
   row({
-    surface: 'cadence-core/workflows/verify.md', flag: '--detail', value: '<complete or partial>', derived: false,
+    surface: 'cadence-core/workflows/verify-complete.md', flag: '--detail', value: '<complete or partial>', derived: false,
     reason: "the seam's own `uat status` result word, one of two literals this workflow reads back off an ok:true envelope",
   }),
   row({
@@ -139,7 +140,7 @@ export const TEXT_TRANSPORT = Object.freeze([
     reason: 'a literal slash command this workflow authors, interpolating only the phase number (D-02)',
   }),
   row({
-    surface: 'cadence-core/workflows/execute.md', flag: '--next', value: '/cad-verify <N>', derived: false,
+    surface: 'cadence-core/workflows/execute-close.md', flag: '--next', value: '/cad-verify <N>', derived: false,
     reason: 'a literal slash command this workflow authors, interpolating only the phase number (D-02)',
   }),
   row({
@@ -152,14 +153,14 @@ export const TEXT_TRANSPORT = Object.freeze([
   }),
   // the scan can't delimit this one, the value opens on one line and closes on the next, so this row settles it
   row({
-    surface: 'cadence-core/workflows/verify.md', flag: '--next', value: "<next phase's /cad-context, or /cad-milestone if this was the last - the audit gate precedes any ship>", derived: false,
+    surface: 'cadence-core/workflows/verify-complete.md', flag: '--next', value: "<next phase's /cad-context, or /cad-milestone if this was the last - the audit gate precedes any ship>", derived: false,
     reason: 'a literal slash command this workflow authors, chosen by whether a next phase exists (D-02)',
   }),
 
   // --- a story's hold: the reason is the workflow's figures or the planner's words ------
-  // build.md's PHASE TOO BIG arm passes the planner's reason as --why-file, which no row is needed for; this one inline site is the over-ceiling hold
+  // build-plan.md's PHASE TOO BIG arm passes the planner's reason as --why-file, which no row is needed for; this one inline site is the over-ceiling hold
   row({
-    surface: 'cadence-core/workflows/build.md', flag: '--why', value: "<the plan's tasks against the ceiling>", derived: false,
+    surface: 'cadence-core/workflows/build-plan.md', flag: '--why', value: "<the plan's tasks against the ceiling>", derived: false,
     reason: "the workflow composes this from two whole numbers the story size call answered, the plan's task count and the ceiling, so nothing the planner or the repository wrote reaches the shell word",
   }),
 

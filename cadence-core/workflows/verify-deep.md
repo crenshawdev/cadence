@@ -8,9 +8,10 @@ Dispatch cad-verifier on the input composed below, via the spawn-agent seam with
 `--bracket-read "<the verifier input path>"` on its resolve. A refused compose
 hands over the phase number, the goal, the PLAN, SUMMARY and ROADMAP paths,
 `UAT.md` and the current UAT items, and brackets those paths instead. With
-`testing.scope` set (read in verify.md `build_or_resume`), the prompt also says
+`testing.scope` set (read in verify.md `build_or_resume`), Read
+`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/verify-walk.md` once (one consult site - this step), for the suite-command rule in its testing-policy block; the prompt also says
 "A testing policy is active." and hands over the suite command, resolved as
-verify.md `walk` states. The verifier writes exactly one file,
+that file states. The verifier writes exactly one file,
 `.planning/phases/<N>/records/verifier-findings.json`, and returns a digest plus
 that path. Its contract is its own (`skills/cad-verifier-contract`) and is not
 restated here.

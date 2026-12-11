@@ -5,7 +5,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { join, relative } from 'node:path';
-import { fail, fireHome, fireIdentity, firePayload, fireRange, fireTargetTaken, ok } from './core.mjs';
+import { fail, fireHome, fireIdentity, firePayload, fireRange, fireTargetTaken, judgeRepo, ok } from './core.mjs';
 import { buildEntries, recordName } from '../lib/adjudication-record.mjs';
 import { atomicWrite, makeDir } from '../lib/planning-store.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
@@ -14,7 +14,7 @@ import { redactUrl } from '../lib/redact-url.mjs';
 // one entry per finding per raising voice in the reviewer's own words: `git checkout <head_id>` then open file:line
 // lib/adjudication-record.mjs holds the grammar and what touches the world lives here, so it tests without a repo
 // the payload is a file: it's verbatim reviewer quoting, and one stray quote in a heredoc leaves it unparseable
-// the caller's id spelling isn't trusted (receipts carry 7 chars, execute.md passes `HEAD`): unresolvable refuses
+// the caller's id spelling isn't trusted (receipts carry 7 chars, execute-review.md passes `HEAD`): unresolvable refuses
 
 /**
  * Which entries cite a `file` that doesn't exist at `headId`, and whether the question could be asked at all.
@@ -73,6 +73,10 @@ function cmdAdjudication(dir, opts) {
   if (!id) return;
   const { n, trigger, discriminator, round, base, head, task, story } = id;
 
+  // before the range is resolved and before anything is written: the value reaches `git -C`
+  const clone = judgeRepo('adjudication', dir, opts);
+  if (!clone.ok) return;
+
   const payload = firePayload(opts,
     'adjudication needs --payload <file> - the composed payload is a FILE, never '
     + 'inline JSON and never stdin',
@@ -86,7 +90,8 @@ function cmdAdjudication(dir, opts) {
       + ' so the fire is still unrecorded');
   }
 
-  const range = fireRange(n, base, head);
+  // with --repo the range, its top and so the citation and fix_file reads are the clone's; the record still lands in the project
+  const range = fireRange(n, base, head, clone.top);
   if (!range) return;
 
   const tracked = trackedFixFile(range.top, built.entries);
@@ -126,6 +131,8 @@ function cmdAdjudication(dir, opts) {
     head,
     base_id: range.base,
     head_id: range.head,
+    // the clone the two ids belong to: `git checkout <head_id>` means nothing without it, and absent is the project's own repository
+    ...(clone.repo === null ? {} : { repo: clone.repo }),
     // the voices that ran, which entries can't carry: a fire where every voice returned nothing has no entries
     voices: built.voices,
     // no citation_missing mark means "checked and found" only if this says the check ran. A reader recounts the marks
@@ -152,6 +159,7 @@ function cmdAdjudication(dir, opts) {
     head,
     base_id: range.base,
     head_id: range.head,
+    ...(clone.repo === null ? {} : { repo: clone.repo }),
     voices: built.voices.length,
     counts: built.counts,
     // the count lives here and not on the record, where every figure is derived

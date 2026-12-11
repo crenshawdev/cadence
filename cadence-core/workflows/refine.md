@@ -16,7 +16,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog show
 On `ok:false`, print `detail` and `hint`, one line each, and stop. The entries to
 refine are the ones at the top that aren't ready: items not yet cut into
 stories, stories still in backlog status, and a held ready story, one whose
-`record` has a `held` that isn't empty. The build held it as too big and a
+`record` has a `held` that isn't empty. The build held it and a
 sent-back sprint returned it, and sprint planning doesn't offer it. Other
 ready stories are skipped. With none, say that nothing at the top of the
 backlog needs refining, and end.
@@ -53,10 +53,22 @@ stop when the next cut would leave a half not worth accepting. Propose each
 story's size as S, M or L by the work it holds, never by hours or days. L means
 split.
 
-A held story is always split by that rule, since the build found it too big,
-and its `held` reason says where. It goes through the steps a split already
+A held story's `held` reason says why the build stopped it, and what it needs
+follows from that reason, never from the hold alone. One the build found too big
+is split by that rule, and the reason says where. One that needs work no story
+delivers is split into that work and the story as it was, which builds on it.
+Either goes through the steps a split already
 takes: the `story show` for its `rev` and its `built_on_by`, the sizes ask, the
 split, then the move of each part to ready. Its parts have no held mark.
+
+One whose `files` fell short, with nothing else wrong, isn't split. Step 5's
+`story edit` gives it its whole `files` list with the paths its reason names
+added, and this call lifts the hold. It is ready already, so step 6 makes no
+move for it:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story unhold --id <story ID>
+```
 </step>
 
 <step name="sizes">

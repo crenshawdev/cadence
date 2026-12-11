@@ -119,7 +119,7 @@ export const BULK_OUTPUT = Object.freeze([
   // --- recall: three consumers and the reference that documents the envelope -
   recallSite('cadence-core/workflows/context.md', 'recall "<key terms from the phase goal>"',
     'under the 10,000-byte threshold, and the step branches on the hits themselves - a digest of a recall result is the recall result'),
-  recallSite('cadence-core/workflows/plan.md', 'recall "<key terms from the phase goal>"',
+  recallSite('cadence-core/workflows/plan-spawn.md', 'recall "<key terms from the phase goal>"',
     'under the threshold, same call and same reason as the context.md site'),
   recallSite('cadence-core/workflows/debug.md', 'recall "<key terms from the symptom / bug description>"',
     'under the threshold, same reason as the other two consumers'),
@@ -144,11 +144,11 @@ export const BULK_OUTPUT = Object.freeze([
   // composition block; the row moved, the prescription is byte-identical
   gitDiffSite('cadence-core/references/review-cross-model.md', 'git diff <base_ref>..<head_ref>', 'redirect'),
   gitDiffSite('cadence-core/references/review-triggers.md', 'git diff <pre-plan HEAD>..HEAD', 'file',
-    'shape (c) DESCRIBES what the fire site already did - the orchestrator writes the range to a file and passes that path - so the destination is in the sentence rather than on the call, and workflows/execute.md is the surface that issues it'),
-  gitDiffSite('cadence-core/workflows/execute.md', 'git diff {pre-plan HEAD}..HEAD', 'file',
+    'shape (c) DESCRIBES what the fire site already did - the orchestrator writes the range to a file and passes that path - so the destination is in the sentence rather than on the call, and workflows/execute-review.md is the surface that issues it'),
+  gitDiffSite('cadence-core/workflows/execute-review.md', 'git diff {pre-plan HEAD}..HEAD', 'file',
     'the step writes it to `<plandir>/records/reports/plan-<k>-risk.diff` and fires with that path; the destination is on the next line of the same sentence, which is why the row settles the occurrence and the scan does not'),
   gitDiffSite('cadence-core/workflows/task.md', 'git diff <the echoed start sha>..HEAD', 'file',
-    'the step writes it to `.planning/tasks/{slug}/risk-task-{slug}.diff` and fires with that path, exactly as execute.md does'),
+    'the step writes it to `.planning/tasks/{slug}/risk-task-{slug}.diff` and fires with that path, exactly as execute-review.md does'),
 
   // --- git diff: the three that describe a call another agent runs -----------
   // a Task-dispatched reviewer inherits the cwd and re-runs the command in
@@ -164,7 +164,7 @@ export const BULK_OUTPUT = Object.freeze([
     'the arm names the command the REVIEWER re-runs in the cwd it inherits, and where shape (b) redirects it into the payload scratch file it is that same prescription written again, so this surface issues nothing of its own'),
   reviewerDiffSite('cadence-core/workflows/debug.md',
     'a description of the command the reviewer runs in the cwd it inherits, never one this workflow issues'),
-  reviewerDiffSite('cadence-core/workflows/verify.md',
+  reviewerDiffSite('cadence-core/workflows/verify-failures.md',
     'a description of the command the reviewer runs in the cwd it inherits, never one this workflow issues'),
 
   // --- git diff: the examined sites that prescribe no bulk output ------------

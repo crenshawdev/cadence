@@ -410,6 +410,8 @@ export const CONTRACTS = {
       '--head': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--staged': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
       '--surfaces': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // the ignored nested clone the range was made in, as `story range --repo` names it: the seam reads both refs and the diff there and refuses any other directory
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // The completion gate. --phase alone keeps plan-level matching; the optional named range (--plan --base plus
     // exactly one of --head and --staged) needs a record for that scope, so an earlier narrower range can't satisfy a
@@ -425,6 +427,8 @@ export const CONTRACTS = {
       '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--head': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--staged': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      // the ignored nested clone the named range is read in, as on the run row; it goes with the named range, never the phase-wide answer
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // The adjudication record a blocking or adjudicated fire leaves beside its REVIEW-<trigger>-<discriminator>.md.
     adjudication: {
@@ -449,6 +453,8 @@ export const CONTRACTS = {
       // --task names the task slug when a task fires, so the record lands in .planning/tasks/<slug>/, not in a
       // phase directory a task doesn't have (/cad-task has no phase). Optional: a phase fire passes nothing.
       '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // the ignored nested clone the range was made in: both refs, the citations and fix_file are read there, and the record still lands in the project
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // The adjudicated gate's REVIEW-<trigger>-<discriminator>.md: Markdown, six headings per survivor. --base and
     // --head ride the file's header; fireIdentity requires both, as it does for the record and the queue member.
@@ -537,6 +543,8 @@ export const CONTRACTS = {
       // --task is 4.5.1's story form, whose member sits beside its REVIEW file for the land there to read; the old path's
       // land walks the two phase homes only, so the handler refuses it on an old-path project
       '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // the ignored nested clone the range was made in: both refs resolve there, and the member still lands in the project
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // The queue as a whole: every member with no ADJUDICATION sibling, across both homes. --phase is optional here
     // because the writers name one fire and this reader answers about the tree. Present, it takes the phase type so
@@ -1051,6 +1059,10 @@ export const CONTRACTS = {
       // --why's path transport: a reason drawn from agent output rides a file, since $(...) inside a double-quoted shell word runs before Node starts
       '--why-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the hold's lift: --id is a held story whose fix needed no split; held is emptied and nothing else changes
+    'story unhold': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // what one role reads for a story (D-19): --id the story, --sprint the sprint that lists it, --role story, executor or verifier; --out-dir is where the file is written
     // (outside the agile folder, none means compose and check only) and --main-root the main tree's root, which makes the paths it names absolute there
     'story brief': {
@@ -1071,7 +1083,7 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the story's commits: --first and --last are the commits a build started from and ended at, --start opens a main-tree build's range at the sprint branch's tip, --expect-first and --expect-token make a close refuse when the open range starts elsewhere or is another start's
+    // the story's commits: --first and --last are the commits a build started from and ended at, --start opens a main-tree build's range at the sprint branch's tip, --expect-first and --expect-token make a close refuse when the open range starts elsewhere or is another start's, --repo names the ignored nested clone the commits were made in
     'story range': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--first': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -1079,6 +1091,7 @@ export const CONTRACTS = {
       '--start': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
       '--expect-first': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--expect-token': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // a sprint's number is --id, and the story it takes is --story
     'sprint add': {
