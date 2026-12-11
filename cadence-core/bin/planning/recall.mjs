@@ -7,6 +7,8 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PHASE_DIR_NAME, fail, intFlag, memoryBackend, ok, read } from './core.mjs';
 import { buildIndex, search } from '../lib/bm25.mjs';
+import { agileDir, backlogFile } from '../lib/agile-paths.mjs';
+import { readBacklog } from '../lib/agile-backlog.mjs';
 import { archivePath } from '../lib/planning-store.mjs';
 import { captureHome, filedHome, fromRoot, onAgilePath } from '../lib/project-homes.mjs';
 import {
@@ -56,11 +58,20 @@ function cmdRecall(dir, query, opts) {
       }
     }
   }
-  const captureFile = captureHome(dir);
-  const capture = read(captureFile);
-  if (capture) for (const item of parseCaptureSnippets(capture)) {
-    corpus.push({ text: item.text, source: fromRoot(dir, captureFile),
-      ...(item.phase !== undefined ? { phase: item.phase } : {}) });
+  if (onAgilePath(dir)) {
+    // the agile path's captures are backlog items, cut ones too; a backlog that doesn't read valid adds nothing, since recall never blocks
+    const file = backlogFile(agileDir(dir));
+    const got = readBacklog(file);
+    if (got.ok) for (const it of got.backlog.items) {
+      corpus.push({ text: [it.name, ...it.done_when].join('\n'), source: fromRoot(dir, file) });
+    }
+  } else {
+    const captureFile = captureHome(dir);
+    const capture = read(captureFile);
+    if (capture) for (const item of parseCaptureSnippets(capture)) {
+      corpus.push({ text: item.text, source: fromRoot(dir, captureFile),
+        ...(item.phase !== undefined ? { phase: item.phase } : {}) });
+    }
   }
   // ARCHIVE.md goes last so appending leaves every corpus index alone, and a tree without it emits the same bytes
   // one flat ranking with the live rows, no recency term or cap; archived rows can crowd live hits, the accepted cost

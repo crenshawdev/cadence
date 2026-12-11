@@ -33,6 +33,7 @@
     "coverage",
     "self-verify",
     "typecheck",
-    "plugin-validate"
+    "plugin-validate",
+    "windows-suite-end"
   ]
 }

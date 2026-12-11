@@ -15,7 +15,7 @@ import { atomicWrite, withPlanningFileLock } from './lib/planning-store.mjs';
 import {
   AGILE_DECLINED_PREAMBLE, AGILE_FILED_PREAMBLE, appendDeclinedRow, appendFiledRow, parseDeclinedRows, parseFiledRows,
 } from './lib/planning-files.mjs';
-import { declinedHome, ensureLedgerDir, filedHome, fromRoot, missingRelease, onAgilePath } from './lib/project-homes.mjs';
+import { convertingRefusal, declinedHome, ensureLedgerDir, filedHome, fromRoot, missingRelease, onAgilePath } from './lib/project-homes.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
 import { redactUrl } from './lib/redact-url.mjs';
@@ -737,8 +737,11 @@ try {
     const dir = arg(cmd, '--dir') || process.cwd();
     const payload = arg(cmd, '--payload');
     // before the tracker is asked for anything: an issue filed with nowhere to record it would be filed again
+    const converting = convertingRefusal(join(dir, '.planning'));
     const missing = missingRelease(join(dir, '.planning'));
-    if (missing !== null) {
+    if (converting !== null) {
+      emit({ ok: false, reason: 'agile-needs-converting', detail: converting.detail, hint: converting.hint });
+    } else if (missing !== null) {
       emit({ ok: false, reason: 'no-release', detail: missing,
         hint: 'finish the start, then re-run this step - nothing has been filed and no finding is lost' });
     } else if (cmd === 'unfixed') cmdUnfixed(dir, payload);

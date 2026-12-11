@@ -7,6 +7,291 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-11
+
+### Added
+
+- **`/cad-agile` adds an epic, and asks its setup questions once, the first
+  time.** With `--brief <folder>` a Seldon design becomes one epic, each section
+  of its `epics.md` a rough backlog item in Seldon's build order with its "done
+  when" lines word for word. The same design added again is refused, naming the
+  epic it made. Without `--brief` it asks the epic's name, what it should
+  achieve and its rough items. Open sprints and stories don't stop it. The first
+  run asks, before anything is written, every setup question the project hasn't
+  answered: the outside reviewers, the forge, the risk surfaces, the release
+  branch's name (`git.release_branch_name`), a git name and email when git has
+  none, written to this repository's git config only, whether to keep the
+  records local when git ignores the planning folder and records are set to be
+  committed (`planning.commit_docs`), and the testing policy. A later step that
+  finds one unanswered refuses and names `/cad-agile`. On an
+  old-path project the old files move into `.planning/_archive-old-path/` byte
+  for byte. Tests: `tests/agile-intake.test.mjs`, `tests/agile-setup.test.mjs`,
+  `tests/agile-step.test.mjs`, `tests/agile-switch.test.mjs`.
+- **Epics, sprints, stories and one ordered backlog, written only through
+  Cadence's script.** They are JSON under `.planning/agile/`, `agile.mjs` makes
+  every write, and a record that doesn't read as valid is refused. A story moves
+  from backlog to ready, in-progress, review and done, waits for the stories it
+  builds on, and reaches done only through its check's result. A sprint takes
+  one epic's stories plus any standalone ones, and goes to review only once each
+  story is done, held back by the build, or waiting on a held one.
+  `/cad-capture` on an agile project adds one backlog item at the bottom, and
+  its todo, seed and note kinds and `--phase` don't apply there. The new
+  `/cad-backlog` shows the backlog in order and moves one entry a call, or drops
+  an item, whose ID is never used again. Tests: `tests/agile-records.test.mjs`,
+  `tests/agile-moves.test.mjs`, `tests/agile-sprints.test.mjs`,
+  `tests/agile-backlog.test.mjs`, `tests/agile-next.test.mjs`.
+- **`/cad-next` takes the agile path's next step, and the first is
+  refinement.** One read-only call names the step from the records: refinement,
+  sprint planning, the build, the sprint's review or the retrospective, and the
+  run takes that one step and stops. Refinement runs on the release branch, says
+  how many entries at the top of the backlog it will refine and why, and
+  proposes each item's stories: what each delivers, acceptance lines Cadence can
+  check, the files it will change, the stories it builds on and a size of S, M
+  or L. No story is written until you approve the sizes. An L story is split
+  where something is unknown and is never built. Tests:
+  `tests/agile-step.test.mjs`, `tests/agile-next.test.mjs`,
+  `tests/agile-backlog.test.mjs`.
+- **The agile path builds on a release branch off main and a branch per sprint
+  off that.** The first step that needs the release branch makes it from main
+  under the name setup recorded. Each sprint builds on `cadence/sprint-<n>`,
+  made from the release branch, and an accepted sprint merges back into it. A
+  merge that collides stops with the conflicted files listed and HEAD, the index
+  and the tree as they were. A merge or a pick refuses before it would write
+  over an ignored file, and every switch onto the release branch that a workflow
+  runs carries `--no-overwrite-ignore`. `/cad-task` on an agile project is an
+  urgent fix: it branches off main, merges into main and pulls main into the
+  release branch. A collision on the merge into main stops with the files listed
+  and the fix left on its branch. A collision on the pull into the release
+  branch asks whether an agent or you settle it, and an agent's fix is reviewed
+  like any other change. Tests:
+  `tests/agile-branches.test.mjs`, `tests/agile-merges.test.mjs`,
+  `tests/agile-fix.test.mjs`, `tests/agile-tasks.test.mjs`.
+- **Sprint planning suggests a set of ready stories, and you pick the sprint.**
+  `/cad-next` lists the ready stories in backlog order with their sizes, epics
+  and the stories they build on, and marks a suggested set with its reason once
+  the set passes the script's check. You take it or name your own. The planned
+  sprint keeps the "done when" lines of each item its stories come from. Nothing
+  on the agile path is sized or timed in hours or days: a set's size is its
+  count of S and M stories. Tests: `tests/agile-ready.test.mjs`,
+  `tests/agile-sprint-planning.test.mjs`, `tests/agile-sizes.test.mjs`.
+- **`/cad-next` builds a sprint's stories on its branch, and a story is done
+  only when every acceptance line passes.** Each story is planned just before
+  it's built, by the planner, or by the session itself when the story is at or
+  under `workflow.inline_plan_threshold`. The plan checker
+  (`workflow.plan_check`) and the plan and diff reviews run as your settings
+  say, the same for every story whatever its size. A story that touches a risk
+  surface always gets a blocking risk review, whatever
+  `review.triggers.risk_surface.gate` holds. A review at the `adjudicated` gate
+  and the blocking risk review have their findings ruled by checker agents, as
+  on the old path, when the host has the `Workflow` tool. Elsewhere the session
+  rules them. Stories that build on nothing unfinished and share no file are
+  built side by side in their own worktrees when `parallelization.enabled` and
+  `parallelization.use_worktrees` are on, the wave holds two or more ready
+  stories, the host has the `Workflow` tool and forks a worktree from HEAD, and
+  no story reaches a nested repository. Otherwise the wave builds one at a time
+  in the main tree. The verifier checks each line at the branch's head, and a
+  failed story gets one fix round. A plan over `workflow.max_plan_tasks` holds
+  the story back, unbuilt, for the sprint's review, and
+  `agile.mjs story unhold --id <story>` lifts a hold whose fix needs no split.
+  When a story's file list falls short, the planner plans it with the file it
+  needs and lists it under `Files to add:`, and the build asks once whether to
+  add those files or hold the story. A story's commits carry the
+  scope `<sprint>-<story ID>`, as in `feat(2-ST-4): ...`, its record keeps
+  the range it built, and the build names any commit in that range that isn't
+  the story's. A run that plans stories ends once their plans are
+  checked and reviewed, saved in the story records, and the next run builds
+  them. One run builds one wave, and the next run finishes what a stopped one
+  left. Tests: `tests/agile-build.test.mjs`,
+  `tests/agile-wave.test.mjs`, `tests/agile-result.test.mjs`,
+  `tests/agile-hold.test.mjs`, `tests/agile-range.test.mjs`.
+- **The sprint review shows what the sprint delivered, and you accept it or say
+  what isn't right.** With `review.triggers.diff.when` at `phase_end`, one diff
+  review runs over the sprint's branch first. `/cad-next` then shows each story
+  with its acceptance lines and what each check showed, every review's findings
+  and how each was handled, and the "done when" lines the sprint aimed at. An
+  accepted sprint lands on the release branch. When something isn't right you
+  choose, every time: send it back, so the stories you're satisfied with land
+  through a branch whose suite has to pass and the rest return to the backlog as
+  ready, or fix it inside the sprint with a fix story you approve, the sprint
+  staying open until it's accepted. Approved fix stories are written in one
+  write, and a sprint whose accepted work was already merged into the release
+  branch takes none. A send-back's suite refuses an untracked file outside
+  `.planning/` before it runs, and its merge goes only onto the release tip its
+  checks accepted, starting again when the release branch has moved outside the
+  agile records. An advisory review's findings are listed as raised with no
+  ruling, and a review that ran and has no recorded outcome is named as never
+  settled. A stopped review picks up where it stopped.
+  Tests: `tests/agile-review.test.mjs`, `tests/agile-landing.test.mjs`,
+  `tests/agile-sprints.test.mjs`, `tests/agile-review-calls.test.mjs`.
+- **`/cad-release` cuts a release when you decide to.** It ships the stories of
+  every sprint whose review has finished since the last release. Each story
+  names the requirements it covers, and a cut fills them from its backlog item.
+  The release shows the stories by epic and which requirements ship and which
+  are still open, without stopping for the open ones. It asks for the version,
+  writes `releases/<version>/release.json` and renders the notes from it,
+  merges the release branch into main with a merge commit and an annotated tag,
+  and moves the release branch to main. It pushes nothing and closes no epic.
+  `/cad-land` pushes, and on an agile project it makes no tag of its own and
+  offers to push the one `/cad-release` made. A run stopped partway is finished
+  by the next one. Tests:
+  `tests/agile-release.test.mjs`, `tests/agile-release-git.test.mjs`,
+  `tests/agile-release-run.test.mjs`.
+- **`/cad-next` runs the retrospective once a sprint's review has finished.** It
+  runs for an accepted sprint and for a sent-back one, on the release branch,
+  and closes the sprint after it. The script writes the Evidence from the story
+  records and the run record, Cadence drafts what went well, what could be
+  better and what to change next from it, and you approve the draft or change
+  it. Each Change next line becomes a backlog item with no
+  epic. A lesson becomes a standing rule only once it is linked to a lesson in
+  another sprint's retrospective and cites a commit of the sprint's stories, and
+  every later story's plan and build follow the standing rules. Tests:
+  `tests/agile-retro.test.mjs`, `tests/agile-rules.test.mjs`,
+  `tests/agile-retrospective.test.mjs`, `tests/agile-next.test.mjs`.
+- **`/cad-agile` converts a project from the 4.5.0 to 4.7.0 agile path, and
+  still switches an old-path project once its release has landed.** On a project
+  the agile path of Cadence 4.5.0 to 4.7.0 made, `/cad-agile` offers to convert
+  it: the open release becomes one epic, each unfinished story, and each
+  unfinished epic not yet cut into stories, becomes a backlog item, and its open
+  captures become backlog items too. Finished work, the old project file and the
+  old capture file are archived in `.planning/agile/_archive-4.5/`. Every other
+  command's refusal of such a project names `/cad-agile`, and a conversion
+  stopped partway is finished by the next run. The switch from the old path
+  still waits until the release has landed: no open cycle, no deferred finding
+  waiting for a ruling and no carried risk rulings. It copies the open work as
+  it archives: open captures become backlog items, the open requirements and
+  the highest number of each prefix go to `.planning/agile/REQUIREMENTS.md`,
+  five sections of the project file are carried (What This Is, Core Value, Out
+  of Scope, Constraints and Key Decisions), and the two ledgers are copied. The
+  list it shows before asking includes what is copied, and `config.json` and the
+  code map stay where they are. `/cad-agile --brief` refuses a design whose
+  requirement IDs are at or below a carried highest. Tests:
+  `tests/agile-carry.test.mjs`, `tests/agile-convert.test.mjs`,
+  `tests/agile-conversion.test.mjs`, `tests/agile-journeys.test.mjs`,
+  `tests/agile-stops.test.mjs`.
+- **The old path stays supported beside the agile path, and tests now hold two
+  of its promises.** What changes on an old-path project is listed in this
+  entry: the lease check reads nested repositories, a plan's risk check needs
+  every fired range settled, four workflows read their later steps from section
+  files, and an agent with REPL batches its probes. A plan over
+  `workflow.max_plan_bytes` is reported with its figure and `/cad-plan` goes on
+  with no second planner run, as it has since 4.5.0. The task ceiling and the
+  executor brief's limit keep their one re-dispatch. An old-path project keeps
+  its commit-to-main setting, `git.integration_branch: trunk`,
+  `git.auto_branch: off` and `git.on_protected: allow`. Branch advice on `main`
+  answers stay, the guard lets the commit through, and a switch to the agile
+  path leaves those keys in `config.json` as they were. The agile path's steps
+  switch to the release branch or the sprint's branch themselves, whatever those
+  three keys hold. Tests:
+  `tests/workflow-plans.test.mjs`, `tests/git-branch.test.mjs`,
+  `tests/git-guard.test.mjs`, `tests/agile-switch.test.mjs`.
+- **A story whose files sit in a nested repository goes through the same
+  gates.** A nested repository is a git repository inside the project that the
+  project's own repository ignores, such as a clone holding the tests or the
+  docs. The lease check reads the staged files of every nested repository a
+  declared file reaches, for an old-path plan as for a story, so an undeclared
+  file staged in a clone is refused by its project path. A story records a
+  commit range for each repository it committed in: `agile.mjs story range`
+  takes `--repo <dir>`, the entry names the repository, and a clone's commits
+  are checked against what the clone has checked out, with no branch made and
+  no merge done in the clone. The build
+  runs the risk check and the diff review once for each range entry, with
+  `--repo` on `risk-check run`, `risk-check status`, `adjudication` and
+  `deferred record`, and a clone's review records stay in the project's story
+  records. A story whose files reach a nested repository builds in the main
+  tree, one at a time, since a worktree holds no ignored clone. Tests:
+  `tests/planning-lease-check.test.mjs`, `tests/agile-range.test.mjs`,
+  `tests/risk-diff.test.mjs`, `tests/agile-review-calls.test.mjs`,
+  `tests/agile-wave.test.mjs`, `tests/planning-adjudication.test.mjs`,
+  `tests/planning-deferred.test.mjs`, `tests/arg-contract.test.mjs`.
+
+### Changed
+
+- **The agile path is rebuilt around sprints, and `/cad-agile` no longer runs
+  every step.** In 4.5.0 to 4.7.0, `/cad-agile` started a release, refined an
+  epic, built its stories, asked you to accept the finished epic and closed the
+  release. Now `/cad-agile` adds an epic, `/cad-next` takes each step after it
+  and `/cad-release` cuts a release, and work is built and reviewed a sprint at
+  a time. A project moved to this agile path is marked so Cadence 4.7.0 refuses
+  it and says to update Cadence. Tests: `tests/agile-step.test.mjs`,
+  `tests/agile-next.test.mjs`, `tests/project-state.test.mjs`.
+- **`/cad-next` marks the safe point after each step it finishes.** 4.6.0
+  marked one after each `/cad-agile` step. Here `/cad-agile` only adds an epic
+  and `/cad-next` takes the steps, so the mark moved with them: after a
+  refinement, a sprint planning, a wave's planning, a build wave, a review or a
+  retrospective that finished, Headroom's auto-clear is handed
+  `/cadence:cad-next`. It's marked only while `agile.mjs step` names a step, and
+  not again until HEAD, the step or a story record has moved, so a step that
+  keeps stopping gets one retry at most. The old
+  path's commands mark theirs as 4.6.0 does. Tests:
+  `tests/clear-point.test.mjs`.
+- **Four old-path workflow files are each a core that reads its other steps
+  when a run reaches them.** `execute.md`, `plan.md`, `new-project.md` and
+  `verify.md` each keep their main steps. The rest moved, with its wording as it
+  was, into 11 section files, three each for `execute.md`, `plan.md` and
+  `verify.md` and two for `new-project.md`, and the session reads one at the
+  step that needs it. A run that never reaches a step never reads its section,
+  so `verify.md` reads `verify-failures.md` only when an item failed. The agile
+  path's `build.md`, new in this release, is built the same way with five
+  section files. Tests: `tests/deferred-reads.test.mjs`,
+  `tests/agile-build.test.mjs`, `tests/seam-calls.test.mjs`.
+- **A story's reviews follow your review settings, and the default reviews less
+  than 4.7.0 did.** In 4.5.0 to 4.7.0, a story whose risk check matched nothing
+  was reviewed by every reviewer `review.reviewers` names, and how findings
+  were handled was asked once per epic. Now a story's diff review follows
+  `review.triggers.diff.gate`, which is `off` until you set it, so by default a
+  story with no risk match gets no diff review. A risk match is reviewed at
+  `blocking` whatever `review.triggers.risk_surface.gate` holds, where 4.7.0
+  followed that gate. Each review's gate decides how its findings are handled,
+  and nothing is asked once per epic. Source:
+  `cadence-core/workflows/build-review.md`, `cadence-core/config.schema.json`.
+- **`/cad-release` leaves the manifest and the CHANGELOG alone.** In 4.5.0 to
+  4.7.0, closing a release on a plugin project set the version in
+  `.claude-plugin/plugin.json` and turned the CHANGELOG's Unreleased section
+  into the release's entry. `/cad-release` does neither. With `git.auto_close`
+  on, a release no longer goes on to land. Source:
+  `cadence-core/workflows/release.md`.
+- **`git.release_branch_name` names the agile path's branch.**
+  `git.integration_branch_name` named it in 4.5.0 to 4.7.0, and names no branch
+  on an agile project. Source: `cadence-core/config.schema.json`.
+- **The docs describe both paths as 5.0 runs them.** The guide has a section on
+  the agile path, with pages on starting with `/cad-agile`, the backlog and
+  refinement, sprint planning, the build, the sprint review, the retrospective,
+  releasing with `/cad-release`, and switching or converting a project. Its
+  front page names 5.0.0 and both paths, getting started explains how to choose
+  one, the old-path pages on the first phase, planning and executing,
+  verifying, reviews, publishing and pausing each say they describe the old
+  path, the command reference names the path each command runs on, the records
+  page covers `.planning/agile/`, and the git settings page describes main, the
+  release branch, sprint branches and urgent fixes. `WORKFLOW.md` and
+  `EXAMPLE.md` give each path its own section, `METHOD.md` describes what runs
+  inside the agile path's commands, `INTERNALS.md` is corrected where it no
+  longer matched the code, and `COST.md` states the path and version each
+  figure was measured on, with no figure changed. The docs are in
+  [crenshawdev/cadence-docs](https://github.com/crenshawdev/cadence-docs), at
+  the commit `.github/docs-pin` names.
+
+### Fixed
+
+- **An agent with REPL batches its probes in one script.** Every agent has
+  listed `REPL` since 4.5.2, but nothing said how to use it, so a planner in a
+  Code Mode session kept its direct Bash and Read calls and added a REPL round
+  trip on top. The rule every agent preloads now says to put a step's
+  independent probes in one REPL script. Without REPL, agents batch in one
+  message as before. Files: `skills/cad-shared-rules/SKILL.md`; every agent
+  preloading it is pinned by `tests/rung-agent.test.mjs`.
+- **A plan's own risk check needs an outcome for every range it fired on.**
+  `risk-check status`, asked about one plan's range, now also needs a recorded
+  outcome for every other risk review that fired for that plan, as the
+  phase-wide check already did. Before, a review over a fix's commits that
+  stopped before its outcome was recorded let its plan pass. A story's check on
+  the agile path follows the same rule. Tests: `tests/risk-diff.test.mjs`.
+- **The switch to the agile path no longer fails when git ignores something it
+  moves or copies.** The switch asked git which of those paths are ignored in a
+  form git refuses, so it learned of none, and `git add` then stopped on an
+  ignored one. It now asks through `git check-ignore --stdin`, leaves the
+  ignored paths out and stages the rest. Tests:
+  `tests/agile-conversion.test.mjs`.
+
 ## [4.7.0] - 2026-12-04
 
 ### Added
@@ -3964,6 +4249,7 @@ about the code.
   sample size beside the claim. Counting a field across a corpus is not parsing
   it, and the parse is what fails.
 
+[5.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.0.0
 [4.5.1]: https://github.com/crenshawdev/cadence/releases/tag/v4.5.1
 [4.5.0]: https://github.com/crenshawdev/cadence/releases/tag/v4.5.0
 [4.4.4]: https://github.com/crenshawdev/cadence/releases/tag/v4.4.4

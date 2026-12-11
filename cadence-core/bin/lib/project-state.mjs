@@ -16,8 +16,14 @@ export { statePath };
 /** The layout this code writes and reads. Bump it when the file's shape changes. */
 export const STATE_LAYOUT = 1;
 
-/** The layout the agile path's marker carries. Only `markAgile` writes it, so `STATE_LAYOUT` skips this number when it's bumped. */
-export const AGILE_LAYOUT = 2;
+/**
+ * The layout the agile path's marker carries. Only `markAgile` writes it. It sits above Cadence 4.5.1's own agile layout of 2,
+ * so 4.5.1 and older refuse it as newer, and a future `STATE_LAYOUT` bump skips both 2 and 3.
+ */
+export const AGILE_LAYOUT = 3;
+
+/** Cadence 4.5.1's agile marker: layout 2 with `path: 'agile'`. This Cadence refuses it as a project that needs converting. */
+const LEGACY_AGILE_LAYOUT = 2;
 
 /** What the marker names, so a newer old-path layout that reuses the number can't read as the marker. */
 const AGILE_PATH = 'agile';
@@ -124,7 +130,7 @@ function serialize(state) {
 
 /**
  * @typedef {{kind: 'absent'} | {kind: 'valid', state: ProjectState}
- *   | {kind: 'invalid', reason: 'not-json' | 'no-stamp' | 'newer-layout' | 'agile-path' | 'bad-shape' | 'unreadable', detail: string}} StateRead
+ *   | {kind: 'invalid', reason: 'not-json' | 'no-stamp' | 'newer-layout' | 'agile-path' | 'agile-needs-converting' | 'bad-shape' | 'unreadable', detail: string}} StateRead
  */
 
 /**
@@ -147,6 +153,10 @@ function judge(text) {
   }
   if (layout === AGILE_LAYOUT && raw.path === AGILE_PATH) {
     return { kind: 'invalid', reason: 'agile-path', detail: 'this project is on the agile path' };
+  }
+  if (layout === LEGACY_AGILE_LAYOUT && raw.path === AGILE_PATH) {
+    return { kind: 'invalid', reason: 'agile-needs-converting',
+      detail: "the agile path of Cadence 4.5.0 to 4.7.0 made this project and it needs converting" };
   }
   if (layout > STATE_LAYOUT) {
     return { kind: 'invalid', reason: 'newer-layout',
@@ -197,13 +207,14 @@ export function recordsReady(planningRoot) {
 }
 
 /**
- * @typedef {{ok: true, changed: boolean} | {ok: false, reason: 'bad-shape' | 'newer-layout' | 'agile-path' | 'state-present'
- *   | 'cycle-open' | 'records-unwritable' | 'state-locked' | 'write-failed', detail: string}} StateWrite
+ * @typedef {{ok: true, changed: boolean} | {ok: false, reason: 'bad-shape' | 'newer-layout' | 'agile-path' | 'agile-needs-converting' | 'state-present'
+ *   | 'cycle-open' | 'records-unwritable' | 'state-locked' | 'write-failed'
+ *   | 'state-absent' | 'old-path' | 'not-json' | 'no-stamp' | 'unreadable', detail: string}} StateWrite
  */
 
 /**
  * Write the state to disk while the lock is held. An unchanged state writes nothing, so a second identical write
- * leaves the same bytes and the same mtime. A newer layout or the agile marker on disk is never replaced; any other
+ * leaves the same bytes and the same mtime. A newer layout, either agile marker or a project that needs converting on disk is never replaced; any other
  * invalid file is, since that is how a damaged one is rebuilt.
  * @param {string} file @param {ProjectState} state
  * @returns {StateWrite}
@@ -214,7 +225,7 @@ function commit(file, state) {
   try { prior = readFileSync(file, 'utf8'); } catch { /* absent, the first write */ }
   if (prior !== null) {
     const was = judge(prior);
-    if (was.kind === 'invalid' && (was.reason === 'newer-layout' || was.reason === 'agile-path')) {
+    if (was.kind === 'invalid' && (was.reason === 'newer-layout' || was.reason === 'agile-path' || was.reason === 'agile-needs-converting')) {
       return { ok: false, reason: was.reason, detail: was.detail };
     }
     if (prior === next) return { ok: true, changed: false };
@@ -277,12 +288,37 @@ export function markAgile(planningRoot, copyTo) {
     if (switching && was.state.cycleOpen) return { ok: false, reason: 'cycle-open', detail: `${file} holds a cycle opened since the switch judged it landed` };
     // under the lock every old-path writer takes, so the copy is the state the marker replaces, byte for byte
     if (switching) durableWrite(copyTo, readFileSync(file));
-    atomicWrite(file, `${JSON.stringify({ [STAMP_KEY]: AGILE_LAYOUT, path: AGILE_PATH }, null, 2)}\n`);
+    atomicWrite(file, AGILE_MARKER);
     return { ok: true, changed: true };
   });
 }
 
-/** The invalid states a rebuild may replace: ones it read and judged. A newer layout or a file it could not read is not one. */
+/**
+ * The conversion's one write to the state file: the layout-2 agile marker becomes the layout-3 one, the bytes markAgile writes for a new project.
+ * A marker that is already layout 3 is left as it is. Anything else, an absent file included, is refused untouched: no project but a 4.5.x agile one converts.
+ * @param {string} planningRoot
+ * @returns {StateWrite}
+ */
+export function convertAgile(planningRoot) {
+  // an absent file is refused before the lock, which would make the records folder
+  if (readState(planningRoot).kind === 'absent') return { ok: false, reason: 'state-absent', detail: 'there is no state file, so no 4.5.x agile project to convert' };
+  return locked(planningRoot, (file) => {
+    const was = readState(planningRoot);
+    if (was.kind === 'invalid' && was.reason === 'agile-path') return { ok: true, changed: false };
+    if (was.kind === 'invalid' && was.reason === 'agile-needs-converting') {
+      atomicWrite(file, AGILE_MARKER);
+      return { ok: true, changed: true };
+    }
+    if (was.kind === 'absent') return { ok: false, reason: 'state-absent', detail: 'there is no state file, so no 4.5.x agile project to convert' };
+    if (was.kind === 'valid') return { ok: false, reason: 'old-path', detail: `${file} holds an old-path state, which a switch takes and a conversion never does` };
+    return { ok: false, reason: was.reason, detail: `${file}: ${was.detail}` };
+  });
+}
+
+/** The agile marker's bytes, which a new project and a converted one both hold. */
+const AGILE_MARKER = `${JSON.stringify({ [STAMP_KEY]: AGILE_LAYOUT, path: AGILE_PATH }, null, 2)}\n`;
+
+/** The invalid states a rebuild may replace: ones it read and judged. A newer layout, an agile marker or a file it could not read is not one. */
 export const REBUILDABLE = ['not-json', 'no-stamp', 'bad-shape'];
 
 /**
@@ -291,18 +327,18 @@ export const REBUILDABLE = ['not-json', 'no-stamp', 'bad-shape'];
  * valid one may hold what no artifact does. `afterWrite` renders the views under the same lock, as in `updateState`.
  * @param {string} planningRoot @param {ProjectState} state @param {(state: ProjectState) => void} [afterWrite]
  * @returns {(StateWrite & {ok: true, was: StateRead['kind'] | string}) | (Exclude<StateWrite, {ok: true}> & {stateWritten?: boolean})
- *   | {ok: false, reason: 'newer-layout' | 'agile-path' | 'unreadable', detail: string}}
+ *   | {ok: false, reason: 'newer-layout' | 'agile-path' | 'agile-needs-converting' | 'unreadable', detail: string}}
  */
 export function rebuildState(planningRoot, state, afterWrite) {
   const shaped = shapeOf(state);
   if (shaped.ok === false) return { ok: false, reason: 'bad-shape', detail: shaped.detail };
-  const box = /** @type {{was: string, refused: {reason: 'newer-layout' | 'agile-path' | 'unreadable', detail: string} | null, committed: boolean}} */ ({ was: 'absent', refused: null, committed: false });
+  const box = /** @type {{was: string, refused: {reason: 'newer-layout' | 'agile-path' | 'agile-needs-converting' | 'unreadable', detail: string} | null, committed: boolean}} */ ({ was: 'absent', refused: null, committed: false });
   const wrote = locked(planningRoot, (file) => {
     const now = readState(planningRoot);
     box.was = now.kind === 'invalid' ? now.reason : now.kind;
     if (now.kind !== 'invalid') return { ok: true, changed: false };
     if (!REBUILDABLE.includes(now.reason)) {
-      box.refused = { reason: /** @type {'newer-layout' | 'agile-path' | 'unreadable'} */ (now.reason), detail: `${file}: ${now.detail}` };
+      box.refused = { reason: /** @type {'newer-layout' | 'agile-path' | 'agile-needs-converting' | 'unreadable'} */ (now.reason), detail: `${file}: ${now.detail}` };
       return { ok: true, changed: false };
     }
     const done = commit(file, shaped.state);

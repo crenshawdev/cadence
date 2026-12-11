@@ -11,7 +11,7 @@ import {
 import { requireInt } from '../lib/require-int.mjs';
 import { loadState, phaseListOf } from './state-import.mjs';
 
-// context.md says 3-7 acceptance criteria, new-project.md and adopt.md 2-5 per roadmap phase; nothing counted either
+// context.md says 3-7 acceptance criteria, new-project-roadmap.md and adopt.md 2-5 per roadmap phase; nothing counted either
 // two grammars in one call: CONTEXT via classifyAcceptanceCriteria, ROADMAP's per-phase list via phaseCriteria
 // the four ceilings arrive as flags, not config keys, like plan-size: they're a shape rule on planning documents
 // a report, never a gate: `over` names the phase, its count and the bound it broke, and the workflow decides

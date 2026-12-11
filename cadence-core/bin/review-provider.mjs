@@ -8,13 +8,16 @@
 //   review-provider.mjs review  --provider <openai|gemini|deepseek|deepinfra> --model <id>
 //                               [--effort <level>] [--payload <file>|-]
 //                               [--key-file <path>] [--trigger <name>]
+//                               [--sprint <file> [--story <file>]]
 //       payload (stdin/file): {instruction, artifact} -> {ok, findings[]}
 //       --trigger names the review trigger this call fired for; it rides the provider trace event. Optional.
 //   review-provider.mjs consult --provider <openai|gemini|deepseek|deepinfra> --model <id>
 //                               [--effort <level>] [--payload <file>|-]
-//                               [--key-file <path>]
+//                               [--key-file <path>] [--sprint <file> [--story <file>]]
 //       payload (stdin/file): {situation} -> {ok, angles[]}  (dead-end help)
 //   review-provider.mjs detect-models --provider <openai|gemini|deepseek|deepinfra> [--key-file <path>]
+// --sprint and --story name the agile path's sprint and story files, which an agile call records under; on an agile
+// project with neither the call records nothing
 // --key-file overrides the shared env-file path (config review.key_file); an
 // env-set key still wins over it. Omitted -> the XDG default.
 // The review payload (JSON, from --payload file or stdin) is:
@@ -35,7 +38,7 @@ import { mergeLayers } from './lib/config-merge.mjs';
 import { measure } from './lib/surface-weight.mjs';
 import { appendEvent } from './lib/trace.mjs';
 import { cursorPhase } from './lib/phase-plans.mjs';
-import { onAgilePath } from './lib/project-homes.mjs';
+import { judgeSprintStory } from './lib/project-homes.mjs';
 import { redactUrl, redactCredentials, redactOutbound, redactAndCap, REDACTION_MARK } from './lib/redact-url.mjs';
 import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
 import { isModelId } from './lib/model-id.mjs';
@@ -48,7 +51,7 @@ function ok(obj) { emit({ ok: true, ...obj }); throw DONE; }
 // the trace subject for the running call, set first in each command and read by fail()
 // module-level because fail() is reached from sites without the command's locals; null means no command has begun
 /** @type {{command: string, provider: any, model: any, effort: any,
- *   trigger?: any, started: number, redactions?: number,
+ *   trigger?: any, sprint?: string, story?: string, started: number, redactions?: number,
  *   usage?: ProviderUsage}|null} */
 let activeMeta = null;
 
@@ -59,7 +62,7 @@ let traceRecorded = false;
  * Open the trace bracket for one command, before anything can refuse.
  * Returns the meta so each command passes it as an argument, not module state.
  * @param {string} command
- * @param {{provider: any, model: any, effort: any, trigger?: any}} subject
+ * @param {{provider: any, model: any, effort: any, trigger?: any, sprint?: string, story?: string}} subject
  */
 function beginProviderCall(command, subject) {
   activeMeta = { command, ...subject, started: Date.now() };
@@ -96,6 +99,8 @@ const NEEDS = {
   '--effort': 'a reasoning effort after it: --effort <name>',
   '--payload': 'a payload file after it: --payload <file> (or omit it for stdin)',
   '--trigger': 'a trigger name after it: --trigger <name>',
+  '--sprint': 'a sprint file after it: --sprint <file>',
+  '--story': 'a story file after it: --story <file>',
   '--key-file': 'a path after it: --key-file <env file>',
 };
 
@@ -317,7 +322,7 @@ function tierOf(provider, model) {
  *
  * Never throws, never writes to a stream, never touches the caller's envelope.
  * @param {{command: string, provider: any, model: any, effort: any,
- *   trigger?: any, started: number, redactions?: number,
+ *   trigger?: any, sprint?: string, story?: string, started: number, redactions?: number,
  *   usage?: ProviderUsage}} meta
  * @param {string} outcome the fail() reason, or 'ok'
  * @param {string} [detail]
@@ -327,14 +332,16 @@ function traceProvider(meta, outcome, detail) {
   traceRecorded = true;
   try {
     const root = '.planning';
-    // an agile project has no cursor and runs on phase 0; anywhere else no cursor means no phase, so record nothing
-    const phase = cursorPhase(root) ?? (onAgilePath(root) ? 0 : null);
-    if (phase === null) return;
+    // a named sprint's file takes the phase's slot and the story's the plan's; with no sprint the cursor's phase, and with
+    // neither no phase, so nothing is recorded: an agile project has no cursor
+    const phase = meta.sprint ?? cursorPhase(root);
+    if (phase === null || phase === undefined) return;
     const { warnings } = reviewConfig();
     appendEvent(root, {
       phase,
       family: 'provider',
       event: 'request',
+      ...(meta.story ? { plan: meta.story } : {}),
       command: meta.command,
       provider: typeof meta.provider === 'string' ? meta.provider : null,
       model: typeof meta.model === 'string' ? meta.model : null,
@@ -912,9 +919,10 @@ async function callStructured(adapter, key, reqSpec, meta) {
 async function cmdReview(opts) {
   // first act, before anything can refuse: resolveProvider and the payload checks unwind through fail(), which needs it
   // it's opts.provider, not the resolved one, because bad-provider has none
+  sprintStoryRefusal(opts, 'review');
   const meta = beginProviderCall('review',
     { provider: opts.provider, model: opts.model, effort: opts.effort,
-      trigger: opts.trigger });
+      trigger: opts.trigger, sprint: opts.sprintRel, story: opts.storyRel });
   const { provider, adapter, key, warnings } = resolveProvider(opts, 'review');
   const payload = await readPayload(opts);
   if (!payload || typeof payload.instruction !== 'string' || typeof payload.artifact !== 'string') {
@@ -947,8 +955,9 @@ async function cmdReview(opts) {
 }
 
 async function cmdConsult(opts) {
+  sprintStoryRefusal(opts, 'consult');
   const meta = beginProviderCall('consult',
-    { provider: opts.provider, model: opts.model, effort: opts.effort });
+    { provider: opts.provider, model: opts.model, effort: opts.effort, sprint: opts.sprintRel, story: opts.storyRel });
   const { provider, adapter, key, warnings } = resolveProvider(opts, 'consult');
   const payload = await readPayload(opts);
   if (!payload || typeof payload.situation !== 'string') {
@@ -1041,6 +1050,23 @@ export function detectEnvelope(provider, ids, hintsFile) {
   if (warning) warnings.push(warning);
   const models = classify(provider, kept, hintsFile);
   return warnings.length ? { provider, models, warnings } : { provider, models };
+}
+
+/**
+ * Judge the sprint and story flags before the call's trace bracket opens, so a refusal writes no event. Their paths ride
+ * `opts` as `sprintRel` and `storyRel`. fail() throws, so a refused call never returns here.
+ * @param {Record<string, any>} opts @param {string} cmd
+ */
+function sprintStoryRefusal(opts, cmd) {
+  const judged = judgeSprintStory('.planning', opts.sprint, opts.story);
+  if (judged.ok === false) {
+    fail('bad-args', `${cmd} ${judged.reason}`,
+      'name a plain file inside the agile folder for each, with no space or comma in its path, and give --sprint with --story - then re-run');
+  }
+  else {
+    opts.sprintRel = judged.sprint;
+    opts.storyRel = judged.story;
+  }
 }
 
 /** @param {string[]} [argv] */

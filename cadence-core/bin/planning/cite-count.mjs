@@ -42,7 +42,7 @@ function cmdCiteCount(dir, opts) {
   const { backend, warnings } = memoryBackend(dir);
   const off = backend === 'none';
 
-  // on `none` there's no envelope (workflows/plan.md skips the call), so --payload is neither required nor read
+  // on `none` there's no envelope (workflows/plan-spawn.md skips the call), so --payload is neither required nor read
   // on `builtin` an absent --payload is refused, not fed to stdin, as in cmdAdjudication
   if (!off && opts.payload === undefined) {
     return fail('bad-args',

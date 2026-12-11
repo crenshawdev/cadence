@@ -1,46 +1,73 @@
 // @ts-check
-// agile-setup.mjs - which of a project's setup questions are still open, so a start asks each one once and before it writes
-// pure: merged config and a resolve in, names out
+// agile-setup.mjs - which of a project's setup questions are still open, in the order a first /cad-agile run asks them
+// pure: the merged layers and whether git names who commits come in, names go out; nothing is read or written here
 'use strict';
 
-import { isAcceptedTestScope, isPlainObject } from './config-merge.mjs';
+import { isBranchName } from './config-value.mjs';
+import { deepMerge, isAcceptedTestScope, isPlainObject } from './config-merge.mjs';
 import { forgeRecordComplete } from './forge-decision.mjs';
+import { resolveProtectedBranches } from './protected-branches.mjs';
 import { answeredSurfaces } from './surface-scan.mjs';
 
-/** @param {any} config @param {string[]} path */
-function at(config, ...path) {
-  return path.reduce((v, key) => (isPlainObject(v) ? v[key] : undefined), config);
+/** @typedef {'reviewers' | 'forge' | 'surfaces' | 'release_branch' | 'git_identity' | 'records' | 'testing'} SetupQuestion */
+
+/** @param {any} root @param {string[]} path */
+function at(root, ...path) {
+  return path.reduce((v, key) => (isPlainObject(v) ? v[key] : undefined), root);
+}
+
+// the sprint and fix branches Cadence makes carry these, so a release branch under one would be adopted or refused as theirs,
+// and the bare `cadence` would hold the ref those names sit under, so git could make none of them
+const OWN_PREFIXES = Object.freeze(['cadence/sprint-', 'cadence/fix-']);
+
+/**
+ * The repository layer's release branch name when it passes `isBranchName` but can't be used: a protected branch, at any place in
+ * the merged list (merges into it are by script, where the commit hook's rail never sees them), or one of Cadence's own names, or the folder they sit in.
+ * @param {{layers: {global?: any, repo: any}}} merged what `mergeLayers` answered
+ * @returns {{name: string, why: 'protected' | 'cadence'} | null}
+ */
+export function unusableReleaseBranch({ layers }) {
+  const name = at(layers.repo, 'git', 'release_branch_name');
+  if (!isBranchName(name)) return null;
+  const git = at(deepMerge(layers.global || {}, layers.repo || {}), 'git');
+  if (resolveProtectedBranches(git).includes(name)) return { name, why: 'protected' };
+  return OWN_PREFIXES.some((p) => name.startsWith(p) || p.startsWith(`${name}/`)) ? { name, why: 'cadence' } : null;
 }
 
 /**
- * The questions no config layer answers, in the order they're asked. Testing is last because an answered surface is one
- * of the places its policy tests harder.
- * @param {any} config the merged layers @returns {('forge' | 'surfaces' | 'testing')[]}
+ * The release branch's name: the repository layer's own value when it passes `isBranchName` and `unusableReleaseBranch` doesn't
+ * name it, else null. The one reader of it, so setup, the branch advice, the land and the branch calls all agree on what "answered" means.
+ * @param {{layers: {global?: any, repo: any}}} merged what `mergeLayers` answered
+ * @returns {string | null}
  */
-export function unanswered(config) {
-  /** @type {['forge' | 'surfaces' | 'testing', boolean][]} */
+export function answeredReleaseBranch({ layers }) {
+  const name = at(layers.repo, 'git', 'release_branch_name');
+  return isBranchName(name) && unusableReleaseBranch({ layers }) === null ? name : null;
+}
+
+/**
+ * The questions no layer answers, in the order they're asked. Testing is last because an answered surface is one of the
+ * places its policy tests harder. "Answered" is read off the config, never off a flag saying setup ran.
+ * @param {{config: any, layers: {repo: any}}} merged what `mergeLayers` answered
+ * @param {boolean} identified whether git can name who commits
+ * @param {boolean} [recordsIgnored] whether git's ignore rules cover the agile records
+ * @returns {SetupQuestion[]}
+ */
+export function openQuestions(merged, identified, recordsIgnored = false) {
+  const { config } = merged;
+  /** @type {[SetupQuestion, boolean][]} */
   const questions = [
+    ['reviewers', at(config, 'review', 'reviewers') !== undefined],
     ['forge', forgeRecordComplete({ provider: at(config, 'git', 'forge_provider'), repo: at(config, 'git', 'forge_repo'),
       host: at(config, 'git', 'forge_host') })],
     ['surfaces', answeredSurfaces(at(config, 'review', 'triggers', 'risk_surface', 'surfaces')).answered],
-    ['testing', isAcceptedTestScope(at(config, 'testing', 'scope'))],
+    // repo_only, so only the repository's own layer answers it, which `answeredReleaseBranch` reads
+    ['release_branch', answeredReleaseBranch(merged) !== null],
+    ['git_identity', identified],
+    // committing records git ignores fails at every records commit, so the two settings have to agree before any step runs
+    ['records', at(config, 'planning', 'commit_docs') === false || !recordsIgnored],
+    // the testing policy is honoured from the repository layer alone
+    ['testing', isAcceptedTestScope(at(merged.layers.repo, 'testing', 'scope'))],
   ];
   return questions.filter(([, answered]) => !answered).map(([name]) => name);
-}
-
-/**
- * The reviewers a project names. `dropped` are the outside ones no review that fires would run; one a single review drops
- * still reviews, so it isn't there. With every review off none of them says anything, so all are asked.
- * @param {any} config the merged layers @param {any} resolved what `route.mjs resolve --role cad-reviewer` answered
- * @returns {{list: string[], outside: string[], dropped: string[]}}
- */
-export function namedReviewers(config, resolved) {
-  const wrote = at(config, 'review', 'reviewers');
-  /** @type {string[]} */
-  const list = [...new Set(Array.isArray(wrote) ? wrote.filter((n) => typeof n === 'string' && n) : [])];
-  const triggers = Object.keys(resolved.review);
-  const firing = triggers.filter((trigger) => resolved.review[trigger] !== 'off');
-  const runs = new Set((firing.length ? firing : triggers).flatMap((trigger) => resolved.reviewers[trigger] ?? []));
-  const named = list.filter((n) => n !== 'claude-subagent');
-  return { list, outside: named.filter((n) => runs.has(n)), dropped: named.filter((n) => !runs.has(n)) };
 }

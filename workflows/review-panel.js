@@ -1,12 +1,12 @@
 export const meta = {
   name: 'review-panel',
-  description: 'Run the review panel for one fire: one reviewer agent per local voice, then one checker per raising voice over that voice\'s findings unless checkers is false, and return per voice whether it ran and counts of what it raised and how its checker ruled. The findings and rulings stay in the run\'s journal. Started by the review fire with args, never by hand.',
+  description: 'Run the review panel for one fire: one reviewer agent per local voice, then one checker per raising voice over that voice\'s findings, and return per voice whether it ran and counts of what it raised and how its checker ruled. The findings and rulings stay in the run\'s journal. Started by the review fire with args, never by hand.',
 };
 
 // args: { trigger, instruction, artifact, checker_artifact, reviewers: ['claude-subagent', <provider>...], agent_type, model: string|null,
-//         wrapper_agent_type, providers: { <name>: { line, envelope, timeout_ms, model } }, plans: [{ plan, path, input? }], cross_agent_type, checkers? }
-//   checkers false runs no checker, so every finding comes back unruled and the main session proves each one itself. Absent, every voice has one.
-//   plans and cross_agent_type are a plan fire's over more than one plan: plan is the plan's number and path its file as artifact writes it.
+//         wrapper_agent_type, providers: { <name>: { line, envelope, timeout_ms, model } }, plans: [{ plan, path, input? }], cross_agent_type }
+//   plans and cross_agent_type are a fire's over more than one plan or story: plan is the plan's number, or a story's key (letters, digits, _ and -,
+//   opening with a letter or a digit, at most 64 characters), and path its file as artifact writes it.
 //   input, when an entry has it, is the absolute path of that plan's composed review input: its reviewer is checked against that alone
 //   and its checkers open path and input in place of checker_artifact. An entry without it reads as if the field never existed.
 //   Then the local voice splits into one reviewer per plan, voice claude-subagent-plan-<plan>, handed that plan and artifact less every plan path,
@@ -29,16 +29,17 @@ const LOCAL = 'claude-subagent';
 let a = args;
 if (typeof a === 'string') { try { a = JSON.parse(a); } catch { a = null; } }
 const text = (v) => typeof v === 'string' && v.trim() !== '';
+// One label token, so `claude-subagent-plan-<key>` reads back whole in workflow-run
+const planKey = (v) => (Number.isSafeInteger(v) && v > 0) || (typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v));
 const usable = a && typeof a === 'object'
   && text(a.trigger) && text(a.instruction) && text(a.artifact) && text(a.checker_artifact) && text(a.agent_type)
   && Array.isArray(a.reviewers) && a.reviewers.length > 0 && a.reviewers.every(text)
-  && (a.model === null || a.model === undefined || text(a.model))
-  && (a.checkers === undefined || typeof a.checkers === 'boolean');
+  && (a.model === null || a.model === undefined || text(a.model));
 // a plan path the artifact doesn't hold can't be cut from the other reviewers' prompts, so it's refused rather than leaked
 const plansOk = usable && (a.plans === undefined || (Array.isArray(a.plans)
-  && a.plans.every((p) => p && typeof p === 'object' && Number.isSafeInteger(p.plan) && p.plan > 0 && text(p.path) && a.artifact.includes(p.path)
+  && a.plans.every((p) => p && typeof p === 'object' && planKey(p.plan) && text(p.path) && a.artifact.includes(p.path)
     && (p.input === undefined || text(p.input)))
-  && new Set(a.plans.map((p) => p.plan)).size === a.plans.length && new Set(a.plans.map((p) => p.path)).size === a.plans.length));
+  && new Set(a.plans.map((p) => String(p.plan))).size === a.plans.length && new Set(a.plans.map((p) => p.path)).size === a.plans.length));
 const split = plansOk && a.trigger === 'plan' && Array.isArray(a.plans) && a.plans.length > 1 && a.reviewers.includes(LOCAL);
 if (!plansOk || (split && !text(a.cross_agent_type))) {
   return 'review-panel runs the reviewers and one checker per reviewer for a review fire. It needs args from that fire (trigger, instruction, artifact, checker_artifact, reviewers, agent_type, model, and on a plan fire over several plans, plans and cross_agent_type) and started no agent.';
@@ -203,7 +204,7 @@ const checkedAgainst = (what) => (against ? `\nCheck ${what} against: ${against}
 const perPlan = (p) => () => local(`${LOCAL}-plan-${p.plan}`, [
   a.instruction, '',
   `The plan to review: ${p.path}${p.input === undefined ? checkedAgainst('it') : `\nCheck it against: ${p.input}`}`,
-  'The phase\'s other plans each have a reviewer of their own and one more reads across them, so review this plan alone.',
+  'The other plans or stories of the phase or sprint each have a reviewer of their own and one more reads across them, so review this one alone.',
 ].join('\n'), base);
 const crossPlan = () => local(`${LOCAL}-cross-plan`, [
   `You are the cross-plan reviewer for a ${a.trigger} review of ${paths.length} plans. Each plan has a reviewer of its own, so read across them for two things only and raise nothing else:`,
@@ -225,7 +226,7 @@ const check = async (entry) => {
   const reads = readsOf.get(entry.voice) ?? a.checker_artifact;
   const { found, ...kept } = entry;
   const list = entry.ran && Array.isArray(found) ? found : [];
-  const got = list.length && a.checkers !== false
+  const got = list.length
     ? await ask(checkPrompt(list, reads), { ...base, schema: BATCH_SCHEMA, label: `checker ${entry.voice}`, disallowedTools: ['Bash'] }, `checker ${entry.voice}`)
     : null;
   const rulings = got && Array.isArray(got.rulings) ? got.rulings : [];

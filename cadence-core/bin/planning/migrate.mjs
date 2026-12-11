@@ -27,6 +27,7 @@ import {
   filedPath, movePath, phaseRecordsDir, phaseReportsDir, recordsDir, recordsPath, riskCarryDir, unlinkFile, withPlanningFileLock,
 } from '../lib/planning-store.mjs';
 import { readState, rebuildState, REBUILDABLE, STATE_LAYOUT, statePath, writeState } from '../lib/project-state.mjs';
+import { projectPath } from '../lib/project-homes.mjs';
 import { emit } from '../lib/seam-io.mjs';
 
 /** The run record, the read record, their rotated generation, claim sidecars and rotation temps. */
@@ -372,7 +373,7 @@ export function cmdStateRebuild(dir) {
   // an unstamped project was converted before this ran, so absent here is the linked planning directory nothing stamps
   if (got.kind === 'absent') return loadState(dir);
   if (got.kind === 'valid') return ok({ rebuilt: false, file, detail: 'the state file is valid, so nothing was rebuilt' });
-  if (got.reason === 'newer-layout' || got.reason === 'agile-path' || got.reason === 'unreadable') {
+  if (got.reason === 'newer-layout' || got.reason === 'agile-path' || got.reason === 'agile-needs-converting' || got.reason === 'unreadable') {
     return fail(invalidReason(got.reason), `${file}: ${got.reason} - ${got.detail}`, invalidHint(got.reason));
   }
   if (strayAgile(dir, got)) return failStray(dir);
@@ -387,7 +388,7 @@ export function cmdStateRebuild(dir) {
     writeViews(dir, state, VIEWS.filter((v) => existsSync(join(dir, v))), views);
   });
   if (wrote.ok === false) {
-    if (wrote.reason === 'newer-layout' || wrote.reason === 'agile-path' || wrote.reason === 'unreadable') {
+    if (wrote.reason === 'newer-layout' || wrote.reason === 'agile-path' || wrote.reason === 'agile-needs-converting' || wrote.reason === 'unreadable') {
       return fail(invalidReason(wrote.reason), wrote.detail, invalidHint(wrote.reason));
     }
     const written = 'stateWritten' in wrote && wrote.stateWritten;
@@ -424,8 +425,10 @@ export function ensureState(dir, mode = 'now') {
     if (!quiet) failStray(dir);
     return false;
   }
-  const marked = got.kind === 'invalid' && got.reason === 'agile-path';
-  if (marked && mode === 'shared') return true;
+  // either agile marker skips the link guard below; only the new path's marker lets a shared seam through
+  const path = projectPath(dir);
+  const marked = path !== 'old';
+  if (path === 'agile' && mode === 'shared') return true;
   // a planning directory that is itself a link may be a repository's way of pointing writes out of the tree, so nothing
   // is stamped through it; the handler keeps whatever refusal it has for that
   // resolve drops a trailing slash, which would make lstat follow the link it is asking about

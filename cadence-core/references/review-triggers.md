@@ -16,18 +16,28 @@ Every reviewer returns the same shape:
 ## fire(trigger)
 
 **On an agile project** (`.planning/agile/` exists and `.planning/PROJECT.md`
-doesn't) there are no phases and `<N>` is 0. The fire's files go in
-`.planning/agile/tasks/<slug>/`, made for them, wherever a step says
-`.planning/phases/<N>/records/`; `review-file` and `adjudication` pass
-`--task <slug>`, and `records-dir` isn't run. A `plan` fire's re-arm is counted
-and recorded with `<slug>` as its `<k>`, and its other receipts pass no `--plan`.
+doesn't) there are no phases. A story's fire home is the story's records folder
+and a task's is `.planning/agile/tasks/<slug>/`, made for them, wherever a step
+says `.planning/phases/<N>/records/`. A story's fire passes its sprint and story
+to `adjudication`, `deferred record` and `review-file`, a task's passes
+`--task <slug>` to `review-file`, `adjudication` and `deferred record`, and
+`records-dir` isn't run. `--phase 0` with `--task` is `/cad-task`'s alone. A story's `plan` fire's
+re-arm is counted and recorded under its sprint and story, and its other
+receipts pass the same two flags. A task's `plan` fire's re-arm is counted and
+recorded with `<slug>` as its `<k>`, and its other receipts pass no `--plan`.
+A sprint's own fire, the sprint review's, passes `--sprint <sprint>` alone
+wherever a story's fire passes both, and keeps its records in the folder beside
+the sprint's file.
 
 ### 1. Gate
 Resolve the bundle ONCE through the routing seam:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-reviewer
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-reviewer [--sprint <sprint> [--story <story>]]
 ```
+
+A story's fire passes its sprint and story, and a sprint's own fire its sprint: a
+resolve given neither records nothing on an agile project.
 
 **ONE resolve per FIRE, owed before any backend is chosen.** This call appends
 the `routing/resolve` for the reviewer role, so a fire that skips it leaves no
@@ -170,8 +180,8 @@ presents it as the same numbered multi-select.
 reports its findings as raised: its reviewer writes them and nothing rules them.
 If `gate == "adjudicated"`, adjudicate regardless of `review.mode` (the gate is
 the stronger signal), and a `blocking` `risk_surface` fire on the workflow path
-runs every reviewer with a checker per voice whatever `review.mode` says, and
-with none on an agile project (`references/review-workflow.md` step 1).
+runs every reviewer with a checker per voice whatever `review.mode` says, on
+both paths.
 You own the merge, the triage and the record, and the verdict on any finding a
 checker left.
 
@@ -269,7 +279,7 @@ The gate column is each key's own schema default. A config layer writing
 | Trigger | Fired by | When | Payload artifact | Default gate |
 |---|---|---|---|---|
 | `plan` | `cad-plan` | after PLAN.md is written | (c) the PLAN file path(s), plus `.planning/ROADMAP.md`, `.planning/REQUIREMENTS.md` and `.planning/phases/<N>/CONTEXT.md` (optional) - the artifacts the plan is checked AGAINST. The three become one, the phase input `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" brief --phase <N> --role phase --out-dir <dir>` composes, by its absolute path, the PLAN path(s) unchanged. A site that composed that input this run names it; otherwise the fire runs the call first, `<dir>` made by `D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "scratch dir: $D"`. A refused answer is named in one line and the fire takes the three. | advisory |
-| `diff` | `cad-execute` | at plan completion; once at phase end over `<PHASE_BASE>..HEAD` (the phase's oldest `phase_start` anchor) with `review.triggers.diff.when: phase_end` | (a) refs `<pre-plan HEAD>..HEAD` | off |
+| `diff` | `cad-execute`; on an agile project `workflows/build-review.md` and `workflows/review.md` | at plan completion; once at phase end over `<PHASE_BASE>..HEAD` (the phase's oldest `phase_start` anchor) with `review.triggers.diff.when: phase_end`. Agile: per story in a build at `per_plan`, one at the sprint's review over the sprint's branch at `phase_end` | (a) refs `<pre-plan HEAD>..HEAD`; agile, the sprint's start to its tip | off |
 | `risk_surface` | `cad-execute`, `cad-debug`, `cad-task`, `cad-verify` | on detection match, ONCE per plan/task/fix - `cad-execute`/`cad-task` on the completed commit range, never mid-plan; `cad-debug`/`cad-verify` on their single staged fix | (c) the range-diff FILE path, or (b) the staged-diff scope for a single in-tree fix | blocking |
 | `phase_diff` | `cad-execute` (parallel path only) | after all worktree batches merge; with `review.triggers.diff.when: phase_end` it stands in for the `diff` fire | (a) refs `<PHASE_START>..HEAD` | off |
 

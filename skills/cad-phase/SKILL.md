@@ -22,9 +22,17 @@ Edit the phase list in ROADMAP.md: add, insert, remove or edit a phase.
 </execution_context>
 
 <process>
-On an agile project (`.planning/agile/` exists and `.planning/PROJECT.md`
-doesn't), stop before anything else, with this line and nothing after it: "This
-project is on the agile path. /cad-agile shows what comes next."
+Before anything else, run the read-only probe, which asks which path the project
+is on:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace ignore --check --root .
+```
+
+On reason `agile-path`, stop with this line and nothing after it:
+"This project is on the agile path, where this command doesn't run."
+On reason `agile-needs-converting`, stop with the answer's `detail` and `hint`,
+one line each, and nothing after them. Any other answer goes on.
 
 Route on `$ARGUMENTS` (add | insert N | remove N | edit N) and run the phase
 workflow. For insert/remove, do the full renumber-and-repair pass - never edit
