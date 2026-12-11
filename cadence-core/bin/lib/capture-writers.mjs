@@ -52,7 +52,7 @@ export const CAPTURE_WRITERS = Object.freeze([
     reason: 'the --cadence sibling writes a different file entirely, in the global config directory rather than this project, and is the same one-bullet-per-deliberate-act write as its sibling above',
   }),
   Object.freeze({
-    surface: 'cadence-core/workflows/execute.md',
+    surface: 'cadence-core/workflows/execute-close.md',
     subcommand: 'debt-harvest',
     writes: "the .planning/CAPTURE.md `## Debt markers` section",
     durable: false,

@@ -525,7 +525,7 @@ function cmdRiskCheckStatus(dir, opts) {
       // an empty range is a check that ran, so it reaches `recorded` unaided; a fifth state would force ok:false
       // `=== true` for the same reason: older events predate the seam telling an empty range from an unread one
       empty: e.empty === true,
-      // the category tokens run writes; a record carrying one is a range execute.md fires the blocking gate on
+      // the category tokens run writes; a record carrying one is a range execute-review.md fires the blocking gate on
       matches: Array.isArray(e.matches) ? e.matches.filter((m) => typeof m === 'string') : [],
       // non-string matches still matched; filtering them to [] turned a fired range clean, so this flag carries it
       matched_unnamed: Array.isArray(e.matches) && e.matches.length > 0
@@ -633,7 +633,7 @@ function cmdRiskCheckStatus(dir, opts) {
     // stale, not satisfied: a plan re-dispatched over a widened range would pass on the record its narrower range left
     // the named-range arm satisfies from a narrower set than `usable`; state and receipt read the same set
     const satisfying = asked ? usable.filter(sameRange) : usable;
-    // fired is tokens or `inconclusive: true`, what execute.md fires on; demanding more would refuse a clean phase
+    // fired is tokens or `inconclusive: true`, what execute-review.md fires on; demanding more would refuse a clean phase
     const fired = satisfying.some((f) => f.matches.length > 0 || f.inconclusive || f.matched_unnamed);
     // unfired sits on top of the states above: read and recorded, matched, and no receipt says the fire happened
     // skipped is reached only where no record answers the row; a skip never answers a staged ask, whose index is unread
