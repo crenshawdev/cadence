@@ -102,7 +102,7 @@ export const TEXT_TRANSPORT = Object.freeze([
 
   // --- outcome details the workflow authors ---------------------------------
   row({
-    surface: 'cadence-core/workflows/verify.md', flag: '--detail', value: '<complete or partial>', derived: false,
+    surface: 'cadence-core/workflows/verify-complete.md', flag: '--detail', value: '<complete or partial>', derived: false,
     reason: "the seam's own `uat status` result word, one of two literals this workflow reads back off an ok:true envelope",
   }),
   row({
@@ -153,7 +153,7 @@ export const TEXT_TRANSPORT = Object.freeze([
   }),
   // the scan can't delimit this one, the value opens on one line and closes on the next, so this row settles it
   row({
-    surface: 'cadence-core/workflows/verify.md', flag: '--next', value: "<next phase's /cad-context, or /cad-milestone if this was the last - the audit gate precedes any ship>", derived: false,
+    surface: 'cadence-core/workflows/verify-complete.md', flag: '--next', value: "<next phase's /cad-context, or /cad-milestone if this was the last - the audit gate precedes any ship>", derived: false,
     reason: 'a literal slash command this workflow authors, chosen by whether a next phase exists (D-02)',
   }),
 

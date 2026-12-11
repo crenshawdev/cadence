@@ -61,6 +61,7 @@
         "cadence-core/workflows/verify.md",
         "cadence-core/workflows/verify-walk.md",
         "cadence-core/workflows/verify-deep.md",
+        "cadence-core/workflows/verify-complete.md",
         "cadence-core/references/seam-spawn-agent.md"
       ],
       "baseline": 62373
@@ -73,6 +74,7 @@
         "cadence-core/workflows/verify.md",
         "cadence-core/workflows/verify-walk.md",
         "cadence-core/workflows/verify-failures.md",
+        "cadence-core/workflows/verify-complete.md",
         "cadence-core/references/git-guard.md"
       ],
       "baseline": 37791

@@ -3,7 +3,7 @@
 // a command pays an include's bytes every turn; if none of its eager prose names the surface, nothing says to use it
 // eager prose only: a cited reference doesn't count, and the fix for that false positive is a waiver row
 // the scan drops the surface's own text and every `@${CLAUDE_PLUGIN_ROOT}/` line; workflows/* includes are exempt
-// matched on the `<branch>/<file>` path, never the basename: workflows/verify.md says bare UAT.md for another file
+// matched on the `<branch>/<file>` path, never the basename: verify.md's section files (verify-walk.md and the rest) say bare UAT.md for another file
 // pure, builtins only, every read guarded
 'use strict';
 
