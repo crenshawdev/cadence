@@ -192,6 +192,8 @@ several plans and its tasks are not compressed: return `## PHASE TOO BIG`
 (read it as story too big) asking for the story to be split at refinement, and
 return no plan.
 
+**A story that builds in a worktree** (the dispatch's `Build:` line) gets `main_tree: true` in its frontmatter only when a task truly must work outside the worktree.
+
 **A story's files that fall short are added, never refused.** When the work
 needs a file the story's `files` doesn't hold, plan the story with that file and
 list it under `Files to add:` in your return, one path a line with why the work

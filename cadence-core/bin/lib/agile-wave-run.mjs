@@ -68,7 +68,7 @@ export const scopeSet = (v) => v['testing.scope'] !== null && v['testing.scope']
 export function waveShapeWhy(stories) {
   if (stories.length < 2) return 'the wave holds fewer than two stories';
   if (!stories.every((s) => s.status === 'ready')) return 'a story of the wave is not ready';
-  if (stories.some((s) => s.main_tree)) return 'a story reaches a nested repository, so it builds in the main tree';
+  if (stories.some((s) => s.main_tree)) return 'a story reaches a nested repository or its plan sets main_tree, so it builds in the main tree';
   return null;
 }
 

@@ -9,7 +9,7 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { FRONTMATTER_RE } from './frontmatter.mjs';
 import { idTokensIn, isRequirementId, sectionSpan } from './planning-files.mjs';
 import { readReleaseFile } from './agile-read.mjs';
-import { addItem, backlogProblem } from './agile-backlog.mjs';
+import { addItem, backlogProblem, captureItem } from './agile-backlog.mjs';
 import { EPIC_FIELDS, oldCaptureNames, recordProblem } from './agile-records.mjs';
 import { highestIds, renderRequirements } from './agile-carry.mjs';
 import { newerRelease } from './release-decision.mjs';
@@ -284,7 +284,7 @@ export function convertPlan(planningRoot) {
     const got = textOf(captures);
     if ('why' in got) return no('convert-unreadable', `${captures} ${got.why}, so its captures can't be carried`);
     for (const name of oldCaptureNames(got.text, true)) {
-      const added = addItem(backlog, { name, epic: '', done_when: [] });
+      const added = addItem(backlog, { ...captureItem(name), epic: '', done_when: [] });
       if ('reason' in added) return no('convert-unreadable', `${captures} holds a capture that can't be an item: ${added.detail}`);
       const bad = backlogProblem(added.backlog);
       if (bad) return no('convert-unreadable', `${captures} holds a capture that can't be an item (${bad}): ${name}`);

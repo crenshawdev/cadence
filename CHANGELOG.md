@@ -9,6 +9,15 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ### Changed
 
+- **`/cad-agile` asks whether a new epic's items go at the top or the bottom of the backlog.** They always went at the
+  bottom, so work carried in a switch sat above the epic built from it. `epic intake --at top|bottom`; bottom when left
+  out. Tests: `agile-intake.test.mjs`.
+- **A todo carried in a switch is named by its first sentence.** The `(backlog)` tag comes off, a long name is cut at a
+  word near 100 characters, and the whole text becomes the item's outcome. Existing backlogs are not rewritten. Tests:
+  `agile-backlog.test.mjs`, `agile-switch.test.mjs`.
+- **The planner and the plan reviewer are told how a story builds.** Their prompts say whether it builds in a worktree
+  and what that forbids. A plan that sets `main_tree: true` builds in the main tree, as a story reaching a nested
+  repository does. Tests: `agile-plan-run.test.mjs`, `agile-wave.test.mjs`.
 - **Every phase is planned inside one workflow.** `/cad-plan` runs `planning.mjs plan-prep`, settles its asks, then
   launches `workflows/plan-phase.js`, where a haiku clerk runs `planning.mjs plan-step` between the planner, checker and
   reviewer, through the commit. Main gets the phase back only where it needs you; `plan.md` names where it resumes. A

@@ -42,6 +42,7 @@ Goal: {what the story delivers}
 Plan file: {the story's plan file, by its absolute path}
 Task ceiling: {workflow.max_plan_tasks} tasks.
 Byte ceiling: {workflow.max_plan_bytes} bytes across the files the plan's `files:` declares.
+{the Build line: side by side, in the story's own worktree, what the host refuses there, and that only a task that truly must work outside it sets `main_tree: true`; or in the main tree, one story at a time}
 
 Read before planning:
 - {the story input, by its absolute path}
@@ -258,7 +259,7 @@ the story back as `review-gate`, and this session fires the review by hand. Fire
 the `plan` trigger as `references/review-triggers.md` states, a story's fire, with
 the sprint and the story where it names the phase and the plan. Its artifact paths
 are the story's file, whose `plan` field is the plan under review, and the story
-input, and the payload names both.
+input, and the payload names both and carries the step's `build` line, how the story builds.
 
 The gate comes from the fire's own resolve, and a gate resolved `off` fires
 nothing: say so in one line and go on to step 8c. The others act as `plan.md`'s

@@ -8,6 +8,10 @@ implementation is `readFrontmatterList` in
 `cadence-core/bin/lib/planning-files.mjs` (a thin selector over
 `parseFrontmatter`, which walks the block once and classifies every line).
 
+`main_tree: true` is optional, for a story's plan: a task must work outside a
+worktree, so the story builds in the main tree, as one reaching a nested
+repository does. Anything else, or no key, leaves the build as it was.
+
 `depends_on:` is optional: a list of earlier plan numbers in the same phase
 that this plan builds on. Absent or empty means no dependency. Only
 `plan-overlap` checks the entries, since only it knows the phase's plans.

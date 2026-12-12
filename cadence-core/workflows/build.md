@@ -155,7 +155,7 @@ when ALL of these hold:
 - the `Workflow` tool is in this session's tool list.
 - no story of the answer has `main_tree` true, which the wave call gives a story whose
   files reach a nested repository, a git repository inside the project that the project
-  ignores, since a worktree holds no ignored clone.
+  ignores, since a worktree holds no ignored clone, or whose plan sets `main_tree: true`.
 - the host forks a worktree from HEAD, which is this call answering `parallelSafe: true`:
 
   ```

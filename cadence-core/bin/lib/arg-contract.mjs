@@ -951,6 +951,8 @@ export const CONTRACTS = {
     'epic intake': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--brief': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // top or bottom of the backlog for the new items; bottom when left out
+      '--at': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'epic show': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

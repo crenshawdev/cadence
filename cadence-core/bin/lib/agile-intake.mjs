@@ -95,14 +95,14 @@ function usedIds(agile, ids) {
 }
 
 /**
- * Add one epic and its items, all or nothing. The items go at the bottom of the backlog in payload order, each naming the new epic; the epic
+ * Add one epic and its items, all or nothing. The items go at the bottom of the backlog in payload order, or at its top with `at` 'top', each naming the new epic; the epic
  * keeps the items' requirement IDs and spine decisions, each once, in the order first seen. Nothing refuses because other work is open (D-21).
  * A non-empty `source` is the design's hash: an epic already holding it refuses the call before anything is written (D-09). `design` are the
  * requirement IDs that design declares and names; any at or below a carried highest refuses it, under the same lock as the write (D-13).
- * @param {string} agile @param {unknown} input @param {string} [source] @param {string[]} [design]
+ * @param {string} agile @param {unknown} input @param {string} [source] @param {string[]} [design] @param {'top' | 'bottom'} [at]
  * @returns {{ok: true, record: Record<string, any>, items: Record<string, any>[]} | Refused}
  */
-export function addEpic(agile, input, source = '', design = []) {
+export function addEpic(agile, input, source = '', design = [], at = 'bottom') {
   const bad = payloadProblem(input);
   if (bad) return no(bad);
   const given = /** @type {{name: string, outcome: string, items: Record<string, any>[]}} */ (input);
@@ -141,6 +141,10 @@ export function addEpic(agile, input, source = '', design = []) {
       backlog = added.backlog;
       items.push(added.item);
     }
+    if (at === 'top') {
+      const fresh = items.map((it) => it.id);
+      backlog = { ...backlog, order: [...fresh, ...backlog.order.filter((e) => !fresh.includes(e))] };
+    }
     const requirements = [...new Set(items.flatMap((it) => it.requirements))];
     const decisions = new Map();
     for (const d of items.flatMap((it) => it.spine_decisions)) if (!decisions.has(d.id)) decisions.set(d.id, d);
@@ -171,8 +175,9 @@ const oneLine = (body) => body.split('\n').filter((l) => !/^\s*>(?:\s|$)/.test(l
  * would drop (D-07 keeps the lines whole), is refused with every problem and nothing written.
  * @param {string} agile
  * @param {{read: {lost: {epic: string, line: string}[], design: any}, issues: object[], texts: Record<string, string | null>}} folder what `readDesignFolder` gives
+ * @param {'top' | 'bottom'} [at] where in the backlog the items go
  */
-export function addEpicFromDesign(agile, folder) {
+export function addEpicFromDesign(agile, folder, at = 'bottom') {
   const { read, issues, texts } = folder;
   const all = [...issues, ...read.lost.map(({ epic, line }) => ({ file: 'epics.md', id: epic, field: 'Done when',
     problem: `the line ${JSON.stringify(line)} is not a "- " item, so its text would be lost` }))];
@@ -187,5 +192,5 @@ export function addEpicFromDesign(agile, folder) {
     items: design.phases.map((/** @type {any} */ p) => ({
       name: p.name, done_when: p.success_criteria, outcome: p.description, requirements: p.requirements, spine_decisions: p.spine_decisions,
     })),
-  }, designSource(texts), [...design.requirements.map((/** @type {any} */ q) => q.id), ...design.phases.flatMap((/** @type {any} */ p) => p.requirements)]);
+  }, designSource(texts), [...design.requirements.map((/** @type {any} */ q) => q.id), ...design.phases.flatMap((/** @type {any} */ p) => p.requirements)], at);
 }

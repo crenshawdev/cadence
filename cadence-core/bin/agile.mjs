@@ -43,7 +43,7 @@
 //        agile.mjs sprint landing-drop --id <sprint number>   (D-35: removes a started landing's branch and its working files and nothing else; refused once the landing's merge is made)
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
 //        agile.mjs backlog cut --id <item ID> --payload <file> | backlog drop --id <item ID> | story split --id <story ID> --payload <file>
-//        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one)
+//        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one) [--at top|bottom]
 //        agile.mjs release gather   (the done stories of every sprint whose review has finished and no earlier release shipped, grouped by epic, with which requirement IDs ship and which are still open, and `unfinished`, the release written and not finished with the call that comes next (D-18); read-only)
 //        agile.mjs release write --version <version>   (D-11: writes releases/<version>/release.json from the stories the gather lists, with HEAD on the release branch; a version that is no tag-safe name, or is already a tag or a releases/ folder, is refused by name; refused too while a release is unfinished, except that release's own re-cut before its merge)
 //        agile.mjs release notes --version <version>   (the stored record of that release and its notes rendered from it, the title first; read-only, and no copy of the notes is written)
@@ -86,7 +86,7 @@ import { OLD_PATH_ARCHIVED, agileDeclinedFile, agileDir, agileFiledFile, backlog
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { closeFiles, finishConverted, runConversion } from './lib/agile-convert.mjs';
 import { COPIED, hasHighest, readCarry } from './lib/agile-carry.mjs';
-import { addItem } from './lib/agile-backlog.mjs';
+import { addItem, captureItem } from './lib/agile-backlog.mjs';
 import { nextStep, reviewStanding, sprintStanding } from './lib/agile-step.mjs';
 import { sprintReview } from './lib/agile-review.mjs';
 import { sprintLessons, sprintRetro } from './lib/agile-retro.mjs';
@@ -97,6 +97,7 @@ import { sprintWave } from './lib/agile-wave.mjs';
 import { waveCheck, wavePrep, waveSettle, waveState } from './lib/agile-wave-run.mjs';
 import { PLAN_FROM, PLAN_STEPS, planPrep, planStep } from './lib/agile-plan-run.mjs';
 import { nestedRepoOf } from './lib/nested-repos.mjs';
+import { planMainTree } from './lib/planning-files.mjs';
 import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
@@ -469,7 +470,7 @@ function copyLocked(dir) {
       if (had.ok === false) return had;
       let backlog = had.backlog;
       for (const name of carry.captures) {
-        const added = addItem(backlog, { name, epic: '', done_when: [] });
+        const added = addItem(backlog, { ...captureItem(name), epic: '', done_when: [] });
         if ('reason' in added) return added;
         backlog = added.backlog;
       }
@@ -729,7 +730,7 @@ function planningDir(given) {
 
 /** Each record call and the flags it reads. */
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
-  'epic add': ['--payload'], 'epic intake': ['--payload', '--brief'], 'epic show': ['--id'], 'epic close': ['--id'],
+  'epic add': ['--payload'], 'epic intake': ['--payload', '--brief', '--at'], 'epic show': ['--id'], 'epic close': ['--id'],
   'story add': ['--payload'], 'story edit': ['--id', '--payload', '--plan-file'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story unhold': ['--id'], 'story split': ['--id', '--payload'],
   'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'], 'sprint fix-story': ['--id', '--payload'], 'sprint outcome': ['--id', '--to'],
   'backlog show': [], 'backlog add': ['--payload'], 'backlog move': ['--id', '--to', '--before', '--after'],
@@ -738,7 +739,7 @@ const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
 
 /** The spelling each ID flag must have, and how a refusal says it. */
 /** The flags a call may leave out. */
-const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'story edit': ['--payload', '--plan-file'], 'story hold': ['--why', '--why-file'], 'backlog move': ['--to', '--before', '--after'], 'epic intake': ['--payload', '--brief'] });
+const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'story edit': ['--payload', '--plan-file'], 'story hold': ['--why', '--why-file'], 'backlog move': ['--to', '--before', '--after'], 'epic intake': ['--payload', '--brief', '--at'] });
 
 
 const ID_RULES = /** @type {Record<string, [(v: string) => boolean, string]>} */ ({
@@ -868,11 +869,14 @@ function recordCall(key, dir, flags) {
     return refuse({ reason: 'intake-source', detail: `epic intake takes exactly one of --payload and --brief, and the call gave ${flags['--payload'] === undefined ? 'neither' : 'both'}`,
       hint: 'give --payload <file> for Cadence\'s own questions or --brief <folder> for a Seldon design, then re-run; nothing was written' });
   }
+  if (key === 'epic intake' && flags['--at'] !== undefined && flags['--at'] !== 'top' && flags['--at'] !== 'bottom') {
+    return refuse({ reason: 'bad-placement', detail: `${JSON.stringify(flags['--at'])} is not top or bottom`, hint: 'give --at top or --at bottom, then re-run; nothing was written' });
+  }
   const agile = agileDir(dir);
   const [kind, verb] = key.split(' ');
   for (const [flag, value] of Object.entries(flags)) {
     const [rule, spelled] = ID_RULES[key === 'story split' && flag === '--id' ? 'split' : flag === '--story' ? 'story' : flag === '--sprint' ? 'sprint' : kind];
-    if (flag !== '--payload' && flag !== '--plan-file' && flag !== '--brief' && flag !== '--to' && flag !== '--why' && flag !== '--why-file' && value !== undefined && !rule(value)) {
+    if (flag !== '--payload' && flag !== '--plan-file' && flag !== '--brief' && flag !== '--to' && flag !== '--why' && flag !== '--why-file' && flag !== '--at' && value !== undefined && !rule(value)) {
       return refuse({ reason: 'bad-id', detail: `${JSON.stringify(value)} is not ${spelled}`,
         hint: `give ${flag} ${spelled}, then re-run; nothing was written` });
     }
@@ -910,13 +914,14 @@ function recordCall(key, dir, flags) {
     folder = readDesignFolder(where);
   }
   const id = String(flags['--id']);
+  const placeAt = flags['--at'] === 'top' ? 'top' : 'bottom';
   const done = key === 'backlog show' ? showBacklog(agile)
     : key === 'backlog add' ? addBacklogItem(agile, body)
     : key === 'backlog move' ? moveBacklogEntry(agile, id, /** @type {any} */ (placed).where)
     : key === 'backlog cut' ? cutBacklogItem(agile, id, body)
     : key === 'backlog drop' ? dropBacklogItem(agile, id)
     : key === 'epic add' ? makeEpic(agile, body)
-    : key === 'epic intake' ? (folder ? addEpicFromDesign(agile, folder) : addEpic(agile, body))
+    : key === 'epic intake' ? (folder ? addEpicFromDesign(agile, folder, placeAt) : addEpic(agile, body, '', [], placeAt))
     : key === 'epic show' ? readEpic(agile, id)
       : key === 'epic close' ? closeEpic(agile, id)
       : key === 'story add' ? makeStory(agile, body)
@@ -1194,7 +1199,9 @@ function waveCall(dir, id) {
   // a worktree holds no ignored clone, so a story reaching one builds in the main tree; git failing to say reads as reaching one
   const root = dirname(resolve(dir));
   const reaches = (/** @type {string[]} */ files) => files.some((f) => { const r = nestedRepoOf(root, f); return !r.ok || r.repo !== null; });
-  emit({ ...got, stories: got.stories.map((s) => ({ ...s, main_tree: reaches(s.files) })) });
+  // so does one whose plan says a task must work outside a worktree
+  const marked = (/** @type {string} */ id) => { const r = readStory(agileDir(dir), id); return r.ok === true && planMainTree(r.record.plan); };
+  emit({ ...got, stories: got.stories.map((s) => ({ ...s, main_tree: reaches(s.files) || marked(s.id) })) });
 }
 
 /**
