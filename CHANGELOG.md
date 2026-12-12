@@ -9,6 +9,15 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ### Changed
 
+- **The planner runs its Verify commands and checks outside tools against their docs before it returns a plan.** In a
+  measured planning run both plan-checker BLOCKERs, each costing a revise and a re-check, were the planner's own to catch:
+  a Verify command that printed nothing and could never pass, and a permissions list built on how Claude Code behaved
+  rather than how its current docs say it does. The planner contract now has the planner run each Verify command once on
+  the current tree, where it must fail for the reason the task fixes, and fix one that prints nothing or fails for any
+  other reason, skipping `human-verify` lines and commands that change state. Before a task relies on how an outside
+  tool, library or service behaves, the planner checks that claim against its current docs. The five planner agents now
+  list Context7's tools as `mcp__plugin_context7_context7__*` and `mcp__context7__*`, so either install is reachable, and
+  a planner still launches without it. Tests: `rung-agent.test.mjs`.
 - **Every agile story is planned inside one workflow, and main makes a handful of calls.** Planning a story used to have
   the main session make every hop itself: resolve the planner, dispatch it, write the plan, size it, check the brief,
   resolve the checker, dispatch it, revise, re-check, fire the review and mark the plan, each call re-sending the

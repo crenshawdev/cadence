@@ -122,8 +122,15 @@ Every task has these fields, all concrete:
   works" or "looks good". It must also fail on the tree before the task: when
   it checks for text in a file, make sure the file you read doesn't hold that
   text yet, and never say a check fails at the base commit unless you know it
-  does. When a task claims something holds while two things run at once, its
-  Verify makes them run at once and fails when they collide. If proving the
+  does. Run each Verify command once on the current tree before returning the
+  plan: it must fail there for the reason the task fixes, and one that prints
+  nothing or fails for any other reason gets fixed. Skip `human-verify` lines
+  and commands that change state. Before a task relies on how an outside tool,
+  library or service behaves (a flag, an option, a setting, an API call), check
+  that claim against its current docs with any tool you have: Context7 when it
+  is in your tool list, otherwise fetch the docs page or run the tool's
+  `--help`. When a task claims something holds while two things run at once,
+  its Verify makes them run at once and fails when they collide. If proving the
   task needs a tool or service the execution environment lacks (probe with
   `command -v`; e.g. docker, a cloud CLI, a live endpoint), write the Verify
   as a `human-verify` instruction naming the tool and what the user should

@@ -66,7 +66,9 @@ export const RUNG_FILES = Object.freeze({
     high: 'cad-planner',
     xhigh: 'cad-planner-xhigh',
     max: 'cad-planner-max',
-  }, { tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], color: 'green',
+  // Context7 under both names: a plugin install and a standalone one call the server differently.
+  }, { tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL', 'mcp__plugin_context7_context7__*',
+    'mcp__context7__*'], color: 'green',
     gloss: 'phase plan authoring', skills: ['cad-planner-contract', 'cad-shared-rules'] }),
   'cad-assumptions-analyzer': roleRow({
     low: 'cad-assumptions-analyzer-low',
