@@ -1185,6 +1185,11 @@ export const CONTRACTS = {
     'backlog drop': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // an item's done-when lines: --id names the item, the payload holds done_when
+    'backlog edit': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
   },
   // why.mjs takes a query (<path>[:<line>]) as its positional argument, never a subcommand, so the bare row carries
   // the whole flag set, as skim.mjs does. --dir is the repository root and sits on '*' like every seam's

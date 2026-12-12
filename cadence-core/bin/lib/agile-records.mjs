@@ -1933,6 +1933,47 @@ export function dropBacklogItem(agile, id) {
 }
 
 /**
+ * Rewrite one item's done-when lines (BL-46), listed or cut, and the copy of them in every sprint file that holds one, as one journaled write. A sprint copied them at
+ * its planning, so without this the item and its sprint would judge different lines. Lines emptied take the sprint's copy out, as planning makes none for an item with none.
+ * @param {string} agile @param {string} id @param {unknown} input {done_when: [...]}
+ */
+export function editBacklogItem(agile, id, input) {
+  if (validStoryId(id)) return no(`${id} is a story, and only a backlog item has done-when lines`, 'bad-id');
+  if (!validItemId(id)) return no(`${JSON.stringify(id)} is not an item ID like BL-1`, 'bad-id');
+  const bad = inputProblem(input, ['done_when'], ['done_when']);
+  if (bad) return no(bad);
+  const lines = /** @type {AgileRecord} */ (input).done_when;
+  return underAgileLock(agile, () => {
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
+    const had = readBacklogOrSeed(agile);
+    if (had.ok === false) return had;
+    const old = had.backlog.items.find((it) => it.id === id);
+    if (!old) return no(`${id} is not an item the backlog holds`, 'not-listed');
+    const item = { ...old, done_when: lines };
+    const wrong = recordProblem(item, ITEM_FIELDS);
+    if (wrong) return no(`the item ${wrong}`);
+    /** @type {{path: string, text: string}[]} */
+    const writes = [];
+    /** @type {number[]} */
+    const sprints = [];
+    for (const n of sprintNumbers(agile)) {
+      const got = readSprint(agile, n);
+      if (got.ok === false) return got;
+      const copies = /** @type {{item: string, lines: string[]}[]} */ (got.record.done_when);
+      if (!copies.some((e) => e.item === id)) continue;
+      const done_when = lines.length ? copies.map((e) => (e.item === id ? { item: id, lines: [...lines] } : e)) : copies.filter((e) => e.item !== id);
+      writes.push({ path: sprintFile(agile, n), text: recordText({ ...got.record, done_when }) });
+      sprints.push(n);
+    }
+    writes.push({ path: backlogFile(agile), text: recordText({ ...had.backlog, items: had.backlog.items.map((it) => (it.id === id ? item : it)) }) });
+    const wrote = writeTogether(agile, writes);
+    if (wrote.ok === false) return wrote;
+    return { ok: /** @type {const} */ (true), record: item, sprints };
+  });
+}
+
+/**
  * What is wrong with a cut payload's stories, or null; checked before the lock since none of it reads the project. A builds-on entry is
  * a story ID, or a whole number naming an earlier place in the list. `extra` names the other fields the payload must carry (a split's `rev`).
  * @param {unknown} input @param {string[]} [extra] @returns {string | null}
