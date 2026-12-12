@@ -17,8 +17,9 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   named the same way when the backlog takes it in. Existing backlogs are not rewritten. Tests:
   `agile-backlog.test.mjs`, `agile-switch.test.mjs`.
 - **An item's done-when lines can be changed.** `agile.mjs backlog edit --id <item> --payload <file>` takes `done_when`
-  and rewrites the item's lines and the copy in every sprint file that holds them, in one write under the agile lock.
-  Tests: `agile-backlog.test.mjs`, `arg-contract.test.mjs`.
+  and rewrites the item's lines and the copy in every open sprint file that holds them, in one write under the agile lock;
+  a closed sprint keeps its copy. `/cad-backlog edit <item>` makes the call. Tests: `agile-backlog.test.mjs`,
+  `arg-contract.test.mjs`.
 - **A fix to an uncommitted record settles an adjudicated finding.** When "Fix it" changes a record git doesn't track,
   such as a story's plan with `planning.commit_docs` false, the finding is recorded with `fix_file` naming it and no commit
   is attempted. Tests: `reference-routers.test.mjs`.
