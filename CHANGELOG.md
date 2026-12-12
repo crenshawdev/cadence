@@ -9,6 +9,22 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ### Changed
 
+- **Every agile story is planned inside one workflow, and main makes a handful of calls.** Planning a story used to have
+  the main session make every hop itself: resolve the planner, dispatch it, write the plan, size it, check the brief,
+  resolve the checker, dispatch it, revise, re-check, fire the review and mark the plan, each call re-sending the
+  session's whole context. Now `/cad-next`'s build runs `agile.mjs sprint plan-prep`, which picks the stories this run
+  plans, side by side or one at a time, composes each one's input and writes its planner prompt, then launches
+  `workflows/plan-wave.js` and reads where each story stands with `sprint wave-state`, which now answers each story's
+  `planned` flag and hold. Inside the workflow a haiku clerk runs the new `agile.mjs sprint plan-step` between the
+  agents: `write` puts the plan file in the record, sizes it and checks the executor's brief; `check`, `recheck`,
+  `revise` and `fold` resolve their agent and write its prompt file; `review` fires the plan review and marks the plan.
+  A refused brief gets one revision, a checker BLOCKER one revision and a narrowed re-check, and WARNINGs alone are
+  folded by the planner. A story comes back to main only for files to add, `PHASE TOO BIG` or a plan over the task
+  ceiling, a BLOCKER still standing, a plan review gate other than `off` or an advisory Claude reviewer, or an empty or
+  unusable return; `build-plan.md` names where main resumes each, and `sprint plan-prep --story --from write|review`
+  sends a settled story back in. There is no switch to plan in the session instead, and planning needs the `Workflow`
+  tool. Tests: `agile-plan-run.test.mjs`, `agile-build.test.mjs`, `agile-wave-run.test.mjs`, `agile-next.test.mjs`,
+  `arg-contract.test.mjs`.
 - **The planner writes a story's plan to a file, and the plan never passes through main.** The planner used to return
   the plan as text, the session retyped it into a JSON payload for `story edit`, and `story edit` answered with the whole
   record, plan included. Now the planner writes the plan to `<scratch>/<story>-plan.md` and returns only its marker, its

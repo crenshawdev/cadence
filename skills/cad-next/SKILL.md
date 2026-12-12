@@ -12,6 +12,7 @@ allowed-tools:
   - Task
   - Workflow
   - Workflow(cadence:build-wave)
+  - Workflow(cadence:plan-wave)
   - Workflow(cadence:review-panel)
 ---
 

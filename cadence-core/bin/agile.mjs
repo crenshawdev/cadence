@@ -29,7 +29,9 @@
 //        agile.mjs sprint wave-prep --id <sprint number> --main-root <folder>   (step 5a's conditions the code can test, then the moves, briefs, resolves and prompts: the build-wave workflow's args; side_by_side false names why and writes nothing)
 //        agile.mjs sprint wave-settle --id <sprint number> --pre <commit> --stories <story IDs> --out-dir <folder>   (steps 5d and 5e for the settled stories: merges, ranges, the suite, risk runs, statuses, moves; a story off the routine path comes back with its reason)
 //        agile.mjs sprint wave-check --id <sprint number> --story <story ID> --out-dir <folder>   (step 10's verifier dispatch for one story, written to a prompt file)
-//        agile.mjs sprint wave-state --id <sprint number> --stories <story IDs>   (each story's status from its record and the lines its result failed, what main routes on after the workflow; read-only)
+//        agile.mjs sprint wave-state --id <sprint number> --stories <story IDs>   (each story's status, planned flag and hold from its record and the lines its result failed, what main routes on after either workflow; read-only)
+//        agile.mjs sprint plan-prep --id <sprint number> --main-root <folder> --out-dir <folder> [--story <story ID> [--from plan|write|review]]   (build.md step 5a and build-plan.md step 6: the stories this run plans, side by side or one, each one's input and planner prompt: the plan-wave workflow's args)
+//        agile.mjs sprint plan-step --id <sprint number> --story <story ID> --out-dir <folder> --step write|check|recheck|revise|fold|review   (one step of a story's planning for the plan-wave workflow's clerk: the plan file into the record with its size and brief check, an agent's resolve and prompt file, or the plan review's fire and the planned mark)
 //        agile.mjs sprint review --id <sprint number>   (what the sprint delivered: its done-when lines and each story's lines, checks and marks; read-only)
 //        agile.mjs sprint retro --id <sprint number>   (the Evidence a retrospective would store, or once written the stored retrospective rendered; read-only)
 //        agile.mjs sprint retro-write --id <sprint number> --payload <file>   (D-18: writes the retrospective and an item for each Change next line, in one journaled write; the Evidence is the script's, and a payload that holds it is refused)
@@ -92,6 +94,7 @@ import { releaseGather, releaseNotes } from './lib/agile-release.mjs';
 import { forwardRelease, mergeRelease, tagRelease, writeRelease } from './lib/agile-release-write.mjs';
 import { sprintWave } from './lib/agile-wave.mjs';
 import { waveCheck, wavePrep, waveSettle, waveState } from './lib/agile-wave-run.mjs';
+import { PLAN_FROM, PLAN_STEPS, planPrep, planStep } from './lib/agile-plan-run.mjs';
 import { nestedRepoOf } from './lib/nested-repos.mjs';
 import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
@@ -2415,6 +2418,36 @@ async function waveRunCall(key, dir, get) {
   return emit(await waveSettle(dir, n, { pre, stories, outDir: out }));
 }
 
+/**
+ * The plan-wave workflow's two calls: the prep main makes and each step its clerk runs.
+ * @param {string} key @param {string} dir @param {(flag: string) => string | undefined} get
+ */
+function planRunCall(key, dir, get) {
+  const id = get('--id');
+  if (typeof id !== 'string' || !validSprintNumber(id)) return refuse({ reason: 'bad-args', detail: `${key} needs --id with a sprint number`, hint: 'add --id with the sprint number, then re-run; nothing was written' });
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  const out = get('--out-dir');
+  if (typeof out !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(out) || !statSync(out, { throwIfNoEntry: false })?.isDirectory()) {
+    return refuse({ reason: 'bad-args', detail: `${key} needs --out-dir naming the run's scratch directory`, hint: 'pass the scratch directory build.md step 5 made, then re-run; nothing was written' });
+  }
+  const story = get('--story');
+  if (story !== undefined && !validStoryId(story)) return refuse({ reason: 'bad-args', detail: `${key} --story needs a story ID like ST-1`, hint: 'pass a story ID, then re-run; nothing was written' });
+  if (key === 'sprint plan-prep') {
+    const root = get('--main-root');
+    if (typeof root !== 'string' || !root) return refuse({ reason: 'bad-args', detail: 'sprint plan-prep needs --main-root with the main tree\'s root', hint: 'add --main-root, then re-run; nothing was written' });
+    const from = get('--from');
+    if (from !== undefined && (story === undefined || !PLAN_FROM.includes(from))) return refuse({ reason: 'bad-args', detail: `sprint plan-prep --from takes ${PLAN_FROM.join(', ')} and needs --story`, hint: 'pass --story with --from, then re-run; nothing was written' });
+    const got = planPrep(dir, Number(id), { mainRoot: root, outDir: out, ...(story !== undefined ? { story } : {}), ...(from !== undefined ? { from } : {}) });
+    return got.ok === true ? emit(got) : refuse({ reason: got.reason, detail: got.detail, hint: got.hint || 'fix what the detail names, then re-run; nothing was written' });
+  }
+  const step = get('--step');
+  if (story === undefined || typeof step !== 'string' || !PLAN_STEPS.includes(step)) {
+    return refuse({ reason: 'bad-args', detail: `sprint plan-step needs --story and --step, one of ${PLAN_STEPS.join(', ')}`, hint: 'pass what the plan-wave workflow names, then re-run; nothing was written' });
+  }
+  return emit(planStep(dir, Number(id), story, step, out));
+}
+
 const argv = process.argv.slice(2);
 const arg = rowReader(argv, CONTRACTS['agile.mjs']);
 const key = subcommandKey(argv, CONTRACTS['agile.mjs']);
@@ -2432,6 +2465,9 @@ try {
   else if (key === 'story size') storySizeCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--max-tasks'), arg(key, '--max-bytes'));
   else if (key === 'story brief') {
     storyBriefCall(planningDir(arg(key, '--dir')), Object.fromEntries(['--id', '--sprint', '--role', '--out-dir', '--main-root'].map((flag) => [flag, arg(key, flag)])));
+  } else if (key === 'sprint plan-prep' || key === 'sprint plan-step') {
+    const flags = Object.fromEntries(['--id', '--main-root', '--out-dir', '--story', '--from', '--step'].filter((f) => f in CONTRACTS['agile.mjs'][key]).map((f) => [f, arg(key, f)]));
+    planRunCall(key, planningDir(arg(key, '--dir')), (flag) => flags[flag]);
   } else if (key === 'sprint wave-prep' || key === 'sprint wave-settle' || key === 'sprint wave-check' || key === 'sprint wave-state') {
     const flags = Object.fromEntries(['--id', '--main-root', '--pre', '--stories', '--out-dir', '--story'].filter((f) => f in CONTRACTS['agile.mjs'][key]).map((f) => [f, arg(key, f)]));
     await waveRunCall(key, planningDir(arg(key, '--dir')), (flag) => flags[flag]);
@@ -2460,7 +2496,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-check|wave-state|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop | release gather|write|notes|merge|tag|forward' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-check|wave-state|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop | release gather|write|notes|merge|tag|forward' });
   }
 } catch (e) {
   emitCaught(e);

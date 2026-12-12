@@ -1057,6 +1057,20 @@ export const CONTRACTS = {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--stories': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the plan-wave workflow's prep and each step its clerk runs (build-plan.md); the sprint's number is --id
+    'sprint plan-prep': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--main-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--from': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'sprint plan-step': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--step': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the stories the sprint builds now (D-20), read-only; the sprint's number is --id
     'sprint wave': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

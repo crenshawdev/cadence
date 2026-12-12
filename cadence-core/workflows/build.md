@@ -82,8 +82,9 @@ once (one consult site - this step), for step 5f.
 </step>
 
 <step name="wave-workflow">
-Step 4a. A `wave` answer of two or more stories, with the `Workflow` tool in this
-session, takes step 5a's other conditions, the moves and the executor dispatches in one call:
+Step 4a. A `wave` answer of two or more stories, every one with `planned: true`, with the `Workflow` tool in this
+session, takes step 5a's other conditions, the moves and the executor dispatches in one call. An
+answer with a story to plan goes to step 5 instead:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint wave-prep --id <N> --main-root <the main tree's root>
@@ -166,7 +167,12 @@ missing, print one line naming it, and the wave builds one at a time in the main
 tree, steps 6 to 11 as written. Nothing is asked about the host's setting: a
 `parallelSafe: false` or an `ok:false` is a missing condition, and the line says so.
 
-**Side by side.** Plan every story of the wave first, steps 6 to 8c for each in the
+The code tests these: step 4a's `sprint wave-prep` for a wave whose stories are all
+planned, and step 6's `sprint plan-prep` for a wave with a story to plan. Each
+answers `side_by_side` and, when it is false, `why`, the one line to print, and this
+session makes none of the calls above itself.
+
+**Side by side.** The plan-wave workflow plans every story of the wave first, steps 6 to 8c for each in the
 answer's order, building none of them in between. A story that isn't built, held or
 not, leaves the wave and the report names it. Step 8c sends the run to step 12 after
 the last one, and the next run's step 4a builds the wave. When fewer than two stories

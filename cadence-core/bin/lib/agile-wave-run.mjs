@@ -21,7 +21,7 @@ const SAFE_PATH = /^[A-Za-z0-9._/-]+$/;
 /** @typedef {{story: string, reason: string, detail?: string}} HandedBack */
 
 /** One Cadence CLI call in the project root, its JSON answer, or a refusal when it printed none. @param {string} root @param {string} script @param {string[]} args */
-function cli(root, script, args) {
+export function cli(root, script, args) {
   let out;
   try {
     out = execFileSync(process.execPath, [join(BIN, script), ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
@@ -43,13 +43,13 @@ function git(root, args) {
 }
 
 /** @param {string} root @param {string[]} keys */
-function config(root, keys) {
+export function config(root, keys) {
   const got = cli(root, 'config.mjs', ['get', ...keys]);
   return got.ok === true && got.values && typeof got.values === 'object' ? got.values : {};
 }
 
 /** The planning root's paths the CLIs take, relative to the project root as the build's text spells them. @param {string} dir @param {number} n */
-function paths(dir, n) {
+export function paths(dir, n) {
   const agile = agileDir(dir);
   return { agile, sprint: sprintFile(agile, n), story: (/** @type {string} */ id) => storyRecord(agile, id) };
 }
@@ -62,7 +62,24 @@ function scratchDir() {
 }
 
 /** @param {Record<string, any>} v */
-const scopeSet = (v) => v['testing.scope'] !== null && v['testing.scope'] !== undefined && v['testing.scope'] !== '';
+export const scopeSet = (v) => v['testing.scope'] !== null && v['testing.scope'] !== undefined && v['testing.scope'] !== '';
+
+/** Step 5a's conditions on the wave itself, or null when they hold. @param {any[]} stories */
+export function waveShapeWhy(stories) {
+  if (stories.length < 2) return 'the wave holds fewer than two stories';
+  if (!stories.every((s) => s.status === 'ready')) return 'a story of the wave is not ready';
+  if (stories.some((s) => s.main_tree)) return 'a story reaches a nested repository, so it builds in the main tree';
+  return null;
+}
+
+/** Step 5a's conditions on the config and the host, with the settings read for them. @param {string} root @returns {{why: string | null, v: Record<string, any>}} */
+export function hostWhy(root) {
+  const v = config(root, ['parallelization.enabled', 'parallelization.use_worktrees', 'parallelization.max_concurrent_agents', 'testing.scope']);
+  if (v['parallelization.enabled'] !== true || v['parallelization.use_worktrees'] !== true) return { why: 'parallelization.enabled and parallelization.use_worktrees are not both true', v };
+  const base = cli(root, 'worktree-base.mjs', ['resolve']);
+  if (base.ok !== true || base.parallelSafe !== true) return { why: `the host does not fork a worktree from HEAD: ${base.reason || base.detail || 'worktree-base refused'}`, v };
+  return { why: null, v };
+}
 
 /**
  * Step 5a's conditions the code can test, then the moves to in-progress, each story's executor brief, resolve and
@@ -78,14 +95,12 @@ export function wavePrep(dir, n, mainRoot) {
   const no = (/** @type {string} */ why) => ({ ok: true, side_by_side: false, why });
   if (wave.kind !== 'wave') return no(`the wave answer is ${wave.kind}, so it resumes as build.md step 5f says`);
   const stories = /** @type {any[]} */ (wave.stories);
-  if (stories.length < 2) return no('the wave holds fewer than two stories');
-  if (!stories.every((s) => s.status === 'ready')) return no('a story of the wave is not ready');
-  if (stories.some((s) => s.main_tree)) return no('a story reaches a nested repository, so it builds in the main tree');
+  const shape = waveShapeWhy(stories);
+  if (shape) return no(shape);
   if (!stories.every((s) => s.planned)) return no('a story of the wave has no plan yet, so this run plans it first');
-  const v = config(root, ['parallelization.enabled', 'parallelization.use_worktrees', 'parallelization.max_concurrent_agents', 'testing.scope']);
-  if (v['parallelization.enabled'] !== true || v['parallelization.use_worktrees'] !== true) return no('parallelization.enabled and parallelization.use_worktrees are not both true');
-  const base = cli(root, 'worktree-base.mjs', ['resolve']);
-  if (base.ok !== true || base.parallelSafe !== true) return no(`the host does not fork a worktree from HEAD: ${base.reason || base.detail || 'worktree-base refused'}`);
+  const host = hostWhy(root);
+  if (host.why) return no(host.why);
+  const v = host.v;
 
   const scratch = scratchDir();
   const pre = git(root, ['rev-parse', 'HEAD']);
@@ -278,8 +293,8 @@ export function waveCheck(dir, n, id, outDir) {
 }
 
 /**
- * Each named story's status read from its record, and the numbers of the lines its result failed: what main routes on
- * after the workflow, so the clerk's relay of a result is never the only word on it. Read-only.
+ * Each named story's status read from its record, whether its plan is checked and reviewed, its hold, and the numbers of the lines its result
+ * failed: what main routes on after either workflow, so the clerk's relay of a result is never the only word on it. Read-only.
  * @param {string} dir @param {number} n @param {string[]} ids
  */
 export function waveState(dir, n, ids) {
@@ -289,7 +304,7 @@ export function waveState(dir, n, ids) {
     if (!rec.ok) return { story: id, status: null, detail: rec.detail };
     const result = typeof rec.record.result === 'string' ? rec.record.result : '';
     const failed = [...result.matchAll(/^(\d+)\. fail:/gm)].map((m) => Number(m[1]));
-    return { story: id, status: rec.record.status, ...(failed.length ? { failed } : {}) };
+    return { story: id, status: rec.record.status, planned: rec.record.planned === true, ...(rec.record.held ? { held: rec.record.held } : {}), ...(failed.length ? { failed } : {}) };
   });
   return { ok: true, sprint: n, stories };
 }
