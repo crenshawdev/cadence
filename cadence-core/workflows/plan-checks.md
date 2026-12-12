@@ -1,6 +1,6 @@
 # cad-plan checks on the written plan (cold branch)
 
-A section of `plan.md`, the phase plan run. It holds the five checks on the written plan, `check_size`, `check_brief`, `check_census`, `count_planned` and `check_gate`, which run once the plan is on disk. The core's `check_size` step Reads it, and the five run in this order.
+A section of `plan.md`, the phase plan run. It holds the five checks on the written plan, `check_size`, `check_brief`, `check_census`, `count_planned` and `check_gate`, which run once the plan is on disk. The five run in this order inside the plan-phase workflow, through `planning.mjs plan-step` (`checks`, `cite`, `check`, `recheck`, `revise` and `redo`), with a re-dispatch as a fresh planner in revision mode. The core's `check_size` step Reads it only for a hand-back: `check_census` on `census-refused`, and `check_gate`'s last arms on `blocker-standing` and `checker-unusable`.
 
 <step name="check_size">
 The written plan against the ceiling the planner was handed, run after
@@ -139,9 +139,9 @@ Read:
 Handle the return:
 - `## VERIFICATION PASSED` -> continue.
 - `## ISSUES FOUND` -> read the severities, each BLOCKER or WARNING:
-  - Only WARNINGs, no BLOCKER -> fold the worthwhile ones into the plan in the
-    main context (or note why not) and continue. Do NOT spend the revision loop
-    or a re-check on warnings alone.
+  - Only WARNINGs, no BLOCKER -> a planner on `--step redo` folds the
+    worthwhile ones into the plan (or notes why not) and the run continues. Do
+    NOT spend the revision loop or a re-check on warnings alone.
   - Any BLOCKER -> ONE revision, maximum. Read
     `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/plan-revision.md` (one
     consult site - this step) and follow it to the ask that ends the arm.

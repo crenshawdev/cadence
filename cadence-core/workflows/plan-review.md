@@ -1,6 +1,6 @@
 # cad-plan plan review (cold branch)
 
-A section of `plan.md`, the phase plan run. It holds the `review` step, which fires the `plan` review trigger once the checks on the written plan have run. The core's `review` step Reads it and follows it.
+A section of `plan.md`, the phase plan run. It holds the `review` step, which fires the `plan` review trigger once the checks on the written plan have run. The plan-phase workflow's `review` step fires it as far as a gate that waits on nobody: `off`, or `advisory` with the reviewer set `claude-subagent` alone. Any other gate hands the phase back as `review-gate`, and the core's `review` step Reads this and follows it.
 
 <step name="review">
 Fire the `plan` review trigger per references/review-triggers.md with the

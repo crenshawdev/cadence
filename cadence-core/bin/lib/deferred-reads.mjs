@@ -56,7 +56,6 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-executor-contract', 'references/worktree-executor.md', ['worktree_mode'], 1),
   row('cad-executor-contract', 'references/lean-build.md', ['1'], 1),
   row('cad-plan', 'references/plan-revision.md', ['check_gate'], 1, 'cadence-core/workflows/plan-checks.md'),
-  row('cad-plan', 'workflows/plan-spawn.md', ['spawn_planner'], 1, 'cadence-core/workflows/plan.md'),
   row('cad-plan', 'workflows/plan-checks.md', ['check_size'], 1, 'cadence-core/workflows/plan.md'),
   row('cad-plan', 'workflows/plan-review.md', ['review'], 1, 'cadence-core/workflows/plan.md'),
   // one site: the route, the walk's pick and the menu are three doors into the one section

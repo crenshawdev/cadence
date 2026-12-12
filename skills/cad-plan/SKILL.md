@@ -12,6 +12,7 @@ allowed-tools:
   - PushNotification
   - Task
   - Workflow
+  - Workflow(cadence:plan-phase)
   - Workflow(cadence:review-panel)
 ---
 

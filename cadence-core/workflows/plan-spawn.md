@@ -1,6 +1,6 @@
 # cad-plan planner dispatch (cold branch)
 
-A section of `plan.md`, the phase plan run. It holds the planner's dispatch, `spawn_planner`, and the handling of its return, `handle_return`. The core's `spawn_planner` step Reads it, and the two run in this order.
+A section of `plan.md`, the phase plan run. It holds the planner's dispatch, `spawn_planner`, and the handling of its return, `handle_return`, in this order. No session follows it by hand: `planning.mjs plan-prep` makes the compose, the recall, the scan, the resolve and the prompt below in code, and the plan-phase workflow dispatches the planner and handles its return, handing `## PHASE TOO BIG` and an unusable return back to `plan.md`. It stays as the statement of what they do.
 
 <step name="spawn_planner">
 Dispatch cad-planner. Resolve its model + agent file in ONE call:

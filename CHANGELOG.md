@@ -9,6 +9,11 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ### Changed
 
+- **Every phase is planned inside one workflow.** `/cad-plan` runs `planning.mjs plan-prep`, settles its asks, then
+  launches `workflows/plan-phase.js`, where a haiku clerk runs `planning.mjs plan-step` between the planner, checker and
+  reviewer, through the commit. Main gets the phase back only where it needs you; `plan.md` names where it resumes. A
+  clean run drops from about 20 main calls to 4. Recall now searches the phase's name and goal. Tests:
+  `planning-plan-run.test.mjs`.
 - **The planner runs its Verify commands and checks outside tools against their docs before it returns a plan.** In a
   measured planning run both plan-checker BLOCKERs, each costing a revise and a re-check, were the planner's own to catch:
   a Verify command that printed nothing and could never pass, and a permissions list built on how Claude Code behaved

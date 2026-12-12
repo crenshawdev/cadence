@@ -322,6 +322,24 @@ export const CONTRACTS = {
     'seed-reqs': {
       '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
     },
+    // the plan-phase workflow's prep (plan.md) and each step its clerk runs; --out-dir is the run's scratch directory
+    'plan-prep': {
+      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--from': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--too-big': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--gaps-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--skip-check': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+    },
+    'plan-step': {
+      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--step': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--point': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--gaps': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--commit': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--commit-here': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+    },
     // no flags of its own: it rebuilds the state file of the planning directory --dir names
     'state-rebuild': {},
     // --plan-time is the same operation asked before an executor runs, against the plan's declared lease and the

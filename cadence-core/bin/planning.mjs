@@ -62,6 +62,9 @@ const COMMANDS = {
     (await import('./planning/plan-size.mjs')).cmdPlanSize(dir, opts),
   'cite-count': async (dir, _sub, opts) =>
     (await import('./planning/cite-count.mjs')).cmdCiteCount(dir, opts),
+  // the plan-phase workflow's prep, which main runs, and each step its clerk runs between the agents
+  'plan-prep': async (dir, _sub, opts) => (await import('./planning/plan-run.mjs')).cmdPlanPrep(dir, opts),
+  'plan-step': async (dir, _sub, opts) => (await import('./planning/plan-run.mjs')).cmdPlanStep(dir, opts),
   'seed-reqs': async (dir, _sub, opts) =>
     (await import('./planning/seed-reqs.mjs')).cmdSeedReqs(dir, opts),
   // bare words are joined, not rejected: rejecting extras would turn a soft degrade into a hard failure
