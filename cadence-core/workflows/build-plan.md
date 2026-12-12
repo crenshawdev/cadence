@@ -44,13 +44,12 @@ estimate of the work, and nothing in the build's six files reads it to decide a 
 Both arms meet at step 7's write, its size call and its hold, and step 8's brief
 check, and everything after them is the same.
 
-Resolve and bracket the planner, with the answer's `sprint_file` and the story's
-`file` from the answer:
+Resolve the planner, with the answer's `sprint_file` and the story's `file` from
+the answer:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-planner --attempt 1 \
-  --sprint <the sprint file> --story <the story's file> \
-  --bracket-read "<the story input path>"
+  --sprint <the sprint file> --story <the story's file>
 ```
 
 Relay each `warnings[]` entry once for the run, and dispatch the `agent_type` it
@@ -84,14 +83,6 @@ With `testing.scope` set, the prompt carries this block before the closing tag:
 <testing_policy>
 A testing policy is active for this project. Read ${CLAUDE_PLUGIN_ROOT}/cadence-core/references/test-policy.md once and follow it.
 </testing_policy>
-```
-
-Close the planner's bracket before anything else, with the story's two flags and
-the return's figures. An unmarked return goes to a scratch file and rides
-`--detail-file`:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint <the sprint file> --story <the story's file> --role cad-planner --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
 ```
 
 - `## PLANNING COMPLETE`: step 7, after the files ask below when the plan lists
@@ -174,13 +165,12 @@ Step 8a. The plan checker runs for every story when `workflow.plan_check` is tru
 and for none when it is false. It reads no field of the story. When it is false,
 this step is skipped.
 
-Resolve and bracket the checker, with the sprint file and the story's file, and
-relay each `warnings[]` entry once for the run:
+Resolve the checker, with the sprint file and the story's file, and relay each
+`warnings[]` entry once for the run:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-plan-checker \
-  --sprint <the sprint file> --story <the story's file> \
-  --bracket-read "<the story's file>,<the story input path>"
+  --sprint <the sprint file> --story <the story's file>
 ```
 
 Dispatch the `agent_type` it returns as `references/seam-spawn-agent.md` states,
@@ -201,13 +191,6 @@ Read:
 </verification_context>
 ```
 
-Close its bracket before reading a single severity. An empty or unmarked return
-goes to a scratch file and rides `--detail-file <path>`:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint <the sprint file> --story <the story's file> --role cad-plan-checker --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
-```
-
 Handle the return as `check_gate` does:
 
 - `## VERIFICATION PASSED`: go on to step 8b.
@@ -215,12 +198,9 @@ Handle the return as `check_gate` does:
   note why not, and go on. No revision and no re-check for warnings alone.
 - **Any BLOCKER:** one revision, and no more. Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/plan-revision.md` and follow it
-  with the story where it names the plan, the sprint file and the story's file on
-  each resolve and each `trace close` where it names the phase and the plan, and
-  `<the story's file>,<the story input path>` as the planner revision's
-  `--bracket-read`. The narrowed re-check's artifact is the plan's text before and
-  after the revision, with the blocker list, and its bracket reads the story's
-  file alone. Where the planner wrote the plan, the revision is the planner once
+  with the story where it names the plan, and the sprint file and the story's file
+  on each resolve where it names the phase and the plan. The narrowed re-check's
+  artifact is the plan's text before and after the revision, with the blocker list. Where the planner wrote the plan, the revision is the planner once
   more in `Mode: revision` as step 8 dispatches it. Where this session wrote it,
   apply the fixes here. If the user stops at that reference's last ask, the story
   isn't built.
@@ -239,8 +219,7 @@ checker and before the story is built, and it reads no field of the story. Fire
 the `plan` trigger as `references/review-triggers.md` states, a story's fire, with
 the sprint and the story where it names the phase and the plan. Its artifact paths
 are the story's file, whose `plan` field is the plan under review, and the story
-input, and both ride the fire's `--read` bracket list
-(`references/review-inline.md`).
+input, and the payload names both.
 
 The gate comes from the fire's own resolve, and a gate resolved `off` fires
 nothing: say so in one line and go on to step 8c. The others act as `plan.md`'s

@@ -103,7 +103,7 @@ export function ensureLedgerDir(planningRoot) {
 /**
  * Whether a named file may stand for a sprint or a story: the project is on the agile path, and the file is a plain file,
  * not a link, inside the agile folder, whose path from the planning root holds no whitespace and no comma. The last is for
- * `workflow-run`'s `--plans`, which splits on commas and reads one token a row, so a path it can't bill is refused at every
+ * `workflow-run`'s `--plans`, which splits on commas and reads one token a row, so a path it can't read back is refused at every
  * seam. Every refusal names the one thing that failed, and `rel` is the path every record carries.
  * @param {string} planningRoot @param {string} file @returns {{ok: true, rel: string} | {ok: false, reason: string}}
  */

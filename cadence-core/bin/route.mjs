@@ -21,7 +21,6 @@ import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
 import { cursorPhase, declaredPhaseFiles, declaredPlanFiles, declaredStoryFiles } from './lib/phase-plans.mjs';
 import { judgeSprintStory } from './lib/project-homes.mjs';
 import { scanDeclared } from './lib/risk-diff.mjs';
-import { appendEvent } from './lib/trace.mjs';
 import { manifestPath, schemaPath } from './lib/test-seam.mjs';
 import { answeredSurfaces } from './lib/surface-scan.mjs';
 
@@ -458,45 +457,17 @@ function floorFor(ctx) {
   return { raised: true, surface: null, signal: null, file: null, bytes };
 }
 
-// Trace phase is `--phase` when it parses, else the cursor; with neither nothing is recorded, since an event keyed to
-// no phase joins nothing. An agile project has no cursor, so it records only under the sprint it names.
+// The floor's phase is `--phase` when it parses, else the cursor; an agile project has no cursor and names its sprint.
 // No argument diagnostics here: `--phase` once fell silently through to the cursor, so a typo answered ok:true about
 // a phase nobody named.
 // The floor is why `parseArgs` refuses it now: a typo would compute the floor off the cursor's phase.
-function tracePhaseFor(opts, planningRoot) {
-  let tracePhase = null;
+function floorPhaseFor(opts, planningRoot) {
+  let floorPhase = null;
   try {
     // Only set when it parsed clean: `parseArgs` already refused a malformed spelling.
-    tracePhase = opts.phase !== undefined ? opts.phase : cursorPhase(planningRoot);
-  } catch { /* tracing must never change the answer */ }
-  return tracePhase;
-}
-
-// The record's phase slot: a named sprint's file takes the slot the phase has, and the floor keeps `tracePhaseFor`'s.
-function recordPhaseFor(opts, tracePhase) {
-  return opts.sprintRel !== undefined ? opts.sprintRel : tracePhase;
-}
-
-// The dispatch half of the worker's lifecycle bracket, written before any resolution because the caller dispatches on
-// every arm, degraded ones included.
-// Gated on ok:true it would leave those unpaired. The close half stays with the caller, which alone sees the return
-// and its tokens. Best effort: `appendEvent` never throws and a failed bracket changes no envelope byte.
-// The one unbracketed arm is a schema that fails to parse, where the close shows as unpaired in `trace render`; that
-// is signal on an arm so rare.
-function recordDispatchBracket(opts, planningRoot, tracePhase, record) {
-  if (record && opts.bracketRead && tracePhase !== null) {
-    try {
-      const read = opts.bracketRead.split(',').map((s) => s.trim()).filter(Boolean);
-      appendEvent(planningRoot, {
-        phase: tracePhase,
-        family: 'lifecycle',
-        event: 'dispatch',
-        plan: opts.storyRel || opts.bracketPlan || opts.role,
-        role: opts.role,
-        ...(read.length ? { read } : {}),
-      });
-    } catch { /* tracing must never change the answer */ }
-  }
+    floorPhase = opts.phase !== undefined ? opts.phase : cursorPhase(planningRoot);
+  } catch { /* an unreadable cursor leaves the floor phase-less */ }
+  return floorPhase;
 }
 
 function refuseUnknownRole(opts, roles, cfg) {
@@ -812,40 +783,11 @@ function resolveModel(opts, roleEntry, reason, warnings) {
   return { model, modelSource };
 }
 
-// The routing family of the run record, one line per resolve. It carries the decision, not the diagnostic text:
-// `warning_count` is a count because the envelope has the strings.
-// Best effort: `appendEvent` never throws and this sits in its own try, so a trace that can't be written leaves the
-// envelope byte-identical.
-function recordResolve(opts, planningRoot, tracePhase, record, p, warnings) {
-  const { agent, model, modelSource, effort, escalated, pinned } = p;
-  try {
-    if (record && tracePhase !== null) {
-      appendEvent(planningRoot, {
-        phase: tracePhase,
-        family: 'routing',
-        event: 'resolve',
-        ...(opts.storyRel !== undefined ? { plan: opts.storyRel } : {}),
-        role: opts.role,
-        agent,
-        model,
-        // `model_source` took `stakes`'s place: without it a `null` model the user asked for looks like one nothing
-        // set.
-        model_source: modelSource,
-        effort,
-        escalated,
-        pinned,
-        attempt: opts.attempt || 1,
-        warning_count: warnings.length,
-      });
-    }
-  } catch { /* tracing must never change the answer */ }
-}
-
 // `review` is the whole trigger -> gate map, `reviewers` the trigger -> reviewer-set map, `surfaces` and
 // `surfaces_answered` the risk_surface scope, `verify` the deep-verify switch the floor turns on.
 // `model_source` is always present, so `model: null` unset reads differently from `model: null` rejected.
 // `agent_type` is plugin.json's name, `:`, then the final `agent`: a bare stem could be a user's own `cad-reviewer`.
-// `agent` stays the bare stem because it's the trace name.
+// `agent` stays the bare stem because the rung files name it that way.
 function emitEnvelope(opts, cfg, p, reason, warnings) {
   const { agent, model, modelSource, effort, review, reviewers, reviewerTiers, reviewerEfforts, surfaces, surfacesAnswered, verify, escalated, pinned } = p;
   const prefixed = prefixedAgentType(agent);
@@ -857,12 +799,7 @@ function resolve(opts) {
   // `--planning-root` moves where the phase, the plans and the risk floor are read from, apart from `--file`, which
   // still says which config is read. A scratch config copy would otherwise move the floor's tree with it.
   const planningRoot = opts.planningRoot || dirname(opts.file);
-  const tracePhase = tracePhaseFor(opts, planningRoot);
-  const recordPhase = recordPhaseFor(opts, tracePhase);
-
-  // `--no-record` skips both appends whatever `--phase` or `--bracket-read` say: a preview resolves twice and writes nothing.
-  const record = !opts.noRecord;
-  recordDispatchBracket(opts, planningRoot, recordPhase, record);
+  const floorPhase = floorPhaseFor(opts, planningRoot);
 
   // Read before the role check so a mistyped role still reports a retired key that is redirecting every other dispatch.
   const cfg = readConfig(opts.file);
@@ -888,7 +825,7 @@ function resolve(opts) {
 
   // The risk floor for this dispatch: it moves no level or rung, only the plan gate and the deep-verify switch below.
   const floor = riskFloor({
-    role: opts.role, planningRoot, phase: tracePhase, planKey: opts.plan, sprint: opts.sprintRel, story: opts.storyRel,
+    role: opts.role, planningRoot, phase: floorPhase, planKey: opts.plan, sprint: opts.sprintRel, story: opts.storyRel,
     surfaces, waived: waivedSurfaces(cfg, warnings), reason, warnings,
   });
 
@@ -906,11 +843,10 @@ function resolve(opts) {
   warnSurfaces(wroteSurfaces, decided, tableCategories, warnings);
 
   const { model, modelSource } = resolveModel(opts, roleEntry, reason, warnings);
-  // `pinned` is always false now and stays in the envelope and on the event, because seam JSON is additive only.
+  // `pinned` is always false now and stays in the envelope, because seam JSON is additive only.
   const pinned = false;
 
   const picked = { agent, model, modelSource, effort, review, reviewers, reviewerTiers, reviewerEfforts, surfaces, surfacesAnswered, verify, escalated, pinned };
-  recordResolve(opts, planningRoot, recordPhase, record, picked, warnings);
   emitEnvelope(opts, cfg, picked, reason, warnings);
 }
 
@@ -920,7 +856,7 @@ function resolve(opts) {
 // so the refusal is the help.
 // A role with nothing usable after it gets the specific sentence in the table below.
 const SYNOPSIS = 'resolve --role <name> [--attempt N] [--file <config>] [--phase N]'
-  + ' [--plan <key>] [--sprint <file> [--story <file>]] [--bracket-read <csv> [--bracket-plan <key>]] [--no-record] [--planning-root <dir>]';
+  + ' [--plan <key>] [--sprint <file> [--story <file>]] [--planning-root <dir>]';
 
 // The rows in lib/arg-contract.mjs own each flag's rule and this table owns only the sentence, since route.mjs mints
 // no reason code of its own: every refusal is `usage`. Order is load-bearing, the first failing flag names the refusal.
@@ -932,17 +868,11 @@ const RESOLVE_FLAGS = {
   // both spellings, like config.mjs: unquoted `$VAR` drops the token, quoted `"$VAR"` passes an empty one, and
   // defaulting either would answer about a file nobody named.
   '--file': ['file', 'resolve --file needs a path after it: --file <config file>'],
-  // `--bracket-read` switches the lifecycle dispatch event on and carries the site's read-set (one comma-separated
-  // value); `--bracket-plan` is the worker key when it isn't the role name.
-  // Recording a bracket for a read-set nobody named would claim a site read nothing when a token merely went missing.
-  '--bracket-read': ['bracketRead', 'resolve --bracket-read needs a comma-separated path list after it'],
-  '--bracket-plan': ['bracketPlan', 'resolve --bracket-plan needs a worker key after it'],
-  // The floor's scope. Refused when valueless, unlike `--bracket-plan`: it would silently widen to the whole phase.
+  // The floor's scope. Refused when valueless: it would silently widen to the whole phase.
   '--plan': ['plan', 'resolve --plan needs a plan key after it: --plan <k>'],
   // Last, so the older flags still name the refusal first on a call malformed in two places.
   '--phase': ['phase', 'resolve --phase must be a phase number: --phase <N|N.M>'],
-  // Presence only. A valueless `--planning-root` refuses: it would read plans off the wrong tree unnoticed.
-  '--no-record': ['noRecord', 'resolve --no-record takes no value'],
+  // A valueless `--planning-root` refuses: it would read plans off the wrong tree unnoticed.
   '--planning-root': ['planningRoot', 'resolve --planning-root needs a directory after it: --planning-root <.planning dir>'],
   // The agile path's phase and plan: a file in the agile folder each, which the judge below checks once the root is known.
   '--sprint': ['sprint', 'resolve --sprint needs a sprint file after it: --sprint <file>'],
@@ -956,9 +886,6 @@ function sprintStoryUsage(o) {
   if (o.story !== undefined && o.sprint === undefined) return 'resolve --story needs --sprint, the sprint the story belongs to';
   for (const flag of ['phase', 'plan']) {
     if (o[flag] !== undefined) return `resolve --sprint and --story take the place of --phase and --plan, so --${flag} can't be given with them`;
-  }
-  if (o.story !== undefined && o.bracketPlan !== undefined) {
-    return 'resolve --story is the worker key, so --bracket-plan can\'t be given with it';
   }
   const judged = judgeSprintStory(o.planningRoot || dirname(o.file), o.sprint, o.story);
   if (judged.ok === false) return `resolve ${judged.reason}`;

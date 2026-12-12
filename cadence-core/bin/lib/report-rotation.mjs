@@ -2,7 +2,7 @@
 // report-rotation.mjs - moves an executor's existing per-task report aside before its first write
 // #195: the report path comes from the plan path alone, so a rerun wrote over the only record of the first run
 // the suffix is free, not a run key: a run that died pre-commit re-mints the same correlationId at the same HEAD
-// the rotated name still matches report.md's plan-*.md glob, a subdirectory wouldn't
+// the rotated name still matches a plan-*.md glob, a subdirectory wouldn't
 // fail closed: unreadable is a throw, since the caller writes straight over the file on `{rotate: false}`
 // pure: no fs, env, process or randomness, the caller owns the directory read and the rename
 'use strict';

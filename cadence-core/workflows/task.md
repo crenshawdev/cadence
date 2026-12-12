@@ -82,23 +82,22 @@ that branch isn't protected.
 </step>
 
 <step name="git_guard">
-(Inline and planned scope only. Before `bracket` rather than after.)
+(Inline and planned scope only. Before `start` rather than after.)
 
 Apply the protected-branch guard from
 `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/git-guard.md` before any work.
 </step>
 
-<step name="bracket">
+<step name="start">
 (Both work paths, and NOT the "too big" arm.)
 
 One Bash invocation makes this run's own directory, mints its run token, reads
-the start sha off HEAD, writes the read set, and opens the bracket. The three
-`trace` lines stay on their own lines rather than chained with `\`:
+the start sha off HEAD and writes the run's anchor. The `trace` line stays on its
+own line rather than chained with `\`:
 
 ```
-D="$(mktemp -d "${TMPDIR:-/tmp}/cad-task-XXXXXX")" && T="$$-$(date +%s)" && S="$(git rev-parse --short HEAD)" && printf '%s' "<the paths this task will open, comma-separated>" > "$D/read-set.txt" && echo "scratch dir: $D  run token: $T  start sha: $S"
+D="$(mktemp -d "${TMPDIR:-/tmp}/cad-task-XXXXXX")" && T="$$-$(date +%s)" && S="$(git rev-parse --short HEAD)" && echo "scratch dir: $D  run token: $T  start sha: $S"
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase 0 --family lifecycle --event phase_start --sha "$S-$T"
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase 0 --family lifecycle --event dispatch --plan <the task's slug> --role cad-task --read-file "$D/read-set.txt"
 ```
 
 The correlation id is DERIVED from the `--sha` value, and its TOKEN half makes
@@ -106,13 +105,6 @@ the id PER-RUN rather than per-commit.
 
 The START SHA ALONE - the echoed `$S`, never the anchor value - is what the
 `risk_check` step's `--base` and the `record` step's `--base` want.
-
-The read set rides a PATH and not an inline `--read`.
-
-The bracket is closed by exactly ONE line, and it lives in the `done` step.
-EVERY path that ends this run once the bracket is open routes through that one
-line - a blocking `risk_surface` FAIL surviving its one narrowed re-arm
-included. That close carries no `--tokens` and no `--turns`.
 </step>
 
 <step name="inline_path">
@@ -199,7 +191,7 @@ THIS RUN, exactly as `references/risk-surface.md` states it: the envelope's
 through the ask-user seam. Then re-run the same `risk-check run --phase 0` line
 with `--surfaces <the chosen set, comma-separated>` and carry on from THAT
 envelope. Persist the answer at the repo layer with the `config.mjs set` line
-that reference carries. Where this run's own `bracket` append answered the
+that reference carries. Where this run's own `start` append answered the
 absent-root reason, persist nothing: that line would create the `.planning/`
 tree `planned_path` step 1 refuses to scaffold, so the answer rides `--surfaces`
 for this run alone and the question is asked once per run.
@@ -241,7 +233,7 @@ where the diff goes, who fixes a FAIL and whether the settle writes a record:
   stated above, and the folder stays. The settle writes its record with `--task {slug}`
   (`references/review-record.md`). A FAIL's fix is owned by a continuation
   `cad-executor`, dispatched with that PLAN.md and the persisted findings path
-  and bracketed like any executor. Its worker key is the plan key `1`, not this
+  like any executor. Its worker key is the plan key `1`, not this
   run's own `--plan {slug}` key, and no lease gate fires: the executor contract
   skips `lease-check` whenever `<plandir>` is not `.planning/phases/<N>/`.
 - **It wrote none** (inline, or planned with no `.planning/`): make this
@@ -332,7 +324,7 @@ that stays /cad-land's.)
    one task: merge '<main>' into '<the release branch>', settle the listed
    files and commit, with those files as its `files:`. Dispatch `cad-executor`
    with that plan through the spawn-agent seam, resolved with
-   `--role cad-executor` and bracketed under worker key `2`. When it returns, run `git rev-parse -q --verify MERGE_HEAD`: a
+   `--role cad-executor` under worker key `2`. When it returns, run `git rev-parse -q --verify MERGE_HEAD`: a
    sha means its merge is still open, so run `git merge --abort`, say the
    collision is unresolved, print the two commands below and skip the review,
    since nothing landed. Otherwise run the `risk_check` step's own sequence over
@@ -348,19 +340,6 @@ that stays /cad-land's.)
 </step>
 
 <step name="done">
-Close the bracket first - this is the only close of THIS RUN's own `cad-task`
-bracket, and every path that ends the run reaches it. A dispatched fix
-worker's bracket takes its own close, keyed to that worker:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --phase 0 --plan <the task's slug> --role cad-task
-```
-
-On a run that ends WITHOUT reporting done - a blocking `risk_surface` FAIL that
-survived its one narrowed re-arm, the commit hook refusing this run's commit, a
-stop you can still describe - add `--detail-file "<the echoed scratch directory>/close-detail.txt"` naming
-why, and the seam closes a `checkpoint` instead of a `return`.
-
 Report:
 
 ```

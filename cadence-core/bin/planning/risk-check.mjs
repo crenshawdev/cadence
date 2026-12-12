@@ -12,8 +12,11 @@ import {
   routeLadder,
 } from './core.mjs';
 import { isPlainObject, mergeLayers } from '../lib/config-merge.mjs';
+import { agileDir, storyRecord } from '../lib/agile-paths.mjs';
+import { readSprint, readStory } from '../lib/agile-records.mjs';
 import { requirePlanKey } from '../lib/plan-key.mjs';
-import { judgeSprintStory } from '../lib/project-homes.mjs';
+import { readPlanRanges } from '../lib/plan-ranges.mjs';
+import { fromRoot, judgeSprintStory } from '../lib/project-homes.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
 import { requirePhaseArg } from '../lib/require-int.mjs';
 import { scanDiff } from '../lib/risk-diff.mjs';
@@ -53,7 +56,7 @@ const REVIEWER_TEXT_PATHSPECS = Object.freeze([
 ]);
 
 // the check used to be prose telling a model to scan a diff, and a skipped one looked the same as a clean one
-// run records on every call past arg validation, and status refuses a phase with a completed range and no record
+// run records on every call past arg validation, and status refuses a phase with an owed range and no record
 
 // The agile path's scope: a sprint and a story, a file each, in the phase and plan slots. Null when neither flag came; a
 // refusal is emitted here and comes back `refused`, so both faces stop on it. The one home of these sentences.
@@ -74,6 +77,45 @@ function agileScope(face, dir, opts) {
     return { refused: true };
   }
   return { refused: false, sprint: judged.sprint, story: judged.story };
+}
+
+/**
+ * The agile ranges a sprint's status owes a record for: each closed range of every story `in-progress` or in `review`,
+ * the project's and each clone's. A done story's check passed, and a move to review proves nothing about its status.
+ * @param {string} dir the planning directory @param {string} sprintRel the sprint file's path from the planning folder
+ * @returns {{ok: true, owed: {plan: string, first: string, last: string, repo?: string}[]} | {ok: false, detail: string}}
+ */
+function storyRangesOwed(dir, sprintRel) {
+  const agile = agileDir(dir);
+  // a key that is no sprint's record owes nothing beyond the range it names
+  const n = /^agile\/sprints\/(\d+)\/sprint\.json$/.exec(sprintRel);
+  if (!n) return { ok: true, owed: [] };
+  const sprint = readSprint(agile, n[1]);
+  if (sprint.ok === false) return { ok: false, detail: sprint.detail };
+  /** @type {{plan: string, first: string, last: string, repo?: string}[]} */
+  const owed = [];
+  for (const id of sprint.record.stories) {
+    const story = readStory(agile, id);
+    if (story.ok === false) return { ok: false, detail: story.detail };
+    if (story.record.status !== 'in-progress' && story.record.status !== 'review') continue;
+    const plan = fromRoot(dir, storyRecord(agile, id));
+    for (const e of story.record.range) {
+      if (e.last === '') continue;
+      owed.push({ plan, first: e.first, last: e.last, ...(e.repo ? { repo: e.repo } : {}) });
+    }
+  }
+  return { ok: true, owed };
+}
+
+/**
+ * The old path's ranges a phase's status owes a record for: every plan range its committed ranges file holds. The
+ * caller drops the ones written before the phase's last sign-off, so a gap cycle after SUMMARY.md still owes its own.
+ * @param {string} dir the planning directory @param {string} phase
+ * @returns {{ok: true, owed: {plan: string, first: string, last: string, at?: string}[]} | {ok: false, detail: string}}
+ */
+function planRangesOwed(dir, phase) {
+  const read = readPlanRanges(join(dir, 'phases', String(phase)));
+  return read.ok ? { ok: true, owed: read.ranges } : read;
 }
 
 // a clone's diff spells each path from the project root, `a/<clone>/<path>`, because that is the spelling the surface signals read
@@ -97,8 +139,8 @@ function cmdRiskCheckRun(dir, opts) {
     const parsedPlan = requirePlanKey(opts.plan);
     if (!parsedPlan.ok) {
       return fail('bad-args', 'risk-check run --plan needs the worker key after it - a plan number '
-        + 'or the key the dispatch was bracketed under (`1-fix`): --plan <k>',
-      'send the key this dispatch was bracketed under - the number for PLAN-<k>.md, or the'
+        + 'or the key the dispatch ran under (`1-fix`): --plan <k>',
+      'send the key this dispatch ran under - the number for PLAN-<k>.md, or the'
       + ' non-numeric key a fix pass used - then re-run');
     }
     plan = parsedPlan.key;
@@ -358,8 +400,8 @@ function cmdRiskCheckStatus(dir, opts) {
     const parsedPlan = agile ? { ok: true, key: agile.story } : requirePlanKey(opts.plan);
     if (!parsedPlan.ok) {
       return fail('bad-args', 'risk-check status --plan needs the worker key after it - a plan '
-        + 'number or the key the dispatch was bracketed under (`1-fix`): --plan <k>',
-      'send the key the dispatch was bracketed under - the number for PLAN-<k>.md, or the'
+        + 'number or the key the dispatch ran under (`1-fix`): --plan <k>',
+      'send the key the dispatch ran under - the number for PLAN-<k>.md, or the'
       + ' non-numeric key a fix pass used - then re-run');
     }
     const base = riskRef(opts.base);
@@ -422,12 +464,19 @@ function cmdRiskCheckStatus(dir, opts) {
       ...(staged ? { staged: true, index_id: indexId } : {}) };
   }
 
-  // one reader of the record, through renderTrace; a second reader is how two readers disagree on what closed
+  // one reader of the record, through renderTrace
   const r = renderTrace(dir, parsedPhase.raw);
+
+  // the ranges this sprint or phase owes a record for: an unchecked story's closed ranges, or a plan's ranges recorded
+  // this cycle. Both are committed with their ends, so a missing record can always be run
+  const owedRead = agile ? storyRangesOwed(dir, agile.sprint) : planRangesOwed(dir, parsedPhase.raw);
+  if (!owedRead.ok) {
+    return fail('unreadable-ranges', owedRead.detail,
+      `repair the ${agile ? 'story record' : 'plan ranges file'} the detail names, then re-run this check`);
+  }
 
   // this cycle, bounded by the phase's own last sign-off and not by the newest anchor alone
   // phase numbers restart every milestone, so an unbounded scan demanded records for old cycles and could never be met
-  // renderTrace's corr alone is too narrow: execute.md anchors at the short HEAD, so a resumed session takes a new id
   // the bound is the newest `uat_verdict` `complete` outcome; `partial` isn't one, and no sign-off drops nothing
   // epoch ms, not the raw string: a sign-off stamped "zzzz" sorts above every timestamp. An unparseable one isn't later
   const stamp = (/** @type {any} */ v) => {
@@ -451,63 +500,19 @@ function cmdRiskCheckStatus(dir, opts) {
     return ts === null || ts >= signoff;
   };
 
-  /** Row identity is run plus plan, so invocation 2 can't clear invocation 1's ranges by checking its own. */
-  const rowKey = (/** @type {any} */ corr, /** @type {any} */ plan) =>
-    `${planKey(corr)}\u0000${planKey(plan)}`;
-
-  /** Completed ranges by plan: a bracket ending in `return`; a `checkpoint` requires nothing. */
-  /** @type {Map<string, {run: string|null, plan: string|null, completed: number}>} */
-  const completed = new Map();
-  const planRow = (/** @type {any} */ corr, /** @type {any} */ plan) => {
-    const k = rowKey(corr, plan);
-    let row = completed.get(k);
-    if (!row) {
-      row = {
-        run: planKey(corr) === '' ? null : planKey(corr),
-        plan: planKey(plan) === '' ? null : planKey(plan),
-        completed: 0,
-      };
-      completed.set(k, row);
-    }
-    return row;
-  };
-  /**
-   * A bracket carrying a key the worker-key grammar refuses.
-   * The one exception to "status doesn't narrow": no `risk-check run --plan` can write a record for it.
-   * Reported on its own `malformed` list and not dropped, which is what made the excluded-key arm fail open.
-   * An absent plan isn't malformed: run with no `--plan` writes a record keyed '' and joins it.
-   * @type {Set<string>}
-   */
-  const malformed = new Set();
-  for (const b of r.brackets) {
-    if (!inCycle(b)) continue;
-    if (b.role !== 'cad-executor' || b.event !== 'return') continue;
-    const spelled = planKey(b.plan);
-    if (spelled !== '' && !requirePlanKey(b.plan).ok) { malformed.add(spelled); continue; }
-    planRow(b.corr, b.plan).completed++;
-  }
-  // a named range is required whether or not its return landed: a bracket that never paired must not turn the gate off
-  if (wanted) planRow(r.corr, wanted.plan);
-
   /**
    * Every record the phase holds, keyed by plan: `checked: false` is an attempt with no diff read.
    * `checked: true, inconclusive: true` is a completed check that can't judge some of the range; it still satisfies.
    * Refusing it here would leave a binary or submodule range unclearable, and an unclearable gate gets bypassed.
-   * @type {Map<string, {base: any, head: any, base_id: string|null, head_id: string|null,
-   *   checked: boolean, inconclusive: boolean, staged: boolean, index_id: string|null}[]>}
+   * @type {Map<string, any[]>}
    */
-  const records = new Map();
-  /** The same records keyed by plan alone, for the named-range arm: the commit pair beats the run as identity.
-   * @type {Map<string, any[]>} */
   const byPlan = new Map();
   for (const e of r.events) {
     if (!inCycle(e)) continue;
     if (e.family !== 'outcome' || e.event !== 'risk_check') continue;
-    const k = rowKey(e.corr, e.plan);
-    if (!records.has(k)) records.set(k, []);
     const p = planKey(e.plan);
     if (!byPlan.has(p)) byPlan.set(p, []);
-    const rec = {
+    byPlan.get(p).push({
       base: e.base === undefined ? null : e.base,
       head: e.head === undefined ? null : e.head,
       // resolved ids the range is identified by; null when the record has none, and null never matches, so it's `stale`
@@ -523,47 +528,37 @@ function cmdRiskCheckStatus(dir, opts) {
       checked: e.checked === true,
       inconclusive: e.inconclusive === true,
       // an empty range is a check that ran, so it reaches `recorded` unaided; a fifth state would force ok:false
-      // `=== true` for the same reason: older events predate the seam telling an empty range from an unread one
       empty: e.empty === true,
-      // the category tokens run writes; a record carrying one is a range execute-review.md fires the blocking gate on
+      // the category tokens run writes; a record carrying one is a range the blocking gate fires on
       matches: Array.isArray(e.matches) ? e.matches.filter((m) => typeof m === 'string') : [],
       // non-string matches still matched; filtering them to [] turned a fired range clean, so this flag carries it
       matched_unnamed: Array.isArray(e.matches) && e.matches.length > 0
         && e.matches.filter((m) => typeof m === 'string').length === 0,
-    };
-    records.get(k).push(rec);
-    byPlan.get(p).push(rec);
+    });
   }
 
   /**
-   * The skip a caller writes in place of a check.
+   * The skip a caller writes in place of a check, keyed by plan.
    * A plan that landed no commits leaves HEAD put, so the workflows append `outcome/risk_check_skipped` with that sha.
-   * Unknown to this reader, that row stays `missing` and one skipped plan refuses every later plan's status call.
    * A skip with no sha satisfies nothing. It answers its row as `skipped`, never `recorded`, so unread ranges show.
    * @type {Map<string, {sha: string}[]>}
    */
-  const skips = new Map();
-  /** The same skips keyed by plan alone, for the named-range arm. @type {Map<string, {sha: string}[]>} */
   const skipsByPlan = new Map();
   for (const e of r.events) {
     if (!inCycle(e)) continue;
     if (e.family !== 'outcome' || e.event !== RISK_SKIP_EVENT) continue;
     if (typeof e.sha !== 'string' || !e.sha.trim()) continue;
-    const k = rowKey(e.corr, e.plan);
-    if (!skips.has(k)) skips.set(k, []);
     const p = planKey(e.plan);
     if (!skipsByPlan.has(p)) skipsByPlan.set(p, []);
-    const skip = { sha: e.sha.trim() };
-    skips.get(k).push(skip);
-    skipsByPlan.get(p).push(skip);
+    skipsByPlan.get(p).push({ sha: e.sha.trim() });
   }
 
   /**
-   * The fire's own receipts, keyed the same way the records are.
+   * The fire's own receipts, keyed by plan.
    * "The detector ran" and "the fire happened" are different claims; proving only the first passed a skipped fire.
    * Five event names, the five outcomes a fire can reach; FIRE_RECEIPTS is the list.
    * The trigger is read off the structured `trigger` field, never parsed out of `detail`, where it has four spellings.
-   * Each receipt carries its row identity and the range it settled, so a later range can't ride an earlier fire.
+   * Each receipt carries the range it settled, so a later range can't ride an earlier fire.
    * @type {{key: string, sha: string|null, base: string|null}[]}
    */
   const receipts = [];
@@ -576,12 +571,11 @@ function cmdRiskCheckStatus(dir, opts) {
       const why = typeof e.detail === 'string' ? e.detail.trim() : '';
       if (!why) continue;
     }
-    receipts.push({ key: rowKey(e.corr, e.plan), sha: typeof e.sha === 'string' ? e.sha : null, base: typeof e.base === 'string' ? e.base : null });
+    receipts.push({ key: planKey(e.plan), sha: typeof e.sha === 'string' ? e.sha : null, base: typeof e.base === 'string' ? e.base : null });
   }
 
   /**
    * Does a receipt settle this range?
-   * Joining on rowKey alone let one fire clear every later range, so a receipt names its range with `--sha <head>`.
    * Short and full spellings are the same commit, so the compare is prefix-wise in whichever direction is shorter.
    * A receipt with no sha settles nothing; as a wildcard it would reopen the hole.
    */
@@ -590,86 +584,97 @@ function cmdRiskCheckStatus(dir, opts) {
     const [x, y] = a.length <= b.length ? [a, b] : [b, a];
     return x.length >= 7 && y.startsWith(x);
   };
-  /**
-   * Does a receipt settle this one record?
-   * Both ends of the range, not the head alone: B..C and A..C share a head and are different diffs.
-   * A record with no resolved ids joins on run and plan alone, or no receipt could settle it. Only legacy ones.
-   */
-  const settledBy = (/** @type {any} */ rc, /** @type {any} */ f) => (
-    f.head_id === null && f.base_id === null
-      ? true
-      // both ends required: a receipt with no `--base` matching on head alone let a fire over B..C settle A..C
-      : shaMatches(rc.sha, f.head_id) && shaMatches(rc.base, f.base_id));
-  /**
-   * Every fired record this row answers for needs its own receipt.
-   * `.some()` let one receipted range clear a later unreceipted one; the phase-wide arm checks every usable record.
-   */
+  // both ends required: a receipt with no `--base` matching on head alone let a fire over B..C settle A..C
+  const settledBy = (/** @type {any} */ rc, /** @type {any} */ f) => shaMatches(rc.sha, f.head_id) && shaMatches(rc.base, f.base_id);
+  // every fired record this row answers for needs its own receipt
   const settles = (/** @type {string} */ k, /** @type {any[]} */ satisfying) =>
     satisfying
       .filter((f) => f.matches.length > 0 || f.inconclusive || f.matched_unnamed)
       .every((f) => receipts.some((rc) => rc.key === k && settledBy(rc, f)));
 
-  const rows = [...completed.entries()].map(([k, row]) => {
-    const asked0 = wanted && planKey(wanted.plan) === planKey(row.plan)
-      && row.run === (planKey(r.corr) === '' ? null : planKey(r.corr));
-    const found = asked0 ? (byPlan.get(planKey(row.plan)) || []) : (records.get(k) || []);
+  /**
+   * One owed or asked range's state. Commit ids on both sides: comparing spellings let a record under `--head HEAD`
+   * satisfy a later, wider one. A staged ask matches a staged row only, and its index is the second end.
+   * An owed range a later dispatch extended is answered by its halves' records, chained end to end.
+   * @param {{plan: string, base: string, head: string|null, base_id: string, head_id: string|null, repo?: string,
+   *   staged?: boolean, index_id?: string|null}} asked @param {boolean} [owedRange]
+   */
+  const judge = (asked, owedRange = false) => {
+    const k = planKey(asked.plan);
+    const found = byPlan.get(k) || [];
+    const sameRange = (/** @type {any} */ f) => f.repo === (asked.repo ?? null) && (asked.staged
+      ? f.staged && f.base_id !== null && f.base_id === asked.base_id
+        && f.index_id !== null && f.index_id === asked.index_id
+      : !f.staged && f.base_id !== null && f.head_id !== null
+        && f.base_id === asked.base_id && f.head_id === asked.head_id);
     // only a record whose read succeeded can satisfy the gate; the rest are reported so an attempt isn't an absence
-    const usable = found.filter((f) => f.checked);
-    const asked = asked0
-      ? { base: wanted.base, head: wanted.head, base_id: wanted.base_id, head_id: wanted.head_id,
-        ...(wanted.repo === undefined ? {} : { repo: wanted.repo }),
-        ...(wanted.staged ? { staged: true, index_id: wanted.index_id } : {}) }
-      : null;
-    // commit ids on both sides: comparing spellings let a record under `--head HEAD` satisfy a later, wider one
-    // a staged ask matches a staged row only; a staged row's head_id is null, so the ref arm's two-id test refuses it
-    // the index is the second end: without it a benign index's record answered for every later index over that base
-    const sameRange = (/** @type {{base_id: string|null, head_id: string|null,
-     *   staged: boolean, index_id: string|null, repo: string|null}} */ f) =>
-      f.repo === (asked.repo ?? null) && (asked.staged
-        ? f.staged && f.base_id !== null && f.base_id === asked.base_id
-          && f.index_id !== null && f.index_id === asked.index_id
-        : f.base_id !== null && f.head_id !== null
-          && f.base_id === asked.base_id && f.head_id === asked.head_id);
-    // stale, not satisfied: a plan re-dispatched over a widened range would pass on the record its narrower range left
-    // the named-range arm satisfies from a narrower set than `usable`; state and receipt read the same set
-    const satisfying = asked ? usable.filter(sameRange) : usable;
-    // fired is tokens or `inconclusive: true`, what execute-review.md fires on; demanding more would refuse a clean phase
+    const exact = found.filter((f) => f.checked && sameRange(f));
+    const satisfying = exact.length || !owedRange ? exact : chainOf(asked, found.filter((f) => f.checked)) || [];
     const fired = satisfying.some((f) => f.matches.length > 0 || f.inconclusive || f.matched_unnamed);
-    // unfired sits on top of the states above: read and recorded, matched, and no receipt says the fire happened
-    // skipped is reached only where no record answers the row; a skip never answers a staged ask, whose index is unread
-    // phase-wide, any skip naming its commit stands in for the plan; named-range, only for the range it describes
-    const skipped = asked ? (skipsByPlan.get(planKey(row.plan)) || []) : (skips.get(k) || []);
-    const skipMatches = (/** @type {{sha: string}} */ s) =>
-      (asked
-        ? !asked.staged && asked.base_id !== null && asked.base_id === asked.head_id
-          && shaMatches(s.sha, asked.base_id)
-        : true);
-    // the row's other fired ranges answer too, or a story passes its own ask and then blocks the next story's phase-wide read
-    const rowRanges = (records.get(k) || []).filter((f) => f.checked);
-    const state = asked
-      ? (usable.some(sameRange) ? ((fired && !settles(k, satisfying)) || !settles(k, rowRanges) ? 'unfired' : 'recorded')
-        : found.some(sameRange) ? 'unchecked'
-          : found.length ? 'stale'
-            : skipped.some(skipMatches) ? 'skipped' : 'missing')
-      : (usable.length ? (fired && !settles(k, satisfying) ? 'unfired' : 'recorded')
-        : found.length ? 'unchecked'
-          : skipped.some(skipMatches) ? 'skipped' : 'missing');
-    // matched_unnamed is this reader's own flag, not something a caller wrote, so it stays out of the reported shape
-    // report what the trace holds.
-    // a record of the project's own repository keeps the shape it had: `repo` is reported only where there is one
+    // a skip never answers a staged ask, whose index is unread, and only stands in for a range of one commit
+    const skipped = skipsByPlan.get(k) || [];
+    const skipMatches = (/** @type {{sha: string}} */ sk) => !asked.staged && asked.base_id !== null
+      && asked.base_id === asked.head_id && shaMatches(sk.sha, asked.base_id);
+    const state = satisfying.length
+      ? (fired && !settles(k, satisfying) ? 'unfired' : 'recorded')
+      : found.some(sameRange) ? 'unchecked'
+        : found.length ? 'stale'
+          : skipped.some(skipMatches) ? 'skipped' : 'missing';
+    // matched_unnamed is this reader's own flag, so it stays out of the reported shape; `repo` only where there is one
     const pub = found.map(({ matched_unnamed: _u, repo, ...rest }) => (repo === null ? rest : { ...rest, repo }));
-    // skips ride the row only where one exists, so a row without them keeps the shape every reader of it already pins
     return {
-      ...row, state, records: pub,
-      ...(skipped.length ? { skips: skipped.map((s) => s.sha) } : {}),
-      ...(asked ? { wanted: asked } : {}),
+      plan: asked.plan, state, records: pub,
+      ...(skipped.length ? { skips: skipped.map((sk) => sk.sha) } : {}),
     };
+  };
+
+  /**
+   * Records whose ranges run end to end from the asked range's first commit to its last, or null. Ids only, no git read.
+   * @param {{base_id: string, head_id: string|null, repo?: string}} asked @param {any[]} usable
+   */
+  function chainOf(asked, usable) {
+    /** @type {Map<string, any[]>} */
+    const from = new Map();
+    for (const f of usable) {
+      if (f.staged || !f.base_id || !f.head_id || f.repo !== (asked.repo ?? null)) continue;
+      if (!from.has(f.base_id)) from.set(f.base_id, []);
+      from.get(f.base_id).push(f);
+    }
+    const seen = new Set();
+    /** @param {string} at @returns {any[] | null} */
+    const walk = (at) => {
+      if (at === asked.head_id) return [];
+      if (seen.has(at)) return null;
+      seen.add(at);
+      for (const f of from.get(at) || []) {
+        const rest = walk(f.head_id);
+        if (rest) return [f, ...rest];
+      }
+      return null;
+    };
+    return walk(asked.base_id);
+  }
+
+  const same = (/** @type {any} */ o) => wanted !== null && !wanted.staged && planKey(o.plan) === planKey(wanted.plan)
+    && o.first === wanted.base_id && o.last === wanted.head_id && (o.repo ?? null) === (wanted.repo ?? null);
+  // a plan range carries the time it was written, bounded like a record; an agile range has none and is always owed
+  const rows = owedRead.owed.filter((o) => inCycle({ ts: /** @type {any} */ (o).at })).map((o) => {
+    const asked = { plan: o.plan, base: o.first, head: o.last, base_id: o.first, head_id: o.last, ...(o.repo ? { repo: o.repo } : {}) };
+    // the range a call names is answered by its own record alone, as a named ask always is
+    const named = same(o);
+    const { plan: _p, ...shownAsk } = asked;
+    return { ...judge(asked, !named), base: o.first, head: o.last, ...(o.repo ? { repo: o.repo } : {}), ...(named ? { wanted: shownAsk } : {}) };
   });
+  // a named range is required whether or not it is owed: an ask about a range nobody recorded still needs its record
+  if (wanted && !rows.some((row) => 'wanted' in row)) {
+    const { plan: _p, ...shownAsk } = wanted;
+    rows.push({ ...judge(wanted), wanted: shownAsk });
+  }
 
   const offending = rows.filter((row) => row.state !== 'recorded' && row.state !== 'skipped');
   // D-05: a --plan ask prints only its own row whole; narrowed after the verdict so a missing plan still refuses
   const shown = wanted
-    ? rows.map((row) => ('wanted' in row ? row : { plan: row.plan, run: row.run, state: row.state }))
+    ? rows.map((row) => ('wanted' in row ? row : { plan: row.plan, state: row.state }))
     : rows;
   if (offending.length) {
     // the hint names the missing step: an unfired row has its record already; a mixed set leads with the record hint
@@ -681,12 +686,10 @@ function cmdRiskCheckStatus(dir, opts) {
       phase: n,
       plans: shown,
       missing: offending.map((row) => row.plan),
-      // never folded into `missing`: no record can be written for these keys, so run would send the caller to a refusal
-      ...(malformed.size ? { malformed: [...malformed] } : {}),
       // the --phase form refuses a sprint's file, so the sprint form's hint names the flags that take it
       hint: unfiredOnly
         ? `fire the blocking ${RISK_TRIGGER} review for each ${agile ? 'story' : 'plan'} listed and record its outcome`
-          + ` (one of ${FIRE_RECEIPTS.join(', ')}) under this ${agile ? 'sprint' : 'phase'}'s correlation id and that ${agile ? 'story' : 'plan'},`
+          + ` (one of ${FIRE_RECEIPTS.join(', ')}) naming that ${agile ? 'story' : 'plan'} and its range with --base and --sha,`
           + ' then re-run this check'
         : agile
           ? `run risk-check run --sprint ${opts.sprint} --story <file> --base <ref> --head <ref>`
@@ -699,8 +702,8 @@ function cmdRiskCheckStatus(dir, opts) {
             + ' then re-run this check',
     });
   }
-  // nothing to require isn't a failure, or a gate would block every phase's first plan; a malformed key rides the pass
-  ok({ phase: n, plans: shown, ...(malformed.size ? { malformed: [...malformed] } : {}) });
+  // nothing to require isn't a failure, or a gate would block every phase's first plan
+  ok({ phase: n, plans: shown });
 }
 
 function cmdRiskCheck(dir, sub, opts) {

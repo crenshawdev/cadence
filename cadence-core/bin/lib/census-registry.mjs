@@ -40,8 +40,8 @@ export const CENSUSES = Object.freeze([
     // no paren after mergeLayers here, or the merge-warnings rule reads this row as a callsite
     counts: 'the `mergeLayers` callsites and the files they span, each in one '
       + 'of the warning-surfacing arms',
-    asserted_by: 'the test named `check 12: the live tree is TWENTY-TWO callsites '
-      + 'over SIXTEEN files, each in an arm`',
+    asserted_by: 'the test named `check 12: the live tree is NINETEEN callsites '
+      + 'over FIFTEEN files, each in an arm`',
     // lib/config-merge.mjs isn't a subject: that test skips it, so editing it can't move the count
     subjects: [
       'cadence-core/bin/agile.mjs',
@@ -57,7 +57,6 @@ export const CENSUSES = Object.freeze([
       'cadence-core/bin/planning/core.mjs',
       'cadence-core/bin/planning/phase-entry.mjs',
       'cadence-core/bin/planning/risk-check.mjs',
-      'cadence-core/bin/planning/trace.mjs',
       'cadence-core/bin/review-provider.mjs',
       'cadence-core/bin/route.mjs',
     ],
@@ -68,16 +67,6 @@ export const CENSUSES = Object.freeze([
     counts: 'the flag entries the `CONTRACTS` table declares and its top-level row count',
     asserted_by: 'the test named `every flag in every row declares a complete grammar`',
     subjects: ['cadence-core/bin/lib/arg-contract.mjs'],
-  }),
-  entry({
-    id: 'trace-refusal-sentences',
-    holder: 'tests/trace.test.mjs',
-    counts: "each of the refusing trace flags' sentences appearing exactly "
-      + 'once across the whole planning seam',
-    asserted_by: 'the test named `the four refusing trace flags carry ONE '
-      + 'sentence each, in one map`',
-    // a directory lease beside the entry file: that test reads the whole seam to catch a copy in any command module
-    subjects: ['cadence-core/bin/planning.mjs', 'cadence-core/bin/planning/'],
   }),
   entry({
     id: 'weight-budgets',

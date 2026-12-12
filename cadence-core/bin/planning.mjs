@@ -46,7 +46,6 @@ const COMMANDS = {
   'phase-done': async (dir, _sub, opts) =>
     (await import('./planning/phase-done.mjs')).cmdPhaseDone(dir, opts),
   uat: async (dir, sub, opts) => (await import('./planning/uat.mjs')).cmdUat(dir, sub, opts),
-  reads: async (dir, _sub, opts) => (await import('./planning/reads.mjs')).cmdReads(dir, opts),
   audit: async (dir, _sub, _opts) => (await import('./planning/audit.mjs')).cmdAudit(dir),
   'criteria-coverage': async (dir, _sub, _opts) =>
     (await import('./planning/criteria-coverage.mjs')).cmdCriteriaCoverage(dir),
@@ -56,6 +55,7 @@ const COMMANDS = {
     (await import('./planning/spine-decisions.mjs')).cmdSpineDecisions(dir, opts),
   'plan-overlap': async (dir, _sub, opts) =>
     (await import('./planning/plan-overlap.mjs')).cmdPlanOverlap(dir, opts),
+  'plan-range': async (dir, _sub, opts) => (await import('./planning/plan-range.mjs')).cmdPlanRange(dir, opts),
   'replay-check': async (dir, _sub, opts) =>
     (await import('./planning/replay-check.mjs')).cmdReplayCheck(dir, opts),
   'plan-size': async (dir, _sub, opts) =>

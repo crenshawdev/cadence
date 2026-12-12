@@ -1,11 +1,9 @@
 # Cross-model review: composing the payload, calling the provider
 
 `references/review-triggers.md` step 4 decides WHETHER this arm runs: step 3's
-resolved set has to hold a provider other than `claude-subagent`. Step 1 holds
-the `routing/resolve`, owed once per FIRE and on this path too. Step 4 holds the
-rest a caller owes whether or not it reaches here: no lifecycle bracket, the
-usage DENOMINATION, where the tier and the effort come from, naming an
-`ok:false` reviewer, and the empty-set fallback. This file is the PROCEDURE once
+resolved set has to hold a provider other than `claude-subagent`. Step 4 holds
+the rest a caller owes whether or not it reaches here: where the tier and the
+effort come from, naming an `ok:false` reviewer, and the empty-set fallback. This file is the PROCEDURE once
 the branch is taken, and nothing else in the review subsystem reads it.
 
 ## The cross-model arm
@@ -69,15 +67,13 @@ the branch is taken, and nothing else in the review subsystem reads it.
   ```
   [ "$(cat "<the echoed scratch directory>/run-token" 2>/dev/null)" = "<the echoed run token>" ] || { echo "scratch-stale: that directory holds another run payload" >&2; exit 1; }
   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/review-provider.mjs" review \
-    --provider <name> --model <model> --effort <effort> --trigger <trigger> \
+    --provider <name> --model <model> --effort <effort> \
     --payload "<the echoed scratch directory>/payload.json" \
     [--key-file <review.key_file, only if set>]
   ```
   Both `<the echoed ...>` placeholders are the literals the composition block
   printed, never a fresh `mktemp` and never a `$(...)` - the caller-derived-text
   rule `references/conventions.md` states.
-  `--trigger` joins this arm's seam-written event to the fire, so a cross-model
-  and a subagent fire of ONE trigger stay distinguishable in the record.
   Read the one JSON line.
   - `ok:true` -> use `findings`. An envelope carrying `redactions: <n>` means
     the seam's outbound fence replaced that many credential-shaped spans before

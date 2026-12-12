@@ -7,6 +7,60 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+### Changed
+
+- **The risk gate counts recorded commit ranges, not agent records.**
+  `risk-check status` used to learn which plans and stories owed a risk check
+  from each executor's `return` record in the run record. On the agile path it
+  now counts the closed `range` entries of every `in-progress` or `review`
+  story in the sprint, the clones' included, and a side-by-side wave checks
+  each story over the range it recorded rather than its merge pair. On the old
+  path the orchestrator records each plan's range, a plan stopped with "Stop
+  here" included, with the new `planning.mjs plan-range --phase <N> --plan <k>
+  --first <pre-plan HEAD> --last HEAD`, into
+  `.planning/phases/<N>/records/ranges.json`, which is committed, and the gate
+  counts every range written since the phase's last `uat_verdict` `complete`,
+  so gap plans run after `SUMMARY.md` still owe theirs. A recorded range
+  carries both ends, so a missing check can always be run again. Tests:
+  `tests/risk-diff.test.mjs`, `tests/agile-build.test.mjs`, `tests/plan-key.test.mjs`,
+  `tests/planning-adjudication.test.mjs`, `tests/phase-spelling.test.mjs`,
+  `tests/arg-contract.test.mjs`.
+
+### Removed
+
+- **Per-agent records and the reports built on them.** Cadence no longer
+  writes a dispatch, return, checkpoint or escalation record for each agent, or
+  the `routing/resolve` and `provider/request` events. Main makes no
+  `trace close` call after an agent, `route.mjs resolve` takes no
+  `--bracket-read`, `--bracket-plan` or `--no-record`, and `workflow-run` and
+  `codemap write` read outcomes without billing, so `--payload-ref`,
+  `--notice-tokens`, `--notice-turns`, `--notice-duration-ms` and `--plan-reads`
+  are gone. The `SubagentStop` hook (`subagent-trace.mjs`) and the
+  `PostToolUse` read hook (`read-trace.mjs`, `reads.jsonl`) are removed, along
+  with `trace suggest`, `trace window`, `planning.mjs reads`,
+  `executor-counts.mjs`, the retrospective's `Run record:` line and
+  `/cad-progress --trace`. `/cad-milestone` no longer runs `/cad-suggest`.
+  Only reports read these figures, and each close was a main-session turn on
+  every dispatch. Claude Code's own session logs hold each agent's token use.
+  `trace render` keeps the outcome records the gates read: risk checks, review
+  settles, re-arm counts and the `phase_start` anchors. Tests:
+  `tests/trace.test.mjs`, `tests/route.test.mjs`,
+  `tests/planning-workflow-run.test.mjs`, `tests/codemap-write.test.mjs`,
+  `tests/hook-events.test.mjs`, `tests/agile-retro.test.mjs`; the tests of the
+  removed code are deleted with it.
+- **`/cad-report` and `/cad-suggest` are deprecated.** Each prints one line
+  saying Cadence no longer records per-agent cost, and does nothing else.
+- **The six `workflow.max_dispatch_tokens.<role>` keys.** They were read only by
+  `trace window`. A config that still holds one warns on every read, and `set`
+  of one is refused. Drop them from both layers, for example:
+
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset workflow.max_dispatch_tokens.cad-executor
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset --global workflow.max_dispatch_tokens.cad-executor
+  ```
+
+  Tests: `tests/retired-keys.test.mjs`, `tests/config-layers.test.mjs`.
+
 ## [5.0.0] - 2026-12-11
 
 ### Added

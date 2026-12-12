@@ -9,7 +9,7 @@ export const meta = {
 //   and how many readers may run at once.
 // Returns { modules: [{ name, item, entry: <schema object>|null, built_from }] } in the order given. built_from and item are copied from args and never
 //   from a reader, so an edit made during the run leaves that module stale, and `codemap write` can compare both with the launch file's.
-//   A reader that died has entry null, and `codemap write` bills it and names it.
+//   A reader that died has entry null, and `codemap write` names it.
 
 let a = args;
 if (typeof a === 'string') { try { a = JSON.parse(a); } catch { a = null; } }

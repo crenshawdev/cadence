@@ -104,8 +104,7 @@ import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropB
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
-import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
-import { ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
+import { READS_FILE, ROTATED_READS_FILE, ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
 import { signingProblem } from './lib/git-signing.mjs';
 import { readQueue } from './planning/core.mjs';
 import { atomicWrite, ensureRecordsIgnore, makeDir, movePath, recordsPath, riskCarryDir, unlinkFile, withPlanningFileLock } from './lib/planning-store.mjs';

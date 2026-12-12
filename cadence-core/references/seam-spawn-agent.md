@@ -30,39 +30,8 @@ model, which is a resolved answer, not a fallback:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role <agent_name> \
-  [--attempt <N>] [--phase <N>] [--plan <k>] --bracket-read "<csv>" [--bracket-plan <key>]
+  [--attempt <N>] [--phase <N>] [--plan <k>]
 ```
-
-**The bracket rides the resolve.** `--bracket-read` (the read-set this SITE
-causes the worker to read, one comma-separated value) makes the resolve write
-the worker's lifecycle `dispatch` event itself. `--bracket-plan` is the worker
-key when it is not the role name (an executor's plan number). The CLOSE half is
-the CALLER's, because only the caller sees the return: ONE `trace close` per
-dispatch moment, keyed `--plan <the worker key>` and `--role <name>`, carrying
-`--tokens <the figure on the subagent return>`,
-`--turns <the tool-call count on that same return>` and
-`--duration-ms <the wall clock on that same return>`. The seam fixes the family
-and picks the arm off the DETAIL, whichever flag carried it (`--detail`, or
-`--detail-file <path>` when the text is the worker's own): absent means
-`return`, present means `checkpoint` (the worker came back empty, unmarked or
-unusable). `escalation` on a path change is NOT inferred and stays on
-`trace append`. OMIT `--tokens` when the return carries no figure, never
-`--tokens 0`; OMIT `--turns` when it carries no tool-call count, never
-`--turns 0`; OMIT `--duration-ms` when it carries no wall clock, never
-`--duration-ms 0` - each zero would claim a dispatch that cost, used or took
-nothing. `--duration-ms` takes the host's own spelling (`1m 23s`, `450ms`) or a
-plain millisecond count, so the figure is copied, not converted
-(`docs/rationale/spawn-agent.md` states the standing exposure).
-`--agent-id <the id on the subagent return>` rides the same line; only the
-caller can write it, and the `SubagentStop` hook uses it to write nothing for a
-worker whose bracket is already closed (`lib/subagent-trace.mjs`). OMIT it when
-the host returned none: with two dispatches of one role open and no id, that
-hook refuses rather than guess. A figureless return is ROUTINE (`lib/trace.mjs`
-holds the provenance), and the `unrecorded` it produces names a silent return,
-never a skipped bracket. A turn-figureless return renders under a counter of its
-OWN, `turns_unrecorded`, distinct from the token `unrecorded`. This paragraph is
-the ONE statement of that rule; dispatch sites point here rather than restating
-it.
 
 One resolve returns FOUR knobs: `model` and `effort` for this dispatch, `review`
 (the whole trigger -> gate map, which `references/review-triggers.md` step 1

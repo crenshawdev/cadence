@@ -601,9 +601,7 @@ files:
 
 Resolve the executor with the sprint alone, relay each `warnings[]` entry once for the
 run, and dispatch the `agent_type` it returns as `references/seam-spawn-agent.md`
-states. No bracket is opened for it: a close takes the story's file or `--plan`, and
-`--plan` is refused beside `--sprint`, so a dispatch made for a sprint alone has no
-worker key to close under.
+states.
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-executor --sprint <the sprint's file>

@@ -15,7 +15,8 @@ to 5 after a wave.
 2. Wait for every executor in the batch (same timeout).
 3. Merge each worktree branch back sequentially: record its pre-merge HEAD,
    `git merge {branch}`, then record the HEAD it produced. On conflict, stop and
-   ask the user - never force, never auto-resolve. The merge also carries that
+   ask the user - never force, never auto-resolve. Record the pair:
+   `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" plan-range --phase <N> --plan <k> --first {pre-merge HEAD} --last {post-merge HEAD}` The merge also carries that
    executor's report commit into phase history.
 4. Remove each merged worktree and delete its branch. Then rewrite the cursor
    once for the batch, with the call `workflows/execute.md`'s "Reported done"
@@ -82,15 +83,10 @@ to 5 after a wave.
    its own range, step 5 of `references/review-triggers.md`) and
    `risk-check status --plan phase`, before `goal_check`.
 
-The lifecycle bracket `execute.md` states applies here per worker: one
-`dispatch` event before a batch member gets its plan and one `return`,
-`checkpoint` or `escalation` after it comes back, each with that plan's own
-`--plan <k>`.
-
 Checkpoints on this path route as in `handle_checkpoint`. Steps 3 and 4 have
 merged and removed that plan's worktree, so its continuation runs in the main
 tree under worker key `<k>`, never in a worktree. `risk-check run` and
 `risk-check status` then scan two ranges, both under `--plan <k>`: step 3's
 pair, and the continuation's own, from the HEAD recorded just before it is
-dispatched to the HEAD once it settles. The plan is not reported done while
-either `status` refuses.
+dispatched to the HEAD once it settles, recorded as step 3's pair is. The plan is not reported done while either
+`status` refuses.

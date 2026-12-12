@@ -20,12 +20,11 @@ For each story of the wave:
 
   On `ok:false`, print `detail` and `hint`; the story leaves the wave, stays
   `in-progress` and is named in the report as not built.
-- Its own resolve, since the risk floor differs by story, with its own bracket:
+- Its own resolve, since the risk floor differs by story:
 
   ```
   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-executor --attempt 1 \
-    --sprint <the sprint file> --story <the story's file> \
-    --bracket-read "CLAUDE.md,<the brief path>"
+    --sprint <the sprint file> --story <the story's file>
   ```
 
   Keep its `agent_type` and `model` (null when it answered none), and relay each
@@ -56,14 +55,7 @@ with nothing remembered: the scratch directory, `Transcript dir`, `Run ID`, the
 pre-wave HEAD, and for each story its brief path and its resolve's `agent_type` and
 `model`.
 
-**A launch the host refuses** closes each story's opened bracket as an `escalation`,
-one call per story, since no notice will come:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --sprint <the sprint file> --story <the story's file> --family lifecycle --event escalation --role cad-executor
-```
-
-Print one line, and build the wave one at a time in the main tree. These stories are
+**A launch the host refuses**: print one line, and build the wave one at a time in the main tree. These stories are
 already planned and already `in-progress`, so steps 6 to 8c and step 9's move aren't
 made again: each starts at step 9's item 2, the range rule's start form, and goes on
 from there, with step 10's check before the next story starts.
@@ -77,11 +69,11 @@ names the phase. The notice cuts a long result short, so the seam reads the run
 file whole:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" workflow-run --sprint <the sprint file> --run-file <the run file> --out-dir <the scratch directory> --payload-ref <the scratch directory> --plans <the wave's story keys, comma-separated> [--notice-tokens <n> --notice-turns <n> --notice-duration-ms <n>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" workflow-run --sprint <the sprint file> --run-file <the run file> --out-dir <the scratch directory> --plans <the wave's story keys, comma-separated>
 ```
 
-`--plans` names each story by its file's path from the planning root, the key its
-dispatch was recorded under. Relay each story's outcome with its ID, and name the
+`--plans` names each story by its file's path from the planning root, the key the
+wave's `args` gave it. Relay each story's outcome with its ID, and name the
 agent of each `restarted` entry as restarted by the host. A story whose digest reads
 `PLAN COMPLETE` settled and goes on to step 5d. Any other outcome, a checkpoint, a
 `PLAN PARTIAL`, a null digest or one that does not parse, did not settle, and step 5d
@@ -134,7 +126,7 @@ When it holds, the merge's commit is the first line of
 parent and itself are the story's HEAD before the merge and the HEAD it produced,
 and the pre-wave HEAD is `git merge-base '<branch>' '<that first parent>'`. Record
 the range as below from that pre-wave HEAD to the branch's tip, delete the branch,
-and take the story through step 5e by that pair before any other story of the answer
+and take the story through step 5e by the range it recorded before any other story of the answer
 is planned or built. When it doesn't hold and `git rev-parse -q --verify MERGE_HEAD`
 answers, the user hasn't finished the merge: stop and say so. Otherwise nothing
 landed, and the story goes on at step 9 as an `in-progress` story does, with the
@@ -180,8 +172,7 @@ delete each merged branch with `git branch -d '<branch>'`.
 where it names the plan: the stories that settled merge first as above, and its
 report stays in the scratch directory. A `blocked` halt on the worktree's HEAD, the
 base check of `references/worktree-executor.md`, is built once in the main tree after
-the settled stories have merged. Record an `escalation` event for it, the call step 5b
-makes for a refused launch, and it starts at step 9's item 2, already planned and
+the settled stories have merged. It starts at step 9's item 2, already planned and
 already `in-progress`. Its build is step 9's items 2 to 5, and item 5's close ends it
 here: the risk step, the diff review and the move to `review` that item 5 and item 6
 give it are step 5e's, which takes the story by the pair step 5e states for a rebuild.
@@ -193,9 +184,10 @@ their check, in the main tree on the sprint's branch, as step 5 of
 `references/execute-parallel.md` and section 2 of `references/execute-workflow.md`
 state it for a wave wider than 1, with the story where they name the plan. Every
 `agile.mjs` call here runs in the main tree. A story's own range in this step is the
-HEAD before its merge and the HEAD its merge produced, the pair step 5d kept, and a
-story with no branch has one commit for both. A story whose merge the user finished
-takes the pair step 5d's resumed merge found. A story rebuilt in the main tree after
+one step 5d recorded, the pre-wave HEAD to its branch's tip, so its risk record, its
+review and its status name the two ends its range holds. A story with no branch
+recorded none and has the pre-wave HEAD for both ends. A story whose merge the user
+finished takes the range step 5d's resumed merge recorded. A story rebuilt in the main tree after
 a `blocked` halt never merged and has no such pair: its range is the one step 9a's
 "Its range" states for a build, read with `story show --id <story>` after its close.
 A merged story whose range write or move refused is in none of these: it stays
@@ -208,17 +200,17 @@ Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-review.md` once (one co
    project's manifest names and say which. With `testing.scope` unset, a null key runs
    nothing.
 2. **The runs come first.** For every story of this step, in the wave's order, step 9a's skip
-   or `risk-check run` over its pair: the skip when the two ends are one commit, with
-   the HEAD before its merge as `--sha`, and otherwise the run with that HEAD as
-   `--base` and the HEAD its merge produced as `--head`. The one-time ask for
+   or `risk-check run` over its range: the skip when the two ends are one commit, with
+   the pre-wave HEAD as `--sha`, and otherwise the run with the range's `first` as
+   `--base` and its `last` as `--head`. The one-time ask for
    `surfaces-unanswered` is made once. A story rebuilt in the main tree also gets
    step 9a's clone arm for each clone its `range` holds an entry for, and step 9b's
    clone arm for its `diff` review.
 3. **Then the fires.** Each `risk_surface` fire a run called for is blocking whatever
    the setting holds, as step 9a states it (D-13), and each story's `diff` review is
    step 9b's, sent only when `review.triggers.diff.when` isn't `phase_end`, with its
-   pair as the refs. A fix a fire calls for is made as step 9 states.
-4. **Then each story's `risk-check status`** over its pair, as step 9a states it. The
+   range's two ends as the refs. A fix a fire calls for is made as step 9 states.
+4. **Then each story's `risk-check status`** over its range, as step 9a states it. The
    call counts every story whose executor returned, so one story's waits on its
    wave-mates' records, which is why every run comes first. A story whose `status`
    passes is moved to `review`, and on `ok:false` print `detail` and `hint`: it stays

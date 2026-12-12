@@ -236,13 +236,12 @@ Then, for the story:
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story> --sprint <N> --role executor --out-dir <the scratch directory>
    ```
 
-4. Resolve and bracket the executor, relay each `warnings[]` entry once for the
-   run, and dispatch the `agent_type` it returns:
+4. Resolve the executor, relay each `warnings[]` entry once for the run, and
+   dispatch the `agent_type` it returns:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-executor \
-     --sprint <the sprint file> --story <the story's file> \
-     --bracket-read "CLAUDE.md,<the brief path>"
+     --sprint <the sprint file> --story <the story's file>
    ```
 
    The prompt is `execute.md`'s `execute_sequential` prompt, with the sprint where
@@ -256,14 +255,7 @@ Then, for the story:
    and the mode line "Sequential executor on the normal working tree." The prompt says
    the brief's `## Standing rules` bind the build, and that a brief with no such section
    has none.
-5. Close the bracket, then the range rule's close:
-
-   ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint <the sprint file> --story <the story's file> --role cad-executor --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return> --detail-file <path>
-   ```
-
-   `--detail-file` rides only a checkpoint return, and `--replay` only when the
-   digest's `Commits:` read `none (already applied)`.
+5. Make the range rule's close.
 
    On `PLAN COMPLETE`, and only when the close answered `ok:true`, step 9a's risk
    step runs after this close, then step 9b's diff review, both before item 6's move.

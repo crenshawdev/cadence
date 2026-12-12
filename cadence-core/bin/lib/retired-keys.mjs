@@ -70,6 +70,18 @@ const retiredWorkflowSwitch = (key, now) => Object.freeze({
 });
 
 /**
+ * The row all six per-role dispatch-window ceilings share. Only the key differs.
+ * @param {string} key
+ * @returns {RetiredKey}
+ */
+const retiredWindowCeiling = (key) => Object.freeze({
+  replacement: null,
+  since: 'v5.1.0',
+  detail: 'Cadence no longer records what each agent spent, so there is no dispatch window to bound and nothing '
+    + `reads this key; \`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
+});
+
+/**
  * Every retired config key, keyed by the exact dotted token a user writes at the CLI: `checkPairs` looks a key
  * up by that token, so the spelling here is the matched string. `since` names the milestone that retired it.
  * @type {Readonly<Record<string, RetiredKey>>}
@@ -216,6 +228,12 @@ export const RETIRED_KEYS = Object.freeze({
     'workflows can run at the same time, and none waits for another'),
   'workflow.execute_workflows': retiredWorkflowSwitch('workflow.execute_workflows',
     '/cad-execute runs a wave of more than one plan as a workflow whenever the Workflow tool is available'),
+  'workflow.max_dispatch_tokens.cad-planner': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-planner'),
+  'workflow.max_dispatch_tokens.cad-assumptions-analyzer': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-assumptions-analyzer'),
+  'workflow.max_dispatch_tokens.cad-verifier': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-verifier'),
+  'workflow.max_dispatch_tokens.cad-reviewer': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-reviewer'),
+  'workflow.max_dispatch_tokens.cad-executor': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-executor'),
+  'workflow.max_dispatch_tokens.cad-plan-checker': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-plan-checker'),
 });
 
 /**

@@ -8,7 +8,7 @@ export const meta = {
 //   that plan's own rung, since each plan resolves its route under its own risk floor. batch_size is how many may run at once, from
 //   parallelization.max_concurrent_agents.
 // Returns { plans: [{ plan, digest: <schema object>|null }] } in the order given, plan copied from args. An executor that died has digest null, and
-//   the script judges no digest: a checkpoint is a digest like any other. Each agent is labelled `plan <plan>`, which workflow-run bills on.
+//   the script judges no digest: a checkpoint is a digest like any other. Each agent is labelled `plan <plan>`, which workflow-run reads a restart by.
 //   A wave of more than one plan runs each executor with isolation: 'worktree'; a wave of one runs in the normal tree.
 
 let a = args;

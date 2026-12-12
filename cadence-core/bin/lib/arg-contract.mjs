@@ -286,6 +286,13 @@ export const CONTRACTS = {
     'spine-decisions': {
       '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
     },
+    // one plan's closed commit range, written to its phase's committed ranges file for the risk gate to count
+    'plan-range': {
+      '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
+      '--plan': { required: true, type: 'plan-key', value: 'refuse', bare: 'refuse' },
+      '--first': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--last': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // --rerun is the caller's override; presence is its whole grammar, so boolean plus fallback like every bare flag
     'replay-check': {
       '--phase': { required: true, type: 'phase', value: 'refuse', bare: 'refuse' },
@@ -389,10 +396,6 @@ export const CONTRACTS = {
       '--text': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--text-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // --join ties each record to its dispatch bracket in trace.jsonl; off by default so existing envelopes don't change
-    reads: {
-      '--join': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
-    },
     // The detection the blocking risk_surface gate fires on, and the record that proves it ran. --surfaces narrows to
     // the project's set and refuses any token outside the eight. --base is required; a defaulted head is a range
     // nobody stated. --head is `required: false` because exactly one of --head <ref> and --staged names the scope, an
@@ -486,24 +489,14 @@ export const CONTRACTS = {
     'workflow-run': {
       // --phase is `required: false` because exactly one of --phase <N> and --sprint <file> names the run; the seam refuses neither
       '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
-      // the agile path's sprint, a file in the agile folder standing where --phase does; --plans and --plan-reads then take story keys
+      // the agile path's sprint, a file in the agile folder standing where --phase does; --plans then takes story keys
       '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--run-file': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--out-dir': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--answers-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --payload-ref is the fire's payload reference (step 2's), the read set every bracket carries: never empty.
-      // The three --notice-* flags are the completion notice's run totals, billed as one bracket only when the run
-      // file gives no per-agent rows. Whole numbers as the notice prints them, ungrouped.
-      '--payload-ref': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--notice-tokens': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--notice-turns': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--notice-duration-ms': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // --plans is an execute wave's plan numbers, comma-separated (1,2,3). With it the run is a wave however its file reads, and
-      // every listed plan the file has no row for is closed as a checkpoint under its own key. Without it a wave is told by its file.
+      // --plans is an execute wave's plan numbers, comma-separated (1,2,3). With it the run is a wave however its file reads.
+      // Without it a wave is told by its file.
       '--plans': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --plan-reads is each per-plan reviewer's read set, `<k>=<path>,<input>` joined by `;`: that plan's reviewer and its
-      // checkers bill those paths and every other bracket the payload reference. A malformed value refuses before any write.
-      '--plan-reads': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // takes no flag beyond --dir: the root is its parent, so there is no second path to name
     'codemap scan': {},
@@ -518,15 +511,10 @@ export const CONTRACTS = {
       '--terms': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // A finished code map run to the map's entries. --run-file is the host's `<session>/workflows/<run id>.json`, read whole.
-    // --launch-file is the file `codemap status --out-dir` wrote, which the write compares each module's built_from with. The
-    // three --notice-* flags are `workflow-run`'s, billed as one bracket only when the run file gives no per-agent rows. The
-    // phase is always 0 and the read set is the index, so neither is a flag.
+    // --launch-file is the file `codemap status --out-dir` wrote, which the write compares each module's built_from with.
     'codemap write': {
       '--run-file': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--launch-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--notice-tokens': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--notice-turns': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--notice-duration-ms': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
     },
     // the queue member a deferred gate leaves beside its REVIEW file: findings on disk, nothing ruled yet
     'deferred record': {
@@ -571,20 +559,14 @@ export const CONTRACTS = {
       '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--family': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--event': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --plan, --sha, --base and --detail fall back on both axes, the drop the shared body already performs. --step,
-      // --reviewer, --trigger and --role refuse a bare flag: a bare --role once wrote a record that `trace render`
-      // aggregated under the empty-string key.
+      // --plan, --sha, --base and --detail fall back on both axes, the drop the body already performs. --trigger refuses
+      // a bare flag: a receipt with a blank trigger joins no fire.
       '--plan': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
       '--base': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
       '--sha': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
       '--detail': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
       // --detail-file is --detail's path transport: inline, $(...) runs inside a double-quoted shell word
       '--detail-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--role': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --tokens falls back on the value axis alone, on both trace rows: the body takes a comma-grouped integer
-      // (146,405, the form this plugin prints) and refuses a negative one, which is wider than `int`. Refusing
-      // 146,405 once stranded a worker unpaired after the dispatch half was written. The bare axis refuses.
-      '--tokens': { required: false, type: 'int', value: 'fallback', bare: 'refuse' },
       // --raised is the adjudicated arm's raised-finding count, so a 0-of-0 fire and a 0-of-9 one stop reading alike
       '--raised': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
       // --survivors, --downgraded and --refuted are a fire's settled figures. --detail isn't a machine-join surface
@@ -595,14 +577,6 @@ export const CONTRACTS = {
       '--refuted': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
       // --round names which round of a capped re-arm a receipt settles, so the recount reads that round's record
       '--round': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // --read is one comma-separated value, never a repeated flag (parseArgs keeps the last); elements are verbatim
-      '--read': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --read-file is --read's path transport, same comma grammar; not on close, since --read isn't either
-      '--read-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --step names the workflow step a coordinator marker marks; it stays off a worker bracket
-      '--step': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --reviewer names the reviewer that ran a fire, so a cross-model and a subagent fire of one trigger differ
-      '--reviewer': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       // --trigger names the trigger an event belongs to so a receipt joins its fire; risk-check status needs one
       '--trigger': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       // --anchor names the window a receipt settles, as the sha its own phase_start carried. lib/trace.mjs derives a
@@ -613,52 +587,13 @@ export const CONTRACTS = {
       '--anchor': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       // --authorization-id is the id of the human answer a receipt descends from, minted when the engineer answers. One
       // answer applied to two ranges is two receipts, and nothing said they came from one decision (GH-220). Refuses on
-      // both axes, like --agent-id: a blank id reads as "no id" while the caller believes it was labelled.
+      // both axes: a blank id reads as "no id" while the caller believes it was labelled.
       '--authorization-id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // The close half of a worker bracket. No --family or --event: the family is fixed to lifecycle in the seam and
-    // the arm is inferred from --detail (present -> checkpoint, absent -> return). The inference reads the resolved
-    // detail, so --detail-file selects checkpoint exactly as the inline form does.
-    'trace close': {
-      // --phase is `required: false` for the reason it is on `trace append`: a sprint stands in its place
-      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
-      // the agile path's sprint and story, a file in the agile folder each, standing where --phase and --plan do. The seam
-      // refuses either with --phase or --plan, a story without its sprint, and a file the agile judge turns away
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--plan': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
-      '--role': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--tokens': { required: false, type: 'int', value: 'fallback', bare: 'refuse' },
-      // --turns is the tool-call count off the same return as --tokens; close row only, like --raised on append
-      '--turns': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // --duration-ms is string, not int, like --tokens: the host prints "Done (N tool uses - X tokens - Ys)", so the
-      // only copyable spelling is `1m 23s`. The real grammar (plain ms, or number-plus-unit terms) lives in the
-      // shared body, which refuses anything outside it, so a typo appends nothing.
-      '--duration-ms': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--detail': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
-      '--detail-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--reviewer': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // the host's id for the worker this close belongs to; refuses like every join key, since a blank reads as "no id"
-      '--agent-id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // this dispatch did no work because it was already in HEAD. Structured, not a --detail: the close arm infers
-      // checkpoint vs return from --detail being non-blank, so a replay note there would bill a finished dispatch as
-      // unusable. It rides the event only when true, so an ordinary close writes the bytes it always did.
-      '--replay': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
-    },
-    // --events asks for the raw event array; the default is paired brackets plus the outcome events, in fewer bytes
+    // --events asks for the raw event array; the default is the outcome events, in fewer bytes
     'trace render': {
       '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
       '--events': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
-    },
-    'trace suggest': {
-      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
-    },
-    // The dispatch-window report: --phase alone, and the absence of every other flag is the point. The ceilings are
-    // config (the six workflow.max_dispatch_tokens.<role> keys), so a flag naming a role or number would be a second,
-    // un-layered way to set one and the report would disagree with the project's own bound. --phase only scopes which
-    // brackets are read.
-    'trace window': {
-      '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
     },
     'trace ignore': {
       '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -863,20 +798,15 @@ export const CONTRACTS = {
       // answered a typo by flooring off the cursor's phase, a different phase's files, with nothing in the bundle to
       // notice it. An absent flag still falls to the cursor: this is a value door.
       '--phase': { required: false, type: 'phase', value: 'refuse', bare: 'refuse' },
-      '--bracket-read': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--bracket-plan': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       // --plan narrows the risk floor's scope from the phase's union to one plan, which is what an executor dispatch
-      // floors on. It refuses on both axes, unlike --bracket-plan: a valueless one would silently take the phase
-      // union for a caller asking about one plan. It's a separate flag because --bracket-plan is the trace worker
-      // key, the role name for every non-executor dispatch, which can't tell a phase-scoped role from a plan key
-      // naming no file.
+      // floors on. It refuses on both axes: a valueless one would silently take the phase union for a caller asking
+      // about one plan.
       '--plan': { required: false, type: 'plan-key', value: 'refuse', bare: 'refuse' },
-      // the config preview resolves twice over a scratch copy: --no-record keeps both trace appends out of the real
-      // run record, and --planning-root keeps the phase, plans and floor on the real tree while --file names the copy
-      '--no-record': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      // the config preview resolves over a scratch copy: --planning-root keeps the phase, plans and floor on the real
+      // tree while --file names the copy
       '--planning-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       // the agile path's phase and plan: a file in the agile folder each. They refuse on both axes, as --phase and --plan do, and
-      // a story needs its sprint; the bin refuses either with --phase or --plan, and a story with --bracket-plan
+      // a story needs its sprint; the bin refuses either with --phase or --plan
       '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
@@ -895,24 +825,17 @@ export const CONTRACTS = {
     '*': {
       '--key-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // --trigger rides the provider trace event so a cross-model fire joins its trigger. Review-only: consults have none
-    // --sprint and --story are route.mjs resolve's: the files an agile call records under, and a story needs its sprint
     review: {
       '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--model': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--effort': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--trigger': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     consult: {
       '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--model': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--effort': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'detect-models': {
       '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -944,16 +867,6 @@ export const CONTRACTS = {
     '': {},
   },
 
-  // read-trace.mjs is the PostToolUse recorder: stdin input, no flags and no subcommand, like git-guard.mjs
-  'read-trace.mjs': {
-    '*': {},
-    '': {},
-  },
-  // subagent-trace.mjs is the SubagentStop hook that closes a bracket the orchestrator opened; empty like the others
-  'subagent-trace.mjs': {
-    '*': {},
-    '': {},
-  },
   // skim.mjs takes a file as its positional argument, never a subcommand, so the bare row carries the whole flag set
   'skim.mjs': {
     '*': {},
@@ -1236,14 +1149,6 @@ export const CONTRACTS = {
     '*': {},
     '': {
       '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-  },
-  // executor-counts.mjs takes no subcommand and reads the two files these name; neither has a default
-  'executor-counts.mjs': {
-    '*': {},
-    '': {
-      '--transcript': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--trace': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
     },
   },
 };

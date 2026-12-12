@@ -135,7 +135,6 @@
     "cadence-core/workflows/review.md": 46073,
     "cadence-core/workflows/spike.md": 2562,
     "cadence-core/workflows/sprint-planning.md": 3981,
-    "cadence-core/workflows/suggest.md": 6986,
     "cadence-core/workflows/task.md": 20261,
     "cadence-core/workflows/undo.md": 2829,
     "cadence-core/workflows/verify-complete.md": 3688,
@@ -184,7 +183,6 @@
     "skills/cad-verifier-contract/SKILL.md": 15091,
     "skills/cad-verify/SKILL.md": 1762,
     "skills/cad-report/SKILL.md": 1047,
-    "skills/cad-why/SKILL.md": 941,
-    "cadence-core/workflows/report.md": 18684
+    "skills/cad-why/SKILL.md": 941
   }
 }

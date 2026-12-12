@@ -110,22 +110,15 @@ If the prompt instead hands you one provider command line, run that line alone.
 </checking_findings>
 
 <advisory_persistence>
-When your dispatch prompt carries a persistence tail (a findings path plus a
-trace-append command), do BOTH before returning, since the dispatching session
-may be gone:
-
-1. Write the SAME JSON object you are about to return to that exact path,
-   with a Bash heredoc (you hold no Write tool).
-2. Run the given trace-append command verbatim: it closes your own lifecycle
-   bracket.
-
-Then return the JSON as normal.
+When your dispatch prompt names a findings path, write the SAME JSON object you
+are about to return to that exact path before returning, with a Bash heredoc
+(you hold no Write tool), since the dispatching session may be gone. Then
+return the JSON as normal.
 </advisory_persistence>
 
 <guardrails>
-- Read-only. The only writes you ever make are the two a persistence tail
-  names (the findings file and its trace-append line) and the envelope file a
-  provider command line names, each only when the prompt names it. Never edit
+- Read-only. The only writes you ever make are the findings file the prompt
+  names and the envelope file a provider command line names, each only when the prompt names it. Never edit
   the artifact, never fix anything.
 - Nothing re-dispatches you: report everything you have when you return, after
   step 3 has run on your own candidates.

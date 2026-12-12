@@ -18,8 +18,7 @@ import { emit, emitCaught } from './lib/seam-io.mjs';
 import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
 import { planningRoot } from './lib/git-segments.mjs';
 import { agileDir, storiesDir } from './lib/agile-paths.mjs';
-import { ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
-import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
+import { READS_FILE, ROTATED_READS_FILE, ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGILE_NEXT = '/cadence:cad-next';

@@ -1,5 +1,6 @@
 // @ts-check
-// workflow-run.mjs - a finished review-panel run, turned into the adjudication payload and the review file's input
+// workflow-run.mjs - a finished review-panel run, turned into the adjudication payload and the review file's input, and an
+// execute wave's run, read back as each plan's outcome
 //
 // INPUT is the run file the host leaves (`<session>/workflows/<run id>.json`) read whole: the completion notice cuts a long
 // result short. Only `status`, `result` and `workflowProgress[]` are read, so an undocumented file is trusted for no more
@@ -11,13 +12,6 @@
 // the journal is a refusal, never an empty review (D-04)
 // NO RULING IS ADDED and no record key: the checker's three words map onto the record's three (D-04), and a finding the
 // record could not store is listed for the main session to rule, never stored as something it isn't (D-16)
-// BRACKETS: one dispatch and one terminal per `workflow_agent` row, from `workflowProgress[]`, since the completion notice
-// holds run totals only. A figure the row lacks is omitted, never 0, as seam-spawn-agent.md states. ROLES: a reviewer row
-// is `cad-reviewer` by its agentType, and two labels the script sets keep their spend apart from it so that role's total
-// still means the reviewers: a label opening `checker ` is `review-checker`, one opening `provider ` is the provider
-// wrapper, `review-provider-wrapper`. No label and no rung agentType reads as `workflow-agent`. With no per-agent rows the
-// call bills the run as one `review-workflow` bracket from the notice's totals. READS: every bracket reads the payload
-// reference, except a per-plan voice `--plan-reads` maps, whose reviewer and checkers read the paths it was handed
 // A PROVIDER VOICE carries `envelope`, the path the wrapper agent teed the provider's own output to. The agent retypes that
 // envelope, which can change a byte, so the seam takes `returned` from the file and the file wins. A ruling only counts for
 // the text its checker read: an envelope finding with no identical retyped copy keeps no ruling and lands with the nulls,
@@ -32,7 +26,6 @@
 import { buildEntries, HALTING_SEVERITIES, isText, RAISED_SEVERITIES, RULINGS } from './adjudication-record.mjs';
 import { HEADINGS } from './review-file.mjs';
 import { requirePlanKey } from './plan-key.mjs';
-import { roleOfAgent } from './rung-agent.mjs';
 import { isPlainObject } from './text-util.mjs';
 
 /** The run file's size cap. A real one is about 100 KB, so this is generous and still stops a hostile giant. */
@@ -505,16 +498,6 @@ export function mapRun(run, answers, envelopes = new Map()) {
   };
 }
 
-/** The role labels a workflow agent is billed under besides the rung roles `roleOfAgent` answers. */
-export const CHECKER_ROLE = 'review-checker';
-export const PROVIDER_ROLE = 'review-provider-wrapper';
-/** The one bracket a run bills as when its file gives no rows. */
-export const WORKFLOW_ROLE = 'review-workflow';
-const OTHER_ROLE = 'workflow-agent';
-
-/** A figure the host reported, or undefined so the key is left off. @param {any} v */
-const figure = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : undefined);
-
 /**
  * The rows of a run file that are agents.
  * @param {any} run @returns {any[]}
@@ -524,92 +507,6 @@ export function agentRows(run) {
   return rows.filter((r) => isPlainObject(r) && r.type === 'workflow_agent');
 }
 
-/**
- * The role an agent row is billed under: the script's label first, then the rung agent it ran as.
- * @param {any} row @returns {string}
- */
-export function roleOfRow(row) {
-  const label = typeof row.label === 'string' ? row.label : '';
-  if (label.startsWith('checker ')) return CHECKER_ROLE;
-  if (label.startsWith('provider ')) return PROVIDER_ROLE;
-  return roleOfAgent(row.agentType) || OTHER_ROLE;
-}
-
-/**
- * The dispatch and terminal events for one bracket, in the shapes `trace append --event dispatch` and `trace close` write.
- * @param {{phase: string, plan: string, role: string, read: string[], reviewer?: string, figures: Record<string, number|string>,
- *   terminal: 'return'|'checkpoint', detail?: string}} b
- * @returns {{plan: string, dispatch: Record<string, any>, terminal: Record<string, any>}}
- */
-function bracket(b) {
-  const common = { phase: b.phase, family: 'lifecycle', plan: b.plan, role: b.role, ...(b.reviewer ? { reviewer: b.reviewer } : {}) };
-  return {
-    plan: b.plan,
-    dispatch: { ...common, event: 'dispatch', read: b.read },
-    terminal: { ...common, event: b.terminal, ...b.figures, ...(b.detail ? { detail: b.detail } : {}) },
-  };
-}
-
-/**
- * What a bracket is told. `planReads` maps a per-plan voice to what its reviewer and checkers were handed.
- * @typedef {{phase: string, runId: string, payloadRef: string, planReads?: Map<string, string[]>}} At
- */
-
-/** A per-plan voice, as review-panel.js labels it. @param {string} k */
-const planVoice = (k) => `claude-subagent-plan-${k}`;
-
-/**
- * The bracket for one agent row. The worker key carries the run id, so a second run in one phase can't fold into the first.
- * An agent that did not finish is a checkpoint naming its state, and still bills what it spent.
- * @param {any} row @param {number} i @param {At} at
- */
-function agentBracket(row, i, at) {
-  const id = isText(row.agentId) ? row.agentId : `agent${i + 1}`;
-  const role = roleOfRow(row);
-  const label = typeof row.label === 'string' ? row.label : '';
-  const state = typeof row.state === 'string' ? row.state : 'unknown';
-  const figures = rowFigures(row);
-  // a mapped voice's reviewer and its checkers read what they were handed; everyone else, the payload
-  const voice = (/^reviewer (.+)$/.exec(label) || /^checker (.+) \d+$/.exec(label) || /^checker (.+)$/.exec(label) || [])[1];
-  const own = voice !== undefined && at.planReads ? at.planReads.get(voice) : undefined;
-  return bracket({
-    phase: at.phase, plan: `${at.runId}-${id}`, role, read: own || [at.payloadRef], figures,
-    ...(role === 'cad-reviewer' && label.startsWith('reviewer ') ? { reviewer: label.slice('reviewer '.length) } : {}),
-    terminal: state === 'done' ? 'return' : 'checkpoint',
-    ...(state === 'done' ? {} : { detail: `the workflow agent was in state "${state}", not done` }),
-  });
-}
-
-/**
- * One bracket per agent row.
- * @param {any} run @param {At} at
- */
-export function agentBrackets(run, at) {
-  return agentRows(run).map((row, i) => agentBracket(row, i, at));
-}
-
-/** A totals object as figures, a key left off where the figure is not one the host could have reported. @param {any} totals */
-function totalsFigures(totals) {
-  /** @type {Record<string, any>} */
-  const figures = {};
-  for (const [key, v] of Object.entries(totals)) if (figure(v) !== undefined) figures[key] = v;
-  return figures;
-}
-
-/** A row's own figures, a key left off where the host gave none and its agent id when it gave one. @param {any} row */
-function rowFigures(row) {
-  /** @type {Record<string, any>} */
-  const figures = {};
-  for (const [key, v] of [['tokens', row.tokens], ['turns', row.toolCalls], ['duration_ms', row.durationMs]]) {
-    if (figure(v) !== undefined) figures[key] = v;
-  }
-  if (isText(row.agentId)) figures.agent_id = row.agentId;
-  return figures;
-}
-
-/** The executor role a wave's rows are billed under, and the commits line that marks a replay. */
-export const EXECUTOR_ROLE = 'cad-executor';
-const REPLAY_COMMITS = 'none (already applied)';
 const PLAN_LABEL = /^plan (\S+)$/;
 
 /** The plan number a wave's agent row is labelled with, or null. @param {any} row @returns {string|null} */
@@ -620,28 +517,13 @@ export function planOfRow(row) {
 
 /**
  * Whether a run file is a wave's: every agent row is labelled `plan <k>`, or the result carries a plan list and no voices.
- * The rows come first so a wave that was killed before it returned still bills under its plans.
+ * The rows come first so a wave that was killed before it returned still reads as a wave.
  * @param {any} run
  */
 export function isWaveRun(run) {
   const rows = agentRows(run);
   if (rows.length > 0 && rows.every((r) => planOfRow(r) !== null)) return true;
   return isPlainObject(run) && isPlainObject(run.result) && 'plans' in run.result && !('voices' in run.result);
-}
-
-/**
- * Each plan's digest as the wave's result holds it, keyed by the plan number's text: the digest object, or null for a dead slot.
- * @param {any} run @returns {Map<string, any>}
- */
-function digestsOf(run) {
-  /** @type {Map<string, any>} */
-  const found = new Map();
-  const plans = isPlainObject(run) && isPlainObject(run.result) && Array.isArray(run.result.plans) ? run.result.plans : [];
-  for (const e of plans) {
-    if (!isPlainObject(e) || !(isText(e.plan) || Number.isSafeInteger(e.plan)) || found.has(String(e.plan))) continue;
-    found.set(String(e.plan), isPlainObject(e.digest) ? e.digest : null);
-  }
-  return found;
 }
 
 /**
@@ -673,25 +555,6 @@ export function parseWave(text) {
 }
 
 /**
- * How one executor's row closes. A row that is not done, or whose slot is missing or null, is a checkpoint naming that; a digest
- * carrying a checkpoint is one naming its type; `none (already applied)` is a replay; anything else is a return.
- * @param {any} row @param {any} digest the plan's digest, null for a dead slot, undefined for no entry
- * @returns {{terminal: 'return'|'checkpoint', detail?: string, replay?: true}}
- */
-function closeOf(row, digest) {
-  const state = typeof row.state === 'string' ? row.state : 'unknown';
-  if (state !== 'done') return { terminal: 'checkpoint', detail: `the workflow agent was in state "${state}", not done` };
-  if (digest === undefined) return { terminal: 'checkpoint', detail: 'the run\'s result holds no entry for this plan' };
-  if (digest === null) return { terminal: 'checkpoint', detail: 'the plan\'s slot in the run\'s result is null: its executor died or returned nothing' };
-  const status = typeof digest.status === 'string' ? digest.status : '';
-  if (isText(digest.checkpoint) || /\bCHECKPOINT\b/i.test(status)) {
-    return { terminal: 'checkpoint', detail: `the plan returned a checkpoint: ${(isText(digest.checkpoint) ? digest.checkpoint : status).trim().slice(0, 200)}` };
-  }
-  if (typeof digest.commits === 'string' && digest.commits.trim() === REPLAY_COMMITS) return { terminal: 'return', replay: true };
-  return { terminal: 'return' };
-}
-
-/**
  * The plan numbers a `--plans` value lists, or what is wrong with it. Each is a worker key as `risk-check` reads one, once.
  * @param {unknown} raw
  * @returns {{ok: true, plans: string[]} | {ok: false, detail: string}}
@@ -704,90 +567,4 @@ export function parsePlanList(raw) {
   }
   if (new Set(plans).size !== plans.length) return { ok: false, detail: 'workflow-run --plans names a plan twice' };
   return { ok: true, plans };
-}
-
-/**
- * A `--plan-reads` value, `<k>=<path>,<input>[;<k>=...]`, as each per-plan voice's read set, or what is wrong with it.
- * @param {unknown} raw
- * @returns {{ok: true, reads: Map<string, string[]>} | {ok: false, detail: string}}
- */
-export function parsePlanReads(raw) {
-  const shape = 'write <k>=<that plan\'s path>,<its input>, entries joined by ;';
-  if (typeof raw !== 'string' || !raw.trim()) return { ok: false, detail: `workflow-run --plan-reads needs a value after it: ${shape}` };
-  /** @type {Map<string, string[]>} */
-  const reads = new Map();
-  for (const entry of raw.split(';')) {
-    const eq = entry.indexOf('=');
-    const k = eq < 0 ? '' : entry.slice(0, eq).trim();
-    if (!requirePlanKey(k).ok) return { ok: false, detail: `workflow-run --plan-reads holds ${JSON.stringify(entry)}, which names no plan number (${shape})` };
-    const paths = entry.slice(eq + 1).split(',').map((p) => p.trim());
-    if (paths.some((p) => !p)) return { ok: false, detail: `workflow-run --plan-reads gives plan ${k} an empty path (${shape})` };
-    if (reads.has(planVoice(k))) return { ok: false, detail: `workflow-run --plan-reads names plan ${k} twice` };
-    reads.set(planVoice(k), paths);
-  }
-  return { ok: true, reads };
-}
-
-/**
- * A wave's brackets. Each `plan <k>` row is a close under worker key `<k>` as the executor, written alone because the plan's dispatch
- * is already on the record from its own resolve. The close carries its row's agent id, which is what tells one run's close from
- * another's, so a later dispatch of the same plan bills again. A row without a plan label bills as an ordinary agent row.
- * With `at.planned`, the wave's plan list, the run file is not the only witness to the wave: every listed plan no row closed is closed
- * as a checkpoint under its own key, saying why, and every close carries the run id so a retry in either order bills the wave once. When
- * the file gave no agent rows at all, the first of those closes carries the notice's totals, since no `<run id>-notice` key may exist
- * for a wave: it is a worker no plan owns, and `risk-check status` would count it as a plan.
- * @param {any} run @param {{phase: string, runId: string, payloadRef: string, planned?: string[], why?: string,
- *   totals?: {tokens?: number, turns?: number, duration_ms?: number}}} at
- * @returns {{closes: {plan: string, terminal: Record<string, any>}[], loose: {plan: string, dispatch: any, terminal: any}[]}}
- */
-export function waveBrackets(run, at) {
-  const digests = digestsOf(run);
-  /** @type {{plan: string, terminal: Record<string, any>}[]} */
-  const closes = [];
-  /** @type {{plan: string, dispatch: any, terminal: any}[]} */
-  const loose = [];
-  const tag = at.planned ? { run_id: at.runId } : {};
-  const rows = agentRows(run);
-  const rowed = new Set();
-  rows.forEach((row, i) => {
-    const plan = planOfRow(row);
-    if (plan === null) { loose.push(agentBracket(row, i, at)); return; }
-    rowed.add(plan);
-    const { terminal, detail, replay } = closeOf(row, digests.get(plan));
-    // a row with no agent id still needs one to be told apart from another run's close on this plan
-    const figures = { ...rowFigures(row), ...(isText(row.agentId) ? {} : { agent_id: `${at.runId}-agent${i + 1}` }) };
-    closes.push({
-      plan,
-      terminal: { phase: at.phase, family: 'lifecycle', plan, role: EXECUTOR_ROLE, event: terminal, ...figures, ...(detail ? { detail } : {}), ...(replay ? { replay: true } : {}), ...tag },
-    });
-  });
-  (at.planned || []).filter((plan) => !rowed.has(plan)).forEach((plan, n) => {
-    const carries = rows.length === 0 && n === 0;
-    const reason = rows.length === 0 ? at.why : `the run file holds no agent row labelled "plan ${plan}"`;
-    const figures = carries ? totalsFigures(at.totals || {}) : {};
-    closes.push({
-      plan,
-      terminal: {
-        phase: at.phase, family: 'lifecycle', plan, role: EXECUTOR_ROLE, event: 'checkpoint', ...figures,
-        agent_id: carries ? `${at.runId}-notice` : `${at.runId}-plan-${plan}`,
-        detail: carries ? `the wave's totals from the completion notice, because ${reason}` : `no agent row bills this plan, because ${reason}`,
-        ...tag,
-      },
-    });
-  });
-  return { closes, loose };
-}
-
-/**
- * The one bracket for a run whose file gave no per-agent rows, carrying the notice's totals and saying why it is one.
- * `role` is the review's by default; a code map run bills it as its own.
- * @param {{phase: string, runId: string, payloadRef: string, why: string, role?: string,
- *   totals: {tokens?: number, turns?: number, duration_ms?: number}}} at
- */
-export function noticeBracket(at) {
-  return bracket({
-    phase: at.phase, plan: `${at.runId}-notice`, role: at.role || WORKFLOW_ROLE, read: [at.payloadRef], figures: totalsFigures(at.totals),
-    terminal: 'return',
-    detail: `the run's totals from the completion notice, because ${at.why}`,
-  });
 }

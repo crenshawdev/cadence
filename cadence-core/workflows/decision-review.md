@@ -39,30 +39,12 @@ Assemble `{ instruction, artifact }`:
   decision itself."
 
 The reviewer set is `review.reviewers[]`, filtered as the two arms below state:
-- **claude-subagent** (always available): bracket this worker in the joined
-  run record first. `<N>` is the phase whose CONTEXT.md holds the D-NN; for
-  a PROJECT.md row it is the STATE cursor's phase (references/review-inline.md).
-  On an agile project it is 0.
-  The read-set is the decision doc the USER named, so write that reference to
-  a scratch file and pass the path (caller-derived text - references/conventions.md):
-
-  ```
-  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase <N> --family lifecycle --event dispatch --plan cad-reviewer --role cad-reviewer --reviewer claude-subagent --read-file <path>
-  ```
-
-  Then dispatch the `agent_type` that
+- **claude-subagent** (always available): dispatch the `agent_type` that
   `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" agent-type --stem cad-reviewer`
   prints (on `{ok:false}`, the bare `cad-reviewer`) through the
-  spawn-agent seam with the payload above as its prompt. Parse the returned
-  `{findings:[...]}`, then close under seam-spawn-agent.md's bracket rule:
-
-  ```
-  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --phase <N> --plan cad-reviewer --role cad-reviewer --agent-id <the id on the subagent return> --reviewer claude-subagent --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
-  ```
-
-  When the dispatch failed or its return can't be parsed, write what failed to
-  a scratch file and add `--detail-file <path>` to that line
-  (caller-derived text - references/conventions.md).
+  spawn-agent seam with the payload above as its prompt, and parse the
+  returned `{findings:[...]}`. When the dispatch failed or its return can't be
+  parsed, say what failed.
   This arm resolves no routing at all: it runs at the session's model and at
   the effort its agent file pins, and `review.decision_review.tier` and
   `.effort` reach the cross-model arm below only.

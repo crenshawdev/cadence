@@ -24,8 +24,8 @@ A phase travels new-project -> context -> plan -> execute -> verify.
 | `/cad-map` | Build or refresh the code map the planner reads. Runs only with `planning.code_map` on, and starts nothing until a typed yes. |
 | `/cad-execute [N]` | Execute a phase's plans - one executor per plan, atomic commit per task, slim SUMMARY. |
 | `/cad-verify [N]` | Conversational UAT for a completed phase (persistent checklist; `--sweep` cross-phase, `--deep` goal-backward). |
-| `/cad-progress` | Where the project stands and what is next - derived from files and git; offers to resume incomplete or paused work (`--stats`, `--trace`). |
-| `/cad-report [N]` | A phase's run record as receipts - every dispatch priced, every gate's outcome, every refuted assumption (`--all` for the milestone view). |
+| `/cad-progress` | Where the project stands and what is next - derived from files and git; offers to resume incomplete or paused work (`--stats`). |
+| `/cad-report` | Deprecated: Cadence no longer records per-agent cost, and the command prints a line saying so. |
 | `/cad-task <desc>` | Small off-roadmap task, atomic commits (`--plan` for multi-step). Agile project: urgent fixes, off main, into main, then the release branch; a collision lists the files, offers an agent or you. Not urgent: `/cad-capture`. Pushes nothing. |
 
 ## Review & quality gates
@@ -57,7 +57,7 @@ These run on demand; the automatic reviews are under Capabilities.
 | `/cad-help [command]` | This reference (a command name shows just that entry). |
 | `/cad-pause [note]` | Pause cleanly - WIP commit + cursor set to paused with a resume pointer. Resume via `/cad-progress`. |
 | `/cad-spike <question>` | Time-boxed risk-first experiment with falsifiable criteria and a verdict. Throwaway code, one SPIKE.md. |
-| `/cad-suggest [N]` | The retune the run record supports - each suggestion with its trace evidence and its config key. Applies nothing; no argument spans the whole record. |
+| `/cad-suggest` | Deprecated: Cadence no longer records per-agent cost, and the command prints a line saying so. |
 | `/cad-health` | Quick structural check that `.planning/` is present, parseable, and consistent. |
 | `/cad-why <path>[:<line>]` | Why is this code like this - a git-log chain over one file (or file and line), joined to the phase, task, decision, deviation and review record on disk. Read-only. |
 

@@ -1,7 +1,7 @@
 // @ts-check
 // bulk-output.mjs - every prose site that prescribes a bulk-response tool call, and self-verify's check 20 over them
 // the rule is in references/conventions.md, where it's stated once
-// hand-maintained, because bulk is a measurement the prose can't show: trace render and reads --join look identical
+// hand-maintained, because bulk is a measurement the prose can't show: a large and a small call look identical
 // keyed on surface, shape and call; a row outlives its occurrence, so the inline form returning is a regression
 // an invocation, not a mention; git diff with a bounding flag, or neither a range nor --cached, is excluded
 // one line at a time with no continuations joined, and a redirect needs whitespace before the >
@@ -108,13 +108,11 @@ const reviewerDiffSite = (surface, reason) => gitDiffSite(surface, 'git diff --c
  *   transport: 'redirect'|'file'|'none', reason?: string}>}
  */
 export const BULK_OUTPUT = Object.freeze([
-  // --- trace render: the three converted sites ------------------------------
-  // each redirects to a scratch path and reads back only what its step prints or branches on; the
-  // rows keep matching the converted call, so deleting the redirect is a reported regression
+  // --- trace render: the one converted site ---------------------------------
+  // it redirects to a scratch path and reads back only what its step branches on; the row keeps
+  // matching the converted call, so deleting the redirect is a reported regression
   // moved with the blocking re-arm's read-back when triage-gate.md became a router
   traceRenderSite('cadence-core/references/triage-gate-blocking.md', 'trace render --phase <N>', 14857),
-  traceRenderSite('cadence-core/workflows/progress.md', 'trace render --phase <current>', 14857),
-  traceRenderSite('cadence-core/workflows/report.md', 'trace render [--phase <N>]', 68044),
 
   // --- recall: three consumers and the reference that documents the envelope -
   recallSite('cadence-core/workflows/context.md', 'recall "<key terms from the phase goal>"',

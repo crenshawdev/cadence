@@ -1,7 +1,7 @@
 // @ts-check
 // rung-agent.mjs - the one statement of which agent file carries which rung of which role. route.mjs resolves a rung
-// to an agent name from it, self-verify proves every name exists, and read-trace and subagent-trace use
-// roleOfAgent and rungOfAgent. Spelling the map twice is the resolved-then-silently-wrong class (#39, #43, #64).
+// to an agent name from it, and self-verify proves every name exists. Spelling the map twice is the
+// resolved-then-silently-wrong class (#39, #43, #64).
 // RUNG_FILES is a stated table, not a naming convention, because no convention is true of all 35 files.
 // Pure lib: no fs, no emit, no process, no Date, no randomness. It returns names and problem codes.
 'use strict';
@@ -139,7 +139,7 @@ export function rungFile(role, rung) {
   return Object.prototype.hasOwnProperty.call(row.rungs, rung) ? row.rungs[rung] : null;
 }
 
-// Reverse lookups for a recorded `agent_type`; a suffix regex would be a second statement of the map.
+// Reverse lookups from a rung file's stem; a suffix regex would be a second statement of the map.
 
 /** Every rung file's stem, mapped back to the role whose rung it is. */
 const ROLE_OF_STEM = new Map(
@@ -154,49 +154,6 @@ const RUNG_OF_STEM = new Map(
     (role) => Object.entries(RUNG_FILES[role].rungs).map(([rung, stem]) => [stem, rung]),
   ),
 );
-
-/**
- * The agent-file stem inside a recorded `agent` value: the host writes `<plugin>:<agent-file-stem>` and a bare stem is
- * accepted as itself. One copy of the split, shared by both readers below, or the role answer and the rung answer start
- * disagreeing about which file a spelling names.
- * @param {any} agent
- * @returns {string|null} null for anything that is not a non-empty string.
- */
-function stemOfAgent(agent) {
-  if (typeof agent !== 'string' || !agent) return null;
-  return agent.includes(':') ? agent.slice(agent.indexOf(':') + 1) : agent;
-}
-
-/**
- * The role a recorded `agent` value names, or null. The corpus carries the host's `<plugin>:<agent-file-stem>` spelling
- * (`cadence:cad-verifier-medium`) while a dispatch event carries the bare role. Null for anything else, host types and
- * `coordinator` included, so the caller decides what each absence means.
- * Exported for read-trace's join and subagent-trace's `SubagentStop` self-filter, so two readers of one record can't
- * derive the role independently and disagree about which bracket closed.
- * @param {any} agent
- * @returns {string|null}
- */
-export function roleOfAgent(agent) {
-  const stem = stemOfAgent(agent);
-  if (stem === null) return null;
-  return ROLE_OF_STEM.get(stem) || null;
-}
-
-/**
- * The rung a recorded `agent` value names, or null: the sibling of `roleOfAgent` over the same table, so
- * `cadence:cad-verifier-medium` is `cad-verifier` at `medium`. Never from a `-<rung>` suffix, since
- * `cad-assumptions-analyzer` is `xhigh` while `-high` is its lower rung and a suffix rule would report the wrong rung
- * for the unsuffixed file of every role.
- * Exported for subagent-trace, whose `SubagentStop` close records the rung a worker was dispatched under beside the
- * effort it ran at.
- * @param {any} agent
- * @returns {string|null}
- */
-export function rungOfAgent(agent) {
-  const stem = stemOfAgent(agent);
-  if (stem === null) return null;
-  return RUNG_OF_STEM.get(stem) || null;
-}
 
 /**
  * Whether one role's rung files still share one body, byte for byte. Each rung is its own prompt, and a prompt cache

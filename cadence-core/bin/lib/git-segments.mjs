@@ -4,7 +4,7 @@
 // the guard's adversary is the model, not an attacker: being wrong costs a prompt, never a bypass
 // predicting the shell has an unbounded escape surface, and every patch added grammar
 // so a segment counts only when its command word is git (or gh, glab, tea for a request), the rest silent by construction
-// also holds the .planning/ scope walk that git-guard, read-trace and subagent-trace share
+// also holds the .planning/ scope walk git-guard uses
 'use strict';
 
 import { posix, win32 } from 'node:path';

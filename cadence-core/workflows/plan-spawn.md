@@ -1,15 +1,13 @@
 # cad-plan planner dispatch (cold branch)
 
-A section of `plan.md`, the phase plan run. It holds the planner's dispatch, `spawn_planner`, and the close of its bracket, `handle_return`. The core's `spawn_planner` step and its `inline_plan` step Read it, and the two run in this order.
+A section of `plan.md`, the phase plan run. It holds the planner's dispatch, `spawn_planner`, and the handling of its return, `handle_return`. The core's `spawn_planner` step and its `inline_plan` step Read it, and the two run in this order.
 
 <step name="spawn_planner">
-Dispatch cad-planner. Resolve its model + agent file and write the dispatch
-bracket in ONE call:
+Dispatch cad-planner. Resolve its model + agent file in ONE call:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-planner \
-  --attempt 1 --phase {N} \
-  --bracket-read "<the phase input path>"
+  --attempt 1 --phase {N}
 ```
 
 Dispatch the `agent_type` the resolve returns with its `model`; a `model` of
@@ -17,9 +15,7 @@ null sends no model parameter. This step needs nothing else from
 `references/seam-spawn-agent.md`: open that file only when the resolve answers
 `ok:false` or a warning says a retired routing key was ignored. Relay every `warnings[]` entry
 the resolve returns to the user before dispatching, each distinct warning once
-per workflow run (seam-spawn-agent.md's relay rule). `--bracket-read` is the read-set this site
-causes the planner to read, one comma-separated value, never a repeated flag.
-The resolve writes the dispatch event; handle_return writes the close. Then wait - do not read, edit, or plan anything else
+per workflow run (seam-spawn-agent.md's relay rule). Then wait - do not read, edit, or plan anything else
 while the subagent runs.
 
 The planner reads one composed phase input in place of the four phase documents.
@@ -31,9 +27,8 @@ The planner reads one composed phase input in place of the four phase documents.
   ```
 
   Keep the path the answer names as a literal too: `check_gate`, the `review` step and the revision re-dispatch name that same file and compose nothing more. The transcript gets the envelope, never the input. This session never opens the input, and reads the documents only where `load_phase` and an `--inline` `route` say.
-- **Bracket.** Its `--bracket-read` value is `<the phase input path>`. In gaps mode it is that path plus `.planning/phases/{N}/UAT.md` and the existing PLAN* and SUMMARY* files.
 - **Prompt.** The `Read before planning:` list names that file by its absolute path and keeps the gaps line and the source-files line. Gaps and revision modes reuse this prompt and so name the same file.
-- **A refused or unreadable answer.** Print one line with what it names, and dispatch with the four document lines the prompt below lists. The bracket names those four.
+- **A refused or unreadable answer.** Print one line with what it names, and dispatch with the four document lines the prompt below lists.
 
 Before assembling the prompt, recall prior-project memory when the effective
 `memory.backend` read in `parse` is `builtin`; on `none`, issue no call. Batch
@@ -133,14 +128,6 @@ with the checker's issues appended verbatim in a `<checker_issues>` block.
 </step>
 
 <step name="handle_return">
-Close the bracket before anything else, per seam-spawn-agent.md's bracket rule.
-On the empty-or-unmarked arm below, that return goes to a scratch file and rides
-`--detail-file <path>`:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --phase <N> --plan cad-planner --role cad-planner --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
-```
-
 - `## PLANNING COMPLETE` - confirm the listed files exist on disk, continue.
 - `## PHASE TOO BIG` - rejoin at `too_big` in `plan.md`.
 - Empty or unmarked return - if phases/<N>/PLAN*.md exists on disk, treat
