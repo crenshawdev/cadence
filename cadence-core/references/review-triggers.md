@@ -242,7 +242,7 @@ they overwrite. Gate `deferred` keeps today's names, `plan-<k>` per plan and
 `<command>-<short HEAD sha>` otherwise, and `--round 2`: its queue's cap counts
 `-r<n>` suffixes on disk. An `advisory` fire writes no record, so it keeps
 `REVIEW-<trigger>.md`, `-plan-<k>` per plan and `-phase` for a phase-end `diff`;
-`risk_surface` takes this grammar at every gate. Old `plan-<k>[-rN]` files are
+`risk_surface` and a story's `diff` take this grammar at every gate. Old `plan-<k>[-rN]` files are
 not renamed and still read.
 
 ### 6. Consequence (gate)

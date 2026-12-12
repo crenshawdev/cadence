@@ -132,7 +132,8 @@ fix's own refs: the base is the `first` of the open range the start form answere
 the fix's dispatch, as step 9a takes it, and the head is HEAD after the close.
 
 The gate comes from the fire's own resolve. `off` fires nothing. `advisory` fires
-and the run goes on to the check. The other gates act as `references/triage-gate.md`
+and the run goes on to the check, its findings file named by the refs,
+`REVIEW-diff-<short first>-<short last>.md`. The other gates act as `references/triage-gate.md`
 routes them.
 
 A fix a gate calls for, a blocking FAIL's or the findings the user picked under

@@ -29,7 +29,8 @@ dispatch). Per backend:
 
   The findings path is `.planning/phases/<N>/records/REVIEW-<trigger>.md` (a
   per-plan fire suffixes it: `REVIEW-diff-plan-<k>.md`; a `risk_surface` fire
-  takes its discriminator). The step that reports advisory findings reads the
+  and a story's `diff` fire take their discriminator, so a resumed story can tell
+  the review over its range already ran). The step that reports advisory findings reads the
   FILE; a path not yet on disk is reported as "review in flight - findings land
   at <path>", never as a clean pass.
 

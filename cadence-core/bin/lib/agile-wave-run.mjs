@@ -233,7 +233,9 @@ export async function waveSettle(dir, n, { pre, stories, outDir }) {
 function reviewerPrompt(root, storyFile, s, v, route, outDir) {
   const records = storyRecordsDir(resolve(root, storyFile));
   makeDir(records);
-  const findings = join(records, 'REVIEW-diff.md');
+  // named by its range, so a resumed story's step 5f sees this review already ran over it
+  const short = (/** @type {string} */ sha) => { const r = git(root, ['rev-parse', '--short', sha]); return r.ok ? r.out : sha.slice(0, 7); };
+  const findings = join(records, `REVIEW-diff-${short(s.first)}-${short(s.last)}.md`);
   const text = [
     `Refute this diff; find the input that breaks it. The artifact is the committed range ${s.first}..${s.last} of story ${s.story}.`,
     ...(scopeSet(v) ? ['A test finding must meet the completion rule (references/test-policy.md): a demonstrated defect, an uncovered acceptance requirement or a measured coverage shortfall. Another imaginable failure or alternative implementation is not a finding, and completed testing is not reopened without such evidence.'] : []),

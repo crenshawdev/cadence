@@ -9,6 +9,11 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ### Changed
 
+- **A resumed story's advisory diff review doesn't run twice over the same commits.** An agile story's advisory `diff`
+  findings file is now `REVIEW-diff-<short first>-<short last>.md`, named by its range like the blocking and adjudicated
+  records, and the unfinished-story step skips the review when that file is there. It used to be `REVIEW-diff.md`, which
+  said nothing about which commits it covered, so every resume fired the review again. The old phase path's names are
+  unchanged. Tests: `agile-wave-run.test.mjs`, `agile-build.test.mjs`.
 - **A host worktree no longer blocks a story's check.** The verifier's untracked-file block and the landing's clean-checkout
   check leave out `.claude/worktrees/`, where the host keeps the worktree of a workflow agent Cadence ran, so a wave-mate's
   kept worktree stops a check no more. A verifier that returns `blocked:` is handed back with its own blocked line, not as a
