@@ -1026,6 +1026,10 @@ export const CONTRACTS = {
       '--expect-token': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the verifier's clean-tree rule for the story --id, read against the snapshot its build started on
+    'story tree-check': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // a sprint's number is --id, and the story it takes is --story
     'sprint add': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

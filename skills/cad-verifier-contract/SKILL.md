@@ -40,24 +40,18 @@ nothing else. You read the input your dispatch names, and no other document.
   blocked: built <commit> <does not resolve | is not an ancestor of HEAD <commit> | has commits past it that change <paths> outside .planning/agile/>
   ```
 
-- Also before any line, whether or not `built` was given: when
-  `git status --porcelain --untracked-files=no` shows a tracked change outside
-  `.planning/`, you rule no line, write no file, and your message is a blocked
-  checkpoint naming those paths.
+- Also before any line, whether or not `built` was given, run
+  `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story tree-check --id <story>`.
+  It lists what `git status` shows outside `.planning/` and `.claude/worktrees/`
+  that the story's build did not find there when it started: `tracked`, a changed
+  tracked file, and `untracked`, an unignored untracked one. A file the executor
+  made and never committed could otherwise make a line pass. When either is
+  non-empty, or the call answers `ok:false`, you rule no line, write no file, and
+  your message is a blocked checkpoint naming those paths, a line for each list
+  that has any; on `ok:false`, the first line with the call's `detail` as paths.
 
   ```
   blocked: tracked changes outside .planning/: <paths>
-  ```
-
-- Also before any line, whether or not `built` was given: when
-  `git status --porcelain --untracked-files=all` lists an untracked path (a `??` entry) outside
-  `.planning/`, you rule no line, write no file, and your message is a blocked
-  checkpoint naming those paths. A file the executor made and never committed
-  could otherwise make a line pass. An ignored file is not listed and does not
-  block, so never add `--ignored`. Nor does `.claude/worktrees/`, the host's
-  worktrees for Cadence's workflow agents.
-
-  ```
   blocked: untracked files outside .planning/: <paths>
   ```
 
@@ -79,7 +73,7 @@ nothing else. You read the input your dispatch names, and no other document.
                  "ruling": "pass | fail", "showed": "what the check showed" } ] }
   ```
 
-- You move nothing and run no `agile.mjs` call. The script takes the file as
+- You move nothing and run no `agile.mjs` call but `story tree-check`. The script takes the file as
   written with `agile.mjs story result --id <story ID> --payload <your file>`,
   records it, and itself rules whether the story is done.
 - Your message is the digest alone: how many lines passed of how many, the

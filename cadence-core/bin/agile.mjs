@@ -20,6 +20,7 @@
 //        agile.mjs story brief --id <story ID> --sprint <sprint number> --role <story|executor|verifier> [--out-dir <folder>] [--main-root <folder>]   (what that role reads for the story; written to --out-dir, which is outside the agile folder, or checked and not written)
 //        agile.mjs story size --id <story ID> [--max-tasks <whole number>] [--max-bytes <whole number>]   (the story's plan tasks and declared bytes against the ceilings given; read-only)
 //        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit> [--expect-first <commit>] [--expect-token <token>]   (each form also takes --repo <an ignored nested repository's directory>: the commits were made in that clone; a call without it answers `repos`, the clones the story's files reach)
+//        agile.mjs story tree-check --id <story ID>   (read-only: the paths outside the planning folder that block the story's check, those not in the snapshot its move to in-progress took or changed since)
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
 //        agile.mjs sprint move --id <sprint number> --to <state>
 //        agile.mjs sprint fix-story --id <sprint number> --payload <file>   (D-39: one write for fix-inside: the payload is one story or a set {stories: [...]}; each is made ready and standalone, put last in a sprint in review or building in the set's order, and a sprint in review moved back to building; a story builds only on a done story or one in the sprint; a refusal writes nothing)
@@ -102,7 +103,7 @@ import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { isPlainObject } from './lib/text-util.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { appliedOutside, changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, moveBranch, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside } from './lib/agile-git.mjs';
+import { appliedOutside, changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, moveBranch, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside, dirtyOutside } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { isQueueName, queueIdentity } from './lib/deferred-queue.mjs';
 import { reviewFileName } from './lib/review-file.mjs';
@@ -117,7 +118,7 @@ import { resolveProtectedBranches } from './lib/protected-branches.mjs';
 import { READS_FILE, ROTATED_READS_FILE, ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
 import { signingProblem } from './lib/git-signing.mjs';
 import { readQueue } from './planning/core.mjs';
-import { atomicWrite, ensureRecordsIgnore, makeDir, movePath, recordsPath, riskCarryDir, unlinkFile, withPlanningFileLock } from './lib/planning-store.mjs';
+import { atomicWrite, ensureRecordsIgnore, makeDir, movePath, recordsPath, riskCarryDir, unlinkFile, withPlanningFileLock, writeFileNew } from './lib/planning-store.mjs';
 import { convertingRefusal, fromRoot, missingRelease, onAgilePath } from './lib/project-homes.mjs';
 import { REBUILDABLE, emptyState, markAgile, readState, recordsReady, statePath } from './lib/project-state.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
@@ -936,7 +937,61 @@ function recordCall(key, dir, flags) {
   }
   // an edit answers what it changed and no more: the plan it was handed would otherwise come straight back into main's context
   if (key === 'story edit') return emit({ ok: true, id, changed: /** @type {any} */ (done).changed, planned: /** @type {any} */ (done.record).planned });
-  emit({ ok: true, record: done.record, ...('sprint' in done ? { sprint: done.sprint } : {}), ...('items' in done ? { items: done.items } : {}), ...('rev' in done ? { rev: done.rev, built_on_by: /** @type {any} */ (done).built_on_by } : {}), ...('before' in done ? { before: done.before, after: /** @type {any} */ (done.record).status } : {}), ...('failed' in done ? { failed: done.failed } : {}) });
+  const snapped = key === 'story move' && flags['--to'] === 'in-progress' ? takeTreeSnapshot(dir, id) : null;
+  emit({ ok: true, ...(snapped === null ? {} : { warnings: [snapped] }), record: done.record, ...('sprint' in done ? { sprint: done.sprint } : {}), ...('items' in done ? { items: done.items } : {}), ...('rev' in done ? { rev: done.rev, built_on_by: /** @type {any} */ (done).built_on_by } : {}), ...('before' in done ? { before: done.before, after: /** @type {any} */ (done.record).status } : {}), ...('failed' in done ? { failed: done.failed } : {}) });
+}
+
+/** Where a story's build keeps the tree it started on: its records folder. @param {string} dir @param {string} id */
+function treeSnapshotFile(dir, id) {
+  return join(storyRecordsDir(storyRecord(agileDir(dir), id)), 'build-tree.snapshot');
+}
+
+/**
+ * The working tree outside the planning folder as the story's build found it (BL-51), so the verifier blocks on what the build left and not on the user's own work.
+ * Taken on the move to in-progress, once: a story that has one keeps it, since a resumed build's leftovers must never join it. A project outside git takes none.
+ * @param {string} dir @param {string} id @returns {string | null} a warning when one should have been taken and wasn't
+ */
+function takeTreeSnapshot(dir, id) {
+  const file = treeSnapshotFile(dir, id);
+  if (lstatOf(file) !== null) return null;
+  const root = dirname(resolve(dir));
+  if (checkRepo(root).ok === false) return null;
+  const seen = dirtyOutside(root, relative(root, resolve(dir)).split(sep).join('/'));
+  const lost = `no tree snapshot was taken for ${id}, so its check blocks on every change outside the planning folder`;
+  if (seen.ok === false) return `${lost}: ${seen.detail}`;
+  try {
+    makeDir(dirname(file));
+    writeFileNew(file, `${JSON.stringify({ story: id, paths: seen.paths }, null, 2)}\n`);
+  } catch (e) {
+    if (/** @type {any} */ (e).code !== 'EEXIST') return `${lost}: ${e instanceof Error ? e.message : String(e)}`;
+  }
+  return null;
+}
+
+/**
+ * The verifier's clean-tree rule, read-only (BL-51): the paths outside the planning folder that block a story's check. A path blocks unless the build's snapshot holds it with the
+ * same content; with no snapshot readable, every path blocks, as before snapshots.
+ * @param {string} dir @param {string | undefined} id
+ */
+function treeCheckCall(dir, id) {
+  if (id === undefined || !validStoryId(id)) return refuse({ reason: 'bad-id', detail: `${JSON.stringify(id)} is not a story ID like ST-1`, hint: 'give --id a story ID like ST-1, then re-run; nothing was written' });
+  const root = dirname(resolve(dir));
+  const repo = checkRepo(root);
+  if (repo.ok === false) return refuse(repo);
+  const seen = dirtyOutside(root, relative(root, resolve(dir)).split(sep).join('/'));
+  if (seen.ok === false) return refuse(seen);
+  /** @type {Map<string, string>} */
+  const before = new Map();
+  let snapshot = false;
+  try {
+    const got = JSON.parse(readFileSync(treeSnapshotFile(dir, id), 'utf8'));
+    if (Array.isArray(got?.paths)) {
+      for (const p of got.paths) if (typeof p?.path === 'string' && typeof p.hash === 'string') before.set(p.path, p.hash);
+      snapshot = true;
+    }
+  } catch { /* none, or not one: everything blocks */ }
+  const blocking = seen.paths.filter((p) => p.hash === 'unhashable' || before.get(p.path) !== p.hash);
+  emit({ ok: true, snapshot, tracked: blocking.filter((p) => p.tracked).map((p) => p.path), untracked: blocking.filter((p) => !p.tracked).map((p) => p.path) });
 }
 
 /**
@@ -2461,6 +2516,7 @@ try {
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
   else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start'), expectFirst: arg(key, '--expect-first'), expectToken: arg(key, '--expect-token'), repo: arg(key, '--repo') });
+  else if (key === 'story tree-check') treeCheckCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint ready') readyCall(planningDir(arg(key, '--dir')), arg(key, '--set'));
   else if (key === 'story size') storySizeCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--max-tasks'), arg(key, '--max-bytes'));
   else if (key === 'story brief') {
@@ -2496,7 +2552,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-check|wave-state|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop | release gather|write|notes|merge|tag|forward' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range|tree-check | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-check|wave-state|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop | release gather|write|notes|merge|tag|forward' });
   }
 } catch (e) {
   emitCaught(e);

@@ -4,7 +4,8 @@
 'use strict';
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, realpathSync, writeSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
@@ -710,6 +711,49 @@ export function untrackedOutside(root, planning, did) {
   if (loose.length === 0) return { ok: true };
   return { ok: false, reason: 'untracked-files', detail: `untracked files outside ${planning || 'the planning folder'}, which a clean checkout of the branch wouldn't have: ${loose.join(', ')}`,
     hint: `commit them, ignore them or move them out of the way, then re-run; nothing was ${did}` };
+}
+
+/**
+ * Everything the verifier's clean-tree rule reads (BL-51): each path `git status` lists outside the planning folder and the host's worktrees, from the repository's top, whether git
+ * tracks it, and a mark of what it holds now. A rename or copy lists its source too. `planning` and `root` are as `untrackedOutside` takes them.
+ * @param {string} root @param {string} planning
+ * @returns {{ok: true, paths: {path: string, tracked: boolean, hash: string}[]} | GitRefusal}
+ */
+export function dirtyOutside(root, planning) {
+  const at = place(root);
+  if (at.ok === false) return at;
+  const skip = planning === '' || planning.startsWith('..') || isAbsolute(planning) ? [] : [`:(top,exclude,literal)${at.prefix}${planning}`];
+  skip.push(':(top,exclude,literal).claude/worktrees');
+  const seen = merging(root, ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all', '--', ':/', ...skip]);
+  if (!seen.ok) return mergeFailed('read the working tree', seen.timedOut);
+  const fields = seen.stdout.split('\0');
+  /** @type {{path: string, tracked: boolean, hash: string}[]} */
+  const paths = [];
+  for (let i = 0; i < fields.length; i++) {
+    const entry = fields[i];
+    if (entry.length < 4) continue;
+    const names = [entry.slice(3)];
+    // -z puts a rename's source in the next field, not after an arrow
+    if (/[RC]/.test(entry.slice(0, 2)) && i + 1 < fields.length) names.push(fields[++i]);
+    for (const path of names) paths.push({ path, tracked: !entry.startsWith('??'), hash: contentMark(`${at.top}/${path}`) });
+  }
+  return { ok: true, paths };
+}
+
+/**
+ * What a path holds: git's blob id of its bytes (`git hash-object --no-filters`), a link's target, `deleted` when nothing is there, or `unhashable` for a folder or a file that
+ * can't be read, which never matches, so it blocks as it always did.
+ * @param {string} file
+ */
+function contentMark(file) {
+  let st;
+  try { st = lstatSync(file); } catch (e) { return /** @type {any} */ (e).code === 'ENOENT' || /** @type {any} */ (e).code === 'ENOTDIR' ? 'deleted' : 'unhashable'; }
+  try {
+    if (st.isSymbolicLink()) return `link:${readlinkSync(file)}`;
+    if (!st.isFile()) return 'unhashable';
+    const bytes = readFileSync(file);
+    return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  } catch { return 'unhashable'; }
 }
 
 /** HEAD's commit, or the refusal. @param {string} root */
