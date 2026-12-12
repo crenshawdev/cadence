@@ -9,6 +9,34 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ### Changed
 
+- **A side-by-side wave builds through one workflow, and main makes a handful of
+  calls.** `/cad-next`'s build used to launch `execute-wave` for the executors
+  and then make every merge, range, risk run, status, move, review dispatch and
+  check by hand, one call each, while the run's whole context rode along on
+  every one. A wave of two or more planned stories now goes through the new
+  step 4a: `agile.mjs sprint wave-prep` tests step 5a's conditions and makes the
+  moves, briefs, resolves and prompts in one call, and the new
+  `workflows/build-wave.js` runs the executors in worktrees, then
+  `agile.mjs sprint wave-settle` (steps 5d and 5e: merges, ranges, the suite,
+  risk runs, statuses, moves and each advisory `diff` reviewer's prompt) and
+  `agile.mjs sprint wave-check` (step 10's verifier dispatch), each run by a
+  clerk agent, and the existing `story result` call. A story off the routine
+  path, an executor that didn't settle, a merge conflict, a risk match, a `diff`
+  gate other than `advisory` or `off`, a refused status or move, or a failing or
+  unusable check, comes back with a reason, and main goes on from the step
+  build-wave.md step 5c's table names, so no gate runs any differently: a clean
+  story whose wave-mate's risk run matched waits for that fire as `awaiting-fires`
+  and gets its status in the same run. Main routes on `agile.mjs sprint
+  wave-state`, each story's status read from its record, never on the clerk's
+  relay, and the script names every prompt and result file itself, so a clerk
+  answer naming another file or agent hands the story back as `relay-mismatch`.
+  With
+  `workflow.test_command` unset and a testing policy active, the wave runs no
+  suite of its own and each verifier runs the project's suite at the merged
+  HEAD. Steps 5b and 5c, the `execute-wave` launch and its notice, are gone from
+  the agile build; `/cad-execute` keeps `execute-wave`. Tests:
+  `agile-wave-run.test.mjs`, `arg-contract.test.mjs`.
+
 - **The risk gate counts recorded commit ranges, not agent records.**
   `risk-check status` used to learn which plans and stories owed a risk check
   from each executor's `return` record in the run record. On the agile path it

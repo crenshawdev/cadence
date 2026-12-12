@@ -77,7 +77,7 @@ export const DEFERRED_READS = Object.freeze([
   // /cad-agile reaches the forge pick without passing new-project.md's Read, so it has its own row
   row('cad-agile', 'workflows/new-project-setup.md', ['ask'], 1, 'cadence-core/workflows/agile-setup.md'),
   // build.md's section files: one row per reading file and section, so deleting one Read fails on its own
-  row('cad-next', 'workflows/build-wave.md', ['wave-mode'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-wave.md', ['wave-workflow'], 1, 'cadence-core/workflows/build.md'),
   row('cad-next', 'workflows/build-unfinished.md', ['first'], 1, 'cadence-core/workflows/build.md'),
   row('cad-next', 'workflows/build-plan.md', ['scratch'], 1, 'cadence-core/workflows/build.md'),
   row('cad-next', 'workflows/build-review.md', ['build(5)'], 1, 'cadence-core/workflows/build.md'),
@@ -87,7 +87,7 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-next', 'workflows/build-review.md', ['unfinished'], 1, 'cadence-core/workflows/build-unfinished.md'),
   row('cad-next', 'workflows/build-check.md', ['unfinished'], 1, 'cadence-core/workflows/build-unfinished.md'),
   row('cad-next', 'workflows/build-review.md', ['after-merge'], 1, 'cadence-core/workflows/build-wave.md'),
-  row('cad-next', 'workflows/build-check.md', ['after-merge(5)'], 1, 'cadence-core/workflows/build-wave.md'),
+  row('cad-next', 'workflows/build-check.md', ['handed-back', 'after-merge(5)'], 2, 'cadence-core/workflows/build-wave.md'),
   row('cad-next', 'workflows/build-review.md', ['fix'], 1, 'cadence-core/workflows/build-check.md'),
   // check's and fix's done bullets each send the next story to step 6, and a story the wave answers planned: true skipped the core's Read of it
   row('cad-next', 'workflows/build-plan.md', ['check', 'fix'], 2, 'cadence-core/workflows/build-check.md'),

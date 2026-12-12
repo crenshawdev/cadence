@@ -25,6 +25,10 @@
 //        agile.mjs sprint outcome --id <sprint number> --to <accepted|sent-back>   (the review's outcome, written to the sprint's file; only an in-review sprint takes one, and accepted only once every story is done)
 //        agile.mjs sprint ready [--set <story IDs, comma separated>]   (the ready stories in backlog order; with --set, the set's check; read-only)
 //        agile.mjs sprint wave --id <sprint number>   (the stories the sprint builds now, or the unfinished ones a stopped run left, each saying whether it builds in the main tree, and each story left out with why; read-only)
+//        agile.mjs sprint wave-prep --id <sprint number> --main-root <folder>   (step 5a's conditions the code can test, then the moves, briefs, resolves and prompts: the build-wave workflow's args; side_by_side false names why and writes nothing)
+//        agile.mjs sprint wave-settle --id <sprint number> --pre <commit> --stories <story IDs> --out-dir <folder>   (steps 5d and 5e for the settled stories: merges, ranges, the suite, risk runs, statuses, moves; a story off the routine path comes back with its reason)
+//        agile.mjs sprint wave-check --id <sprint number> --story <story ID> --out-dir <folder>   (step 10's verifier dispatch for one story, written to a prompt file)
+//        agile.mjs sprint wave-state --id <sprint number> --stories <story IDs>   (each story's status from its record and the lines its result failed, what main routes on after the workflow; read-only)
 //        agile.mjs sprint review --id <sprint number>   (what the sprint delivered: its done-when lines and each story's lines, checks and marks; read-only)
 //        agile.mjs sprint retro --id <sprint number>   (the Evidence a retrospective would store, or once written the stored retrospective rendered; read-only)
 //        agile.mjs sprint retro-write --id <sprint number> --payload <file>   (D-18: writes the retrospective and an item for each Change next line, in one journaled write; the Evidence is the script's, and a payload that holds it is refused)
@@ -86,6 +90,7 @@ import { promoteLesson, writeRetro } from './lib/agile-retro-write.mjs';
 import { releaseGather, releaseNotes } from './lib/agile-release.mjs';
 import { forwardRelease, mergeRelease, tagRelease, writeRelease } from './lib/agile-release-write.mjs';
 import { sprintWave } from './lib/agile-wave.mjs';
+import { waveCheck, wavePrep, waveSettle, waveState } from './lib/agile-wave-run.mjs';
 import { nestedRepoOf } from './lib/nested-repos.mjs';
 import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
@@ -2344,6 +2349,40 @@ function pullInCall(dir) {
   mergeAnswer(mergeInto(root, { into: release, sha: base.sha, name: main }), { branch: release, from: main }, warnings);
 }
 
+/** The calls of the build-wave workflow's routine path and main's read after it; each refuses a flag it can't use before it runs anything. @param {string} key @param {string} dir @param {(flag: string) => any} get */
+async function waveRunCall(key, dir, get) {
+  const id = get('--id');
+  if (typeof id !== 'string' || !validSprintNumber(id)) return refuse({ reason: 'bad-args', detail: `${key} needs --id with a sprint number`, hint: 'add --id with the sprint number, then re-run; nothing was written' });
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  const n = Number(id);
+  if (key === 'sprint wave-prep') {
+    const root = get('--main-root');
+    if (typeof root !== 'string' || !root) return refuse({ reason: 'bad-args', detail: 'sprint wave-prep needs --main-root with the main tree\'s root', hint: 'add --main-root, then re-run; nothing was written' });
+    return emit(wavePrep(dir, n, root));
+  }
+  if (key === 'sprint wave-state') {
+    const ids = typeof get('--stories') === 'string' ? get('--stories').split(',').filter(Boolean) : [];
+    if (!ids.length || !ids.every(validStoryId)) return refuse({ reason: 'bad-args', detail: 'sprint wave-state needs --stories with the wave\'s story IDs, comma separated', hint: 'add --stories, then re-run; nothing was written' });
+    return emit(waveState(dir, n, ids));
+  }
+  const out = get('--out-dir');
+  if (typeof out !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(out) || !statSync(out, { throwIfNoEntry: false })?.isDirectory()) {
+    return refuse({ reason: 'bad-args', detail: `${key} needs --out-dir naming the run's scratch directory`, hint: 'pass the scratch directory wave-prep answered, then re-run; nothing was written' });
+  }
+  if (key === 'sprint wave-check') {
+    const story = get('--story');
+    if (typeof story !== 'string' || !validStoryId(story)) return refuse({ reason: 'bad-args', detail: 'sprint wave-check needs --story with a story ID', hint: 'add --story, then re-run; nothing was written' });
+    return emit(waveCheck(dir, n, story, out));
+  }
+  const pre = get('--pre');
+  const stories = typeof get('--stories') === 'string' ? get('--stories').split(',').filter(Boolean) : [];
+  if (typeof pre !== 'string' || !/^[0-9a-f]{40}$/.test(pre) || !stories.length || !stories.every(validStoryId)) {
+    return refuse({ reason: 'bad-args', detail: 'sprint wave-settle needs --pre with the pre-wave HEAD as a full id and --stories with the settled stories in the wave\'s order', hint: 'pass what the build-wave workflow names, then re-run; nothing was written' });
+  }
+  return emit(await waveSettle(dir, n, { pre, stories, outDir: out }));
+}
+
 const argv = process.argv.slice(2);
 const arg = rowReader(argv, CONTRACTS['agile.mjs']);
 const key = subcommandKey(argv, CONTRACTS['agile.mjs']);
@@ -2361,7 +2400,11 @@ try {
   else if (key === 'story size') storySizeCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--max-tasks'), arg(key, '--max-bytes'));
   else if (key === 'story brief') {
     storyBriefCall(planningDir(arg(key, '--dir')), Object.fromEntries(['--id', '--sprint', '--role', '--out-dir', '--main-root'].map((flag) => [flag, arg(key, flag)])));
-  } else if (key === 'sprint wave') waveCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
+  } else if (key === 'sprint wave-prep' || key === 'sprint wave-settle' || key === 'sprint wave-check' || key === 'sprint wave-state') {
+    const flags = Object.fromEntries(['--id', '--main-root', '--pre', '--stories', '--out-dir', '--story'].filter((f) => f in CONTRACTS['agile.mjs'][key]).map((f) => [f, arg(key, f)]));
+    await waveRunCall(key, planningDir(arg(key, '--dir')), (flag) => flags[flag]);
+  }
+  else if (key === 'sprint wave') waveCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint review') reviewCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint retro') retroCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'release gather') releaseGatherCall(planningDir(arg(key, '--dir')));
@@ -2385,7 +2428,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop | release gather|write|notes|merge|tag|forward' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-check|wave-state|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop | release gather|write|notes|merge|tag|forward' });
   }
 } catch (e) {
   emitCaught(e);

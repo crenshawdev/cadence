@@ -168,8 +168,8 @@ stopped run had already closed is the gate's: it passed, or got its risk step, b
 this dispatch. Then it goes on as a built story does: the move to `review`, step 10's
 check, and step 11's fix round on a failing line.
 
-**A story never dispatched** is not a build that stopped. Step 5a moves every story of
-a wave to `in-progress` before the launch, so a refused launch or a failed brief that
+**A story never dispatched** is not a build that stopped. Step 4a moves every story of a
+wave to `in-progress` before the launch, so a refused launch or a failed brief that
 then ends the run on a failing story leaves one that no executor ever ran for. Once
 the question about a build that may still be running has been answered no, it is the
 `in-progress` story whose `range` is empty, whose `no_commit` is false, whose `result`

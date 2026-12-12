@@ -81,6 +81,40 @@ are not made for it. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-un
 once (one consult site - this step), for step 5f.
 </step>
 
+<step name="wave-workflow">
+Step 4a. A `wave` answer of two or more stories, with the `Workflow` tool in this
+session, takes step 5a's other conditions, the moves and the executor dispatches in one call:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint wave-prep --id <N> --main-root <the main tree's root>
+```
+
+On `ok:false`, print `detail` and `hint` and end. Relay each `warnings[]` entry once.
+`side_by_side: false` prints its `why`; a story in `moved` builds one at a time from
+step 9's item 2 with `scratch` as the scratch directory, after step 5's settings call,
+one in `left` is named with its reason, and with none moved the run goes on at step 5.
+
+On `side_by_side: true`, launch `Workflow` by its named entry `cadence:build-wave`, or
+`scriptPath` `${CLAUDE_PLUGIN_ROOT}/workflows/build-wave.js`, with `args` as answered.
+Keep `scratch`, `pre` and the story IDs as literals and end the turn. A refused launch
+prints one line, and the stories build one at a time from step 9's item 2, after step
+5's settings call.
+
+On the notice, route and report on each story's status read in one call, never on
+the notice alone:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint wave-state --id <N> --stories <the story IDs, comma separated>
+```
+
+`done` is finished. Any other is handed back with the notice's `reason`, or, where the
+notice is cut short, its `back` entry in `settle_file`, else `not-reached`. When any is handed back,
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-wave.md` once (one consult site - this step)
+and take it through step 5c. The report names each advisory findings file
+(`cleared[].reviewer.findings` in `settle_file`), the `suite` outcome and each `unmarked`
+commit under `merged`. Then step 12 and step 13.
+</step>
+
 <step name="scratch">
 Step 5. Once, before the first story, make the run's scratch directory and keep
 the printed path as a literal, because each Bash call starts with `$D` empty:
@@ -134,21 +168,10 @@ tree, steps 6 to 11 as written. Nothing is asked about the host's setting: a
 
 **Side by side.** Plan every story of the wave first, steps 6 to 8c for each in the
 answer's order, building none of them in between. A story that isn't built, held or
-not, leaves the wave and the report names it. When this run planned any story, step
-8c sends the run to step 12 after the last one, and the next run makes the moves and
-step 5b. When fewer than two stories are left,
-the ones left build one at a time in the main tree from step 9, and a story planned
-here is never planned again. Otherwise move each story that is left, in the main
-tree, and on `ok:false` print `detail` and `hint`; that story leaves the wave as
-above:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to in-progress
-```
-
-Then step 5b launches the wave. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-wave.md`
-once (one consult site - this step), for steps 5b to 5e, and again when the wave's notice resumes the run at step 5c,
-a turn that starts with nothing remembered.
+not, leaves the wave and the report names it. Step 8c sends the run to step 12 after
+the last one, and the next run's step 4a builds the wave. When fewer than two stories
+are left, the ones left build one at a time in the main tree from step 9, and a story
+planned here is never planned again.
 </step>
 
 <step name="build">

@@ -1035,6 +1035,26 @@ export const CONTRACTS = {
     'sprint ready': {
       '--set': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the build-wave workflow's prep, settle and check (build.md step 5a); the sprint's number is --id
+    'sprint wave-prep': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--main-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'sprint wave-settle': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--pre': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--stories': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'sprint wave-check': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'sprint wave-state': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--stories': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the stories the sprint builds now (D-20), read-only; the sprint's number is --id
     'sprint wave': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
