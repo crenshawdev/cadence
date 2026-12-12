@@ -46,7 +46,7 @@ and the record waits.
   - question: "The reviewer suspects this problem but hasn't proved it: {finding title}. How do you want to settle it?"
   - options:
     - "Run the check - run the check the review names, and the finding is judged again from the result"
-    - "Fix it - Cadence makes the fix, and the finding is recorded with the commit that fixes it"
+    - "Fix it - Cadence makes the fix, and the finding is recorded with the commit that fixes it, or with the fixed record when that record is not committed"
     - "Override it - leave it unfixed and continue, and the finding is recorded as overridden with the reason you give"
 
   Running the check re-rules it, and `review-file --mark` marks the review file
@@ -61,7 +61,7 @@ and the record waits.
   - header: "Still open"
   - question: "This problem is still open: {finding title}. It has to be fixed or overridden before the review is recorded. What do you want to do?"
   - options:
-    - "Fix it - Cadence makes the fix, and the finding is recorded with the commit that fixes it"
+    - "Fix it - Cadence makes the fix, and the finding is recorded with the commit that fixes it, or with the fixed record when that record is not committed"
     - "Override it - leave it unfixed and continue, and the finding is recorded as overridden with the reason you give"
 
 - **Proved and named**: no second question, since naming it is the answer, and
@@ -69,6 +69,11 @@ and the record waits.
   Leave open or Re-plan, goes to the two-option ask.
 - **Settling**: each settled survivor is recorded as `references/review-record.md`
   states.
+- **A fix to a record git doesn't track**: a story's plan lives in its record
+  under `.planning/`, and with `planning.commit_docs` false and `.planning/`
+  ignored there is no commit to make. When the fixed file is such a record, the
+  finding is recorded with `fix_file` naming that record, and no commit is
+  attempted.
 - **Order**: the record, its receipts and `issue-filing unfixed` wait until
   every such survivor is settled (`references/review-triggers.md` step 5).
 

@@ -19,6 +19,9 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 - **An item's done-when lines can be changed.** `agile.mjs backlog edit --id <item> --payload <file>` takes `done_when`
   and rewrites the item's lines and the copy in every sprint file that holds them, in one write under the agile lock.
   Tests: `agile-backlog.test.mjs`, `arg-contract.test.mjs`.
+- **A fix to an uncommitted record settles an adjudicated finding.** When "Fix it" changes a record git doesn't track,
+  such as a story's plan with `planning.commit_docs` false, the finding is recorded with `fix_file` naming it and no commit
+  is attempted. Tests: `reference-routers.test.mjs`.
 - **Refinement's sizes ask carries the stories.** Each proposed story and its size is in the question itself, so the ask
   never goes out with nothing shown. An acceptance line that needs paid model runs (`claude -p`, a live eval) is named,
   with how many runs one check takes, before the ask. Tests: `agile-next.test.mjs`.
