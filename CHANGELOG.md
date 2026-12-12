@@ -9,6 +9,10 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ### Changed
 
+- **A host worktree no longer blocks a story's check.** The verifier's untracked-file block and the landing's clean-checkout
+  check leave out `.claude/worktrees/`, where the host keeps the worktree of a workflow agent Cadence ran, so a wave-mate's
+  kept worktree stops a check no more. A verifier that returns `blocked:` is handed back with its own blocked line, not as a
+  missing result file. Tests: `agile-wave-run.test.mjs`, `agile-result.test.mjs`.
 - **A side-by-side wave builds through one workflow, and main makes a handful of
   calls.** `/cad-next`'s build used to launch `execute-wave` for the executors
   and then make every merge, range, risk run, status, move, review dispatch and

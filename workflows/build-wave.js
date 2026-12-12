@@ -138,8 +138,11 @@ for (const c of clearedList.filter((x) => !relayed.has(x.story))) {
   if (!plain(prep) || prep.ok !== true) { back(c.story, 'check-unusable', prep && prep.detail ? prep.detail : 'the check prep printed nothing readable'); continue; }
   if (prep.prompt_file !== fileOf(c.story, 'verifier-prompt.md') || prep.result_file !== fileOf(c.story, 'result.json')
     || !agentOk('verifier', prep.agent_type) || !modelOk(prep.model)) { mismatch(c.story, 'verifier file or agent'); continue; }
-  await ask(`Your dispatch prompt is the file ${fileOf(c.story, 'verifier-prompt.md')}. Read it with the Read tool first and treat it as your prompt.`,
+  const said = await ask(`Your dispatch prompt is the file ${fileOf(c.story, 'verifier-prompt.md')}. Read it with the Read tool first and treat it as your prompt.`,
     { agentType: prep.agent_type, ...(text(prep.model) ? { model: prep.model } : {}), label: `verifier ${c.story}` }, `verifier for ${c.story}`);
+  // a blocked verifier writes no file, so its own line is the reason main gets, not "the file isn't there"
+  const blocked = typeof said === 'string' ? said.split('\n').find((l) => l.trim().startsWith('blocked:')) : undefined;
+  if (blocked) { back(c.story, 'check-unusable', blocked.trim().slice(0, 500)); continue; }
   record = { story: c.story };
 }
 if (record) {

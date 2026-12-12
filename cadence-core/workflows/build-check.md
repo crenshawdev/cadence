@@ -38,7 +38,7 @@ policy is active." and the suite command: `config.mjs get workflow.test_command`
 or where that is null the project's manifest runner, saying which. Before it rules
 a line the verifier confirms `built` is an ancestor of HEAD with only
 `.planning/agile/` changed since, and that no tracked file outside `.planning/` is
-modified and no untracked, unignored file sits outside it. A wave's merges and a wave-mate's fix sit past a merged story's own last
+modified and no untracked, unignored file sits outside it, a host worktree under `.claude/worktrees/` aside. A wave's merges and a wave-mate's fix sit past a merged story's own last
 commit, so the check is made at HEAD, and those tests show only agile records sit
 past `built` when the verifier starts. What sits between the story's last commit and `built` is
 the result call's to judge: it refuses a commit past the story's build that no story's

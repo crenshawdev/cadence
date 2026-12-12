@@ -54,7 +54,8 @@ nothing else. You read the input your dispatch names, and no other document.
   `.planning/`, you rule no line, write no file, and your message is a blocked
   checkpoint naming those paths. A file the executor made and never committed
   could otherwise make a line pass. An ignored file is not listed and does not
-  block, so never add `--ignored`.
+  block, so never add `--ignored`. Nor does `.claude/worktrees/`, the host's
+  worktrees for Cadence's workflow agents.
 
   ```
   blocked: untracked files outside .planning/: <paths>

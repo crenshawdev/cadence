@@ -702,6 +702,8 @@ export function untrackedOutside(root, planning, did) {
   if (at.ok === false) return at;
   // a clean checkout is the whole repository, so the status reads from its top, and the planning folder is a literal path from there
   const skip = planning === '' || planning.startsWith('..') || isAbsolute(planning) ? [] : [`:(top,exclude,literal)${at.prefix}${planning}`];
+  // the host parks the worktrees Cadence's workflow agents ran in here; none of it is the branch's
+  skip.push(':(top,exclude,literal).claude/worktrees');
   const seen = merging(root, ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all', '--', ':/', ...skip]);
   if (!seen.ok) return mergeFailed('read the working tree', seen.timedOut);
   const loose = seen.stdout.split('\0').filter((e) => e.startsWith('?? ')).map((e) => e.slice(3));
