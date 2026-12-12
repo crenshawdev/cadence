@@ -106,7 +106,8 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 - **`workflow.inline_plan_threshold`, and planning in the main session.** The planner agent writes every plan. On the
   agile path a story at or under the threshold used to be planned by the session itself, and `/cad-plan --inline` did
   the same for a small phase. Both are gone. `/cad-plan --inline` prints that it is retired and plans with the agent.
-  A config that still holds the key warns on every read, and `set` of it is refused. Drop it from both layers:
+  A config holding it at any value but the template's 3 warns on every read, and `set` of it is refused. Drop it from
+  both layers:
 
   ```
   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset workflow.inline_plan_threshold

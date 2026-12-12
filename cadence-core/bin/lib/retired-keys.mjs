@@ -10,6 +10,7 @@
  * @property {string} detail one clause a user can act on without a lookup
  * @property {string} [since] the version that retired it, default 'v2.0.0' - the map spans more than one
  *   milestone, and naming the wrong one sends a user at the wrong changelog entry
+ * @property {unknown} [quietAt] a value the read face lets pass without a warning, the one an old template wrote
  */
 
 /**
@@ -234,9 +235,11 @@ export const RETIRED_KEYS = Object.freeze({
   'workflow.max_dispatch_tokens.cad-reviewer': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-reviewer'),
   'workflow.max_dispatch_tokens.cad-executor': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-executor'),
   'workflow.max_dispatch_tokens.cad-plan-checker': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-plan-checker'),
+  // The old template wrote 3 into every project, so that value is nobody's choice and warns no one; `set` still refuses it.
   'workflow.inline_plan_threshold': Object.freeze({
     replacement: null,
     since: 'v5.1.0',
+    quietAt: 3,
     detail: 'the planner agent writes every plan now, so no plan is written in the main session and nothing reads this key; '
       + '`config.mjs unset workflow.inline_plan_threshold` and `config.mjs unset --global workflow.inline_plan_threshold` drop it',
   }),
@@ -263,29 +266,31 @@ export function retiredKeyError(key) {
     : `retired in ${since}: ${spec.detail}`;
 }
 
+const ABSENT = Symbol('absent');
+
 /**
- * Walks a dotted path through a merged config and reports whether the final segment is present. Value-agnostic,
- * since the key being there is the fault, so a null or false value still counts. Defensive at every segment:
+ * Walks a dotted path through a merged config and returns the final segment's value, or ABSENT when it isn't there.
+ * The key being there is the fault, so a null or false value still counts as present. Defensive at every segment:
  * a scalar, array or null where an object was expected is no match, not a throw, because this runs on whatever
  * a user's config holds.
  * @param {any} config
  * @param {string} dotted
- * @returns {boolean}
+ * @returns {unknown}
  */
-function hasPath(config, dotted) {
+function valueAt(config, dotted) {
   const parts = dotted.split('.');
   let node = config;
   for (let i = 0; i < parts.length; i++) {
-    if (node === null || typeof node !== 'object' || Array.isArray(node)) return false;
-    if (!Object.prototype.hasOwnProperty.call(node, parts[i])) return false;
+    if (node === null || typeof node !== 'object' || Array.isArray(node)) return ABSENT;
+    if (!Object.prototype.hasOwnProperty.call(node, parts[i])) return ABSENT;
     node = node[parts[i]];
   }
-  return true;
+  return node;
 }
 
 /**
- * One warning string per retired key present in a merged config, in RETIRED_KEYS order. The ordinary case is an
- * empty array, so a caller can spread it onto its `warnings` list unconditionally.
+ * One warning string per retired key present in a merged config, in RETIRED_KEYS order, skipping a key that holds
+ * its row's `quietAt`. The ordinary case is an empty array, so a caller can spread it onto its `warnings` list unconditionally.
  * @param {any} config a MERGED config object (never a file path)
  * @returns {string[]}
  */
@@ -293,7 +298,9 @@ export function retiredKeysIn(config) {
   if (config === null || typeof config !== 'object' || Array.isArray(config)) return [];
   const out = [];
   for (const [key, spec] of Object.entries(RETIRED_KEYS)) {
-    if (!hasPath(config, key)) continue;
+    const value = valueAt(config, key);
+    if (value === ABSENT) continue;
+    if (Object.hasOwn(spec, 'quietAt') && value === spec.quietAt) continue;
     const since = spec.since || 'v2.0.0';
     out.push(spec.replacement
       ? `config key "${key}" was retired in ${since} and is ignored: use "${spec.replacement}" instead (${spec.detail})`
