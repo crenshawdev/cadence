@@ -63,7 +63,8 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   unchanged. Tests: `agile-wave-run.test.mjs`, `agile-build.test.mjs`.
 - **Your own uncommitted work no longer blocks a story's check.** Moving a story to in-progress records what's already
   changed or untracked outside `.planning/`; the verifier's new `agile.mjs story tree-check` blocks only on paths the build
-  added or changed. Tests: `agile-tree-snapshot.test.mjs`.
+  added or changed. That record lives under git's common folder (`cadence/<story>-tree.snapshot`), shared by worktrees and
+  never committed, so local path names and content hashes stay out of history. Tests: `agile-tree-snapshot.test.mjs`.
 - **A host worktree no longer blocks a story's check.** The verifier's untracked-file block and the landing's clean-checkout
   check leave out `.claude/worktrees/`, where the host keeps the worktree of a workflow agent Cadence ran, so a wave-mate's
   kept worktree stops a check no more. A verifier that returns `blocked:` is handed back with its own blocked line, not as a

@@ -42,6 +42,14 @@ export function checkRepo(root) {
     : { ok: false, reason: 'not-git', detail: `${root} is not inside a git repository`, hint: 'run it at the top of the project, inside its repository, then re-run; nothing was written' };
 }
 
+/** The repository's common git folder, absolute, shared by all its worktrees. @param {string} root @returns {{ok: true, dir: string} | GitRefusal} */
+export function commonGitDir(root) {
+  const got = git(root, ['rev-parse', '--git-common-dir']);
+  const dir = got.ok ? got.stdout.replace(/\n$/, '') : '';
+  // git answers relative to where it ran when the common folder is the one under it
+  return dir ? { ok: true, dir: resolve(root, dir) } : failed(got.timedOut ? 'answer in time' : 'find the repository');
+}
+
 /**
  * The commit a local branch points at, null when there is no such branch. Resolved as refs/heads/<name>, since a bare name also matches a tag.
  * @param {string} root @param {string} name @returns {{ok: true, sha: string | null} | GitRefusal}

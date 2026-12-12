@@ -104,7 +104,7 @@ import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { isPlainObject } from './lib/text-util.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { appliedOutside, changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, moveBranch, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside, dirtyOutside } from './lib/agile-git.mjs';
+import { appliedOutside, changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, moveBranch, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside, dirtyOutside, commonGitDir } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { isQueueName, queueIdentity } from './lib/deferred-queue.mjs';
 import { reviewFileName } from './lib/review-file.mjs';
@@ -946,9 +946,13 @@ function recordCall(key, dir, flags) {
   emit({ ok: true, ...(snapped === null ? {} : { warnings: [snapped] }), record: done.record, ...('sprint' in done ? { sprint: done.sprint } : {}), ...('items' in done ? { items: done.items } : {}), ...('rev' in done ? { rev: done.rev, built_on_by: /** @type {any} */ (done).built_on_by } : {}), ...('before' in done ? { before: done.before, after: /** @type {any} */ (done.record).status } : {}), ...('failed' in done ? { failed: done.failed } : {}) });
 }
 
-/** Where a story's build keeps the tree it started on: its records folder. @param {string} dir @param {string} id */
-function treeSnapshotFile(dir, id) {
-  return join(storyRecordsDir(storyRecord(agileDir(dir), id)), 'build-tree.snapshot');
+/**
+ * Where a story's build keeps the tree it started on: under the git common folder, so worktrees share it and no commit of the records ever carries local paths and hashes.
+ * @param {string} root @param {string} id @returns {{ok: true, file: string} | {ok: false, reason: string, detail: string, hint: string}}
+ */
+function treeSnapshotFile(root, id) {
+  const common = commonGitDir(root);
+  return common.ok ? { ok: true, file: join(common.dir, 'cadence', `${id}-tree.snapshot`) } : common;
 }
 
 /**
@@ -957,12 +961,14 @@ function treeSnapshotFile(dir, id) {
  * @param {string} dir @param {string} id @returns {string | null} a warning when one should have been taken and wasn't
  */
 function takeTreeSnapshot(dir, id) {
-  const file = treeSnapshotFile(dir, id);
-  if (lstatOf(file) !== null) return null;
   const root = dirname(resolve(dir));
   if (checkRepo(root).ok === false) return null;
-  const seen = dirtyOutside(root, relative(root, resolve(dir)).split(sep).join('/'));
   const lost = `no tree snapshot was taken for ${id}, so its check blocks on every change outside the planning folder`;
+  const at = treeSnapshotFile(root, id);
+  if (at.ok === false) return `${lost}: ${at.detail}`;
+  const file = at.file;
+  if (lstatOf(file) !== null) return null;
+  const seen = dirtyOutside(root, relative(root, resolve(dir)).split(sep).join('/'));
   if (seen.ok === false) return `${lost}: ${seen.detail}`;
   try {
     makeDir(dirname(file));
@@ -989,7 +995,8 @@ function treeCheckCall(dir, id) {
   const before = new Map();
   let snapshot = false;
   try {
-    const got = JSON.parse(readFileSync(treeSnapshotFile(dir, id), 'utf8'));
+    const at = treeSnapshotFile(root, id);
+    const got = at.ok ? JSON.parse(readFileSync(at.file, 'utf8')) : null;
     if (Array.isArray(got?.paths)) {
       for (const p of got.paths) if (typeof p?.path === 'string' && typeof p.hash === 'string') before.set(p.path, p.hash);
       snapshot = true;
