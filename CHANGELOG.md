@@ -15,6 +15,11 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 - **A todo carried in a switch is named by its first sentence.** The `(backlog)` tag comes off, a long name is cut at a
   word near 100 characters, and the whole text becomes the item's outcome. Existing backlogs are not rewritten. Tests:
   `agile-backlog.test.mjs`, `agile-switch.test.mjs`.
+- **Refinement's sizes ask carries the stories.** Each proposed story and its size is in the question itself, so the ask
+  never goes out with nothing shown. An acceptance line that needs paid model runs (`claude -p`, a live eval) is named,
+  with how many runs one check takes, before the ask. Tests: `agile-next.test.mjs`.
+- **Refinement names the fields a cut story takes**: `delivers`, `acceptance`, `files`, `builds_on` and `size`.
+  Tests: `agile-next.test.mjs`.
 - **The planner and the plan reviewer are told how a story builds.** Their prompts say whether it builds in a worktree
   and what that forbids. A plan that sets `main_tree: true` builds in the main tree, as a story reaching a nested
   repository does. Tests: `agile-plan-run.test.mjs`, `agile-wave.test.mjs`.
