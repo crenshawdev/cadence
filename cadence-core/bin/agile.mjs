@@ -11,7 +11,8 @@
 //        agile.mjs setup [--dir <.planning>]
 //        agile.mjs step [--dir <.planning>]
 //        agile.mjs epic add --payload <file> | epic show --id <epic ID> | epic close --id <epic ID>   [--dir <.planning>]
-//        agile.mjs story add --payload <file> | story edit --id <story ID> --payload <file> | story show --id <story ID>
+//        agile.mjs story add --payload <file> | story edit --id <story ID> [--payload <file>] [--plan-file <file>] | story show --id <story ID>
+//            (story edit takes one or both; --plan-file is the plan's text, the planner's own file, so main never retypes it. It answers the fields it changed, not the record)
 //        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]   (never --to done: only story result reaches done)
 //        agile.mjs story result --id <story ID> --payload <file>   (the verifier's result for a story in review: the one call that moves a story to done)
 //        agile.mjs story hold --id <story ID> --why <reason> | story hold --id <story ID> --why-file <file>   (the file carries a reason drawn from agent output; records on a ready story of an open sprint that it is held for the sprint's review; it stays ready)
@@ -96,6 +97,7 @@ import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
+import { isPlainObject } from './lib/text-util.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
 import { appliedOutside, changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, moveBranch, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
@@ -724,7 +726,7 @@ function planningDir(given) {
 /** Each record call and the flags it reads. */
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
   'epic add': ['--payload'], 'epic intake': ['--payload', '--brief'], 'epic show': ['--id'], 'epic close': ['--id'],
-  'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story unhold': ['--id'], 'story split': ['--id', '--payload'],
+  'story add': ['--payload'], 'story edit': ['--id', '--payload', '--plan-file'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story unhold': ['--id'], 'story split': ['--id', '--payload'],
   'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'], 'sprint fix-story': ['--id', '--payload'], 'sprint outcome': ['--id', '--to'],
   'backlog show': [], 'backlog add': ['--payload'], 'backlog move': ['--id', '--to', '--before', '--after'],
   'backlog cut': ['--id', '--payload'], 'backlog drop': ['--id'],
@@ -732,7 +734,7 @@ const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
 
 /** The spelling each ID flag must have, and how a refusal says it. */
 /** The flags a call may leave out. */
-const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'story hold': ['--why', '--why-file'], 'backlog move': ['--to', '--before', '--after'], 'epic intake': ['--payload', '--brief'] });
+const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'story edit': ['--payload', '--plan-file'], 'story hold': ['--why', '--why-file'], 'backlog move': ['--to', '--before', '--after'], 'epic intake': ['--payload', '--brief'] });
 
 
 const ID_RULES = /** @type {Record<string, [(v: string) => boolean, string]>} */ ({
@@ -778,6 +780,29 @@ function readPayload(file) {
   try { return { ok: true, value: JSON.parse(readFileSync(file, 'utf8')) }; } catch (e) {
     return { ok: false, refusal: notWritten(`${file} isn't JSON: ${e instanceof Error ? e.message : String(e)}`) };
   }
+}
+
+/**
+ * story edit's body: the payload, the plan file's text as its `plan`, or both. Neither, or a plan named twice, is refused before anything is read twice.
+ * @param {Record<string, string | undefined>} flags @param {unknown} body
+ */
+function planFileBody(flags, body) {
+  const file = flags['--plan-file'];
+  if (file === undefined && flags['--payload'] === undefined) {
+    return { ok: false, refusal: { reason: 'missing-flag', detail: 'story edit needs --payload, --plan-file or both', hint: 'add --payload <file> or --plan-file <file>, then re-run; nothing was written' } };
+  }
+  if (file === undefined) return { ok: true, body };
+  if (isPlainObject(body) && 'plan' in body) {
+    return { ok: false, refusal: { reason: 'payload', detail: 'story edit got the plan twice, in --payload\'s plan field and in --plan-file', hint: 'drop the plan field from the payload or drop --plan-file, then re-run; nothing was written' } };
+  }
+  let st;
+  try { st = statSync(file); } catch { st = null; }
+  if (!st || !st.isFile() || st.size > PAYLOAD_MAX_BYTES) {
+    return { ok: false, refusal: { reason: 'plan-file', detail: `${file} is not a readable plain file under ${PAYLOAD_MAX_BYTES} bytes`, hint: 'point --plan-file at the file the planner wrote, then re-run; nothing was written' } };
+  }
+  const plan = readFileSync(file, 'utf8').trim();
+  if (plan === '') return { ok: false, refusal: { reason: 'plan-file', detail: `${file} is empty`, hint: 'have the planner write its plan to that file, then re-run; nothing was written' } };
+  return { ok: true, body: { ...(body === undefined ? {} : /** @type {object} */ (body)), plan } };
 }
 
 /** Why a record call can't run on this project at all, or null. Nothing is read or written to find out. @param {string} dir @returns {Refusal | null} */
@@ -843,7 +868,7 @@ function recordCall(key, dir, flags) {
   const [kind, verb] = key.split(' ');
   for (const [flag, value] of Object.entries(flags)) {
     const [rule, spelled] = ID_RULES[key === 'story split' && flag === '--id' ? 'split' : flag === '--story' ? 'story' : flag === '--sprint' ? 'sprint' : kind];
-    if (flag !== '--payload' && flag !== '--brief' && flag !== '--to' && flag !== '--why' && flag !== '--why-file' && value !== undefined && !rule(value)) {
+    if (flag !== '--payload' && flag !== '--plan-file' && flag !== '--brief' && flag !== '--to' && flag !== '--why' && flag !== '--why-file' && value !== undefined && !rule(value)) {
       return refuse({ reason: 'bad-id', detail: `${JSON.stringify(value)} is not ${spelled}`,
         hint: `give ${flag} ${spelled}, then re-run; nothing was written` });
     }
@@ -857,6 +882,11 @@ function recordCall(key, dir, flags) {
     const got = readPayload(flags['--payload']);
     if (got.ok === false) return refuse(got.refusal);
     body = got.value;
+  }
+  if (key === 'story edit') {
+    const given = /** @type {{ok: true, body: unknown} | {ok: false, refusal: Refusal}} */ (planFileBody(flags, body));
+    if (given.ok === false) return refuse(given.refusal);
+    body = given.body;
   }
   // a hold's reason rides --why, or a file when it came from agent output, where $(...) in a shell word would run first
   let why = flags['--why'];
@@ -901,6 +931,8 @@ function recordCall(key, dir, flags) {
   if (done.ok === false) {
     return refuse({ reason: done.reason, detail: done.detail, ...('issues' in done ? { issues: /** @type {any} */ (done).issues } : {}), hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
   }
+  // an edit answers what it changed and no more: the plan it was handed would otherwise come straight back into main's context
+  if (key === 'story edit') return emit({ ok: true, id, changed: /** @type {any} */ (done).changed, planned: /** @type {any} */ (done.record).planned });
   emit({ ok: true, record: done.record, ...('sprint' in done ? { sprint: done.sprint } : {}), ...('items' in done ? { items: done.items } : {}), ...('rev' in done ? { rev: done.rev, built_on_by: /** @type {any} */ (done).built_on_by } : {}), ...('before' in done ? { before: done.before, after: /** @type {any} */ (done.record).status } : {}), ...('failed' in done ? { failed: done.failed } : {}) });
 }
 

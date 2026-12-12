@@ -947,6 +947,8 @@ export const CONTRACTS = {
     'story edit': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // the plan's own text by path: the planner writes it there, so main never retypes it into a payload
+      '--plan-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'story show': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

@@ -21,28 +21,10 @@ line of the prompt below is `delivers` from this call:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story show --id <story>
 ```
 
-**Who plans it** is one rule for every story. Read the story input once and
-estimate how many tasks the story's plan will hold, from what the input holds:
-its goal, its acceptance lines and its files. The story's `size` is only an
-estimate of the work, and nothing in the build's six files reads it to decide a step.
-
-- **At or under `workflow.inline_plan_threshold`:** this session plans the story,
-  under the planner's rules as `plan.md`'s `inline_plan` step states them:
-  goal-backward truths, the files the tasks touch read first, the task anatomy
-  (files, action, a falsifiable verify), the shape of
-  `${CLAUDE_PLUGIN_ROOT}/cadence-core/templates/PLAN.md`, and the task fields of
-  `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/plan-graph.md`, read once. With
-  `testing.scope` set, read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/test-policy.md`
-  once and put the testing scope in each task's `Verify:`. The plan is text for
-  step 7, written to no file here, and a plan that passes the task ceiling is
-  written as it comes and held by step 7's size call. No planner is resolved or
-  dispatched, and the rest of this step is skipped. The plan follows the `## Standing
-  rules` of the story input read above; an input with no such section has none.
-- **Over it:** the planner agent plans the story, as the rest of this step states.
-- **A threshold of 0** sends every story to the agent, since no estimate is under 1.
-
-Both arms meet at step 7's write, its size call and its hold, and step 8's brief
-check, and everything after them is the same.
+**The planner agent plans every story.** It writes the plan to the story's plan
+file, `<the scratch directory>/<story>-plan.md`, and every later step names that
+path instead of retyping the plan. The story's `size` is only an estimate of the
+work, and nothing in the build's six files reads it to decide a step.
 
 Resolve the planner, with the answer's `sprint_file` and the story's `file` from
 the answer:
@@ -60,6 +42,7 @@ returns as `references/seam-spawn-agent.md` states. The prompt:
 Sprint: {N}, story {story ID}
 Mode: {standard | revision}
 Goal: {what the story delivers}
+Plan file: {the story's plan file, by its absolute path}
 Task ceiling: {workflow.max_plan_tasks} tasks.
 Byte ceiling: {workflow.max_plan_bytes} bytes across the files the plan's `files:` declares.
 
@@ -70,10 +53,12 @@ Read before planning:
 
 The story input's `## Standing rules` bind the plan; an input with no such section has none.
 
-Return the plan and write no file. When the work needs a file the story's `files`
-doesn't hold, plan it with that file and list it under `Files to add:` with why. The
-plan's `files:` names no other path outside the story's `files`, and a task's
-`Decisions` names spine decisions from the story input.
+Write the plan to the plan file with the Write tool, and write no other file. Return
+only your marker and the plan's task count, never the plan. When the work needs a
+file the story's `files` doesn't hold, plan it with that file and list it under
+`Files to add:` with why, in your return after the marker. The plan's `files:` names
+no other path outside the story's `files`, and a task's `Decisions` names spine
+decisions from the story input.
 </planning_context>
 ```
 
@@ -85,7 +70,7 @@ A testing policy is active for this project. Read ${CLAUDE_PLUGIN_ROOT}/cadence-
 </testing_policy>
 ```
 
-- `## PLANNING COMPLETE`: step 7, after the files ask below when the plan lists
+- `## PLANNING COMPLETE`: step 7, after the files ask below when the return lists
   `Files to add:`.
 - `## PHASE TOO BIG`: hold the story with what the planner said as why, and it
   isn't built. That reason is agent output, so it rides a file: write it with the
@@ -97,9 +82,8 @@ A testing policy is active for this project. Read ${CLAUDE_PLUGIN_ROOT}/cadence-
 - An empty or unmarked return: the story isn't built and isn't held. Name it with
   what came back.
 
-**Files to add.** A plan that lists `Files to add:` needs files the story's `files`
-doesn't hold, and a plan this session wrote that needs one lists it the same way. The
-story isn't sent to the sprint's review for that. Print each path with its why and ask
+**Files to add.** A return that lists `Files to add:` needs files the story's `files`
+doesn't hold. The story isn't sent to the sprint's review for that. Print each path with its why and ask
 once, through the ask-user seam (`references/seam-ask-user.md`), with no option
 recommended:
 
@@ -111,7 +95,7 @@ recommended:
 
 On "Add them", write the story's whole `files` list with the new paths at its end, as
 the `files` field of one JSON object, to a scratch file with the Write tool, and run
-step 7's `story edit` call with it before the plan is written. On `ok:false`, print
+`story edit --id <story> --payload <that file>` before the plan is written. On `ok:false`, print
 `detail` and `hint`, and the story isn't built. Side by side, when an added file is in
 the `files` of another story of this wave, this story leaves the wave once step 8c has
 marked its plan, and the next run's wave call places it. On "Hold the story", take the
@@ -119,16 +103,16 @@ marked its plan, and the next run's wave call places it. On "Hold the story", ta
 </step>
 
 <step name="plan-write">
-Step 7. Write the plan as the planner returned it, without its marker lines, or as
-this session wrote it, to a scratch file with the Write tool as the `plan` field
-of one JSON object, and run:
+Step 7. Write the plan the planner left in the story's plan file into the story's
+record:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story edit --id <story> --payload <file>
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story edit --id <story> --plan-file <the story's plan file>
 ```
 
-The script is the plan's only writer, and the run writes no PLAN.md. On
-`ok:false`, print `detail` and `hint`, and the story isn't built. Then its size:
+The script is the plan's only writer, and the run writes no PLAN.md. The answer
+names the fields that changed and carries no plan. On `ok:false`, print `detail`
+and `hint`, and the story isn't built. Then its size:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story size --id <story> --max-tasks <workflow.max_plan_tasks> --max-bytes <workflow.max_plan_bytes>
@@ -152,12 +136,11 @@ Step 8. Check the executor's brief, which composes nothing:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story> --sprint <N> --role executor
 ```
 
-On `ok:false`, say what it names, and have the plan fixed once. When the planner
-wrote it, dispatch the planner once more as step 6 does, with `--attempt 2`,
-`Mode: revision` and the refusal verbatim in a `<checker_issues>` block. When this
-session wrote it, revise it here from the refusal. Write that plan as step 7
-does, size it again and make this call again. A second refusal means the story
-isn't built.
+On `ok:false`, say what it names, and have the plan fixed once: dispatch the
+planner once more as step 6 does, with `--attempt 2`, `Mode: revision`, the same
+plan file, which it edits in place, and the refusal verbatim in a
+`<checker_issues>` block. Write that plan as step 7 does, size it again and make
+this call again. A second refusal means the story isn't built.
 </step>
 
 <step name="plan-check">
@@ -194,23 +177,24 @@ Read:
 Handle the return as `check_gate` does:
 
 - `## VERIFICATION PASSED`: go on to step 8b.
-- `## ISSUES FOUND` with only WARNINGs: fold the worthwhile ones into the plan, or
-  note why not, and go on. No revision and no re-check for warnings alone.
+- `## ISSUES FOUND` with only WARNINGs: fold the worthwhile ones into the plan file
+  with the Edit tool, or note why not, and go on. No revision and no re-check for warnings alone.
 - **Any BLOCKER:** one revision, and no more. Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/plan-revision.md` and follow it
   with the story where it names the plan, and the sprint file and the story's file
-  on each resolve where it names the phase and the plan. The narrowed re-check's
-  artifact is the plan's text before and after the revision, with the blocker list. Where the planner wrote the plan, the revision is the planner once
-  more in `Mode: revision` as step 8 dispatches it. Where this session wrote it,
-  apply the fixes here. If the user stops at that reference's last ask, the story
-  isn't built.
+  on each resolve where it names the phase and the plan. Before the revision, copy
+  the plan file to `<the scratch directory>/<story>-plan-before.md` with `cp`. The
+  narrowed re-check's artifact is the plan's text before and after the revision,
+  those two files by path, with the blocker list. The revision is the planner once
+  more in `Mode: revision` as step 8 dispatches it. If the user stops at that
+  reference's last ask, the story isn't built.
 - An empty or unmarked return: say so, and ask whether to go on without the check
   or stop. On stop, the story isn't built.
 
 **Every change to the plan** the checker causes, a warning's fold and a
-revision's fixes alike, is written through step 7's `story edit` call as a whole
-plan, and followed by step 7's size call again with its hold for a plan over the
-task ceiling. A held story isn't built.
+revision's fixes alike, is made in the plan file and written through step 7's
+`story edit` call, and followed by step 7's size call again with its hold for a
+plan over the task ceiling. A held story isn't built.
 </step>
 
 <step name="plan-review">
@@ -231,8 +215,8 @@ nothing: say so in one line and go on to step 8c. The others act as `plan.md`'s
 - **adjudicated:** fire and wait, then triage the survivors as
   `references/triage-gate.md` states, and apply only what the user picked.
 
-What the user picks, and what a blocking FAIL has fixed, is applied to the plan
-through step 7's `story edit` call as a whole plan before the story is built, and
+What the user picks, and what a blocking FAIL has fixed, is made in the plan file
+and written through step 7's `story edit` call before the story is built, and
 followed by step 7's size call again with its hold for a plan over the task
 ceiling. A held story isn't built. Do not run the checker again afterward.
 </step>

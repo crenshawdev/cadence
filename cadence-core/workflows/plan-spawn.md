@@ -1,6 +1,6 @@
 # cad-plan planner dispatch (cold branch)
 
-A section of `plan.md`, the phase plan run. It holds the planner's dispatch, `spawn_planner`, and the handling of its return, `handle_return`. The core's `spawn_planner` step and its `inline_plan` step Read it, and the two run in this order.
+A section of `plan.md`, the phase plan run. It holds the planner's dispatch, `spawn_planner`, and the handling of its return, `handle_return`. The core's `spawn_planner` step Reads it, and the two run in this order.
 
 <step name="spawn_planner">
 Dispatch cad-planner. Resolve its model + agent file in ONE call:
@@ -26,7 +26,7 @@ The planner reads one composed phase input in place of the four phase documents.
   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" brief --phase {N} --role phase --out-dir <the scratch directory>
   ```
 
-  Keep the path the answer names as a literal too: `check_gate`, the `review` step and the revision re-dispatch name that same file and compose nothing more. The transcript gets the envelope, never the input. This session never opens the input, and reads the documents only where `load_phase` and an `--inline` `route` say.
+  Keep the path the answer names as a literal too: `check_gate`, the `review` step and the revision re-dispatch name that same file and compose nothing more. The transcript gets the envelope, never the input. This session never opens the input, and reads the documents only where `load_phase` says.
 - **Prompt.** The `Read before planning:` list names that file by its absolute path and keeps the gaps line and the source-files line. Gaps and revision modes reuse this prompt and so name the same file.
 - **A refused or unreadable answer.** Print one line with what it names, and dispatch with the four document lines the prompt below lists.
 

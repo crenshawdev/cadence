@@ -126,7 +126,7 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]
 Then the settings, in one call:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes workflow.inline_plan_threshold workflow.plan_check review.triggers.diff.when testing.scope parallelization.enabled parallelization.use_worktrees parallelization.max_concurrent_agents
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes workflow.plan_check review.triggers.diff.when testing.scope parallelization.enabled parallelization.use_worktrees parallelization.max_concurrent_agents
 ```
 
 Unless step 5a puts the wave side by side, steps 6 to 11 run for one story of the

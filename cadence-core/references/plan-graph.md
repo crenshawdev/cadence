@@ -1,6 +1,6 @@
 # Plans a workflow can run: what a planner adds
 
-Read once, at the step that carries the `<plan_graph>` block, and held for the whole run. An inline plan reads only `## The task fields`.
+Read once, at the step that carries the `<plan_graph>` block, and held for the whole run.
 
 ## The task fields
 

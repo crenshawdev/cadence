@@ -633,7 +633,8 @@ function refinedRefusal(agile, rec) {
 /**
  * Replace the fields of a story's content that the payload carries. Its ID, epic, item and status are not here: the epic is the
  * link a sprint was checked against, the item is set only by a cut, and a status moves only through the transition table.
- * @param {string} agile @param {string} id @param {unknown} input @returns {{ok: true, record: AgileRecord} | Refused}
+ * `changed` names each field whose value differs from before, a plan mark the edit took away included.
+ * @param {string} agile @param {string} id @param {unknown} input @returns {{ok: true, record: AgileRecord, changed: string[]} | Refused}
  */
 export function editStory(agile, id, input) {
   if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
@@ -657,7 +658,10 @@ export function editStory(agile, id, input) {
     const unrefined = rec.status === 'backlog' ? null : refinedRefusal(agile, rec);
     if (unrefined) return unrefined;
     writeRecord(storyRecord(agile, id), rec);
-    return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
+    const now = readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
+    if (!now.ok) return now;
+    const changed = Object.keys(now.record).filter((k) => JSON.stringify(now.record[k]) !== JSON.stringify(had.record[k]));
+    return { ...now, changed };
   });
 }
 

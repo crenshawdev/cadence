@@ -112,7 +112,7 @@ phase N-1. No `--plan` - the checker reviews every plan of the phase.
 
 The checker reads the plan files and the phase input in place of the phase documents.
 
-- **Input.** Name the phase input `spawn_planner`'s stretch composed. When no earlier step of this run composed it, as on an `--inline` run, run that stretch's compose step first as it is written there, its directory and its call, and never spell the call here.
+- **Input.** Name the phase input `spawn_planner`'s stretch composed. When no earlier step of this run composed it, run that stretch's compose step first as it is written there, its directory and its call, and never spell the call here.
 - **Prompt.** The `Read:` list keeps its plans line and names that file by its absolute path. The input carries every CONTEXT decision, so a locked decision no task implements still shows.
 - **A refused or unreadable answer.** The planner's arm: print one line with what it names, and dispatch the checker with the documents the prompt below lists.
 

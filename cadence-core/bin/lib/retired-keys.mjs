@@ -234,6 +234,12 @@ export const RETIRED_KEYS = Object.freeze({
   'workflow.max_dispatch_tokens.cad-reviewer': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-reviewer'),
   'workflow.max_dispatch_tokens.cad-executor': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-executor'),
   'workflow.max_dispatch_tokens.cad-plan-checker': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-plan-checker'),
+  'workflow.inline_plan_threshold': Object.freeze({
+    replacement: null,
+    since: 'v5.1.0',
+    detail: 'the planner agent writes every plan now, so no plan is written in the main session and nothing reads this key; '
+      + '`config.mjs unset workflow.inline_plan_threshold` and `config.mjs unset --global workflow.inline_plan_threshold` drop it',
+  }),
 });
 
 /**

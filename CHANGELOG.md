@@ -9,6 +9,14 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ### Changed
 
+- **The planner writes a story's plan to a file, and the plan never passes through main.** The planner used to return
+  the plan as text, the session retyped it into a JSON payload for `story edit`, and `story edit` answered with the whole
+  record, plan included. Now the planner writes the plan to `<scratch>/<story>-plan.md` and returns only its marker, its
+  task count and any `Files to add:` list. The new `agile.mjs story edit --plan-file <file>` reads the plan from that
+  file, alone or beside `--payload`, and a revision edits the same file in place. `story edit` now answers
+  `{ok, id, changed, planned}`: the fields whose values changed and the plan mark, never the record. Run `story show`
+  for the record. `--payload` works as before. Tests: `agile-records.test.mjs`, `agile-build.test.mjs`,
+  `agile-moves.test.mjs`, `arg-contract.test.mjs`.
 - **A resumed story's advisory diff review doesn't run twice over the same commits.** An agile story's advisory `diff`
   findings file is now `REVIEW-diff-<short first>-<short last>.md`, named by its range like the blocking and adjudicated
   records, and the unfinished-story step skips the review when that file is there. It used to be `REVIEW-diff.md`, which
@@ -64,6 +72,18 @@ Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   `tests/arg-contract.test.mjs`.
 
 ### Removed
+
+- **`workflow.inline_plan_threshold`, and planning in the main session.** The planner agent writes every plan. On the
+  agile path a story at or under the threshold used to be planned by the session itself, and `/cad-plan --inline` did
+  the same for a small phase. Both are gone. `/cad-plan --inline` prints that it is retired and plans with the agent.
+  A config that still holds the key warns on every read, and `set` of it is refused. Drop it from both layers:
+
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset workflow.inline_plan_threshold
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset --global workflow.inline_plan_threshold
+  ```
+
+  Tests: `retired-keys.test.mjs`, `config-layers.test.mjs`, `code-map-block.test.mjs`, `workflow-plans.test.mjs`.
 
 - **Per-agent records and the reports built on them.** Cadence no longer
   writes a dispatch, return, checkpoint or escalation record for each agent, or

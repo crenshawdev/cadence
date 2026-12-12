@@ -27,8 +27,8 @@ Parse `$ARGUMENTS`:
   closed - no active cycle. /cad-phase add opens the next one."
 - `--skip-check` - skip the plan-checker gate even when workflow.plan_check
   is true.
-- `--inline` - plan in the main context instead of spawning cad-planner.
-  Honored only for small phases (see route).
+- `--inline` - retired in 5.1.0: cad-planner writes every plan. Print "--inline
+  is retired: cad-planner writes every plan now." and go on as without it.
 - `--gaps` - Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-gaps.md`
   and follow it (it rejoins at spawn_planner).
 
@@ -36,7 +36,7 @@ Read config through the seam - one call for every key this workflow uses:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get \
-  workflow.plan_check workflow.inline_plan_threshold workflow.max_plan_tasks \
+  workflow.plan_check workflow.max_plan_tasks \
   workflow.max_plan_bytes \
   planning.commit_docs \
   git.protected_branches git.on_protected \
@@ -86,53 +86,8 @@ after they return.
    plan-gaps.md step 3 names.
 </step>
 
-<step name="route">
-- `--inline`: estimate the task count from the goal and CONTEXT.md. Estimate
-  <= workflow.inline_plan_threshold -> go to inline_plan. Bigger -> tell the
-  user the phase exceeds the inline threshold and continue to spawn_planner.
-- Otherwise: spawn_planner. Do not plan inline without the flag.
-</step>
-
 <step name="spawn_planner">
 Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-spawn.md` (one consult site - this step) and follow its two steps in order, `spawn_planner` and `handle_return`, then go on to `check_size`.
-</step>
-
-<step name="inline_plan">
-(--inline under the threshold only.)
-
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-spawn.md` (one consult site - this step) for the stretches this step and the later steps run from it.
-
-Follow cad-planner's methodology yourself: goal-backward truths, read the
-files the tasks will touch, task anatomy (files / action / falsifiable
-verify). Write .planning/phases/<N>/PLAN.md from the same template. One plan
-file only - inline never splits. The plan's `requirements` lists every phase
-requirement ID from load_phase.
-
-Recall applies here too, behind spawn_planner's recall gate: run its whole
-block, so the same `surfaced.json` and `run-token` land in this run's own echoed
-directory, and fold its results into the inline plan's truths and tasks, citing
-each recalled item's `source` file and `phase` (when present) in the task's
-Action or the plan's Notes.
-
-`count_planned` and `count_committed` apply here too. Run both steps as
-written - the first once this step's `PLAN.md` is on disk, the second after
-`commit` - against that same `surfaced.json` and behind that same token check.
-Do NOT restate either call here.
-
-`check_census` applies here too, run as written and not restated, once this
-step's `PLAN.md` is on disk; do not continue while it refuses.
-
-With `testing.scope` set, read `references/test-policy.md` once and follow it
-as spawn_planner's `<testing_policy>` block says: the testing scope in each
-task's `Verify:`, and the CI task first when `gate_found` is `false`.
-
-The scan and the printed line in spawn_planner's `planning.code_map` stretch
-apply here too, not restated: with that key
-`true`, make that scan once and print that line before planning, and on
-`ok:false`, or output that won't parse, print nothing about it and go on
-planning. An inline plan has no prompt, so it carries no block.
-
-Read `references/plan-graph.md` once, for its task fields section only: an inline plan never splits, so `depends_on` and the width don't apply, and it carries no block.
 </step>
 
 <step name="too_big">
