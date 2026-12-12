@@ -9,7 +9,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  addItem, appendEntry, backlogProblem, combineBacklogs, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
+  addItem, appendEntry, backlogProblem, captureItem, combineBacklogs, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
 } from './agile-backlog.mjs';
 import {
   agileLockFile, backlogFile, epicFile, landingFile, landingOutFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
@@ -1837,17 +1837,19 @@ export function moveOldCaptures(agile) {
     return no(`${old} can't be read, so its captures weren't moved into the backlog: ${/** @type {any} */ (e)?.message}`);
   }
   const names = oldCaptureNames(text, true);
-  for (const name of names) {
-    const wrong = recordProblem({ id: 'BL-1', name, epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] }, ITEM_FIELDS);
-    if (wrong) return no(`${old} holds a capture that can't be an item (the item ${wrong}): ${name}`);
+  // named by its first sentence with the whole capture as the outcome, as a todo carried in a switch is (BL-47)
+  const items = names.map(captureItem);
+  for (const [i, item] of items.entries()) {
+    const wrong = recordProblem({ id: 'BL-1', ...item, epic: '', done_when: [], requirements: [], spine_decisions: [] }, ITEM_FIELDS);
+    if (wrong) return no(`${old} holds a capture that can't be an item (the item ${wrong}): ${names[i]}`);
   }
-  if (names.length) {
+  if (items.length) {
     const file = backlogFile(agile);
     const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
     let backlog = had.backlog;
-    for (const name of names) {
-      const made = addItem(backlog, { name, epic: '', done_when: [] });
+    for (const item of items) {
+      const made = addItem(backlog, { ...item, epic: '', done_when: [] });
       if ('reason' in made) return made;
       backlog = made.backlog;
     }

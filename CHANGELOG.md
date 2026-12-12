@@ -13,7 +13,8 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   bottom, so work carried in a switch sat above the epic built from it. `epic intake --at top|bottom`; bottom when left
   out. Tests: `agile-intake.test.mjs`.
 - **A todo carried in a switch is named by its first sentence.** The `(backlog)` tag comes off, a long name is cut at a
-  word near 100 characters, and the whole text becomes the item's outcome. Existing backlogs are not rewritten. Tests:
+  word near 100 characters, and the whole text becomes the item's outcome. A capture the old `backlog.md` still holds is
+  named the same way when the backlog takes it in. Existing backlogs are not rewritten. Tests:
   `agile-backlog.test.mjs`, `agile-switch.test.mjs`.
 - **Refinement's sizes ask carries the stories.** Each proposed story and its size is in the question itself, so the ask
   never goes out with nothing shown. An acceptance line that needs paid model runs (`claude -p`, a live eval) is named,
