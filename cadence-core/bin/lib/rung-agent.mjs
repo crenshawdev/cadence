@@ -86,7 +86,7 @@ export const RUNG_FILES = Object.freeze({
     xhigh: 'cad-verifier-xhigh',
     max: 'cad-verifier-max',
   }, { tools: ['Read', 'Write', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], disallowedTools: ['Edit', 'MultiEdit'], color: 'green',
-    gloss: 'goal-backward phase verification', skills: ['cad-verifier-contract', 'cad-shared-rules'] }),
+    gloss: 'phase and story verification', skills: ['cad-verifier-contract', 'cad-shared-rules'] }),
   'cad-reviewer': roleRow({
     low: 'cad-reviewer-low',
     medium: 'cad-reviewer-medium',

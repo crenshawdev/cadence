@@ -1,6 +1,6 @@
 ---
 name: cad-verifier
-description: The `high` rung of `cad-verifier` (goal-backward phase verification); `bin/route.mjs` picks it, not the user.
+description: The `high` rung of `cad-verifier` (phase and story verification); `bin/route.mjs` picks it, not the user.
 tools: Read, Write, Bash, Grep, Glob, LSP, REPL
 disallowedTools: Edit, MultiEdit
 color: green
