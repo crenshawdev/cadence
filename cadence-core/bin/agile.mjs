@@ -43,7 +43,7 @@
 //        agile.mjs sprint landing-drop --id <sprint number>   (D-35: removes a started landing's branch and its working files and nothing else; refused once the landing's merge is made)
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
 //        agile.mjs backlog cut --id <item ID> --payload <file> | backlog drop --id <item ID> | story split --id <story ID> --payload <file>
-//        agile.mjs backlog edit --id <item ID> --payload <file>   (the item's done_when lines, and the copy in every sprint file that holds them)
+//        agile.mjs backlog edit --id <item ID> --payload <file>   (the item's done_when lines, and the copy in every open sprint file that holds them)
 //        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one) [--at top|bottom]
 //        agile.mjs release gather   (the done stories of every sprint whose review has finished and no earlier release shipped, grouped by epic, with which requirement IDs ship and which are still open, and `unfinished`, the release written and not finished with the call that comes next (D-18); read-only)
 //        agile.mjs release write --version <version>   (D-11: writes releases/<version>/release.json from the stories the gather lists, with HEAD on the release branch; a version that is no tag-safe name, or is already a tag or a releases/ folder, is refused by name; refused too while a release is unfinished, except that release's own re-cut before its merge)

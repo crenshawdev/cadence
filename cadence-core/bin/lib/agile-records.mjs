@@ -1933,8 +1933,9 @@ export function dropBacklogItem(agile, id) {
 }
 
 /**
- * Rewrite one item's done-when lines (BL-46), listed or cut, and the copy of them in every sprint file that holds one, as one journaled write. A sprint copied them at
- * its planning, so without this the item and its sprint would judge different lines. Lines emptied take the sprint's copy out, as planning makes none for an item with none.
+ * Rewrite one item's done-when lines (BL-46), listed or cut, and the copy of them in every open sprint file that holds one, as one journaled write. A sprint copied them at
+ * its planning, so without this the item and its sprint would judge different lines. A closed sprint keeps its copy as it was judged. Lines emptied take the sprint's copy
+ * out, as planning makes none for an item with none.
  * @param {string} agile @param {string} id @param {unknown} input {done_when: [...]}
  */
 export function editBacklogItem(agile, id, input) {
@@ -1961,7 +1962,8 @@ export function editBacklogItem(agile, id, input) {
       const got = readSprint(agile, n);
       if (got.ok === false) return got;
       const copies = /** @type {{item: string, lines: string[]}[]} */ (got.record.done_when);
-      if (!copies.some((e) => e.item === id)) continue;
+      // a closed sprint was judged against the lines it holds, so they stay
+      if (got.record.status === 'closed' || !copies.some((e) => e.item === id)) continue;
       const done_when = lines.length ? copies.map((e) => (e.item === id ? { item: id, lines: [...lines] } : e)) : copies.filter((e) => e.item !== id);
       writes.push({ path: sprintFile(agile, n), text: recordText({ ...got.record, done_when }) });
       sprints.push(n);
