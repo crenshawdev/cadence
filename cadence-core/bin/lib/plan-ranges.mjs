@@ -54,7 +54,7 @@ export function readPlanRanges(phaseDir) {
 export function addPlanRange(phaseDir, plan, first, last, at) {
   if (first === last) return { ok: true, recorded: false, why: 'empty' };
   const had = readPlanRanges(phaseDir);
-  if (!had.ok) return had;
+  if (had.ok === false) return had;
   if (had.ranges.some((r) => r.plan === plan && r.first === first && r.last === last)) return { ok: true, recorded: false, why: 'already' };
   atomicWrite(rangesPath(phaseDir), `${JSON.stringify({ ranges: [...had.ranges, { plan, first, last, at }] }, null, 2)}\n`);
   return { ok: true, recorded: true };

@@ -954,7 +954,7 @@ function recordCall(key, dir, flags) {
  */
 function treeSnapshotFile(root, id) {
   const common = commonGitDir(root);
-  return common.ok ? { ok: true, file: join(common.dir, 'cadence', `${id}-tree.snapshot`) } : common;
+  return common.ok === true ? { ok: true, file: join(common.dir, 'cadence', `${id}-tree.snapshot`) } : common;
 }
 
 /**

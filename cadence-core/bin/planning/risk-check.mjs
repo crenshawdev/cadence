@@ -115,7 +115,7 @@ function storyRangesOwed(dir, sprintRel) {
  */
 function planRangesOwed(dir, phase) {
   const read = readPlanRanges(join(dir, 'phases', String(phase)));
-  return read.ok ? { ok: true, owed: read.ranges } : read;
+  return read.ok === true ? { ok: true, owed: read.ranges } : read;
 }
 
 // a clone's diff spells each path from the project root, `a/<clone>/<path>`, because that is the spelling the surface signals read
@@ -469,8 +469,9 @@ function cmdRiskCheckStatus(dir, opts) {
 
   // the ranges this sprint or phase owes a record for: an unchecked story's closed ranges, or a plan's ranges recorded
   // this cycle. Both are committed with their ends, so a missing record can always be run
+  /** @type {{ok: true, owed: {plan: string, first: string, last: string, at?: string, repo?: string}[]} | {ok: false, detail: string}} */
   const owedRead = agile ? storyRangesOwed(dir, agile.sprint) : planRangesOwed(dir, parsedPhase.raw);
-  if (!owedRead.ok) {
+  if (owedRead.ok === false) {
     return fail('unreadable-ranges', owedRead.detail,
       `repair the ${agile ? 'story record' : 'plan ranges file'} the detail names, then re-run this check`);
   }
@@ -658,6 +659,8 @@ function cmdRiskCheckStatus(dir, opts) {
   const same = (/** @type {any} */ o) => wanted !== null && !wanted.staged && planKey(o.plan) === planKey(wanted.plan)
     && o.first === wanted.base_id && o.last === wanted.head_id && (o.repo ?? null) === (wanted.repo ?? null);
   // a plan range carries the time it was written, bounded like a record; an agile range has none and is always owed
+  // an owed range's row carries its ends and a named ask nobody recorded carries only `wanted`, so the shapes differ
+  /** @type {({plan: string, state: string} & Record<string, unknown>)[]} */
   const rows = owedRead.owed.filter((o) => inCycle({ ts: /** @type {any} */ (o).at })).map((o) => {
     const asked = { plan: o.plan, base: o.first, head: o.last, base_id: o.first, head_id: o.last, ...(o.repo ? { repo: o.repo } : {}) };
     // the range a call names is answered by its own record alone, as a named ask always is

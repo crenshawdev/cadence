@@ -644,7 +644,7 @@ export function editStory(agile, id, input) {
   if (Object.keys(given).length === 0) return no('the payload carries no field to replace');
   return underAgileLock(agile, () => {
     const had = readStory(agile, id);
-    if (!had.ok) return had;
+    if (had.ok === false) return had;
     const rec = { ...had.record, ...given };
     // a result was written for the acceptance lines as they stood, so new lines drop it unless the payload carries one: a stale check never pairs with an edited line
     if ('acceptance' in given && !('result' in given) && JSON.stringify(given.acceptance) !== JSON.stringify(had.record.acceptance)) rec.result = '';
@@ -659,7 +659,7 @@ export function editStory(agile, id, input) {
     if (unrefined) return unrefined;
     writeRecord(storyRecord(agile, id), rec);
     const now = readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
-    if (!now.ok) return now;
+    if (now.ok === false) return now;
     const changed = Object.keys(now.record).filter((k) => JSON.stringify(now.record[k]) !== JSON.stringify(had.record[k]));
     return { ...now, changed };
   });

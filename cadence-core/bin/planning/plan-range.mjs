@@ -41,8 +41,8 @@ function cmdPlanRange(dir, opts) {
   // the lock sits beside the file, so its folder has to be there first
   ensurePhaseRecordsDir(phaseDir);
   const done = withPlanningFileLock(rangesPath(phaseDir), () => addPlanRange(phaseDir, plan.key, ends.base, ends.head, new Date().toISOString()), 'ranges-locked');
-  if (!done.ok) return fail(done.reason, done.detail, 'another call holds the ranges file; re-run once it is done - nothing was recorded');
-  if (!done.value.ok) return fail('unreadable-ranges', done.value.detail, 'repair the ranges file the detail names, then re-run - nothing was recorded');
+  if (done.ok === false) return fail(done.reason, done.detail, 'another call holds the ranges file; re-run once it is done - nothing was recorded');
+  if (done.value.ok === false) return fail('unreadable-ranges', done.value.detail, 'repair the ranges file the detail names, then re-run - nothing was recorded');
   return ok({ phase: parsed.raw, plan: plan.key, first: ends.base, last: ends.head, recorded: done.value.recorded, ...(done.value.why ? { why: done.value.why } : {}) });
 }
 

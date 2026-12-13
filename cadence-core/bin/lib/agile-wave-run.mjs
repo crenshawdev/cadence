@@ -196,7 +196,7 @@ export async function waveSettle(dir, n, { pre, stories, outDir }) {
     if (typeof v['workflow.test_command'] === 'string' && v['workflow.test_command'].trim()) {
       const out = join(outDir, 'wave-suite.log');
       const r = await runSuite(root, v['workflow.test_command'], out);
-      suite = r.ran ? { ran: true, command: v['workflow.test_command'], passed: r.code === 0 && !r.killed, code: r.code, log: out } : { ran: false, detail: r.detail };
+      suite = r.ran === true ? { ran: true, command: v['workflow.test_command'], passed: r.code === 0 && !r.killed, code: r.code, log: out } : { ran: false, detail: r.detail };
     } else if (scopeSet(v)) {
       suite = { ran: false, detail: 'workflow.test_command is unset; each story\'s verifier runs the suite the project\'s manifest names at the merged HEAD' };
     }
@@ -301,7 +301,7 @@ export function waveState(dir, n, ids) {
   const p = paths(dir, n);
   const stories = ids.map((id) => {
     const rec = readStory(p.agile, id);
-    if (!rec.ok) return { story: id, status: null, detail: rec.detail };
+    if (rec.ok === false) return { story: id, status: null, detail: rec.detail };
     const result = typeof rec.record.result === 'string' ? rec.record.result : '';
     const failed = [...result.matchAll(/^(\d+)\. fail:/gm)].map((m) => Number(m[1]));
     return { story: id, status: rec.record.status, planned: rec.record.planned === true, ...(rec.record.held ? { held: rec.record.held } : {}), ...(failed.length ? { failed } : {}) };

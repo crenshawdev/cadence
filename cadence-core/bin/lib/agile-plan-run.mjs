@@ -121,7 +121,7 @@ export function planPrep(dir, n, { mainRoot, outDir: given, story, from = 'plan'
     const input = cli(root, 'agile.mjs', ['story', 'brief', '--id', id, '--sprint', String(n), '--role', 'story', '--out-dir', outDir]);
     if (input.ok !== true) { left.push({ story: id, reason: 'input-refused', detail: input.detail }); continue; }
     const rec = readStory(p.agile, id);
-    if (!rec.ok) { left.push({ story: id, reason: 'input-refused', detail: rec.detail }); continue; }
+    if (rec.ok === false) { left.push({ story: id, reason: 'input-refused', detail: rec.detail }); continue; }
     const route = resolveRole(root, p, id, 'cad-planner', 1);
     if (route.ok !== true) { left.push({ story: id, reason: 'resolve-refused', detail: route.detail }); continue; }
     for (const w of route.warnings || []) if (!warnings.includes(w)) warnings.push(w);
@@ -162,7 +162,7 @@ export function planStep(dir, n, id, step, outDir) {
     };
   }
   const rec = readStory(p.agile, id);
-  if (!rec.ok) return { ok: false, story: id, reason: 'record-unreadable', detail: rec.detail };
+  if (rec.ok === false) return { ok: false, story: id, reason: 'record-unreadable', detail: rec.detail };
   if (step === 'revise' || step === 'fold') {
     const route = resolveRole(root, p, id, 'cad-planner', step === 'revise' ? 2 : 1);
     if (route.ok !== true) return { ok: false, story: id, reason: 'resolve-refused', detail: route.detail };
