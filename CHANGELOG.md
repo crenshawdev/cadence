@@ -3,9 +3,179 @@
 All notable changes to Cadence are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Cadence follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-Releases 1.0.0 through 2.7.0 are in [docs/history/CHANGELOG-v1-v2.md](https://github.com/crenshawdev/cadence-docs/blob/main/history/CHANGELOG-v1-v2.md).
+Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://github.com/crenshawdev/cadence-docs/blob/main/history/CHANGELOG-v1-v2.md).
 
 ## [Unreleased]
+
+## [5.1.0] - 2026-12-13
+
+### Changed
+
+- **`/cad-agile` asks whether a new epic's items go at the top or the bottom of the backlog.** They always went at the
+  bottom, so work carried in a switch sat above the epic built from it. `epic intake --at top|bottom`; bottom when left
+  out. Tests: `agile-intake.test.mjs`.
+- **A todo carried in a switch is named by its first sentence.** The `(backlog)` tag comes off, a long name is cut at a
+  word near 100 characters, and the whole text becomes the item's outcome. A capture the old `backlog.md` still holds is
+  named the same way when the backlog takes it in. Existing backlogs are not rewritten. Tests:
+  `agile-backlog.test.mjs`, `agile-switch.test.mjs`.
+- **An item's done-when lines can be changed.** `agile.mjs backlog edit --id <item> --payload <file>` takes `done_when`
+  and rewrites the item's lines and the copy in every open sprint file that holds them, in one write under the agile lock;
+  a closed sprint keeps its copy. `/cad-backlog edit <item>` makes the call. Tests: `agile-backlog.test.mjs`,
+  `arg-contract.test.mjs`.
+- **A fix to an uncommitted record settles an adjudicated finding.** When "Fix it" changes a record git doesn't track,
+  such as a story's plan with `planning.commit_docs` false, the finding is recorded with `fix_file` naming it and no commit
+  is attempted. Tests: `reference-routers.test.mjs`.
+- **Refinement's sizes ask carries the stories.** Each proposed story and its size is in the question itself, so the ask
+  never goes out with nothing shown. An acceptance line that needs paid model runs (`claude -p`, a live eval) is named,
+  with how many runs one check takes, before the ask. Tests: `agile-next.test.mjs`.
+- **Refinement names the fields a cut story takes**: `delivers`, `acceptance`, `files`, `builds_on` and `size`.
+  Tests: `agile-next.test.mjs`.
+- **The planner and the plan reviewer are told how a story builds.** Their prompts say whether it builds in a worktree
+  and what that forbids. A plan that sets `main_tree: true` builds in the main tree, as a story reaching a nested
+  repository does. Tests: `agile-plan-run.test.mjs`, `agile-wave.test.mjs`.
+- **Every phase is planned inside one workflow.** `/cad-plan` runs `planning.mjs plan-prep`, settles its asks, then
+  launches `workflows/plan-phase.js`, where a haiku clerk runs `planning.mjs plan-step` between the planner, checker and
+  reviewer, through the commit. Main gets the phase back only where it needs you; `plan.md` names where it resumes. A
+  clean run drops from about 20 main calls to 4. Recall now searches the phase's name and goal. WARNINGs alone are
+  folded by a planner run, not by main. Tests: `planning-plan-run.test.mjs`.
+- **The planner runs its Verify commands and checks outside tools against their docs before it returns a plan.** In a
+  measured planning run both plan-checker BLOCKERs, each costing a revise and a re-check, were the planner's own to catch:
+  a Verify command that printed nothing and could never pass, and a permissions list built on how Claude Code behaved
+  rather than how its current docs say it does. The planner contract now has the planner run each Verify command once on
+  the current tree, where it must fail for the reason the task fixes, and fix one that prints nothing or fails for any
+  other reason, skipping `human-verify` lines and commands that change state. Before a task relies on how an outside
+  tool, library or service behaves, the planner checks that claim against its current docs. The five planner agents now
+  list Context7's tools as `mcp__plugin_context7_context7__*` and `mcp__context7__*`, so either install is reachable, and
+  a planner still launches without it. Tests: `rung-agent.test.mjs`.
+- **Every agile story is planned inside one workflow, and main makes a handful of calls.** Planning a story used to have
+  the main session make every hop itself: resolve the planner, dispatch it, write the plan, size it, check the brief,
+  resolve the checker, dispatch it, revise, re-check, fire the review and mark the plan, each call re-sending the
+  session's whole context. Now `/cad-next`'s build runs `agile.mjs sprint plan-prep`, which picks the stories this run
+  plans, side by side or one at a time, composes each one's input and writes its planner prompt, then launches
+  `workflows/plan-wave.js` and reads where each story stands with `sprint wave-state`, which now answers each story's
+  `planned` flag and hold. Inside the workflow a haiku clerk runs the new `agile.mjs sprint plan-step` between the
+  agents: `write` puts the plan file in the record, sizes it and checks the executor's brief; `check`, `recheck`,
+  `revise` and `fold` resolve their agent and write its prompt file; `review` fires the plan review and marks the plan.
+  A refused brief gets one revision, a checker BLOCKER one revision and a narrowed re-check, and WARNINGs alone are
+  folded by the planner. A story comes back to main only for files to add, `PHASE TOO BIG` or a plan over the task
+  ceiling, a BLOCKER still standing, a plan review gate other than `off` or an advisory Claude reviewer, or an empty or
+  unusable return; `build-plan.md` names where main resumes each, and `sprint plan-prep --story --from write|review`
+  sends a settled story back in. There is no switch to plan in the session instead, and planning needs the `Workflow`
+  tool. Tests: `agile-plan-run.test.mjs`, `agile-build.test.mjs`, `agile-wave-run.test.mjs`, `agile-next.test.mjs`,
+  `arg-contract.test.mjs`.
+- **The planner writes a story's plan to a file, and the plan never passes through main.** The planner used to return
+  the plan as text, the session retyped it into a JSON payload for `story edit`, and `story edit` answered with the whole
+  record, plan included. Now the planner writes the plan to `<scratch>/<story>-plan.md` and returns only its marker, its
+  task count and any `Files to add:` list. The new `agile.mjs story edit --plan-file <file>` reads the plan from that
+  file, alone or beside `--payload`, and a revision edits the same file in place. `story edit` now answers
+  `{ok, id, changed, planned}`: the fields whose values changed and the plan mark, never the record. Run `story show`
+  for the record. `--payload` works as before. Tests: `agile-records.test.mjs`, `agile-build.test.mjs`,
+  `agile-moves.test.mjs`, `arg-contract.test.mjs`.
+- **A resumed story's advisory diff review doesn't run twice over the same commits.** An agile story's advisory `diff`
+  findings file is now `REVIEW-diff-<short first>-<short last>.md`, named by its range like the blocking and adjudicated
+  records, and the unfinished-story step skips the review when that file is there. It used to be `REVIEW-diff.md`, which
+  said nothing about which commits it covered, so every resume fired the review again. The old phase path's names are
+  unchanged. Tests: `agile-wave-run.test.mjs`, `agile-build.test.mjs`.
+- **Your own uncommitted work no longer blocks a story's check.** Moving a story to in-progress records what's already
+  changed or untracked outside `.planning/`; the verifier's new `agile.mjs story tree-check` blocks only on paths the build
+  added or changed. That record lives under git's common folder (`cadence/<story>-tree.snapshot`), shared by worktrees and
+  never committed, so local path names and content hashes stay out of history. Tests: `agile-tree-snapshot.test.mjs`.
+- **A host worktree no longer blocks a story's check.** The verifier's untracked-file block and the landing's clean-checkout
+  check leave out `.claude/worktrees/`, where the host keeps the worktree of a workflow agent Cadence ran, so a wave-mate's
+  kept worktree stops a check no more. A verifier that returns `blocked:` is handed back with its own blocked line, not as a
+  missing result file. Tests: `agile-wave-run.test.mjs`, `agile-result.test.mjs`.
+- **A side-by-side wave builds through one workflow, and main makes a handful of
+  calls.** `/cad-next`'s build used to launch `execute-wave` for the executors
+  and then make every merge, range, risk run, status, move, review dispatch and
+  check by hand, one call each, while the run's whole context rode along on
+  every one. A wave of two or more planned stories now goes through the new
+  step 4a: `agile.mjs sprint wave-prep` tests step 5a's conditions and makes the
+  moves, briefs, resolves and prompts in one call, and the new
+  `workflows/build-wave.js` runs the executors in worktrees, then
+  `agile.mjs sprint wave-settle` (steps 5d and 5e: merges, ranges, the suite,
+  risk runs, statuses, moves and each advisory `diff` reviewer's prompt) and
+  `agile.mjs sprint wave-check` (step 10's verifier dispatch), each run by a
+  clerk agent, and the existing `story result` call. A story off the routine
+  path, an executor that didn't settle, a merge conflict, a risk match, a `diff`
+  gate other than `advisory` or `off`, a refused status or move, or a failing or
+  unusable check, comes back with a reason, and main goes on from the step
+  build-wave.md step 5c's table names, so no gate runs any differently: a clean
+  story whose wave-mate's risk run matched waits for that fire as `awaiting-fires`
+  and gets its status in the same run. Main routes on `agile.mjs sprint
+  wave-state`, each story's status read from its record, never on the clerk's
+  relay, and the script names every prompt and result file itself, so a clerk
+  answer naming another file or agent hands the story back as `relay-mismatch`.
+  With
+  `workflow.test_command` unset and a testing policy active, the wave runs no
+  suite of its own and each verifier runs the project's suite at the merged
+  HEAD. Steps 5b and 5c, the `execute-wave` launch and its notice, are gone from
+  the agile build; `/cad-execute` keeps `execute-wave`. Tests:
+  `agile-wave-run.test.mjs`, `arg-contract.test.mjs`.
+
+- **The risk gate counts recorded commit ranges, not agent records.**
+  `risk-check status` used to learn which plans and stories owed a risk check
+  from each executor's `return` record in the run record. On the agile path it
+  now counts the closed `range` entries of every `in-progress` or `review`
+  story in the sprint, the clones' included, and a side-by-side wave checks
+  each story over the range it recorded rather than its merge pair. On the old
+  path the orchestrator records each plan's range, a plan stopped with "Stop
+  here" included, with the new `planning.mjs plan-range --phase <N> --plan <k>
+  --first <pre-plan HEAD> --last HEAD`, into
+  `.planning/phases/<N>/records/ranges.json`, which is committed, and the gate
+  counts every range written since the phase's last `uat_verdict` `complete`,
+  so gap plans run after `SUMMARY.md` still owe theirs. A recorded range
+  carries both ends, so a missing check can always be run again. Tests:
+  `tests/risk-diff.test.mjs`, `tests/agile-build.test.mjs`, `tests/plan-key.test.mjs`,
+  `tests/planning-adjudication.test.mjs`, `tests/phase-spelling.test.mjs`,
+  `tests/arg-contract.test.mjs`.
+
+### Removed
+
+- **`workflow.inline_plan_threshold`, and planning in the main session.** The planner agent writes every plan. On the
+  agile path a story at or under the threshold used to be planned by the session itself, and `/cad-plan --inline` did
+  the same for a small phase. Both are gone. `/cad-plan --inline` prints that it is retired and plans with the agent.
+  A config holding it at any value but the template's 3 warns on every read, and `set` of it is refused. Drop it from
+  both layers:
+
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset workflow.inline_plan_threshold
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset --global workflow.inline_plan_threshold
+  ```
+
+  Tests: `retired-keys.test.mjs`, `config-layers.test.mjs`, `code-map-block.test.mjs`, `workflow-plans.test.mjs`.
+
+- **Per-agent records and the reports built on them.** Cadence no longer
+  writes a dispatch, return, checkpoint or escalation record for each agent, or
+  the `routing/resolve` and `provider/request` events. Main makes no
+  `trace close` call after an agent, `route.mjs resolve` takes no
+  `--bracket-read`, `--bracket-plan` or `--no-record`, and `workflow-run` and
+  `codemap write` read outcomes without billing, so `--payload-ref`,
+  `--notice-tokens`, `--notice-turns`, `--notice-duration-ms` and `--plan-reads`
+  are gone. The `SubagentStop` hook (`subagent-trace.mjs`) and the
+  `PostToolUse` read hook (`read-trace.mjs`, `reads.jsonl`) are removed, along
+  with `trace suggest`, `trace window`, `planning.mjs reads`,
+  `executor-counts.mjs`, the retrospective's `Run record:` line and
+  `/cad-progress --trace`. `/cad-milestone` no longer runs `/cad-suggest`.
+  Only reports read these figures, and each close was a main-session turn on
+  every dispatch. Claude Code's own session logs hold each agent's token use.
+  `trace render` keeps the outcome records the gates read: risk checks, review
+  settles, re-arm counts and the `phase_start` anchors. Tests:
+  `tests/trace.test.mjs`, `tests/route.test.mjs`,
+  `tests/planning-workflow-run.test.mjs`, `tests/codemap-write.test.mjs`,
+  `tests/hook-events.test.mjs`, `tests/agile-retro.test.mjs`; the tests of the
+  removed code are deleted with it.
+- **`/cad-report` and `/cad-suggest` are deprecated.** Each prints one line
+  saying Cadence no longer records per-agent cost, and does nothing else.
+- **The six `workflow.max_dispatch_tokens.<role>` keys.** They were read only by
+  `trace window`. A config that still holds one warns on every read, and `set`
+  of one is refused. Drop them from both layers, for example:
+
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset workflow.max_dispatch_tokens.cad-executor
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset --global workflow.max_dispatch_tokens.cad-executor
+  ```
+
+  Tests: `tests/retired-keys.test.mjs`, `tests/config-layers.test.mjs`.
 
 ## [5.0.0] - 2026-12-11
 
@@ -4065,190 +4235,7 @@ about the code.
   is now their only statement; `/cad-milestone`'s retune step and
   `/cad-report`'s closing pointer route there instead of restating them.
 
-
-## [3.0.0] - 2026-08-12
-
-### Added
-
-- **`/cad-report` - the run record as receipts.** Renders a phase's
-  trace.jsonl and artifacts as the story of what the tokens bought: every
-  dispatch priced from its own bracket (role, rung, tokens, minutes), every
-  gate's outcome named, every deviation that refuted a D-NN cited, plus
-  record health (unpaired brackets, malformed lines). Read-only, no subagent,
-  and a number absent from the record is reported absent, never estimated.
-  `--all` gives the milestone view.
-
-- **Self-tuning suggestions at the milestone close.** `planning.mjs trace
-  suggest` reads the joined run record and returns evidence-backed config
-  suggestions - a review trigger whose adjudicated fires kept coming back
-  empty names its gate key, escalation pressure on a role names its effort
-  key, repeated executor checkpoints name `workflow.max_plan_tasks`, a
-  re-armed gate becomes a keep-it receipt, and the top spend gets a one-line
-  receipt. Every rule has an evidence floor below which it stays silent, and
-  `/cad-milestone`'s new retune check presents the list and applies nothing -
-  the user names what changes, same discipline as review triage.
-
-### Changed
-
-- **The execute report leads with its verdict.** The done step ordered its
-  report by production sequence with the goal-check verdict last - the one
-  line the reader came for. Verdict first now. Taken from declined issue #69,
-  whose second observation this was.
-
-- **`/cad-decision-review` joins the run record.** Its `cad-reviewer` dispatch
-  was the one paid worker in the spine with no lifecycle bracket - the cost
-  never reached the trace. It now brackets like every other site (dispatch /
-  return / checkpoint), keyed to the decision's phase, or the STATE cursor's
-  phase for a PROJECT.md row. The reviewer contract also now admits this
-  caller's inlined artifact: decision text arrives in the prompt, and the
-  resolve-or-blocker rule binds only when the artifact is a reference - a
-  literal reading could previously bail with a bogus "reference does not
-  resolve" blocker instead of reviewing.
-
-- **An advisory review persists its own findings.** The advisory arms fire
-  overlapped - the `plan` trigger beside the docs commit, per-plan `diff`
-  beside the next dispatch - and nothing waits for the return, so a session
-  that ends first lost the findings and the trace return entirely: a full
-  reviewer dispatch reporting to nobody (the first external dogfood run
-  recorded exactly that). On an advisory gate the dispatch prompt now carries
-  a persistence tail: the reviewer writes its findings JSON to
-  `.planning/phases/<N>/REVIEW-<trigger>.md` and appends its own figureless
-  return before returning, and the fire site stops closing that bracket. The
-  reporting step reads the file; not-yet-on-disk is reported as in flight,
-  never as a clean pass. The trade is explicit: advisory reviewer returns
-  carry no token figure - findings durability over pricing fidelity.
-
-- **A deviation that refutes a D-NN corrects the CONTEXT record.** An executor
-  deviation can prove a numbered context decision's claim false against ground
-  truth, but the correction lived only in the plan report while later phases
-  inherit prior decisions summarized from CONTEXT.md - the falsified claim
-  propagated to every planner after it. The execute summary step now appends a
-  one-line `[corrected by plan-<k> deviation: <the true fact>]` annotation to
-  the refuted decision's line, and the docs commit stages CONTEXT.md when it
-  does.
-
-- **The release tag moves to `/cad-land`, after the merge.** `/cad-milestone`
-  cut the annotated tag at HEAD on the integration branch, before any merge -
-  so a non-fast-forward land left the milestone tag naming a commit base does
-  not contain, which is why this repo ran `create_tag: false` and tagged by
-  hand. The close now ends at the bump commit; land cuts the tag in its
-  cleanup step, on the pulled base, after the merge confirms, and still asks
-  before pushing it.
-
-- **`/cad-land` learns Forgejo/Gitea.** Host detection knew gitlab and github;
-  any other remote silently lost the PR option and the unattended close.
-  A remote where the `tea` CLI has a matching login now gets the full arm:
-  create (via the git-publish seam first - `tea pr create` never pushes),
-  merge by index, confirm merged before any cleanup.
-
-- **The mechanical half of a milestone close is a seam.** Pruning completed
-  phases from ROADMAP.md, archiving their directories, and moving shipped
-  requirements into `## Shipped` rows were three orchestrator hand-surgeries
-  with a recorded failure (a close that left the tree failing its own audit).
-  `planning.mjs milestone-prune --label <l> --mode <delete|archive>` now does
-  all three deterministically, tested, leaving PROJECT.md evolution and
-  next-milestone seeding - the judgment - as prose.
-
-- **`workflow.plan_check` defaults to false.** The checker loop and the `plan`
-  review trigger are the same question asked twice - this repo's own measured
-  run said so when it turned the key off for itself (~25 minutes across two
-  review pipelines for one `/cad-plan`), and the shipped default never
-  followed. The checker remains one key away; the `plan` trigger stays the
-  standing second opinion.
-
-- **The assumptions analyzer stops re-reading every prior phase.** Its contract
-  sent it to "any context files left by prior phases", which is N-1 files by
-  phase N, on the most expensive dispatch in the spine (~150k tokens each,
-  measured). Prior decisions now reach it as the `<prior_decisions>` summary
-  the coordinator already builds from the 3 most recent CONTEXT files; it opens
-  a prior file itself only when the code contradicts a cited decision.
-
-- **The advisory plan review overlaps the docs commit.** `/cad-plan` fired the
-  `plan` trigger and waited before committing; at `advisory` the findings gate
-  nothing and the commit alters no PLAN file, so the fire now rides the same
-  message as the commit step and folds into the final report - the same
-  overlap the per-plan `diff` review already runs. Blocking and adjudicated
-  still fire-and-wait, because applied survivors edit the files the commit
-  stages.
-
-- **The dispatch bracket rides `route.mjs resolve`.** Every dispatch site paid
-  a separate `trace append` Bash call to open its worker's lifecycle bracket,
-  plus a copy of the omit-tokens rule; `resolve --bracket-read <csv>
-  [--bracket-plan <key>]` now writes the dispatch event itself - before
-  resolution, so a degraded resolve's base-agent fallback is still billed -
-  and the rule is stated once in seams.md. Five sites fold; the reviewer's
-  stays a standalone append because its resolve fires for backends that
-  dispatch no subagent. The census counts both spellings, so a folded site
-  cannot read as an unbracketed worker.
-
-- **The shipped reviewer starts at `high`, not `xhigh`.** Four days of trace on
-  this repo show 14 reviewer dispatches, every one at the top opus rung, on a
-  role that fires more often than any other; several of those fires adjudicated
-  to zero survivors. The top rung is what a RETRY climbs to now, which is what
-  a retry rung is for. `critical` still starts at `xhigh` and retries at `max`.
-
-- **`pre_ship` is advisory at `shipped`.** Adjudicated pre-ship at flagship
-  tier was the most expensive gate in the table, firing on every land, and this
-  repo had already switched it off by hand to stay usable. A break at `shipped`
-  is a bug report; the branch-wide adversarial adjudication belongs at
-  `critical`, where it remains.
-
-- **`model.escalate_on_failure` defaults to false.** Both retries a measured
-  `/cad-plan` run paid for were narrower jobs than the pass they followed - a
-  minimal-edit revision (opus/high -> opus/xhigh) and a diff-only re-check
-  (sonnet/medium -> sonnet/high). Escalation is for a dispatch that failed, not
-  a scoped follow-up with less to do; it is one key away for projects that want
-  it back.
-
-- **The blocking re-arm count survives a `/clear`.** The one-round cap was
-  orchestrator-context state, so a compaction between rounds handed the next
-  fix a fresh re-arm - the unbounded loop, back through the window it was
-  capped to close. The round is now recorded as a `rearm` outcome in the trace
-  and checked against the current correlation id before the narrowed round
-  fires; a genuine re-run derives a new id and gets a fresh round, and an
-  unwritable trace falls back to in-context counting rather than blocking.
-
-- **A plan no longer asserts what it cannot know.** A task's `Action` stated
-  "identifiers, signatures, config keys, behavior" for code that did not exist
-  yet. The planner cannot know those, so each guess reached the executor as an
-  instruction that reality then contradicted. Measured on this repo's own
-  history: one archived plan report carries 36 deviations, another 19, and a
-  downstream project's 9 - a guessed field name (`warnings`, really
-  `warning_count`), a construction that cannot work (`ENOTDIR` is not
-  `ENOENT`), a call path that is not reachable, line numbers moved by earlier
-  tasks in the same plan. `Action` now states what must become true and its
-  constraints, names symbols that ALREADY EXIST, and never invents an
-  identifier, signature, field name or call path for code the task has yet to
-  write. `Verify` carries the task's authority: any implementation that
-  satisfies it is authorized.
-- **A deviation is one thing, not two buckets.** Departures were sorted by how
-  architectural they looked - "trivial" fixed inline, "structural" stopped -
-  and the trivial bucket explicitly licensed "input validation, error handling,
-  security pieces". That is the clause an invented pre-parse repair pass was
-  written under, in a phase where the executor's own report said no task
-  described it. A deviation is now exactly one thing: an acceptance criterion
-  or a locked decision turned out wrong or unachievable. Choosing a shape the
-  `Action` did not picture is ordinary engineering, and is not recorded.
-- **`risk_surface` fires once per plan, on the committed range.** It fired per
-  risky commit, mid-plan, against a staged index. Every match halted the
-  executor and cost a fresh-context continuation whose only job was writing
-  code no task authorized - itself new risk surface, and the next halt. One
-  measured phase spent three executor dispatches (198K, 492K, 337K tokens) on
-  a single plan that way. The gate is unchanged and still blocking at every
-  level; only its timing moved, so the reviewer now judges a complete change
-  instead of a half-built index. `/cad-debug` and `/cad-verify` keep shape (b)
-  for their single staged fix.
-- The executor's `<commit_protocol>` drops its per-commit risk gate, and
-  `risk_surface` is no longer one of its checkpoint types. It stops for a
-  structural reason only: a `Verify` that cannot be met, a contradicted locked
-  decision, or a fix needing a file outside the plan's lease.
-- `cad-plan-checker` weighs `Verify` hardest, since it is now the task's whole
-  authority, and treats an invented identifier in `Action` as a BLOCKER.
-- `cad-assumptions-analyzer` measures an out-of-repo assumption with the
-  operation the code will actually perform, and records the command, date and
-  sample size beside the claim. Counting a field across a corpus is not parsing
-  it, and the parse is what fails.
-
+[5.1.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.0
 [5.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.0.0
 [4.5.1]: https://github.com/crenshawdev/cadence/releases/tag/v4.5.1
 [4.5.0]: https://github.com/crenshawdev/cadence/releases/tag/v4.5.0
@@ -4304,4 +4291,3 @@ about the code.
 [3.3.0]: https://github.com/crenshawdev/cadence/releases/tag/v3.3.0
 [3.2.0]: https://github.com/crenshawdev/cadence/releases/tag/v3.2.0
 [3.1.0]: https://github.com/crenshawdev/cadence/releases/tag/v3.1.0
-[3.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v3.0.0

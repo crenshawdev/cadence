@@ -1,5 +1,5 @@
 // @ts-check
-// jsonl-rotation.mjs - the claim, evict, confirm, swap, release and rescue that trace.jsonl and reads.jsonl share.
+// jsonl-rotation.mjs - the claim, evict, confirm, swap, release and rescue that trace.jsonl rotates with.
 // Each log passes in what differs: its paths, its bound, its fresh record and how it reads a seal.
 // Imports neither log, so both can import it. No lock: a hook can't speak on the path a refusal would use.
 'use strict';

@@ -11,7 +11,8 @@
 //        agile.mjs setup [--dir <.planning>]
 //        agile.mjs step [--dir <.planning>]
 //        agile.mjs epic add --payload <file> | epic show --id <epic ID> | epic close --id <epic ID>   [--dir <.planning>]
-//        agile.mjs story add --payload <file> | story edit --id <story ID> --payload <file> | story show --id <story ID>
+//        agile.mjs story add --payload <file> | story edit --id <story ID> [--payload <file>] [--plan-file <file>] | story show --id <story ID>
+//            (story edit takes one or both; --plan-file is the plan's text, the planner's own file, so main never retypes it. It answers the fields it changed, not the record)
 //        agile.mjs story move --id <story ID> --to <status> [--sprint <sprint number>]   (never --to done: only story result reaches done)
 //        agile.mjs story result --id <story ID> --payload <file>   (the verifier's result for a story in review: the one call that moves a story to done)
 //        agile.mjs story hold --id <story ID> --why <reason> | story hold --id <story ID> --why-file <file>   (the file carries a reason drawn from agent output; records on a ready story of an open sprint that it is held for the sprint's review; it stays ready)
@@ -19,12 +20,19 @@
 //        agile.mjs story brief --id <story ID> --sprint <sprint number> --role <story|executor|verifier> [--out-dir <folder>] [--main-root <folder>]   (what that role reads for the story; written to --out-dir, which is outside the agile folder, or checked and not written)
 //        agile.mjs story size --id <story ID> [--max-tasks <whole number>] [--max-bytes <whole number>]   (the story's plan tasks and declared bytes against the ceilings given; read-only)
 //        agile.mjs story range --id <story ID> --first <commit> --last <commit> | story range --id <story ID> --start | story range --id <story ID> --last <commit> [--expect-first <commit>] [--expect-token <token>]   (each form also takes --repo <an ignored nested repository's directory>: the commits were made in that clone; a call without it answers `repos`, the clones the story's files reach)
+//        agile.mjs story tree-check --id <story ID>   (read-only: the paths outside the planning folder that block the story's check, those not in the snapshot its move to in-progress took or changed since)
 //        agile.mjs sprint add --payload <file> | sprint add-story --id <sprint number> --story <story ID> | sprint show --id <sprint number>
 //        agile.mjs sprint move --id <sprint number> --to <state>
 //        agile.mjs sprint fix-story --id <sprint number> --payload <file>   (D-39: one write for fix-inside: the payload is one story or a set {stories: [...]}; each is made ready and standalone, put last in a sprint in review or building in the set's order, and a sprint in review moved back to building; a story builds only on a done story or one in the sprint; a refusal writes nothing)
 //        agile.mjs sprint outcome --id <sprint number> --to <accepted|sent-back>   (the review's outcome, written to the sprint's file; only an in-review sprint takes one, and accepted only once every story is done)
 //        agile.mjs sprint ready [--set <story IDs, comma separated>]   (the ready stories in backlog order; with --set, the set's check; read-only)
 //        agile.mjs sprint wave --id <sprint number>   (the stories the sprint builds now, or the unfinished ones a stopped run left, each saying whether it builds in the main tree, and each story left out with why; read-only)
+//        agile.mjs sprint wave-prep --id <sprint number> --main-root <folder>   (step 5a's conditions the code can test, then the moves, briefs, resolves and prompts: the build-wave workflow's args; side_by_side false names why and writes nothing)
+//        agile.mjs sprint wave-settle --id <sprint number> --pre <commit> --stories <story IDs> --out-dir <folder>   (steps 5d and 5e for the settled stories: merges, ranges, the suite, risk runs, statuses, moves; a story off the routine path comes back with its reason)
+//        agile.mjs sprint wave-check --id <sprint number> --story <story ID> --out-dir <folder>   (step 10's verifier dispatch for one story, written to a prompt file)
+//        agile.mjs sprint wave-state --id <sprint number> --stories <story IDs>   (each story's status, planned flag and hold from its record and the lines its result failed, what main routes on after either workflow; read-only)
+//        agile.mjs sprint plan-prep --id <sprint number> --main-root <folder> --out-dir <folder> [--story <story ID> [--from plan|write|review]]   (build.md step 5a and build-plan.md step 6: the stories this run plans, side by side or one, each one's input and planner prompt: the plan-wave workflow's args)
+//        agile.mjs sprint plan-step --id <sprint number> --story <story ID> --out-dir <folder> --step write|check|recheck|revise|fold|review   (one step of a story's planning for the plan-wave workflow's clerk: the plan file into the record with its size and brief check, an agent's resolve and prompt file, or the plan review's fire and the planned mark)
 //        agile.mjs sprint review --id <sprint number>   (what the sprint delivered: its done-when lines and each story's lines, checks and marks; read-only)
 //        agile.mjs sprint retro --id <sprint number>   (the Evidence a retrospective would store, or once written the stored retrospective rendered; read-only)
 //        agile.mjs sprint retro-write --id <sprint number> --payload <file>   (D-18: writes the retrospective and an item for each Change next line, in one journaled write; the Evidence is the script's, and a payload that holds it is refused)
@@ -35,7 +43,8 @@
 //        agile.mjs sprint landing-drop --id <sprint number>   (D-35: removes a started landing's branch and its working files and nothing else; refused once the landing's merge is made)
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
 //        agile.mjs backlog cut --id <item ID> --payload <file> | backlog drop --id <item ID> | story split --id <story ID> --payload <file>
-//        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one)
+//        agile.mjs backlog edit --id <item ID> --payload <file>   (the item's done_when lines, and the copy in every open sprint file that holds them)
+//        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one) [--at top|bottom]
 //        agile.mjs release gather   (the done stories of every sprint whose review has finished and no earlier release shipped, grouped by epic, with which requirement IDs ship and which are still open, and `unfinished`, the release written and not finished with the call that comes next (D-18); read-only)
 //        agile.mjs release write --version <version>   (D-11: writes releases/<version>/release.json from the stories the gather lists, with HEAD on the release branch; a version that is no tag-safe name, or is already a tag or a releases/ folder, is refused by name; refused too while a release is unfinished, except that release's own re-cut before its merge)
 //        agile.mjs release notes --version <version>   (the stored record of that release and its notes rendered from it, the title first; read-only, and no copy of the notes is written)
@@ -78,7 +87,7 @@ import { OLD_PATH_ARCHIVED, agileDeclinedFile, agileDir, agileFiledFile, backlog
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { closeFiles, finishConverted, runConversion } from './lib/agile-convert.mjs';
 import { COPIED, hasHighest, readCarry } from './lib/agile-carry.mjs';
-import { addItem } from './lib/agile-backlog.mjs';
+import { addItem, captureItem } from './lib/agile-backlog.mjs';
 import { nextStep, reviewStanding, sprintStanding } from './lib/agile-step.mjs';
 import { sprintReview } from './lib/agile-review.mjs';
 import { sprintLessons, sprintRetro } from './lib/agile-retro.mjs';
@@ -86,13 +95,17 @@ import { promoteLesson, writeRetro } from './lib/agile-retro-write.mjs';
 import { releaseGather, releaseNotes } from './lib/agile-release.mjs';
 import { forwardRelease, mergeRelease, tagRelease, writeRelease } from './lib/agile-release-write.mjs';
 import { sprintWave } from './lib/agile-wave.mjs';
+import { waveCheck, wavePrep, waveSettle, waveState } from './lib/agile-wave-run.mjs';
+import { PLAN_FROM, PLAN_STEPS, planPrep, planStep } from './lib/agile-plan-run.mjs';
 import { nestedRepoOf } from './lib/nested-repos.mjs';
+import { planMainTree } from './lib/planning-files.mjs';
 import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
+import { isPlainObject } from './lib/text-util.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { appliedOutside, changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, moveBranch, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside } from './lib/agile-git.mjs';
+import { appliedOutside, changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, commitHolds, deleteBranchAt, dropLandingBranch, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, moveBranch, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readTag, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside, dirtyOutside, commonGitDir } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { isQueueName, queueIdentity } from './lib/deferred-queue.mjs';
 import { reviewFileName } from './lib/review-file.mjs';
@@ -100,15 +113,14 @@ import { answeredReleaseBranch, openQuestions, unusableReleaseBranch } from './l
 import { mergeLayers } from './lib/config-merge.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, unholdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropBacklogItem, editBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, unholdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
-import { READS_FILE, ROTATED_READS_FILE } from './lib/read-trace.mjs';
-import { ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
+import { READS_FILE, ROTATED_READS_FILE, ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
 import { signingProblem } from './lib/git-signing.mjs';
 import { readQueue } from './planning/core.mjs';
-import { atomicWrite, ensureRecordsIgnore, makeDir, movePath, recordsPath, riskCarryDir, unlinkFile, withPlanningFileLock } from './lib/planning-store.mjs';
+import { atomicWrite, ensureRecordsIgnore, makeDir, movePath, recordsPath, riskCarryDir, unlinkFile, withPlanningFileLock, writeFileNew } from './lib/planning-store.mjs';
 import { convertingRefusal, fromRoot, missingRelease, onAgilePath } from './lib/project-homes.mjs';
 import { REBUILDABLE, emptyState, markAgile, readState, recordsReady, statePath } from './lib/project-state.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
@@ -459,7 +471,7 @@ function copyLocked(dir) {
       if (had.ok === false) return had;
       let backlog = had.backlog;
       for (const name of carry.captures) {
-        const added = addItem(backlog, { name, epic: '', done_when: [] });
+        const added = addItem(backlog, { ...captureItem(name), epic: '', done_when: [] });
         if ('reason' in added) return added;
         backlog = added.backlog;
       }
@@ -719,16 +731,16 @@ function planningDir(given) {
 
 /** Each record call and the flags it reads. */
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
-  'epic add': ['--payload'], 'epic intake': ['--payload', '--brief'], 'epic show': ['--id'], 'epic close': ['--id'],
-  'story add': ['--payload'], 'story edit': ['--id', '--payload'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story unhold': ['--id'], 'story split': ['--id', '--payload'],
+  'epic add': ['--payload'], 'epic intake': ['--payload', '--brief', '--at'], 'epic show': ['--id'], 'epic close': ['--id'],
+  'story add': ['--payload'], 'story edit': ['--id', '--payload', '--plan-file'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story unhold': ['--id'], 'story split': ['--id', '--payload'],
   'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'], 'sprint fix-story': ['--id', '--payload'], 'sprint outcome': ['--id', '--to'],
   'backlog show': [], 'backlog add': ['--payload'], 'backlog move': ['--id', '--to', '--before', '--after'],
-  'backlog cut': ['--id', '--payload'], 'backlog drop': ['--id'],
+  'backlog cut': ['--id', '--payload'], 'backlog drop': ['--id'], 'backlog edit': ['--id', '--payload'],
 });
 
 /** The spelling each ID flag must have, and how a refusal says it. */
 /** The flags a call may leave out. */
-const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'story hold': ['--why', '--why-file'], 'backlog move': ['--to', '--before', '--after'], 'epic intake': ['--payload', '--brief'] });
+const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'story edit': ['--payload', '--plan-file'], 'story hold': ['--why', '--why-file'], 'backlog move': ['--to', '--before', '--after'], 'epic intake': ['--payload', '--brief', '--at'] });
 
 
 const ID_RULES = /** @type {Record<string, [(v: string) => boolean, string]>} */ ({
@@ -774,6 +786,29 @@ function readPayload(file) {
   try { return { ok: true, value: JSON.parse(readFileSync(file, 'utf8')) }; } catch (e) {
     return { ok: false, refusal: notWritten(`${file} isn't JSON: ${e instanceof Error ? e.message : String(e)}`) };
   }
+}
+
+/**
+ * story edit's body: the payload, the plan file's text as its `plan`, or both. Neither, or a plan named twice, is refused before anything is read twice.
+ * @param {Record<string, string | undefined>} flags @param {unknown} body
+ */
+function planFileBody(flags, body) {
+  const file = flags['--plan-file'];
+  if (file === undefined && flags['--payload'] === undefined) {
+    return { ok: false, refusal: { reason: 'missing-flag', detail: 'story edit needs --payload, --plan-file or both', hint: 'add --payload <file> or --plan-file <file>, then re-run; nothing was written' } };
+  }
+  if (file === undefined) return { ok: true, body };
+  if (isPlainObject(body) && 'plan' in body) {
+    return { ok: false, refusal: { reason: 'payload', detail: 'story edit got the plan twice, in --payload\'s plan field and in --plan-file', hint: 'drop the plan field from the payload or drop --plan-file, then re-run; nothing was written' } };
+  }
+  let st;
+  try { st = statSync(file); } catch { st = null; }
+  if (!st || !st.isFile() || st.size > PAYLOAD_MAX_BYTES) {
+    return { ok: false, refusal: { reason: 'plan-file', detail: `${file} is not a readable plain file under ${PAYLOAD_MAX_BYTES} bytes`, hint: 'point --plan-file at the file the planner wrote, then re-run; nothing was written' } };
+  }
+  const plan = readFileSync(file, 'utf8').trim();
+  if (plan === '') return { ok: false, refusal: { reason: 'plan-file', detail: `${file} is empty`, hint: 'have the planner write its plan to that file, then re-run; nothing was written' } };
+  return { ok: true, body: { ...(body === undefined ? {} : /** @type {object} */ (body)), plan } };
 }
 
 /** Why a record call can't run on this project at all, or null. Nothing is read or written to find out. @param {string} dir @returns {Refusal | null} */
@@ -835,11 +870,14 @@ function recordCall(key, dir, flags) {
     return refuse({ reason: 'intake-source', detail: `epic intake takes exactly one of --payload and --brief, and the call gave ${flags['--payload'] === undefined ? 'neither' : 'both'}`,
       hint: 'give --payload <file> for Cadence\'s own questions or --brief <folder> for a Seldon design, then re-run; nothing was written' });
   }
+  if (key === 'epic intake' && flags['--at'] !== undefined && flags['--at'] !== 'top' && flags['--at'] !== 'bottom') {
+    return refuse({ reason: 'bad-placement', detail: `${JSON.stringify(flags['--at'])} is not top or bottom`, hint: 'give --at top or --at bottom, then re-run; nothing was written' });
+  }
   const agile = agileDir(dir);
   const [kind, verb] = key.split(' ');
   for (const [flag, value] of Object.entries(flags)) {
     const [rule, spelled] = ID_RULES[key === 'story split' && flag === '--id' ? 'split' : flag === '--story' ? 'story' : flag === '--sprint' ? 'sprint' : kind];
-    if (flag !== '--payload' && flag !== '--brief' && flag !== '--to' && flag !== '--why' && flag !== '--why-file' && value !== undefined && !rule(value)) {
+    if (flag !== '--payload' && flag !== '--plan-file' && flag !== '--brief' && flag !== '--to' && flag !== '--why' && flag !== '--why-file' && flag !== '--at' && value !== undefined && !rule(value)) {
       return refuse({ reason: 'bad-id', detail: `${JSON.stringify(value)} is not ${spelled}`,
         hint: `give ${flag} ${spelled}, then re-run; nothing was written` });
     }
@@ -853,6 +891,11 @@ function recordCall(key, dir, flags) {
     const got = readPayload(flags['--payload']);
     if (got.ok === false) return refuse(got.refusal);
     body = got.value;
+  }
+  if (key === 'story edit') {
+    const given = /** @type {{ok: true, body: unknown} | {ok: false, refusal: Refusal}} */ (planFileBody(flags, body));
+    if (given.ok === false) return refuse(given.refusal);
+    body = given.body;
   }
   // a hold's reason rides --why, or a file when it came from agent output, where $(...) in a shell word would run first
   let why = flags['--why'];
@@ -872,13 +915,15 @@ function recordCall(key, dir, flags) {
     folder = readDesignFolder(where);
   }
   const id = String(flags['--id']);
+  const placeAt = flags['--at'] === 'top' ? 'top' : 'bottom';
   const done = key === 'backlog show' ? showBacklog(agile)
     : key === 'backlog add' ? addBacklogItem(agile, body)
     : key === 'backlog move' ? moveBacklogEntry(agile, id, /** @type {any} */ (placed).where)
     : key === 'backlog cut' ? cutBacklogItem(agile, id, body)
     : key === 'backlog drop' ? dropBacklogItem(agile, id)
+    : key === 'backlog edit' ? editBacklogItem(agile, id, body)
     : key === 'epic add' ? makeEpic(agile, body)
-    : key === 'epic intake' ? (folder ? addEpicFromDesign(agile, folder) : addEpic(agile, body))
+    : key === 'epic intake' ? (folder ? addEpicFromDesign(agile, folder, placeAt) : addEpic(agile, body, '', [], placeAt))
     : key === 'epic show' ? readEpic(agile, id)
       : key === 'epic close' ? closeEpic(agile, id)
       : key === 'story add' ? makeStory(agile, body)
@@ -897,7 +942,70 @@ function recordCall(key, dir, flags) {
   if (done.ok === false) {
     return refuse({ reason: done.reason, detail: done.detail, ...('issues' in done ? { issues: /** @type {any} */ (done).issues } : {}), hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
   }
-  emit({ ok: true, record: done.record, ...('sprint' in done ? { sprint: done.sprint } : {}), ...('items' in done ? { items: done.items } : {}), ...('rev' in done ? { rev: done.rev, built_on_by: /** @type {any} */ (done).built_on_by } : {}), ...('before' in done ? { before: done.before, after: /** @type {any} */ (done.record).status } : {}), ...('failed' in done ? { failed: done.failed } : {}) });
+  // an edit answers what it changed and no more: the plan it was handed would otherwise come straight back into main's context
+  if (key === 'story edit') return emit({ ok: true, id, changed: /** @type {any} */ (done).changed, planned: /** @type {any} */ (done.record).planned });
+  const snapped = key === 'story move' && flags['--to'] === 'in-progress' ? takeTreeSnapshot(dir, id) : null;
+  emit({ ok: true, ...(snapped === null ? {} : { warnings: [snapped] }), record: done.record, ...('sprint' in done ? { sprint: done.sprint } : {}), ...('items' in done ? { items: done.items } : {}), ...('sprints' in done ? { sprints: done.sprints } : {}), ...('rev' in done ? { rev: done.rev, built_on_by: /** @type {any} */ (done).built_on_by } : {}), ...('before' in done ? { before: done.before, after: /** @type {any} */ (done.record).status } : {}), ...('failed' in done ? { failed: done.failed } : {}) });
+}
+
+/**
+ * Where a story's build keeps the tree it started on: under the git common folder, so worktrees share it and no commit of the records ever carries local paths and hashes.
+ * @param {string} root @param {string} id @returns {{ok: true, file: string} | {ok: false, reason: string, detail: string, hint: string}}
+ */
+function treeSnapshotFile(root, id) {
+  const common = commonGitDir(root);
+  return common.ok === true ? { ok: true, file: join(common.dir, 'cadence', `${id}-tree.snapshot`) } : common;
+}
+
+/**
+ * The working tree outside the planning folder as the story's build found it (BL-51), so the verifier blocks on what the build left and not on the user's own work.
+ * Taken on the move to in-progress, once: a story that has one keeps it, since a resumed build's leftovers must never join it. A project outside git takes none.
+ * @param {string} dir @param {string} id @returns {string | null} a warning when one should have been taken and wasn't
+ */
+function takeTreeSnapshot(dir, id) {
+  const root = dirname(resolve(dir));
+  if (checkRepo(root).ok === false) return null;
+  const lost = `no tree snapshot was taken for ${id}, so its check blocks on every change outside the planning folder`;
+  const at = treeSnapshotFile(root, id);
+  if (at.ok === false) return `${lost}: ${at.detail}`;
+  const file = at.file;
+  if (lstatOf(file) !== null) return null;
+  const seen = dirtyOutside(root, relative(root, resolve(dir)).split(sep).join('/'));
+  if (seen.ok === false) return `${lost}: ${seen.detail}`;
+  try {
+    makeDir(dirname(file));
+    writeFileNew(file, `${JSON.stringify({ story: id, paths: seen.paths }, null, 2)}\n`);
+  } catch (e) {
+    if (/** @type {any} */ (e).code !== 'EEXIST') return `${lost}: ${e instanceof Error ? e.message : String(e)}`;
+  }
+  return null;
+}
+
+/**
+ * The verifier's clean-tree rule, read-only (BL-51): the paths outside the planning folder that block a story's check. A path blocks unless the build's snapshot holds it with the
+ * same content; with no snapshot readable, every path blocks, as before snapshots.
+ * @param {string} dir @param {string | undefined} id
+ */
+function treeCheckCall(dir, id) {
+  if (id === undefined || !validStoryId(id)) return refuse({ reason: 'bad-id', detail: `${JSON.stringify(id)} is not a story ID like ST-1`, hint: 'give --id a story ID like ST-1, then re-run; nothing was written' });
+  const root = dirname(resolve(dir));
+  const repo = checkRepo(root);
+  if (repo.ok === false) return refuse(repo);
+  const seen = dirtyOutside(root, relative(root, resolve(dir)).split(sep).join('/'));
+  if (seen.ok === false) return refuse(seen);
+  /** @type {Map<string, string>} */
+  const before = new Map();
+  let snapshot = false;
+  try {
+    const at = treeSnapshotFile(root, id);
+    const got = at.ok ? JSON.parse(readFileSync(at.file, 'utf8')) : null;
+    if (Array.isArray(got?.paths)) {
+      for (const p of got.paths) if (typeof p?.path === 'string' && typeof p.hash === 'string') before.set(p.path, p.hash);
+      snapshot = true;
+    }
+  } catch { /* none, or not one: everything blocks */ }
+  const blocking = seen.paths.filter((p) => p.hash === 'unhashable' || before.get(p.path) !== p.hash);
+  emit({ ok: true, snapshot, tracked: blocking.filter((p) => p.tracked).map((p) => p.path), untracked: blocking.filter((p) => !p.tracked).map((p) => p.path) });
 }
 
 /**
@@ -1100,7 +1208,9 @@ function waveCall(dir, id) {
   // a worktree holds no ignored clone, so a story reaching one builds in the main tree; git failing to say reads as reaching one
   const root = dirname(resolve(dir));
   const reaches = (/** @type {string[]} */ files) => files.some((f) => { const r = nestedRepoOf(root, f); return !r.ok || r.repo !== null; });
-  emit({ ...got, stories: got.stories.map((s) => ({ ...s, main_tree: reaches(s.files) })) });
+  // so does one whose plan says a task must work outside a worktree
+  const marked = (/** @type {string} */ id) => { const r = readStory(agileDir(dir), id); return r.ok === true && planMainTree(r.record.plan); };
+  emit({ ...got, stories: got.stories.map((s) => ({ ...s, main_tree: reaches(s.files) || marked(s.id) })) });
 }
 
 /**
@@ -2345,6 +2455,70 @@ function pullInCall(dir) {
   mergeAnswer(mergeInto(root, { into: release, sha: base.sha, name: main }), { branch: release, from: main }, warnings);
 }
 
+/** The calls of the build-wave workflow's routine path and main's read after it; each refuses a flag it can't use before it runs anything. @param {string} key @param {string} dir @param {(flag: string) => any} get */
+async function waveRunCall(key, dir, get) {
+  const id = get('--id');
+  if (typeof id !== 'string' || !validSprintNumber(id)) return refuse({ reason: 'bad-args', detail: `${key} needs --id with a sprint number`, hint: 'add --id with the sprint number, then re-run; nothing was written' });
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  const n = Number(id);
+  if (key === 'sprint wave-prep') {
+    const root = get('--main-root');
+    if (typeof root !== 'string' || !root) return refuse({ reason: 'bad-args', detail: 'sprint wave-prep needs --main-root with the main tree\'s root', hint: 'add --main-root, then re-run; nothing was written' });
+    return emit(wavePrep(dir, n, root));
+  }
+  if (key === 'sprint wave-state') {
+    const ids = typeof get('--stories') === 'string' ? get('--stories').split(',').filter(Boolean) : [];
+    if (!ids.length || !ids.every(validStoryId)) return refuse({ reason: 'bad-args', detail: 'sprint wave-state needs --stories with the wave\'s story IDs, comma separated', hint: 'add --stories, then re-run; nothing was written' });
+    return emit(waveState(dir, n, ids));
+  }
+  const out = get('--out-dir');
+  if (typeof out !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(out) || !statSync(out, { throwIfNoEntry: false })?.isDirectory()) {
+    return refuse({ reason: 'bad-args', detail: `${key} needs --out-dir naming the run's scratch directory`, hint: 'pass the scratch directory wave-prep answered, then re-run; nothing was written' });
+  }
+  if (key === 'sprint wave-check') {
+    const story = get('--story');
+    if (typeof story !== 'string' || !validStoryId(story)) return refuse({ reason: 'bad-args', detail: 'sprint wave-check needs --story with a story ID', hint: 'add --story, then re-run; nothing was written' });
+    return emit(waveCheck(dir, n, story, out));
+  }
+  const pre = get('--pre');
+  const stories = typeof get('--stories') === 'string' ? get('--stories').split(',').filter(Boolean) : [];
+  if (typeof pre !== 'string' || !/^[0-9a-f]{40}$/.test(pre) || !stories.length || !stories.every(validStoryId)) {
+    return refuse({ reason: 'bad-args', detail: 'sprint wave-settle needs --pre with the pre-wave HEAD as a full id and --stories with the settled stories in the wave\'s order', hint: 'pass what the build-wave workflow names, then re-run; nothing was written' });
+  }
+  return emit(await waveSettle(dir, n, { pre, stories, outDir: out }));
+}
+
+/**
+ * The plan-wave workflow's two calls: the prep main makes and each step its clerk runs.
+ * @param {string} key @param {string} dir @param {(flag: string) => string | undefined} get
+ */
+function planRunCall(key, dir, get) {
+  const id = get('--id');
+  if (typeof id !== 'string' || !validSprintNumber(id)) return refuse({ reason: 'bad-args', detail: `${key} needs --id with a sprint number`, hint: 'add --id with the sprint number, then re-run; nothing was written' });
+  const refused = recordRefusal(dir);
+  if (refused) return refuse(refused);
+  const out = get('--out-dir');
+  if (typeof out !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(out) || !statSync(out, { throwIfNoEntry: false })?.isDirectory()) {
+    return refuse({ reason: 'bad-args', detail: `${key} needs --out-dir naming the run's scratch directory`, hint: 'pass the scratch directory build.md step 5 made, then re-run; nothing was written' });
+  }
+  const story = get('--story');
+  if (story !== undefined && !validStoryId(story)) return refuse({ reason: 'bad-args', detail: `${key} --story needs a story ID like ST-1`, hint: 'pass a story ID, then re-run; nothing was written' });
+  if (key === 'sprint plan-prep') {
+    const root = get('--main-root');
+    if (typeof root !== 'string' || !root) return refuse({ reason: 'bad-args', detail: 'sprint plan-prep needs --main-root with the main tree\'s root', hint: 'add --main-root, then re-run; nothing was written' });
+    const from = get('--from');
+    if (from !== undefined && (story === undefined || !PLAN_FROM.includes(from))) return refuse({ reason: 'bad-args', detail: `sprint plan-prep --from takes ${PLAN_FROM.join(', ')} and needs --story`, hint: 'pass --story with --from, then re-run; nothing was written' });
+    const got = planPrep(dir, Number(id), { mainRoot: root, outDir: out, ...(story !== undefined ? { story } : {}), ...(from !== undefined ? { from } : {}) });
+    return got.ok === true ? emit(got) : refuse({ reason: got.reason, detail: got.detail, hint: got.hint || 'fix what the detail names, then re-run; nothing was written' });
+  }
+  const step = get('--step');
+  if (story === undefined || typeof step !== 'string' || !PLAN_STEPS.includes(step)) {
+    return refuse({ reason: 'bad-args', detail: `sprint plan-step needs --story and --step, one of ${PLAN_STEPS.join(', ')}`, hint: 'pass what the plan-wave workflow names, then re-run; nothing was written' });
+  }
+  return emit(planStep(dir, Number(id), story, step, out));
+}
+
 const argv = process.argv.slice(2);
 const arg = rowReader(argv, CONTRACTS['agile.mjs']);
 const key = subcommandKey(argv, CONTRACTS['agile.mjs']);
@@ -2358,11 +2532,19 @@ try {
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')));
   else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start'), expectFirst: arg(key, '--expect-first'), expectToken: arg(key, '--expect-token'), repo: arg(key, '--repo') });
+  else if (key === 'story tree-check') treeCheckCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint ready') readyCall(planningDir(arg(key, '--dir')), arg(key, '--set'));
   else if (key === 'story size') storySizeCall(planningDir(arg(key, '--dir')), arg(key, '--id'), arg(key, '--max-tasks'), arg(key, '--max-bytes'));
   else if (key === 'story brief') {
     storyBriefCall(planningDir(arg(key, '--dir')), Object.fromEntries(['--id', '--sprint', '--role', '--out-dir', '--main-root'].map((flag) => [flag, arg(key, flag)])));
-  } else if (key === 'sprint wave') waveCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
+  } else if (key === 'sprint plan-prep' || key === 'sprint plan-step') {
+    const flags = Object.fromEntries(['--id', '--main-root', '--out-dir', '--story', '--from', '--step'].filter((f) => f in CONTRACTS['agile.mjs'][key]).map((f) => [f, arg(key, f)]));
+    planRunCall(key, planningDir(arg(key, '--dir')), (flag) => flags[flag]);
+  } else if (key === 'sprint wave-prep' || key === 'sprint wave-settle' || key === 'sprint wave-check' || key === 'sprint wave-state') {
+    const flags = Object.fromEntries(['--id', '--main-root', '--pre', '--stories', '--out-dir', '--story'].filter((f) => f in CONTRACTS['agile.mjs'][key]).map((f) => [f, arg(key, f)]));
+    await waveRunCall(key, planningDir(arg(key, '--dir')), (flag) => flags[flag]);
+  }
+  else if (key === 'sprint wave') waveCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint review') reviewCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint retro') retroCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'release gather') releaseGatherCall(planningDir(arg(key, '--dir')));
@@ -2386,7 +2568,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range | sprint add|add-story|fix-story|show|move|outcome|ready|wave|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop | release gather|write|notes|merge|tag|forward' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range|tree-check | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-check|wave-state|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop|edit | release gather|write|notes|merge|tag|forward' });
   }
 } catch (e) {
   emitCaught(e);

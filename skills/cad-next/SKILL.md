@@ -11,7 +11,8 @@ allowed-tools:
   - PushNotification
   - Task
   - Workflow
-  - Workflow(cadence:execute-wave)
+  - Workflow(cadence:build-wave)
+  - Workflow(cadence:plan-wave)
   - Workflow(cadence:review-panel)
 ---
 

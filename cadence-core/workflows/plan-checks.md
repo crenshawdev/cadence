@@ -1,6 +1,6 @@
 # cad-plan checks on the written plan (cold branch)
 
-A section of `plan.md`, the phase plan run. It holds the five checks on the written plan, `check_size`, `check_brief`, `check_census`, `count_planned` and `check_gate`, which run once the plan is on disk. The core's `check_size` step Reads it, and the five run in this order.
+A section of `plan.md`, the phase plan run. It holds the five checks on the written plan, `check_size`, `check_brief`, `check_census`, `count_planned` and `check_gate`, which run once the plan is on disk. The five run in this order inside the plan-phase workflow, through `planning.mjs plan-step` (`checks`, `cite`, `check`, `recheck`, `revise` and `redo`), with a re-dispatch as a fresh planner in revision mode. The core's `check_size` step Reads it only for a hand-back: `check_census` on `census-refused`, and `check_gate`'s last arms on `blocker-standing` and `checker-unusable`.
 
 <step name="check_size">
 The written plan against the ceiling the planner was handed, run after
@@ -38,7 +38,7 @@ In a `--gaps` run, skip a plan whose `records/reports/plan-<k>.md` opens `PLAN C
 
 With no `--out-dir` it writes nothing. An `ok:true` answer may carry `reads_missing`, the `Reads` entries the index lacks, or `reads_unchecked`: relay either in one line per plan and re-dispatch nothing for it. On `ok:false`, say what the answer names out loud, and re-dispatch ONCE:
 
-- A bad id goes to a fresh revision-mode planner on an `--attempt 2` resolve whose `--bracket-read` value is the phase input path, or the four documents when the compose was refused, closed the way `handle_return` closes a planner's return, with the refusal in its `<checker_issues>`.
+- A bad id goes to a fresh revision-mode planner on an `--attempt 2` resolve, its return handled the way `handle_return` handles a planner's, with the refusal in its `<checker_issues>`.
 - A brief over its ceiling gets `check_size`'s instruction: split this plan's tasks across more plans.
 
 Not a hard halt. After the one re-dispatch, or the user's word, continue: `/cad-execute` runs a plan whose brief is refused from the full documents.
@@ -98,13 +98,11 @@ CONTINUES to its next step.
 <step name="check_gate">
 Skip when workflow.plan_check is false or `--skip-check` was passed.
 
-Dispatch cad-plan-checker the way `spawn_planner` dispatches the planner, the
-bracket on its resolve:
+Dispatch cad-plan-checker the way `spawn_planner` dispatches the planner:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-plan-checker \
-  --phase {N} \
-  --bracket-read ".planning/phases/{N}/PLAN*.md,<the phase input path>"
+  --phase {N}
 ```
 
 Relay every `warnings[]` entry the resolve returns to the user before dispatching, as `spawn_planner` states.
@@ -114,10 +112,9 @@ phase N-1. No `--plan` - the checker reviews every plan of the phase.
 
 The checker reads the plan files and the phase input in place of the phase documents.
 
-- **Input.** Name the phase input `spawn_planner`'s stretch composed. When no earlier step of this run composed it, as on an `--inline` run, run that stretch's compose step first as it is written there, its directory and its call, and never spell the call here.
-- **Bracket.** Its `--bracket-read` value is `.planning/phases/{N}/PLAN*.md,<the phase input path>`.
+- **Input.** Name the phase input `spawn_planner`'s stretch composed. When no earlier step of this run composed it, run that stretch's compose step first as it is written there, its directory and its call, and never spell the call here.
 - **Prompt.** The `Read:` list keeps its plans line and names that file by its absolute path. The input carries every CONTEXT decision, so a locked decision no task implements still shows.
-- **A refused or unreadable answer.** The planner's arm: print one line with what it names, and dispatch the checker with the documents the prompt below lists, and the bracket names them beside the plans.
+- **A refused or unreadable answer.** The planner's arm: print one line with what it names, and dispatch the checker with the documents the prompt below lists.
 
 Prompt:
 
@@ -139,20 +136,12 @@ Read:
 </verification_context>
 ```
 
-Close its bracket before reading a single severity, per seam-spawn-agent.md's
-bracket rule. An empty or unmarked return goes to a scratch file and rides
-`--detail-file <path>`:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --phase <N> --plan cad-plan-checker --role cad-plan-checker --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
-```
-
 Handle the return:
 - `## VERIFICATION PASSED` -> continue.
 - `## ISSUES FOUND` -> read the severities, each BLOCKER or WARNING:
-  - Only WARNINGs, no BLOCKER -> fold the worthwhile ones into the plan in the
-    main context (or note why not) and continue. Do NOT spend the revision loop
-    or a re-check on warnings alone.
+  - Only WARNINGs, no BLOCKER -> a planner on `--step redo` folds the
+    worthwhile ones into the plan (or notes why not) and the run continues. Do
+    NOT spend the revision loop or a re-check on warnings alone.
   - Any BLOCKER -> ONE revision, maximum. Read
     `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/plan-revision.md` (one
     consult site - this step) and follow it to the ask that ends the arm.

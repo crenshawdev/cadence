@@ -12,13 +12,13 @@ allowed-tools:
   - PushNotification
   - Task
   - Workflow
+  - Workflow(cadence:plan-phase)
   - Workflow(cadence:review-panel)
 ---
 
 <objective>
 Turn one roadmap phase into an executable plan under .planning/phases/<N>/.
-`--inline` plans a small phase in the main context; `--gaps` plans closure
-tasks from unresolved UAT items.
+`--gaps` plans closure tasks from unresolved UAT items; `--inline` is retired.
 </objective>
 
 <execution_context>

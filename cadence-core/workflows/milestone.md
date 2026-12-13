@@ -199,7 +199,7 @@ included, per references/git-guard.md - never leave the tree dirty.
 ## 7. Autonomous close (`git.auto_close` only)
 When the up-front `authorized` call answered `ok:false`, this step does nothing
 more: merging, tagging and publishing are the user's separate `/cad-land` call
-(step 9's note), and steps 8 and 9 still run. On `ok:true`, invoke `/cad-land`
+(step 8's note), and step 8 still runs. On `ok:true`, invoke `/cad-land`
 via the SlashCommand tool so it runs PR -> merge -> tag -> reset and asks once,
 before the tag push. Its own gate, over the rulings step 3 carried, can still
 halt the chain before the merge.
@@ -216,12 +216,7 @@ Ordering note: on the opening arm step 4 above has already moved PROJECT.md
 `git.integration_branch_name` or its `cadence/*` fallback; on the close-only
 arm it has not.
 
-## 8. Retune check
-Invoke `/cad-suggest` via the SlashCommand tool, unscoped. Its rules live in
-`cadence-core/workflows/suggest.md`. A failed or missing run degrades to a
-one-line note, never a halt.
-
-## 9. Report
+## 8. Report
 Version bumped and committed - or "no version bump (non-release)" - phases
 pruned, PROJECT/REQUIREMENTS refreshed, cursor reset. One line on the next
 action: with the roadmap pruned empty that action is `/cad-phase add`, which

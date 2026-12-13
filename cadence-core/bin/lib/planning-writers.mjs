@@ -25,6 +25,21 @@ export const CODES = Object.freeze({
  */
 export const FS_WRITE_EXCEPTIONS = Object.freeze([
   Object.freeze({
+    path: 'cadence-core/bin/lib/agile-wave-run.mjs',
+    writes: 'the build-wave run\'s scratch directory, its reviewer and verifier prompt files and its settle answer',
+    reason: 'all of them sit in the run\'s scratch directory under the temp folder, as build.md\'s mktemp line makes it; the story\'s records folder goes through the write module',
+  }),
+  Object.freeze({
+    path: 'cadence-core/bin/planning/plan-run.mjs',
+    writes: 'the plan-phase run\'s agent prompt files, its recall set and run token, and the plans\' before-revision copies',
+    reason: 'all of them sit in the run\'s scratch directory under the temp folder, as plan.md\'s mktemp line makes it; the phase\'s records folder goes through records-dir and the plans are the planner\'s own writes',
+  }),
+  Object.freeze({
+    path: 'cadence-core/bin/lib/agile-plan-run.mjs',
+    writes: 'the plan-wave run\'s agent prompt files, the plan file\'s before-revision copy and the planned-mark payload',
+    reason: 'all of them sit in the run\'s scratch directory under the temp folder, as build.md\'s mktemp line makes it; the story\'s records folder goes through the write module',
+  }),
+  Object.freeze({
     path: 'cadence-core/bin/clear-point.mjs',
     writes: 'the safe-point file HEADROOM_CLEAR_POINT names, and the no-progress fingerprint under the git directory',
     reason: 'the first is the session\'s, beside its transcript, and the host deletes it; the second is one clone\'s state git never tracks',

@@ -33,16 +33,6 @@ export const HOOK_EVENTS = Object.freeze([
     why: 'the git guard: the one moment a destructive or publishing git command '
       + 'can still be refused, before the tool runs',
   }),
-  Object.freeze({
-    event: 'PostToolUse',
-    why: 'the read recorder: what a dispatch OPENED, which is the whole basis of '
-      + 'in-dispatch read redundancy',
-  }),
-  Object.freeze({
-    event: 'SubagentStop',
-    why: 'the trace bracket\'s close half, written from the HOST side so a '
-      + 'bracket survives the session that opened it',
-  }),
 ]);
 
 /**

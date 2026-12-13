@@ -6,7 +6,7 @@ reconcile the cursor, and route to the skill that does the next piece of work.
 <process>
 
 <step name="derive">
-Parse `$ARGUMENTS` for `--stats` and `--trace`.
+Parse `$ARGUMENTS` for `--stats`.
 
 Run the planning seam:
 
@@ -55,9 +55,7 @@ one from a blank page; /cad-adopt starts one from a repo that already has code
 and history.") and stop.
 
 On `--stats`, branch straight to the stats step now and do NOT walk reconcile:
-`--stats` must write nothing. On `--trace`, branch straight to the trace step
-under the identical rule: it reads one seam and prints, and must not walk
-reconcile either. Otherwise (the normal path) batch a `git log --oneline -8` for
+`--stats` must write nothing. Otherwise (the normal path) batch a `git log --oneline -8` for
 the report's Recent line in the SAME message as `status`.
 </step>
 
@@ -115,50 +113,6 @@ nothing stored:
 - Commits: total on this branch; per-phase counts where the commit message
   scope or touched paths identify a phase (approximate by design)
 - Timeline: first commit date, latest commit date, days elapsed
-</step>
-
-<step name="trace">
-(`--trace` only.) Print what the current phase's run actually did, then stop -
-one read, nothing stored. The render is bulk output, so it rides this RUN's own
-scratch directory and only the fields this step prints reach the transcript
-(`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/conventions.md` states the rule;
-the scratch file is the model's own, never a phase artifact):
-
-```
-D="$(mktemp -d "${TMPDIR:-/tmp}/cad-trace-XXXXXX")" \
-  && node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --phase <current> > "$D/render.json" \
-  && node -e 'const f=require("fs");let r;try{r=JSON.parse(f.readFileSync(process.argv[1],"utf8"))}catch(e){console.error("scratch-unreadable: "+process.argv[1]+": "+e.message);process.exit(1)}if(!r||typeof r!=="object"){console.error("scratch-shape: "+process.argv[1]+" is not an object");process.exit(1)}const miss=["counts","roles","unpaired","capped"].filter((k)=>r[k]===undefined||r[k]===null);if(miss.length){console.error("scratch-shape: "+miss.join(", ")+" absent from "+process.argv[1]);process.exit(1)}console.log(JSON.stringify({counts:r.counts,roles:r.roles,unpaired:r.unpaired,capped:r.capped,rotated:r.rotated}))' "$D/render.json"
-```
-
-The read-back REFUSES rather than printing an answer it could not stand behind:
-`scratch-unreadable` on stderr with a non-zero exit when the file could not be
-read or parsed, and `scratch-shape` NAMING the missing field when the parse
-succeeded without one of the four this step prints.
-
-The `brackets` and `outcomes` arrays are the bulk of that response and nothing
-in this step reads either, so they stay in the file.
-
-Print the four family counts (`routing`, `provider`, `lifecycle`, `outcome`)
-over the events the phase filter admitted - the filter reads `phase` alone and
-never `corr`, so those counts can span several runs of the same phase number;
-then the `roles` block, one line per role key carrying its dispatch count, the
-host's own token figure off the subagent returns, its turn count, and each of
-`unrecorded` and `turns_unrecorded` when present. That block is what each
-worker's returns REPORTED, never the run's price. An absent token total means NO
-dispatch of that role reported a figure, and is printed as `unrecorded`, never
-as `0`. The same rule governs the turn total under its own `turns_unrecorded`
-counter: a role whose returns carried no tool-call count is turn-unrecorded, not
-a role that took zero turns. An `unrecorded` count BESIDE a real total means that
-many of that role's dispatches came back without one, so the total is real but
-short. A render carrying no `roles` key prints nothing for it. Then every
-`unpaired` entry, which names a worker that was handed work and never came back
-with a return, checkpoint or escalation; then the `capped` flag when it is true,
-which means the record hit its size bound and what follows is missing rather
-than absent; then `rotated` when the render carries it, the OTHER thing a size
-bound does: the record was cut at the newest phase anchor, so everything older
-than the run in flight is in the sibling it names and is not in what was just
-read. A rotated record is not a capped one. An absent trace file returns
-`ok:true` with empty counts, and that is an answer, not an error.
 </step>
 
 <step name="report">

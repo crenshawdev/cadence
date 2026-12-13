@@ -50,14 +50,9 @@ If the coverage gate comes up short, measure first and report the real gap. The 
   answers. The token after it is never consulted, which is what stopped a
   valueless `--branch` from reading the following `--dir` as a branch name.
 - The BARE form's disposition is declared SEPARATELY from the value's, in its
-  own field, because one function body in `planning.mjs` already runs both
-  side by side. In the body shared by `trace append` and `trace close`, a bare
-  `--step`, `--reviewer`, `--trigger` or `--role` refuses, while a bare
-  `--plan`, `--sha` or `--base` is dropped. One word for both axes would
-  either start refusing every shipped close that omits `--plan`, or extend the
-  drop to the refusals written against exactly the complete-looking event that
-  defeats attribution: a bare `--role` wrote a record with no role key, and the
-  renderer then aggregated it under the empty string. The two axes differ on
+  own field, because one flag set can need both: in `trace append` a bare
+  `--family` or `--event` refuses, while a bare `--plan`, `--sha` or `--base`
+  is dropped. The two axes differ on
   ordinary flags too - `release-bump.mjs`'s `--version` refuses a blank value
   and falls back on a bare one.
 - A new seam DECLARES its flags in `cadence-core/bin/lib/arg-contract.mjs`, one

@@ -141,8 +141,7 @@ score, hold no threshold, and run no seam to rank the phase.
 
 On "Read the code first", continue into `analyze` below, unchanged.
 
-On "Skip it", do NOT enter `analyze` at all - no resolve, no dispatch, no
-bracket. Say plainly that the pass was skipped and on which evidence, then take
+On "Skip it", do NOT enter `analyze` at all - no resolve, no dispatch. Say plainly that the pass was skipped and on which evidence, then take
 the plain conversational pass `analyze`'s failure arm describes, with the priors
 beside the goal, and continue at `close_gray_areas`. Skipping is a stated
 choice, never a silent degradation.
@@ -156,8 +155,7 @@ the blocking ones via the ask-user seam first, and do NOT bake an unverified
 scope premise (e.g. "port repo X") into the analyzer prompt.
 
 Dispatch `cad-assumptions-analyzer` via the spawn-agent seam
-(references/seam-spawn-agent.md), the bracket on its resolve:
-`--bracket-read ".planning/ROADMAP.md"`. Prior phases' decisions reach it as the
+(references/seam-spawn-agent.md). Prior phases' decisions reach it as the
 `<prior_decisions>` summary in the payload.
 
 When `planning.code_map`, read in `spend_gate`, is `true`, the payload carries a code map block, and one local scan with no model feeds it. Before the payload is assembled, make the scan once:
@@ -186,15 +184,6 @@ Analyze the codebase for Phase {N}: {phase_name}.
 <recalled_memory>{one line per recalled result: snippet - source file, phase (when present); omit this block on `none` or empty results}</recalled_memory>
 
 Follow your output format exactly.
-```
-
-The dispatch came back, so close its bracket before anything else. ONE line,
-whichever way it ended - when the agent failed or timed out, write what failed
-to a scratch file and add `--detail-file <path>`, and the seam closes it as a
-`checkpoint` instead of a `return`:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --phase <N> --plan cad-assumptions-analyzer --role cad-assumptions-analyzer --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
 ```
 
 Parse, by the contract's names:

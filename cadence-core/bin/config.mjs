@@ -334,7 +334,7 @@ function layersRead(group, advanced, key, catalog) {
 // --- dispatch ----------------------------------------------------------------
 // The preview: what a `set` of these pairs would do, with nothing written. Both sides come from one scratch copy of the
 // two layers, so the only difference between them is the change. GLOBAL_CONFIG is fixed at module load, so every read
-// of the copy is a child process pointed at it, and the real files, the plans and trace.jsonl are never touched.
+// of the copy is a child process pointed at it, and the real files and the plans are never touched.
 async function previewRead(tokens) {
   if (!tokens.length) fail('usage', 'preview needs key=value pairs after it: preview <key=value>...');
   const checked = checkPairs(tokens, false);
@@ -403,7 +403,7 @@ async function previewRead(tokens) {
       const answers = await Promise.all([
         ...candidates.map((key) => start('config.mjs', ['layers', '--key', key], scratch)),
         ...roles.map((role) => start('route.mjs', ['resolve', '--role', role, '--file', scratchRepo,
-          '--planning-root', join(cwd, '.planning'), '--no-record'], cwd)),
+          '--planning-root', join(cwd, '.planning')], cwd)),
       ]);
       const rows = {};
       candidates.forEach((key, i) => {

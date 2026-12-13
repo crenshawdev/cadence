@@ -59,7 +59,7 @@ lists under `--rerun`. ONE call answers both questions, so a part-finished phase
 costs no second read. The rail,
 stated once and holding for both paths: no step below dispatches a plan outside
 the dispatch set, on the sequential path or the parallel one. A skipped plan is
-never dispatched, so it gets no bracket, no `risk-check` range and no `diff`
+never dispatched, so it gets no recorded range, no `risk-check` range and no `diff`
 fire - that follows from not being dispatched and needs no rule of its own.
 Two things the dispatch set does NOT govern. The `plan-overlap` seam call in
 `choose_path` is a question about the phase's DECLARED plan files and stays
@@ -238,7 +238,7 @@ phase-level context before the plan-specific tail:
 
 A brief takes the place of the plan file and the two phase documents in what each executor reads.
 
-- **Compose.** The first time a plan needs one, make the run's scratch directory and print it: `D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "scratch dir: $D"`. Keep the printed path as a literal, because each Bash call starts with `$D` empty. Before each plan's dispatch, ahead of the resolve that carries its bracket, run this once and keep the path the answer names:
+- **Compose.** The first time a plan needs one, make the run's scratch directory and print it: `D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "scratch dir: $D"`. Keep the printed path as a literal, because each Bash call starts with `$D` empty. Before each plan's dispatch, ahead of its resolve, run this once and keep the path the answer names:
 
   ```
   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" brief --phase <N> --plan <k> --out-dir <the scratch directory>
@@ -246,8 +246,7 @@ A brief takes the place of the plan file and the two phase documents in what eac
 
   A parallel batch composes all its briefs before the batch's one message. The transcript gets the envelope and never the brief.
 - **Dispatch.** The shared files to read first are project `CLAUDE.md` alone, and the plan-specific tail names the brief file by that absolute path in place of the plan file, keeping the commit scope and the mode line. The surfaces bullet and the testing-policy line stay as they are. The executor reads that one file at that path even from a worktree. An executor that can't open it does no task and returns a `blocked` checkpoint naming the path, because the file's head is what names the plan file and the dispatch no longer does. That return owes no report file.
-- **Bracket.** The executor's resolve carries the same `--plan <k> --bracket-plan <k>`, and its `--bracket-read` value is `CLAUDE.md,<the brief path>`, so the read trace shows any later read of a full document. A batch member on the parallel path carries its own value on its own `dispatch` event, so no member's bracket names another's brief.
-- **Second dispatches.** A continuation and a re-dispatched remainder name that same brief file, unless that plan's executor came back `blocked` on it. Then that plan's next dispatch takes the arm below. After a first dispatch, where no task has run, it starts the plan fresh and names no report path. After a continuation or remainder it keeps what `handle_checkpoint` carries: the report path, the checkpoint outcome, "continue from task <k>" and the same pre-plan HEAD. A `risk_surface` fix pass names that same brief file in place of the plan file, under the same `blocked` exception, and keeps the other three things its own paragraph lists: the findings file's path, the instruction to fix the blocker and high findings only, and the instruction to append its fix row to the plan's report rather than rotate it. Its resolve carries the **Bracket** value above. When the coordinator has amended `PLAN-<k>.md`'s `files:` to cover a finding outside the lease, it runs the **Compose** call again into the same scratch directory before that dispatch, so the lease the brief shows is the one `lease-check` reads.
+- **Second dispatches.** A continuation and a re-dispatched remainder name that same brief file, unless that plan's executor came back `blocked` on it. Then that plan's next dispatch takes the arm below. After a first dispatch, where no task has run, it starts the plan fresh and names no report path. After a continuation or remainder it keeps what `handle_checkpoint` carries: the report path, the checkpoint outcome, "continue from task <k>" and the same pre-plan HEAD. A `risk_surface` fix pass names that same brief file in place of the plan file, under the same `blocked` exception, and keeps the other three things its own paragraph lists: the findings file's path, the instruction to fix the blocker and high findings only, and the instruction to append its fix row to the plan's report rather than rotate it. When the coordinator has amended `PLAN-<k>.md`'s `files:` to cover a finding outside the lease, it runs the **Compose** call again into the same scratch directory before that dispatch, so the lease the brief shows is the one `lease-check` reads.
 - **A refused or unreadable answer.** Print one line with what it names, and dispatch that plan with the plan file and the two phase documents, as the paragraphs above list them, because the full documents lose the executor nothing.
 
 Do NOT restate the executor's standing rules (atomic commit per task,
@@ -267,42 +266,25 @@ not here: `git worktree list --porcelain` gives the worktree root for branch
 `cadence/phase-<N>-plan-<k>`. On the workflow path above width 1 it lives in the
 run's scratch directory until its branch has merged.
 
-**The lifecycle bracket (both paths).** Every worker this workflow hands work to
-is bracketed in the joined run record. The DISPATCH half rides each executor's
-own resolve on the spawn-agent seam's routing step:
-`--plan <k> --bracket-plan <k> --bracket-read "CLAUDE.md,<the brief path>"`,
-and on a refused brief its `--bracket-read` value is
-`"CLAUDE.md,.planning/PROJECT.md,.planning/phases/<N>/CONTEXT.md,<the plan file>"`.
-The worker key is the plan NUMBER, not the role name, and `--plan <k>` beside it
-scopes the RISK FLOOR to this plan's own declared files
-(references/seam-spawn-agent.md's Routing block). Once that executor comes
-back, append the CLOSE:
+**The plan's range (both paths).** Once a plan's executor comes back
+`PLAN COMPLETE`, or the user ends a partial or cut-off plan with "Stop here", before
+its risk step, record the commits it landed in the phase's committed ranges file, so
+`risk-check status` owes that range a check:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --phase <N> --plan <k> --role cad-executor --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on that same return> --detail-file <path> [--replay]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" plan-range --phase <N> --plan <k> --first {pre-plan HEAD} --last HEAD
 ```
 
-`--replay` ONLY when the digest's `Commits:` read `none (already applied)`, and
-as the flag, never a `--detail` note.
-
-ONE line per executor. The detail, carried only for a checkpoint return, is the
-executor's own return line, written to a scratch file and passed by PATH
-(caller-derived text - references/conventions.md). `--plan`/`--bracket-plan` is
-the WORKER key that pairs a dispatch with its close, and `--role` is what the
-per-role totals group on. The rest of this line (an omitted `--agent-id`, the
-detail's `return` or `checkpoint`, a never-inferred `escalation`, the
-`SubagentStop` close, an omitted figure rather than `0`) is seam-spawn-agent.md's
-bracket rule. A worktree executor writes none of these lines - they are the
-ORCHESTRATOR's.
-
-The `phase_start` line in `git_guard` is the correlation-id ANCHOR, not a worker
-bracket: it takes no `--role`, `--tokens` or `--read`.
+A continuation keeps the same pre-plan HEAD, so the range is recorded once the
+plan completes. A fix pass records its own range under the key it ran under, its
+`--first` the HEAD before its dispatch. An empty range records nothing. A worktree
+executor makes no such call: it is the ORCHESTRATOR's.
 
 Handle the executor's return:
 - **complete** (`PLAN COMPLETE`) -> record the digest and the derived report
   path `<plandir>/records/reports/plan-<k>.md`. Do not open the file here; `summary`
   reads it. A digest whose `Commits:` reads `none (already applied)` is STILL
-  complete, and its close carries `--replay`.
+  complete.
 - **checkpoint** -> handle_checkpoint, then dispatch a fresh continuation.
 - **partial** (`PLAN PARTIAL`, a digest but no checkpoint) -> the report FILE
   is authoritative: open `<plandir>/records/reports/plan-<k>.md` for the task numbers
@@ -315,7 +297,8 @@ Handle the executor's return:
     - "Stop here - the tasks not done are listed as open items in the phase summary"
   On the first option, dispatch a fresh continuation executor for the
   remaining tasks (prompt carrying the report PATH and "continue from task
-  <k>", as in handle_checkpoint). On the second, the incomplete tasks become
+  <k>", as in handle_checkpoint). On the second, the plan's range is recorded
+  and its risk step runs as a completed plan's does, and the incomplete tasks become
   SUMMARY open items. Never silently re-run completed tasks.
 - **turn cap or unusable return** -> two things produce this state:
   the turn cap cut the dispatch, or the return is missing or unparseable.
@@ -327,8 +310,9 @@ Handle the executor's return:
   - options:
     - "Run the rest again - a fresh session does the tasks not yet committed and leaves the committed ones alone"
     - "Stop here - the tasks not done are listed as open items in the phase summary"
-  The first option re-dispatches the remainder. Never silently re-run a plan on
-  top of partial commits.
+  The first option re-dispatches the remainder. On the second, the plan's range is
+  recorded and its risk step runs as a completed plan's does. Never silently re-run a
+  plan on top of partial commits.
 
 **The worker key of a SECOND dispatch.** Three of those arms dispatch again, and
 the key is `<k>` - the plan number the first dispatch took, never a coined
@@ -338,7 +322,7 @@ carries, this plan's `risk-check run --plan` record and its fire receipt's
 `trace append --plan` (references/triage-gate.md) must be written with that ONE
 spelling.
 
-After each plan completes, Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/execute-review.md` (one consult site - this step), once per run, and run its risk step over the plan's committed range before the plan is reported done.
+After each plan completes or is stopped with "Stop here", Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/execute-review.md` (one consult site - this step), once per run, and run its risk step over the plan's committed range before the plan is reported done.
 
 **Reported done.** The plan is reported done once its risk step has settled.
 Print its done line, then rewrite the cursor before the next plan's dispatch:
@@ -396,10 +380,6 @@ Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/execute-close.md` (one consul
 - Second opinions only via review triggers.
 - STATE is not a log: git and SUMMARY.md are the record.
 - Read only the config keys named here; unknown keys are ignored.
-- THREE writers touch this run record's brackets and no fourth, as
-  seam-spawn-agent.md's bracket rule states them: the resolve's dispatch half,
-  the orchestrator's `trace close`, or for a wave's executors `workflow-run`'s
-  close, and the `SubagentStop` hook.
 - This workflow's coordinator issues no `Edit` or `Write` against a path
   outside `.planning/`, with two exceptions: the `choose_path` settings merge
   the user accepted through the ask-user seam, and a scratch file the steps

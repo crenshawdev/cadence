@@ -39,13 +39,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-revie
 A story's fire passes its sprint and story, and a sprint's own fire its sprint: a
 resolve given neither records nothing on an agile project.
 
-**ONE resolve per FIRE, owed before any backend is chosen.** This call appends
-the `routing/resolve` for the reviewer role, so a fire that skips it leaves no
-record that a review happened. The unit is the FIRE, never the dispatch: a panel
-naming two providers writes ONE resolve and two `provider/request` events
-against it, and a fire served by a cross-model provider ALONE, with no
-claude-subagent dispatched and no lifecycle bracket anywhere, still owes it.
-Step 4's "no lifecycle bracket" is about the BRACKET, never this line.
+**ONE resolve per FIRE, owed before any backend is chosen.** The unit is the
+FIRE, never the dispatch: a panel naming two providers takes ONE resolve, and a
+fire served by a cross-model provider ALONE still owes it.
 
 From the resolved bundle, keyed by this trigger's name, take the gate from its
 review map, the reviewer SET from its `reviewers` map (step 3), the reviewer's
@@ -133,22 +129,12 @@ provider in the set.
 - **any cross-model provider** (`openai` / `gemini` / `deepseek` / `deepinfra`, ...): an API
   call runs nothing, so this is the one backend that cannot resolve a reference
   itself. These rules bind whether or not you read the procedure below.
-  **This arm gets NO lifecycle bracket, deliberately**: the seam reads the
-  provider's OWN reported usage onto the `provider/request` event, in the
-  denomination `references/seam-review-provider.md` states, so under a panel
-  `cad-reviewer`'s per-role total in `trace render` covers the claude-subagent
-  voice ONLY. This trigger's tier and effort come off the STEP-1 LINE, and the
+  This trigger's tier and effort come off the STEP-1 LINE, and the
   tier indexes the provider's own `tiers` map, never a config read here. An
   `ok:false` reviewer is NAMED in one visible line, with its `reason`, before it
   is dropped. If dropping it EMPTIES the set, fall back to `claude-subagent`
   rather than return nothing, by RUNNING the `claude-subagent` arm in
-  `references/review-inline.md`, not merely naming it. The fallback inherits
-  that arm's bracket procedure whole: append its `lifecycle/dispatch`, dispatch
-  the resolved agent, and CLOSE the bracket the moment the returned object is
-  parsed, taking the `--detail-file` checkpoint arm when the dispatch failed,
-  returned nothing or returned something unparseable. Step 3 only says the set
-  is never empty; the close is owed HERE, or the fire stays `unpaired` in the
-  record for good.
+  `references/review-inline.md`, not merely naming it.
   The procedure is reached only on this branch: Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/review-cross-model.md`.
 
@@ -187,11 +173,9 @@ checker left.
 
 Once the survivor list is settled, record the outcome. The trace append and the
 reported line under it are the ADJUDICATED arm's alone: advisory and blocking
-fires keep writing exactly what they write today, so on a project that leaves
-`plan` at its advisory default `trace suggest` gets no rows about that gate. The
-ADJUDICATION RECORD is written on the BLOCKING arm as well, at the settle point
+fires keep writing exactly what they write today. The ADJUDICATION RECORD is written on the BLOCKING arm as well, at the settle point
 `references/triage-gate.md` names. The ADVISORY arm writes neither: its reviewer
-writes the findings file and closes its own bracket, and this session may end
+writes the findings file, and this session may end
 before the return lands, so nothing is positioned to rule. An advisory fire
 reads as unrecorded.
 
@@ -258,7 +242,7 @@ they overwrite. Gate `deferred` keeps today's names, `plan-<k>` per plan and
 `<command>-<short HEAD sha>` otherwise, and `--round 2`: its queue's cap counts
 `-r<n>` suffixes on disk. An `advisory` fire writes no record, so it keeps
 `REVIEW-<trigger>.md`, `-plan-<k>` per plan and `-phase` for a phase-end `diff`;
-`risk_surface` takes this grammar at every gate. Old `plan-<k>[-rN]` files are
+`risk_surface` and a story's `diff` take this grammar at every gate. Old `plan-<k>[-rN]` files are
 not renamed and still read.
 
 ### 6. Consequence (gate)

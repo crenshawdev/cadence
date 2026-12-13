@@ -137,6 +137,21 @@ export function addItem(backlog, fields) {
   return { backlog: { order: [...backlog.order, item.id], items: [...backlog.items, item] }, item };
 }
 
+/**
+ * An old-path todo as an item's name and outcome: a leading "(backlog)" tag comes off, the name is the first sentence, cut at a word near
+ * 100 characters when longer, and the outcome keeps the whole text. Mechanical; a todo that is only the tag keeps its text.
+ * @param {string} todo @returns {{name: string, outcome: string}}
+ */
+export function captureItem(todo) {
+  const whole = todo.replace(/^\s*\(backlog\)\s*/i, '').trim() || todo;
+  let name = (/^.*?[.!?](?=\s|$)/s.exec(whole)?.[0] ?? whole).replace(/\.$/, '').replace(/\s+/g, ' ') || whole;
+  if (name.length > 100) {
+    const cut = name.lastIndexOf(' ', 100);
+    name = `${name.slice(0, cut > 50 ? cut : 100).trimEnd()}…`;
+  }
+  return { name, outcome: whole };
+}
+
 /** The backlog with a story at the bottom of the order (D-12). @param {Backlog} backlog @param {string} entry @returns {Backlog} */
 export function appendEntry(backlog, entry) {
   return { order: [...backlog.order, entry], items: backlog.items };

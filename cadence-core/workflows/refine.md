@@ -72,10 +72,16 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story unhold --id <story
 </step>
 
 <step name="sizes">
-Step 4. Show every proposed story with its size, one line each, then ask once:
+Step 4. An acceptance line that needs a paid model run to check, such as
+`claude -p` or a live eval run, costs money each time it is checked. For each
+such line, say before the ask which story holds it, that it needs a model run,
+and how many runs one check of it takes.
+
+Ask once, the stories and their sizes inside the question itself, so the ask
+never goes out with no story shown:
 
 - header: "Sizes"
-- question: "Approve these sizes, or say which to change? Nothing is written until you approve."
+- question: "{one line per proposed story: its item, what it delivers, its size; and under it, for a line that needs model runs, `needs {N} model runs: {the line}`}\n\nApprove these sizes, or say which to change? Nothing is written until you approve."
 - options:
   - "Approve (recommended) - write the stories at these sizes"
   - "Change - I'll say which sizes change"
@@ -92,9 +98,16 @@ approves, so a size in a record is always one the user approved.
 </step>
 
 <step name="write">
-Step 5. For each item, write the `stories` list, in order, to a scratch file with
-the Write tool, a builds-on to an earlier story in the same list given as its
-place number, and run:
+Step 5. For each item, write `{"stories": [...]}`, in order, to a scratch file
+with the Write tool. Each story takes these fields and no others:
+- `delivers`: what it delivers, one text
+- `acceptance`: its acceptance lines, a list of texts
+- `files`: the files it will change, a list of repository-relative paths
+- `builds_on`: a list of story IDs like `ST-3`, or an earlier story in the same
+  list given as its place number, counted from 1
+- `size`: `S`, `M` or `L`, as approved in step 4
+
+`requirements` may be given too; left out, the story takes the item's. Then run:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog cut --id <item ID> --payload <file>

@@ -131,8 +131,8 @@ export function recordsPath(planningRoot, ...parts) {
  * What the records folder's own `.gitignore` holds. The rules sit beside the logs, so they move with them and edit
  * nothing outside `.planning/`. One rule per thing a log can leave: the live record, its generation, the claim sidecar
  * and its dated forms (a pid and a random suffix, so patterns), and the read record's two rotation temps.
- * The base names are spelled in lib/trace.mjs and lib/read-trace.mjs, which this module can't import (builtins only,
- * the read hook loads it), so planning-trace-ignore.test.mjs derives every name from those constants and asks git.
+ * The base names are spelled in lib/trace.mjs, and planning-trace-ignore.test.mjs derives every name from those
+ * constants and asks git. The read record is no longer written; its rules stay so an old one stays out of git.
  * `risk-carry/` is ignored because carried risk rulings are transient and never staged; the ledgers, the state file,
  * the carried deferred queue and the code map are committed, so nothing here names them.
  */

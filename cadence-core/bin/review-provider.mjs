@@ -7,25 +7,20 @@
 // Usage:
 //   review-provider.mjs review  --provider <openai|gemini|deepseek|deepinfra> --model <id>
 //                               [--effort <level>] [--payload <file>|-]
-//                               [--key-file <path>] [--trigger <name>]
-//                               [--sprint <file> [--story <file>]]
+//                               [--key-file <path>]
 //       payload (stdin/file): {instruction, artifact} -> {ok, findings[]}
-//       --trigger names the review trigger this call fired for; it rides the provider trace event. Optional.
 //   review-provider.mjs consult --provider <openai|gemini|deepseek|deepinfra> --model <id>
 //                               [--effort <level>] [--payload <file>|-]
-//                               [--key-file <path>] [--sprint <file> [--story <file>]]
+//                               [--key-file <path>]
 //       payload (stdin/file): {situation} -> {ok, angles[]}  (dead-end help)
 //   review-provider.mjs detect-models --provider <openai|gemini|deepseek|deepinfra> [--key-file <path>]
-// --sprint and --story name the agile path's sprint and story files, which an agile call records under; on an agile
-// project with neither the call records nothing
 // --key-file overrides the shared env-file path (config review.key_file); an
 // env-set key still wins over it. Omitted -> the XDG default.
 // The review payload (JSON, from --payload file or stdin) is:
 //   { "instruction": "<what to critique and how>",
 //     "artifact": "<the plan / diff / files to review>" }
 //
-// mergeLayers warnings[]: reviewConfig counts them onto the trace event; the other reads cache a bare number
-// a torn layer there just costs a default, and the trace beside the request already shows it
+// mergeLayers warnings[]: the reads cache a bare number; a torn layer there just costs a default
 'use strict';
 
 import fs from 'node:fs';
@@ -36,10 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { DONE, emit } from './lib/seam-io.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { measure } from './lib/surface-weight.mjs';
-import { appendEvent } from './lib/trace.mjs';
-import { cursorPhase } from './lib/phase-plans.mjs';
-import { judgeSprintStory } from './lib/project-homes.mjs';
-import { redactUrl, redactCredentials, redactOutbound, redactAndCap, REDACTION_MARK } from './lib/redact-url.mjs';
+import { redactOutbound, redactAndCap, REDACTION_MARK } from './lib/redact-url.mjs';
 import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
 import { isModelId } from './lib/model-id.mjs';
 
@@ -48,36 +40,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 // everything the caller reads is one JSON object on stdout, so the adjudicator parses one blob, never stderr
 function ok(obj) { emit({ ok: true, ...obj }); throw DONE; }
 
-// the trace subject for the running call, set first in each command and read by fail()
-// module-level because fail() is reached from sites without the command's locals; null means no command has begun
-/** @type {{command: string, provider: any, model: any, effort: any,
- *   trigger?: any, sprint?: string, story?: string, started: number, redactions?: number,
- *   usage?: ProviderUsage}|null} */
-let activeMeta = null;
-
-// one trace event per call, whichever site records first: traceProvider calls carry better detail than fail()
-let traceRecorded = false;
-
-/**
- * Open the trace bracket for one command, before anything can refuse.
- * Returns the meta so each command passes it as an argument, not module state.
- * @param {string} command
- * @param {{provider: any, model: any, effort: any, trigger?: any, sprint?: string, story?: string}} subject
- */
-function beginProviderCall(command, subject) {
-  activeMeta = { command, ...subject, started: Date.now() };
-  traceRecorded = false;
-  return activeMeta;
-}
-
 // hint rides as a conditional key, so an absent one adds no key
-// it stays out of traceProvider on purpose: advice for the terminal, not a fact about what happened
 function fail(reason, detail, hint) {
-  // trace first, then emit: traceProvider never throws or speaks, so the caller reads the same thing either way
-  if (activeMeta && !traceRecorded) {
-    // detail is a string everywhere except http, whose object would render [object Object]; http records itself first
-    traceProvider(activeMeta, reason, typeof detail === 'string' && detail ? detail : reason);
-  }
   emit({ ok: false, reason, detail: detail || null, ...(hint ? { hint } : {}) });
   throw DONE;
 }
@@ -98,9 +62,6 @@ const NEEDS = {
   '--model': 'a model id after it: --model <id>',
   '--effort': 'a reasoning effort after it: --effort <name>',
   '--payload': 'a payload file after it: --payload <file> (or omit it for stdin)',
-  '--trigger': 'a trigger name after it: --trigger <name>',
-  '--sprint': 'a sprint file after it: --sprint <file>',
-  '--story': 'a story file after it: --story <file>',
   '--key-file': 'a path after it: --key-file <env file>',
 };
 
@@ -245,7 +206,7 @@ export function estimatePromptTokens(...parts) {
 // rewrote `const token = getToken();` and a reviewer can't review code it was never shown
 // it lives in redact-url, not here: a security regex copied across sites drifts
 // by shape, not a prefix list, so a bare key with no name beside it isn't caught: it lowers exposure, no more
-// the count comes back with the text so the envelope and the run record can say the payload shrank
+// the count comes back with the text so the envelope can say the payload shrank
 // the count is a lower bound: a span can collapse onto an existing mark, so change is judged by comparing strings
 /**
  * @param {string} s @returns {{text: string, redactions: number}}
@@ -274,96 +235,6 @@ function assertUnderCap(...parts) {
     fail('over-cap', `payload is ~${est} estimated tokens, over review.max_prompt_tokens (${cap})`,
       'send this reviewer less - a narrower diff or one file rather than the whole range - or raise review.max_prompt_tokens for this repo, then re-run');
   }
-}
-
-// the provider family of the joined run record. A dropped reviewer has to be named, and the prose mandate failed twice
-// brackets a call, not a request: the five no-network drop-outs wrote nothing, so a shrunk panel looked normal
-
-// the repo+global config, read once per process and bound with its warnings
-// mergeLayers warnings[]: a torn layer defaults the tier lookup and timeout, so a non-zero count rides the trace event
-// its own read on purpose: the memoized helpers above cache a number and discard the config object
-let reviewConfigCache = null;
-function reviewConfig() {
-  if (reviewConfigCache === null) {
-    try {
-      const { config, warnings } = mergeLayers('.planning/config.json');
-      reviewConfigCache = {
-        config: config && typeof config === 'object' ? config : {},
-        warnings: Array.isArray(warnings) ? warnings : [],
-      };
-    } catch {
-      reviewConfigCache = { config: {}, warnings: [] };
-    }
-  }
-  return reviewConfigCache;
-}
-
-/**
- * The trigger tier this model id was resolved from, by reverse lookup over `review.providers.<name>.tiers`.
- * The seam is never told the tier, and a --tier flag would change the CLI contract at every prose callsite.
- * `null` when no tier has this value, which is a hand-passed model or detect-models. Never a guess.
- * @param {any} provider @param {any} model @returns {string|null}
- */
-function tierOf(provider, model) {
-  if (typeof provider !== 'string' || typeof model !== 'string' || !model) return null;
-  const { config } = reviewConfig();
-  const review = config.review;
-  const providers = review && typeof review === 'object' ? review.providers : null;
-  const spec = providers && typeof providers === 'object' ? providers[provider] : null;
-  const tiers = spec && typeof spec === 'object' ? spec.tiers : null;
-  if (!tiers || typeof tiers !== 'object' || Array.isArray(tiers)) return null;
-  for (const [tier, id] of Object.entries(tiers)) if (id === model) return tier;
-  return null;
-}
-
-/**
- * Record one `provider`/`request` event. `detail` makes it a degradation: this reviewer dropped out and the panel
- * is smaller than asked. An empty findings set isn't one.
- *
- * Never throws, never writes to a stream, never touches the caller's envelope.
- * @param {{command: string, provider: any, model: any, effort: any,
- *   trigger?: any, sprint?: string, story?: string, started: number, redactions?: number,
- *   usage?: ProviderUsage}} meta
- * @param {string} outcome the fail() reason, or 'ok'
- * @param {string} [detail]
- */
-function traceProvider(meta, outcome, detail) {
-  // marked before the attempt: one event per call, so a failed write mustn't license a second from fail()
-  traceRecorded = true;
-  try {
-    const root = '.planning';
-    // a named sprint's file takes the phase's slot and the story's the plan's; with no sprint the cursor's phase, and with
-    // neither no phase, so nothing is recorded: an agile project has no cursor
-    const phase = meta.sprint ?? cursorPhase(root);
-    if (phase === null || phase === undefined) return;
-    const { warnings } = reviewConfig();
-    appendEvent(root, {
-      phase,
-      family: 'provider',
-      event: 'request',
-      ...(meta.story ? { plan: meta.story } : {}),
-      command: meta.command,
-      provider: typeof meta.provider === 'string' ? meta.provider : null,
-      model: typeof meta.model === 'string' ? meta.model : null,
-      effort: typeof meta.effort === 'string' ? meta.effort : null,
-      // which trigger fired this call; absent when none, and never a second event, which would double-count reviews
-      ...(typeof meta.trigger === 'string' && meta.trigger.trim()
-        ? { trigger: meta.trigger.trim() } : {}),
-      tier: tierOf(meta.provider, meta.model),
-      duration_ms: Date.now() - meta.started,
-      outcome,
-      ...(detail ? { degraded: true, detail: String(detail).slice(0, 200) } : {}),
-      ...(warnings.length ? { config_warnings: warnings.length } : {}),
-      // how many spans the fence removed, only when non-zero; never the spans themselves, which would be the leak
-      ...(typeof meta.redactions === 'number' && meta.redactions > 0
-        ? { redactions: meta.redactions } : {}),
-      // what the provider says the call cost, only when real: no usage writes neither key, so old events read unknown
-      // usage is the normalized input/output pair, usage_raw the provider's own object; never summed with the host's
-      ...(meta.usage ? { usage: meta.usage.normalized } : {}),
-      ...(meta.usage && meta.usage.raw !== undefined
-        ? { usage_raw: meta.usage.raw } : {}),
-    });
-  } catch { /* a record of a call may never change the call */ }
 }
 
 // the transport reference and its one test seam: every failure we degrade on is past the call, so tests stub the wire
@@ -447,15 +318,14 @@ function request(urlStr, { method = 'GET', headers = {}, body = null } = {}) {
 /**
  * The one mapping from a rejected request() to its degradation reason, shared by both callers.
  * A rejection the ceiling tagged is `over-response`; anything else is a socket failure and stays `transport`.
- * They're distinct because the trace and the caller must tell a provider that flooded us (not a review) from a
+ * They're distinct because the caller must tell a provider that flooded us (not a review) from a
  * dead socket (worth a retry).
  * Never returns in practice: fail throws DONE.
- * @param {any} meta @param {any} e
+ * @param {any} e
  */
-function failRequest(meta, e) {
+function failRequest(e) {
   const over = !!(e && e[OVER_RESPONSE]);
   const reason = over ? 'over-response' : 'transport';
-  traceProvider(meta, reason, e.message);
   // one reason is retryable, the other means this provider returns something that isn't a review, so the hints differ
   fail(reason, e.message, over
     ? 'this provider sent back more than the seam will read - ask it for less (a smaller artifact, or a lower effort), or name a different model for this reviewer, then re-run'
@@ -559,56 +429,6 @@ export function stripForGemini(node) {
   return node;
 }
 
-// what the provider says the call cost, a different denomination from the host's roles.tokens, so never summed with it
-// usage and usage_raw are written together, and neither when the response carried none, never a zero
-// usage is the normalized pair to sum across a panel; usage_raw is the provider's own object, untranslated
-
-// the bound on usage_raw: a provider chose those bytes and the record is capped at MAX_TRACE_BYTES (1 MiB)
-// over it the normalized pair still rides and the raw object drops
-const MAX_USAGE_RAW_CHARS = 2048;
-
-/**
- * One token count, or `undefined` where the provider sent something that is not
- * one. Negative is refused with non-numeric: a count below zero is not a count.
- * @param {any} v @returns {number|undefined}
- */
-function tokenCount(v) {
-  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
-}
-
-/**
- * @typedef {{normalized: {input?: number, output?: number}, raw?: any}} ProviderUsage
- */
-
-/**
- * Build the usage an adapter read into the event's shape, or undefined when nothing real was read (absent, not zero).
- * @param {any} usage the provider's own usage object, as returned
- * @param {any} input @param {any} output
- * @returns {ProviderUsage|undefined}
- */
-function usageOf(usage, input, output) {
-  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return undefined;
-  const i = tokenCount(input);
-  const o = tokenCount(output);
-  if (i === undefined && o === undefined) return undefined;
-  let raw;
-  try {
-    const rendered = JSON.stringify(usage);
-    // two gates, raw rides only past both; size comes first so the wide rules never run on more than MAX_USAGE_RAW_CHARS
-    // the second is the full credential rules, not the narrow fence: a hostile 200 carrying `"secret": "v"`, a pair
-    // the fence lets through, would otherwise land a credential in trace.jsonl
-    // dropped whole, not kept redacted: a credential-shaped span means it isn't usage
-    if (typeof rendered === 'string' && rendered.length <= MAX_USAGE_RAW_CHARS
-      && redactCredentials(redactUrl(rendered)) === rendered) raw = usage;
-  } catch { /* unserializable (a cycle, a BigInt): the normalized pair still rides */ }
-  return {
-    normalized: {
-      ...(i !== undefined ? { input: i } : {}),
-      ...(o !== undefined ? { output: o } : {}),
-    },
-    ...(raw !== undefined ? { raw } : {}),
-  };
-}
 
 // every adapter reads a provider's /models list through here: a null or non-object entry, or a list that is no array,
 // is dropped instead of throwing, so detect-models still returns the valid ids
@@ -649,10 +469,6 @@ function chatCompletionsAdapter(base) {
     extractText(json) {
       const content = json?.choices?.[0]?.message?.content;
       return typeof content === 'string' ? content : undefined;
-    },
-    extractUsage(json) {
-      const u = json?.usage;
-      return usageOf(u, u?.prompt_tokens, u?.completion_tokens);
     },
     detectRequest() { return { path: '/models', method: 'GET' }; },
     extractModels(json) { return listedIds(json?.data, (m) => m.id); },
@@ -695,10 +511,6 @@ export const ADAPTERS = {
       return text;
     },
     // output_tokens already includes the reasoning tokens; the details object is a breakdown, not an addition
-    extractUsage(json) {
-      const u = json?.usage;
-      return usageOf(u, u?.input_tokens, u?.output_tokens);
-    },
     detectRequest() { return { path: '/v1/models', method: 'GET' }; },
     extractModels(json) { return listedIds(json?.data, (m) => m.id); },
   },
@@ -729,16 +541,6 @@ export const ADAPTERS = {
         for (const p of parts) if (typeof p.text === 'string') return p.text;
       }
       return undefined;
-    },
-    // usageMetadata's candidatesTokenCount excludes thinking tokens, unlike OpenAI and DeepSeek, so output adds
-    // thoughtsTokenCount back, or a thinking reviewer reads short against the same work on another provider
-    extractUsage(json) {
-      const u = json?.usageMetadata;
-      const answer = tokenCount(u?.candidatesTokenCount);
-      const thoughts = tokenCount(u?.thoughtsTokenCount);
-      const output = answer === undefined && thoughts === undefined
-        ? undefined : (answer ?? 0) + (thoughts ?? 0);
-      return usageOf(u, u?.promptTokenCount, output);
     },
     detectRequest() { return { path: '/v1beta/models', method: 'GET' }; },
     extractModels(json) {
@@ -874,18 +676,17 @@ function resolveProvider(opts, cmdName) {
   return { provider, adapter, key, warnings };
 }
 
-// one request through the transport, or a degrading exit: a transport throw and a non-2xx both record and unwind here
+// one request through the transport, or a degrading exit: a transport throw and a non-2xx both unwind here
 // the one sender for the structured commands and detect-models; reqSpec carries no body for a GET
-async function send(adapter, key, reqSpec, meta) {
+async function send(adapter, key, reqSpec) {
   const { path: p, method, body } = reqSpec;
   let res;
   try {
     res = await request(adapter.base + p, { method, headers: adapter.authHeaders(key), body });
   } catch (e) {
-    failRequest(meta, e);
+    failRequest(e);
   }
   if (res.status < 200 || res.status >= 300) {
-    traceProvider(meta, 'http', `HTTP ${res.status}`);
     fail('http', { status: res.status, body: bodyExcerpt(res.raw) },
       HTTP_HINT);
   }
@@ -894,23 +695,16 @@ async function send(adapter, key, reqSpec, meta) {
 
 // run a structured-output request through the transport, extract and parse, or degrade via fail()
 // schema validation is the caller's, since review and consult assert different shapes
-// meta is the trace event's subject, stamped with started by the caller so one event covers the whole call
-// each degrading exit records itself right before the fail() that unwinds; success records nothing
-async function callStructured(adapter, key, reqSpec, meta) {
-  const res = await send(adapter, key, reqSpec, meta);
-  // set before the degrading exits: a call that burned its budget and came back unusable still has to show its cost
-  // it reads the raw response because this frame is the only one holding it; http and pre-request refusals set nothing
-  meta.usage = adapter.extractUsage(res.json);
+async function callStructured(adapter, key, reqSpec) {
+  const res = await send(adapter, key, reqSpec);
   const text = adapter.extractText(res.json);
   if (typeof text !== 'string') {
-    traceProvider(meta, 'no-output', 'no text in provider response');
     fail('no-output', 'no text in provider response',
       'the provider answered with no text at all - re-run once, and name a different model for this reviewer if it repeats');
   }
   try {
     return JSON.parse(text);
   } catch (e) {
-    traceProvider(meta, 'bad-json', e.message);
     fail('bad-json', e.message,
       'this model returned prose where JSON was asked for - name a model that honours structured output for this reviewer, then re-run');
   }
@@ -919,10 +713,6 @@ async function callStructured(adapter, key, reqSpec, meta) {
 async function cmdReview(opts) {
   // first act, before anything can refuse: resolveProvider and the payload checks unwind through fail(), which needs it
   // it's opts.provider, not the resolved one, because bad-provider has none
-  sprintStoryRefusal(opts, 'review');
-  const meta = beginProviderCall('review',
-    { provider: opts.provider, model: opts.model, effort: opts.effort,
-      trigger: opts.trigger, sprint: opts.sprintRel, story: opts.storyRel });
   const { provider, adapter, key, warnings } = resolveProvider(opts, 'review');
   const payload = await readPayload(opts);
   if (!payload || typeof payload.instruction !== 'string' || typeof payload.artifact !== 'string') {
@@ -933,31 +723,26 @@ async function cmdReview(opts) {
   // build the request from the fenced strings only: payload.artifact past here would route raw bytes around the fence
   const instruction = fence(payload.instruction);
   const artifact = fence(payload.artifact);
-  meta.redactions = instruction.redactions + artifact.redactions;
+  const redactions = instruction.redactions + artifact.redactions;
   assertUnderCap(instruction.text, artifact.text);
   const parsed = await callStructured(adapter, key, adapter.structuredRequest({
     model: opts.model, effort: opts.effort,
     system: instruction.text, user: artifact.text,
     schema: FINDING_SCHEMA, schemaName: 'cadence_review',
-  }), meta);
+  }));
   const bad = validateFindings(parsed);
   if (bad) {
-    traceProvider(meta, 'bad-shape', bad);
     fail('bad-shape', bad,
       'the provider parsed as JSON but not as a findings list - re-run once, and name a different model for this reviewer if it repeats');
   }
   // an empty findings set is ok with no degraded flag: a reviewer that found nothing isn't a drop-out
-  traceProvider(meta, 'ok');
-  // redactions rides the envelope on the trace event's non-zero-only rule, so the caller can say it was fenced
+  // redactions rides the envelope only when non-zero, so the caller can say it was fenced
   ok({ provider, model: opts.model, findings: parsed.findings,
-    ...(meta.redactions > 0 ? { redactions: meta.redactions } : {}),
+    ...(redactions > 0 ? { redactions } : {}),
     ...(warnings.length ? { warnings } : {}) });
 }
 
 async function cmdConsult(opts) {
-  sprintStoryRefusal(opts, 'consult');
-  const meta = beginProviderCall('consult',
-    { provider: opts.provider, model: opts.model, effort: opts.effort, sprint: opts.sprintRel, story: opts.storyRel });
   const { provider, adapter, key, warnings } = resolveProvider(opts, 'consult');
   const payload = await readPayload(opts);
   if (!payload || typeof payload.situation !== 'string') {
@@ -965,7 +750,7 @@ async function cmdConsult(opts) {
       'fix the file --payload names so it holds that key as a string, then re-run - a caller that hand-built this file is the usual cause');
   }
   const situation = fence(payload.situation);
-  meta.redactions = situation.redactions;
+  const redactions = situation.redactions;
   assertUnderCap(situation.text);
   const system =
     'You are a second-opinion consultant to an engineer stuck at a dead-end. ' +
@@ -977,29 +762,23 @@ async function cmdConsult(opts) {
     model: opts.model, effort: opts.effort,
     system, user: situation.text,
     schema: CONSULT_SCHEMA, schemaName: 'cadence_consult',
-  }), meta);
+  }));
   const bad = validateConsult(parsed);
   if (bad) {
-    traceProvider(meta, 'bad-shape', bad);
     fail('bad-shape', bad,
       'the provider parsed as JSON but not as an angles list - re-run once, and name a different model for this consult if it repeats');
   }
-  traceProvider(meta, 'ok');
   ok({ provider, model: opts.model, angles: parsed.angles,
-    ...(meta.redactions > 0 ? { redactions: meta.redactions } : {}),
+    ...(redactions > 0 ? { redactions } : {}),
     ...(warnings.length ? { warnings } : {}) });
 }
 
 async function cmdDetect(opts) {
   const provider = opts.provider;
-    // detect-models has no model or effort, so tier is null by construction
-    // don't read opts here, or a --model this command never sends would get recorded
-  const meta = beginProviderCall('detect-models', { provider, model: null, effort: null });
   const adapter = adapterFor(provider);
   const { key, warnings: keyWarnings } = keyFor(provider, opts['key-file']);
-  const res = await send(adapter, key, adapter.detectRequest(), meta);
+  const res = await send(adapter, key, adapter.detectRequest());
   const ids = adapter.extractModels(res.json);
-  traceProvider(meta, 'ok');
   const env = detectEnvelope(provider, ids);
   const warnings = [...keyWarnings, ...(env.warnings || [])];
   ok(warnings.length ? { ...env, warnings } : env);
@@ -1052,29 +831,8 @@ export function detectEnvelope(provider, ids, hintsFile) {
   return warnings.length ? { provider, models, warnings } : { provider, models };
 }
 
-/**
- * Judge the sprint and story flags before the call's trace bracket opens, so a refusal writes no event. Their paths ride
- * `opts` as `sprintRel` and `storyRel`. fail() throws, so a refused call never returns here.
- * @param {Record<string, any>} opts @param {string} cmd
- */
-function sprintStoryRefusal(opts, cmd) {
-  const judged = judgeSprintStory('.planning', opts.sprint, opts.story);
-  if (judged.ok === false) {
-    fail('bad-args', `${cmd} ${judged.reason}`,
-      'name a plain file inside the agile folder for each, with no space or comma in its path, and give --sprint with --story - then re-run');
-  }
-  else {
-    opts.sprintRel = judged.sprint;
-    opts.storyRel = judged.story;
-  }
-}
-
 /** @param {string[]} [argv] */
 async function main(argv) {
-  // cleared per invocation: the test harness runs several commands in one process, and a stale bracket
-  // would record fail('bad-command') against a subject this call never had
-  activeMeta = null;
-  traceRecorded = false;
   const { cmd, opts, badArg } = parseArgs(argv || process.argv.slice(2));
   // the argument-shape refusal comes first: a flag with nothing usable after it is a malformed call, not bad-provider
   if (badArg) fail('bad-args', badArg,

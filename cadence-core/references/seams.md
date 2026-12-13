@@ -14,7 +14,7 @@ that ONE file, and leave the other two unopened.
   answer, structured choice or open prose. Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/seam-ask-user.md`.
 - **spawn-agent** - a workflow dispatches work to a fresh-context subagent,
-  which includes routing that dispatch and bracketing it on the record. Read
+  which includes routing that dispatch. Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/seam-spawn-agent.md`.
 - **call-review-provider** - the review subsystem reaches a cross-model
   reviewer over HTTPS. The default `claude-subagent` backend does NOT use this
@@ -30,9 +30,7 @@ display-convention-never-a-pre-selection clause; the option and question caps;
 never fabricating or defaulting an answer the seam was to collect; the
 deliberate no-default decisions.
 
-**`seam-spawn-agent.md`** - the bracket rule (`The bracket rides the resolve.`),
-which is where the close half's `--tokens` and `--turns` discipline is stated,
-once; the relay rule for the `warnings[]` a `route.mjs resolve` returns;
+**`seam-spawn-agent.md`** - the relay rule for the `warnings[]` a `route.mjs resolve` returns;
 Routing (the quality bundle), the risk floor's `--phase`/`--plan` scoping,
 and the retired-key warning that opens the migration instead of being relayed;
 Concurrent dispatch; the `maxTurns` turn bound and the two producers of an

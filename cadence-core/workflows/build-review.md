@@ -132,7 +132,8 @@ fix's own refs: the base is the `first` of the open range the start form answere
 the fix's dispatch, as step 9a takes it, and the head is HEAD after the close.
 
 The gate comes from the fire's own resolve. `off` fires nothing. `advisory` fires
-and the run goes on to the check. The other gates act as `references/triage-gate.md`
+and the run goes on to the check, its findings file named by the refs,
+`REVIEW-diff-<short first>-<short last>.md`. The other gates act as `references/triage-gate.md`
 routes them.
 
 A fix a gate calls for, a blocking FAIL's or the findings the user picked under
@@ -158,8 +159,8 @@ ones a continuation takes, and the fix's own range in a fix round.
   cwd, where the clone's shas don't resolve, and an unresolved reference comes back as
   a false blocker on every fire. The reference is the text
   `git -C <dir> diff <first>..<last>`, with `<dir>` and both ends filled in. That
-  one text is the artifact the reviewer resolves, the value of the inline bracket's
-  `--read`, and the string the workflow path passes as `artifact`, whichever path
+  one text is the artifact the reviewer resolves, the reference the inline payload
+  names, and the string the workflow path passes as `artifact`, whichever path
   `references/review-triggers.md` step 4 sends the fire down. In the build's six files' every
   `git -C <dir>` command, step 9a's and step 5f's included, `<dir>` is filled in
   single-quoted, a `'` inside it written as `'\''`, because a clone's directory may

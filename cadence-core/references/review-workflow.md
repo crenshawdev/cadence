@@ -33,12 +33,10 @@ Otherwise end the turn.
 The notice holds no finding text. The seam reads the run file whole, `workflows/<Run ID>.json` under the session directory `Transcript dir` names, and the findings and rulings from the run's journal beside it, `subagents/workflows/<Run ID>/journal.jsonl`, which it finds from the run file.
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" workflow-run --phase <N> --run-file <run file> --out-dir <the scratch directory printed in step 1> --payload-ref <the payload reference step 2 assembled> [--plan-reads "<k>=<path>,<input>;..."] [--answers-file <path>] [--notice-tokens <n> --notice-turns <n> --notice-duration-ms <n>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" workflow-run --phase <N> --run-file <run file> --out-dir <the scratch directory printed in step 1> [--answers-file <path>]
 ```
 
-A story's run passes `--sprint <sprint>` in place of `--phase`, and `--plan-reads` names each story by the token key `review-panel` was given, which holds no `/` (not a path, as a wave's `--plans` takes).
-
-The same call bills the run before it judges anything, so a killed or refused run still pays for its agents: one bracket per agent in the run file. Reviewers bill under `cad-reviewer`, checkers under `review-checker` and a provider wrapper under `review-provider-wrapper`. Pass `--plan-reads` with one `<k>=<path>,<input>` per `plans` entry that carried `input`, joined by `;`, from that entry's `plan`, `path` and `input`, so that plan's reviewer and its checkers bill what they were handed. Leave the flag off when no `plans` entry carried `input`. Write no bracket by hand; calling it again is safe, because a run is billed once. When the run file cannot be read or holds no agent rows, pass the notice's totals (its tokens, tool uses and duration in ms, as plain whole numbers) and it bills them as one `review-workflow` bracket.
+A story's run passes `--sprint <sprint>` in place of `--phase`. Calling it again is safe.
 
 A provider voice runs through a wrapper agent that retypes the envelope, so the seam judges the voice on the envelope file, which wins. A finding whose checked copy differs from the file, or that the agent left out, lands in `unruled`, and a retyped finding the file does not hold is dropped. With no readable envelope the seam uses the agent's own return. `notes` names each of these, `providers` says which source each voice came from, and a provider that reports `ok:false` is in `dropped` with its reason.
 
@@ -71,4 +69,4 @@ The launch ends the turn at every site, and the notice resumes the step that fir
 
 ## Two notices close together
 
-Two fires can be running at once. Each keeps its own scratch directory and its own run file, and a notice is handled only against its own fire: its `Run ID`, its directory, its label. Run step 3's call as each notice arrives, since that bills the run. A triage question ends the turn, so a second notice that arrives meanwhile waits: its survivors are presented after the first's answer is applied, one question at a time, each naming its trigger and discriminator. Nothing is merged across fires.
+Two fires can be running at once. Each keeps its own scratch directory and its own run file, and a notice is handled only against its own fire: its `Run ID`, its directory, its label. Run step 3's call as each notice arrives. A triage question ends the turn, so a second notice that arrives meanwhile waits: its survivors are presented after the first's answer is applied, one question at a time, each naming its trigger and discriminator. Nothing is merged across fires.

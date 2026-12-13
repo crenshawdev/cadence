@@ -102,7 +102,7 @@ function cmdCiteCount(dir, opts) {
   };
 
   // appended before the envelope is emitted, like cmdRiskCheckRun; in-code so the coordinator doesn't retype figures
-  // `outcome` is one of FAMILIES, so this lands where renderTrace counts; no role or tokens, nothing bills a worker
+  // `outcome` is one of FAMILIES, so this lands where renderTrace counts it
   // phase is the caller's own spelling, as `trace append --phase` stores it: key() stringifies both sides
   // appendEvent never throws, so its {written, reason} rides the envelope: that's how a caller learns of a drop
   const res = appendEvent(dir, {

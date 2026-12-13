@@ -1,14 +1,16 @@
 ---
 name: cad-backlog
-description: "Shows the agile backlog in order, and moves one entry: to the top, to a position, or before or after another entry, or drops one item"
-argument-hint: "[<entry> to top | <entry> to <position> | <entry> before <entry> | <entry> after <entry> | drop <item>]"
+description: "Shows the agile backlog in order, and moves one entry: to the top, to a position, or before or after another entry, drops one item, or changes one item's done-when lines"
+argument-hint: "[<entry> to top | <entry> to <position> | <entry> before <entry> | <entry> after <entry> | drop <item> | edit <item> <done-when lines>]"
 allowed-tools:
+  - Write
   - AskUserQuestion
   - PushNotification
 ---
 
 <objective>
-Show the backlog in order, or make one move in it, or drop one item. Only `agile.mjs` writes the
+Show the backlog in order, or make one move in it, drop one item, or change
+one item's done-when lines. Only `agile.mjs` writes the
 backlog file: the user orders it through this command and never edits it, and
 this command never reaches it with any other tool.
 </objective>
@@ -28,7 +30,7 @@ this command never reaches it with any other tool.
 
    With no argument, that is the whole run.
 
-2. **Move or drop.** Only when the argument names one. The user gives an entry and one
+2. **Move, drop or edit.** Only when the argument names one. The user gives an entry and one
    placement: to the top, to a position, or before or after another entry.
    Make exactly one of these calls:
 
@@ -46,6 +48,16 @@ this command never reaches it with any other tool.
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog drop --id <item>
    ```
 
+   An edit takes one item, never a story, and the new done-when lines the user
+   gives, which replace its old ones whole. Write the payload, a JSON object
+   `{"done_when": [<one string per line>]}`, to a scratch file with the Write
+   tool, and pass its PATH; never put the lines in the command line. The copy
+   each open sprint holds changes with the item; a closed sprint keeps its own:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog edit --id <item> --payload <path>
+   ```
+
    On `ok:false`, print `detail` and `hint`. The script has left the backlog
    file unchanged, so stop.
 
@@ -57,7 +69,9 @@ this command never reaches it with any other tool.
 
    Unless it is false, stage ONLY `.planning/agile/backlog.json` and commit it
    by path with `docs: reorder the backlog`, or `docs: drop <item> from the
-   backlog` after a drop (protected-branch guard applies,
+   backlog` after a drop, or `docs: change <item>'s done-when lines` after an
+   edit, with `.planning/agile/sprints/<n>/sprint.json` for each number in its
+   `sprints` added to the paths (protected-branch guard applies,
    `references/git-guard.md` rail 1):
    `git commit -m "docs: reorder the backlog" -- .planning/agile/backlog.json`.
    When `git ls-files --deleted -- .planning/agile/backlog.md` prints that path,
@@ -65,7 +79,7 @@ this command never reaches it with any other tool.
    lands with the backlog.
    When it is false, make no commit. Then show the new order as step 1 does.
 
-   An argument that isn't one move or one drop is asked about once, in plain words, never
+   An argument that isn't one move, one drop or one edit is asked about once, in plain words, never
    guessed, and the run ends on the question.
 
 Before any question to the user, send one `PushNotification` naming the

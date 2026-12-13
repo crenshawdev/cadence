@@ -1,6 +1,6 @@
 // @ts-check
 // what a `--plan` value may be, stated once for the two `risk-check` faces
-// `run` used requireInt but `status` takes any bracketed key, so `1-fix` left a blocking gate no argv could satisfy
+// `run` used requireInt but `status` takes any worker key, so `1-fix` left a blocking gate no argv could satisfy
 //   a non-string     a valueless `--plan` parses as `true` and Number(true) is 1, so it hit the first plan
 //   empty or blank   identifies nothing, so it would join the no-plan row
 //   outer whitespace `trace append` stores it untrimmed, so ` 1` and `1` would be two rows

@@ -1,8 +1,8 @@
 <purpose>
 Read the phase goal (plus CONTEXT.md if /cad-context ran) -> spawn cad-planner
 -> optional cad-plan-checker gate -> fire the `plan` review trigger -> commit
-docs. Research is /cad-context's job; second opinions belong to the review
-subsystem.
+docs, all inside the plan-phase workflow. Research is /cad-context's job; second
+opinions belong to the review subsystem.
 </purpose>
 
 <process>
@@ -27,116 +27,60 @@ Parse `$ARGUMENTS`:
   closed - no active cycle. /cad-phase add opens the next one."
 - `--skip-check` - skip the plan-checker gate even when workflow.plan_check
   is true.
-- `--inline` - plan in the main context instead of spawning cad-planner.
-  Honored only for small phases (see route).
+- `--inline` - retired in 5.1.0: cad-planner writes every plan. Print "--inline
+  is retired: cad-planner writes every plan now." and go on as without it.
 - `--gaps` - Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-gaps.md`
-  and follow it (it rejoins at spawn_planner).
-
-Read config through the seam - one call for every key this workflow uses:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get \
-  workflow.plan_check workflow.inline_plan_threshold workflow.max_plan_tasks \
-  workflow.max_plan_bytes \
-  planning.commit_docs \
-  git.protected_branches git.on_protected \
-  git.base_branch memory.backend testing.scope planning.code_map
-```
-
-`testing.scope` set means the project accepted a testing policy. Then run, once:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" test-policy check --root .
-```
-
-Hold `gate_found`. `ok:false` with `gate_found: false` means no gate yet and is
-not a stop. Any other failing answer has `gate_found: null`: relay its `detail` and
-plan without the CI task until it is fixed. Unset, make no call.
-
-Then size the phase, BEFORE any planner dispatch:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" plan-size --phase {N} \
-  --max-reqs 12 --max-tasks {workflow.max_plan_tasks}
-```
-
-A `phase-too-big` entry in `over` goes to `too_big` below WITHOUT dispatching
-the planner. `--max-reqs 12` is a fixed rail, not a config key.
-`requirements_found: false` is NOT zero: a phase with no ROADMAP detail block is
-unmeasured and never compared.
+  and follow it (it rejoins at prep).
 </step>
 
-<step name="load_phase">
-Once N is known, fire steps 1-3 in one message and evaluate the stop/ask gates
-after they return.
+<step name="prep">
+**Every plan goes through the plan-phase workflow.** It runs the planner, the
+checks on the written plan, the checker with its one revision, the plan review,
+the seed, the cursor and the commit through Cadence's own commands, and this
+session runs a step of it only for a hand-back. Without the `Workflow` tool in
+this session no phase is planned: say that planning needs it, and stop.
 
-1. Read this phase's entry in .planning/ROADMAP.md: name, goal, requirement
-   IDs. No entry -> stop: "Phase {N} is not in ROADMAP.md."
-2. If .planning/phases/<N>/CONTEXT.md is present, extract just its `Plan shape`
-   line (grep the Scope boundary). Absent is fine - plan from the roadmap goal
-   alone.
-3. If PLAN*.md already exists in the phase dir (and not --gaps): ask
-   (ask-user seam). Never overwrite silently.
+Make the run's scratch directory and prep the phase in one call:
 
-   - header: "Plans exist"
-   - question: "Phase {N} already has plan files. Do you want to plan it again from scratch?"
-   - options: "Plan again - the new plans replace the existing plan files" / "Stop - leave the existing plans as they are"
+```
+D="$(mktemp -d "${TMPDIR:-/tmp}/cad-plan-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "scratch dir: $D" && node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" plan-prep --phase {N} --out-dir "$D"
+```
 
-   On "Stop", abort. A `--gaps` run asks nothing: it writes the file
-   plan-gaps.md step 3 names.
-</step>
+Keep the printed directory as a literal. Add `--skip-check` when it was passed,
+and `--gaps-file <file>` in a `--gaps` run (plan-gaps.md step 4). The call reads
+the config, runs `test-policy check` when `testing.scope` is set, sizes the
+phase (`plan-size --max-reqs 12`, a fixed rail, not a config key), composes the
+phase input (`brief --role phase`), recalls prior-project memory from the phase's
+name and goal into `<the scratch directory>/surfaced.json` when `memory.backend`
+is `builtin`, scans the code map when `planning.code_map` is `true`, resolves the
+planner with `--attempt 1` and writes its prompt as `plan-spawn.md` states it.
+This session never opens the input or the prompt.
 
-<step name="route">
-- `--inline`: estimate the task count from the goal and CONTEXT.md. Estimate
-  <= workflow.inline_plan_threshold -> go to inline_plan. Bigger -> tell the
-  user the phase exceeds the inline threshold and continue to spawn_planner.
-- Otherwise: spawn_planner. Do not plan inline without the flag.
-</step>
+On `ok:false`, print `detail` and `hint` and stop: `no-phase` is "Phase {N} is
+not in ROADMAP.md." Relay each `warnings[]` entry once. With `codemap`, print
+`Code map: {stale} stale, {unbuilt} unbuilt. /cad-map builds or refreshes it.`
+Then, before the launch, settle what the answer names, in this order:
 
-<step name="spawn_planner">
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-spawn.md` (one consult site - this step) and follow its two steps in order, `spawn_planner` and `handle_return`, then go on to `check_size`.
-</step>
+- `too_big` (the requirement count and its ceiling): go to `too_big`.
+- `plans_exist` (the phase's plan files; a `--gaps` run never has it): ask
+  (ask-user seam). Never overwrite silently.
 
-<step name="inline_plan">
-(--inline under the threshold only.)
+  - header: "Plans exist"
+  - question: "Phase {N} already has plan files. Do you want to plan it again from scratch?"
+  - options: "Plan again - the new plans replace the existing plan files" / "Stop - leave the existing plans as they are"
 
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-spawn.md` (one consult site - this step) for the stretches this step and the later steps run from it.
-
-Follow cad-planner's methodology yourself: goal-backward truths, read the
-files the tasks will touch, task anatomy (files / action / falsifiable
-verify). Write .planning/phases/<N>/PLAN.md from the same template. One plan
-file only - inline never splits. The plan's `requirements` lists every phase
-requirement ID from load_phase.
-
-Recall applies here too, behind spawn_planner's recall gate: run its whole
-block, so the same `surfaced.json` and `run-token` land in this run's own echoed
-directory, and fold its results into the inline plan's truths and tasks, citing
-each recalled item's `source` file and `phase` (when present) in the task's
-Action or the plan's Notes.
-
-`count_planned` and `count_committed` apply here too. Run both steps as
-written - the first once this step's `PLAN.md` is on disk, the second after
-`commit` - against that same `surfaced.json` and behind that same token check.
-Do NOT restate either call here.
-
-`check_census` applies here too, run as written and not restated, once this
-step's `PLAN.md` is on disk; do not continue while it refuses.
-
-With `testing.scope` set, read `references/test-policy.md` once and follow it
-as spawn_planner's `<testing_policy>` block says: the testing scope in each
-task's `Verify:`, and the CI task first when `gate_found` is `false`.
-
-The scan and the printed line in spawn_planner's `planning.code_map` stretch
-apply here too, not restated: with that key
-`true`, make that scan once and print that line before planning, and on
-`ok:false`, or output that won't parse, print nothing about it and go on
-planning. An inline plan has no prompt, so it carries no block.
-
-Read `references/plan-graph.md` once, for its task fields section only: an inline plan never splits, so `depends_on` and the width don't apply, and it carries no block.
+  On "Stop", abort.
+- `guard` (a commit here needs the user's word): references/git-guard.md
+  rail 1's ask for its `kind`, asked now so the run commits without stopping.
+  On a new branch, make it and launch; on "Commit here anyway", launch with
+  `commit_here` set to `true` in `args`; on "Stop", launch with `commit` set to
+  `false`, so the plans are written and nothing is committed. A `kind` of
+  `refuse` asks nothing: say so in one line, and the run commits nothing.
 </step>
 
 <step name="too_big">
-Reached from a `phase-too-big` entry at `parse` or a `## PHASE TOO BIG` return.
+Reached from prep's `too_big` or a `too-big` hand-back (a `## PHASE TOO BIG`
+return).
 
 State the measurement first, in one line - the requirement count and the
 ceiling, or the planner's own reason - then ask (ask-user seam) with these
@@ -151,11 +95,14 @@ three options, the first marked `(recommended)`:
 
 What each option does:
 
-1. Re-dispatch the planner ONCE to write `PLAN-1.md`, `PLAN-2.md`, ... each
-   within the task ceiling.
+1. Prep again with `--too-big split` and launch: the planner writes `PLAN-1.md`,
+   `PLAN-2.md`, ... each within the task ceiling.
 2. Stop; the user runs `/cad-phase add`, then `/cad-plan` per phase.
    Independent phases can run concurrently (`parallelization.max_concurrent_agents`).
-3. Re-dispatch ONCE with that instruction; `check_size` reports the overrun.
+3. Prep again with `--too-big all` and launch; the run reports the overrun.
+
+A prep with `--too-big` asks nothing again: it keeps the answers the first one
+settled, `commit_here` and `commit` included.
 
 Do NOT claim option 1 is unavailable because plans share files: `plan-overlap`
 reports a shared path as sequential plans and never refuses the split.
@@ -164,91 +111,106 @@ This is a consult dead-end: before that ask, run offer_consult per
 references/consult.md with the split problem as the situation.
 </step>
 
+<step name="launch">
+Launch `Workflow` by its named entry `cadence:plan-phase`, or `scriptPath`
+`${CLAUDE_PLUGIN_ROOT}/workflows/plan-phase.js`, with `args` as prep answered
+them and the asks above settled. End the turn. A refused launch prints one line
+and nothing is planned.
+
+The workflow runs, through `planning.mjs plan-step`, what `plan-spawn.md`,
+`plan-checks.md`, `plan-review.md` and `references/plan-revision.md` state: the
+planner, `check_size`, `check_brief` and `check_census` with their one
+re-dispatch each, `count_planned`, the checker, where WARNINGs alone are folded by
+the planner and a BLOCKER gets one revision and a narrowed re-check, the review
+fire up to a gate that waits on nobody, then `commit` with the read-back
+count's second point.
+
+The notice is the phase's state. `planned` goes to `done`. Anything else is
+handed back with its `reason` and `detail`, and this session goes on where the
+table says:
+
+| `reason` | Where this session goes on |
+|---|---|
+| `too-big` | `too_big`, with the planner's reason as the measurement. |
+| `planner-unusable` | An empty or unmarked return with no plan file on disk: report the failed spawn with what came back, and stop. |
+| `census-refused` | `check_size` below: `plan-checks.md`'s `check_census` by hand, then a launch with `args.from` set to `checks`. |
+| `checker-unusable` | `check_size` below: `check_gate`'s "No check" ask. On going on, a launch with `args.from` set to `review`. |
+| `blocker-standing` | `check_size` below: `plan-revision.md` step 3's ask, with `detail` as the remaining blockers. On proceed, a launch with `args.from` set to `review`. |
+| `review-gate` | `review` below, at the gate `detail` names, then `commit`. |
+| `step-unusable` | A step refused or printed nothing readable: print `detail`, and stop. |
+| `not-reached` | The run ended before the phase was settled: say so, and `/cad-plan {N}` plans it again. |
+
+A launch after a hand-back keeps the same `args` and scratch directory, with only
+`from` changed, and runs no planner again.
+</step>
+
 <step name="check_size">
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-checks.md` (one consult site - this step) and follow its five steps in order before `review`: `check_size`, `check_brief`, `check_census`, `count_planned` and `check_gate`.
+Reached only from a `census-refused`, `checker-unusable` or `blocker-standing`
+hand-back. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-checks.md` (one consult site - this step) and follow the arm the reason names: `check_census` for `census-refused`, `check_gate` for the other two.
 </step>
 
 <step name="review">
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-review.md` (one consult site - this step) and follow it.
+Reached only from a `review-gate` hand-back. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/plan-review.md` (one consult site - this step) and follow it.
 </step>
 
 <step name="commit">
-1. Seed this phase's Traceability rows and update the cursor through the seam,
-   both in ONE message:
-
-   ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" seed-reqs --phase {N}
-   ```
-
-   ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" cursor set --phase {N} --status planned --next "/cad-execute {N}"
-   ```
-
-   Hold the `cursor set` envelope's `cursor.total` for `done`. `seed-reqs`
-   seeds `Pending` rows for the declared ids with an `## Active` bullet, and a
-   replan or `--gaps` plan never duplicates one. Report `orphan_ids` to the
-   user: a declared id with no `## Active` bullet is scope creep or a typo.
-   Report `no_active_section: true` apart: the milestone's `## Active` section
-   is absent, so the fix is to open it, not to edit the plan. Report `ok:false`
-   and CONTINUE: seeding is not a gate.
-
-2. If planning.commit_docs is true: apply the protected-branch guard
-   (references/git-guard.md rail 1), then commit the plan file(s),
-   STATE.md, `.planning/records/state.json`, and `.planning/REQUIREMENTS.md`
-   when seed-reqs reported any `seeded` ids -
-   `docs: plan phase {N} - {name}` - staging exactly those files.
-
-3. A review fire that held a `blocker` or `high` survivor records now: its
-   adjudication record, receipts and `issue-filing unfixed` waited for this
-   commit (`references/review-triggers.md` step 5), which is the `fix_commit`
-   of a fix, or the plan file as `fix_file` when nothing was committed.
-</step>
-
-<step name="count_committed">
-The same count at its second point, on the plan as it FINALLY stands, after
-`commit`.
-
-Same two literals, same token check first, same `none` arm - only `--point`
-differs:
+The workflow's `commit` step makes this one call. After a `review-gate`
+hand-back, once the review is settled, this session makes it:
 
 ```
-[ "$(cat "<the echoed scratch directory>/run-token" 2>/dev/null)" = "<the echoed run token>" ] || { echo "scratch-stale: that directory belongs to another run" >&2; exit 1; }
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" cite-count --phase {N} --point committed --payload "<the echoed scratch directory>/surfaced.json"
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" plan-step --phase {N} --out-dir <the scratch directory> --step commit --commit --commit-here
 ```
 
-The seam appends both counts to `.planning/records/trace.jsonl` itself, so
-retype neither onto a flag; the envelope's `trace` field is where a dropped
-record shows. Hold this count for `done` beside the first.
+Drop `--commit` when `args.commit` is false, and `--commit-here` when
+`args.commit_here` is. It seeds this phase's Traceability rows (`seed-reqs`), sets
+the cursor to planned with `/cad-execute {N}` next, commits the plan file(s),
+STATE.md, `.planning/records/state.json` and `.planning/REQUIREMENTS.md` when
+rows were seeded as `docs: plan phase {N} - {name}`, staging exactly those files,
+with references/git-guard.md rail 1 checked in code, then makes the read-back
+count at its second point (`cite-count --point committed`) on the plan as it
+finally stands. Seeding is not a gate: a refused seed is reported in
+`traceability` and the run goes on.
+
+A review fire that held a `blocker` or `high` survivor records now: its
+adjudication record, receipts and `issue-filing unfixed` waited for this
+commit (`references/review-triggers.md` step 5), which is the `fix_commit`
+of a fix, or the plan file as `fix_file` when nothing was committed.
 </step>
 
 <step name="done">
-Report:
+Report from the notice, or from the commit call's answer after a hand-back:
 
 ```
 Phase {N} of {M}: {K} plans written
 Plan(s): {files, task counts}
-Checker: {passed | passed after revision | skipped | overridden with N open issues}
+Checker: {passed | passed after revision | passed, warnings folded | skipped | overridden with N open issues}
 Review: {plan trigger outcome}
 Traceability: {seeded ids | none seeded | orphan_ids: [...] | no_active_section}
 Citations: {planned C of S} -> {committed C of S}; {the search was off | it surfaced nothing | it surfaced S and the plan cited ZERO of them}{, record not written: <reason>}
-Commit: {hash | not committed (planning.commit_docs false)}
+Commit: {hash | not committed (the reason)}
 ```
 
-M is that `cursor.total`; K is the plan files THIS run wrote (a `--gaps` run
-writes one), never the phase's total. K of 1 reads "Phase {N} of {M}: 1 plan
-written".
+M is `total`; K is the plan files THIS run wrote (a `--gaps` run writes one),
+never the phase's total. K of 1 reads "Phase {N} of {M}: 1 plan written". Each of
+the notice's `notes` and `warnings` gets one line: a plan over the task or byte
+ceiling, a brief still refused, a warning the planner left unfolded and why.
 
-NAME the three states apart: the search was off (`backend: none` on the envelope), it surfaced
-nothing (`surfaced.count` 0 with no `backend` field), or it surfaced a non-empty
-set the plan cited ZERO of. Where the envelope's `trace.written` is false, name
-its reason on the same line.
+The Review line names the advisory findings file (the review's `findings`) when it is
+on disk, and otherwise names the path as in flight - never a clean pass; a gate
+resolved `off` reads off, not a pass.
 
-The counts are advisory, as `count_planned` says. Add no new ask and no branch
-on the count.
+NAME the three citation states apart: the search was off (`backend: none`), it
+surfaced nothing (`surfaced` 0 with no `backend`), or it surfaced a non-empty set
+the plan cited ZERO of. Where `trace.written` is false, name its reason on the
+same line. The counts are advisory: add no new ask and no branch on the count.
 
-With `testing.scope` unset, print one more line before the suggestion: "No
-testing policy is accepted; `/cad-config --testing` sets one." With it set,
-print nothing.
+Report `orphan_ids` to the user: a declared id with no `## Active` bullet is
+scope creep or a typo. Report `no_active_section` apart: the milestone's
+`## Active` section is absent, so the fix is to open it, not to edit the plan.
+
+With prep's `testing` false (`testing.scope` unset), print one more line before
+the suggestion: "No testing policy is accepted; `/cad-config --testing` sets
+one." With it true, print nothing.
 
 One suggestion only: `/cad-execute {N}` - safe to `/clear` first: the plan is
 on disk and each executor runs in a fresh context.
@@ -263,9 +225,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/clear-point.mjs" '/cadence:cad-exec
 </process>
 
 <guardrails>
-- Planner and checker run in fresh contexts through the spawn-agent seam.
-  Never perform the checker role in the main context, and never spawn any
-  reviewer outside the `plan` trigger.
+- Planner, checker and reviewer run in fresh contexts inside the plan-phase
+  workflow. Never perform the checker role in the main context, and never spawn
+  any reviewer outside the `plan` trigger.
 - One PLAN.md is the default; more than one comes with the planner's
   one-line reason.
 - Config keys only as named in `cadence-core/config.schema.json` - nothing invented.

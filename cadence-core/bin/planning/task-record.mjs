@@ -133,7 +133,6 @@ function cmdTaskRecord(dir, opts) {
   // appended before the envelope and on every path past argument validation, so even a refusal records the attempt
   // that's why this writes the trace itself, not a reader plus a separate trace append that retypes every figure
   // phase is 0 because the fast path carries no roadmap phase, and a --phase would be one more thing to misstate
-  // no role and no tokens: this opens no bracket and bills no worker
   // appendEvent never throws, so it can't change the verdict, and its {written, reason} rides the envelope as trace
   const res = appendEvent(dir, {
     phase: 0,

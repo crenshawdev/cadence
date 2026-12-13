@@ -21,12 +21,11 @@ export const CODES = Object.freeze({
  * The seam flags whose value is free text, each with a `--<field>-file` sibling (or the one shared `--fields-file`
  * for `uat record`'s five).
  * Flags validated against a closed enum or an integer can't carry repo prose, so a transport protects nothing there.
- * Path-list flags (--bracket-read, --payload) take paths the workflow builds, which already are the file transport.
- * --read stays watched: its inline form takes a read-set the caller composed.
+ * Path flags (--payload) take paths the workflow builds, which already are the file transport.
  * The test is where the value comes from, never the flag's shape.
  */
 export const TEXT_FLAGS = Object.freeze([
-  'detail', 'read', 'text', 'label', 'next',
+  'detail', 'text', 'label', 'next',
   'reason', 'reported', 'cause', 'fix', 'evidence', 'why',
 ]);
 
@@ -48,40 +47,10 @@ const row = ({ surface, flag, value, derived, reason }) => Object.freeze(
  *   derived: boolean, reason?: string}>}
  */
 export const TEXT_TRANSPORT = Object.freeze([
-  // --- lifecycle close details: what the dispatch said when it failed --------
-  // each is a line the failed subagent produced, quoted into the orchestrator's next shell command
-  row({ surface: 'cadence-core/workflows/verify-deep.md', flag: '--detail', value: '<what failed>', derived: true }),
-  row({ surface: 'cadence-core/workflows/context.md', flag: '--detail', value: '<what failed>', derived: true }),
-  row({ surface: 'cadence-core/workflows/decision-review.md', flag: '--detail', value: '<what failed>', derived: true }),
-  row({ surface: 'cadence-core/workflows/minimalism-review.md', flag: '--detail', value: '<what failed>', derived: true }),
-  // moved to review-inline.md with step 4's by-hand reviewer dispatch
-  row({ surface: 'cadence-core/references/review-inline.md', flag: '--detail', value: '<what failed>', derived: true }),
-  // one row per file: handle_return's close is in plan-spawn.md and the checker's close is in plan-checks.md, the same prescription written twice
-  row({ surface: 'cadence-core/workflows/plan-spawn.md', flag: '--detail', value: '<empty or unmarked return>', derived: true }),
-  row({ surface: 'cadence-core/workflows/plan-checks.md', flag: '--detail', value: '<empty or unmarked return>', derived: true }),
-  row({
-    surface: 'cadence-core/references/plan-revision.md', flag: '--detail', value: '<empty or unmarked revision return>', derived: true,
-  }),
-  row({
-    surface: 'cadence-core/references/plan-revision.md', flag: '--detail', value: '<empty or unmarked narrowed return>', derived: true,
-  }),
-  row({ surface: 'cadence-core/workflows/execute.md', flag: '--detail', value: '<one line>', derived: true }),
   // a trigger name and a count joined to a voice list the model composes from which reviewers ran
   // cold-split out of review-triggers.md, and the row moved with its prescription
   row({
     surface: 'cadence-core/references/review-record.md', flag: '--detail', value: '<trigger>: <n> survivors; voices <the reviewers that actually ran>', derived: true,
-  }),
-
-  // --- dispatch read-sets: what this site causes the worker to read ----------
-  // `/cad-decision-review` resolves its target from `$ARGUMENTS`.
-  row({ surface: 'cadence-core/workflows/decision-review.md', flag: '--read', value: '<the decision doc path>', derived: true }),
-  // Same: `/cad-minimalism-review`'s target is the user's argument, resolved.
-  row({
-    surface: 'cadence-core/workflows/minimalism-review.md', flag: '--read', value: '<the resolved target reference>', derived: true,
-  }),
-  row({
-    surface: 'cadence-core/references/review-inline.md', flag: '--read', value: '<the payload reference>', derived: false,
-    reason: 'step 2 assembles this reference itself - the plan/diff file paths for shape (c), the <base_ref>..<head_ref> pair for shapes (a) and (b), the named scope for an in-context artifact - so it is composed from paths and git refs this workflow derives, never from agent output or repository prose (D-08 scopes the two user-supplied --read sites in, this one out)',
   }),
 
   // --- uat record: the free-text half of a failing item ----------------------

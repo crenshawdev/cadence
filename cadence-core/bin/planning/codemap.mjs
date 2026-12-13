@@ -7,7 +7,7 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { emit } from '../lib/seam-io.mjs';
-import { INDEX_FILE, MAP_REL, MAX_ENTRY, MAX_INDEX, dirFlag, fail, noticeTotals, ok, readCapped, readEntry, readStoredMap, storedIndex, writeBrackets } from './core.mjs';
+import { INDEX_FILE, MAP_REL, MAX_ENTRY, MAX_INDEX, dirFlag, fail, ok, readCapped, readEntry, readStoredMap, storedIndex } from './core.mjs';
 import { judgeEntry } from '../lib/codemap-entry.mjs';
 import { addEdges, stripEdges } from '../lib/codemap-edges.mjs';
 import { readFacts, readNested } from '../lib/codemap-facts.mjs';
@@ -15,7 +15,7 @@ import { writeLaunch } from '../lib/codemap-launch.mjs';
 import { slice } from '../lib/codemap-slice.mjs';
 import { ENTRY_FILE, entryFile, moduleState, partition, startsNoReader } from '../lib/codemap-partition.mjs';
 import { atomicWrite, codemapDir, ensureRecordsDir, makeDir, recordsDir, unlinkFile } from '../lib/planning-store.mjs';
-import { LIST_CAP, MAX_RUN_BYTES, agentBrackets, agentRows, noticeBracket, parseCompleted } from '../lib/workflow-run.mjs';
+import { LIST_CAP, MAX_RUN_BYTES, parseCompleted } from '../lib/workflow-run.mjs';
 import { isPlainObject } from '../lib/text-util.mjs';
 
 /**
@@ -272,46 +272,30 @@ const capped = (key, list) => ({
 });
 
 /**
- * `codemap write`: a finished code map run, read from the host's run file, becomes the map's entries. The run is billed
- * before anything is judged (D-16), under phase 0 with no `--phase` flag, because an agent that spent tokens on a killed
- * or refused run is still billed. Each module is then judged on its own against a fresh scan (D-17): a good one is
- * written with the `built_from` the run returned, so an edit during the run leaves it stale (D-14), and a refused one is named
+ * `codemap write`: a finished code map run, read from the host's run file, becomes the map's entries. Each module is
+ * judged on its own against a fresh scan (D-17): a good one is written with the `built_from` the run returned, so an edit during the run leaves it stale (D-14), and a refused one is named
  * with its old entry untouched. A module's name from the run file only selects a module the facts hold; the file it
  * writes is derived from the stored name by hash and never from the run's text.
  * @param {string} dir the planning directory @param {any} opts
  */
 function cmdWrite(dir, opts) {
   if (typeof opts['run-file'] !== 'string' || !opts['run-file'].trim()) {
-    return fail('bad-args', 'codemap write needs --run-file <value>', 'pass the host\'s run file and re-run - nothing was billed or written');
+    return fail('bad-args', 'codemap write needs --run-file <value>', 'pass the host\'s run file and re-run - nothing was written');
   }
-  const noticed = noticeTotals(opts, 'codemap write');
-  if (noticed.ok === false) return fail('bad-args', noticed.detail, 'copy the notice\'s figure as a plain number - nothing was written');
   const runPath = opts['run-file'];
   const root = dirname(resolve(dir));
   const runRead = readCapped(runPath, MAX_RUN_BYTES);
-  /** @type {any} */
-  let file = null;
-  if (runRead.text !== null) { try { file = JSON.parse(runRead.text); } catch { /* the bracket falls back below */ } }
-  const runId = isPlainObject(file) && typeof file.runId === 'string' && file.runId ? file.runId : basename(runPath, '.json');
-  const at = { phase: '0', runId, payloadRef: `${basename(resolve(dir))}/${MAP_REL}/${INDEX_FILE}` };
-  const fromFile = agentRows(file).length > 0;
-  const why = runRead.text === null ? `the run file ${runRead.why}` : (file === null ? 'the run file is not JSON' : 'the run file holds no agent rows');
-  const brackets = {
-    source: fromFile ? 'run-file' : 'notice-totals',
-    ...writeBrackets(dir, '0', runId, fromFile ? agentBrackets(file, at) : [noticeBracket({ ...at, why, totals: noticed.totals, role: 'cad-mapper' })]),
-  };
-  /** Every answer from here on says what was billed. @param {string} reason @param {string} [detail] @param {string} [hint] */
-  const refuse = (reason, detail, hint) => emit({ ok: false, reason, ...(detail ? { detail } : {}), ...(hint ? { hint } : {}), brackets });
+  const refuse = (reason, detail, hint) => emit({ ok: false, reason, ...(detail ? { detail } : {}), ...(hint ? { hint } : {}) });
 
   if (runRead.text === null) {
     return refuse(runRead.tooLarge ? 'run-too-large' : 'run-unreadable', `the run file ${runRead.why}`,
-      'no entry was written - the notice\'s totals were billed as one bracket');
+      'no entry was written');
   }
   const parsed = parseCompleted(runRead.text);
-  if (!parsed.ok) return refuse(/** @type {string} */ (parsed.reason), parsed.detail, 'no entry was written - a run that did not complete is not a map. Its agents were billed');
+  if (!parsed.ok) return refuse(/** @type {string} */ (parsed.reason), parsed.detail, 'no entry was written - a run that did not complete is not a map');
   const result = parsed.run.result;
   if (!isPlainObject(result) || !Array.isArray(result.modules)) {
-    return refuse('run-bad-result', 'the result is not the code map\'s: it has no modules list', 'no entry was written. Its agents were billed');
+    return refuse('run-bad-result', 'the result is not the code map\'s: it has no modules list', 'no entry was written');
   }
 
   const map = mapDir(dir);
@@ -394,7 +378,7 @@ function cmdWrite(dir, opts) {
   return ok({
     action: 'write', launch_check: launchCheck,
     ...(launchCheck === 'not-run' ? { launch_note: 'the launch file could not be read as a launch file, so built_from was not compared with it' } : {}),
-    ...capped('written', written), ...capped('refused', refused), ...capped('dead', dead), ...capped('missing', missing.map(shown)), brackets,
+    ...capped('written', written), ...capped('refused', refused), ...capped('dead', dead), ...capped('missing', missing.map(shown)),
   });
 }
 

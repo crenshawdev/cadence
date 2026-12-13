@@ -7,13 +7,21 @@ next. Open epics, sprints and stories never stop it.
 <process>
 
 <step name="add">
+**Where the items go.** Ask once, through the ask-user seam
+(`references/seam-ask-user.md`), before the intake call. No option is
+recommended. The answer is `<at>` in the call below, `top` or `bottom`.
+
+- header: "Backlog"
+- question: "Should this epic's items go at the top or the bottom of the backlog?"
+- options: "Top", "Bottom"
+
 **With `--brief <folder>`.** The folder is the word after `--brief` in the
 command's arguments, with a leading `~` written out as the home folder, as one
 single-quoted word. A path holding a single quote is refused here, never
 escaped: say so and add nothing. Never retype a line of the design.
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" epic intake --brief '<folder>'
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" epic intake --brief '<folder>' --at <at>
 ```
 
 **Without it.** Ask for the epic's name and what it achieves, then its rough
@@ -34,7 +42,7 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]
 ```
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" epic intake --payload <D>/payload.json
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" epic intake --payload <D>/payload.json --at <at>
 ```
 
 On `ok:false`, print `detail`, every entry of `issues` and `hint`, then go on

@@ -28,7 +28,7 @@ End the turn in plain text asking for a yes, and ask on a refresh too: a branch 
 
 Make this run's scratch directory first and print it: `D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "scratch dir: $D"`. Keep the printed path as a literal in every later call, because each Bash call starts with `$D` empty.
 
-Resolve the mapper, with no `--bracket-read`, because brackets are written after the run:
+Resolve the mapper:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-mapper --attempt 1
@@ -55,12 +55,12 @@ Otherwise end the turn. Dispatch nothing else until the notice.
 
 ## 4. On the notice
 
-The notice holds run totals and cuts a result short, so the seam reads the run file whole: `workflows/<Run ID>.json` under the session directory `Transcript dir` names.
+The notice cuts a result short, so the seam reads the run file whole: `workflows/<Run ID>.json` under the session directory `Transcript dir` names.
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" codemap write --run-file <run file> --launch-file <the launch file status printed> [--notice-tokens <n> --notice-turns <n> --notice-duration-ms <n>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" codemap write --run-file <run file> --launch-file <the launch file status printed>
 ```
 
-Pass the notice's totals as plain whole numbers, for the case the run file has no agent rows. A `bad-args` refusal has billed and written nothing and the run file is still good, so correct the flag it names and run the same call again before you stop, or `/cad-map` pays for those readers twice.
+A `bad-args` refusal has written nothing and the run file is still good, so correct the flag it names and run the same call again before you stop, or `/cad-map` pays for those readers twice.
 
-The call bills every agent in the run, one bracket each, before it judges anything. Print `written`, each `refused` module with the reason it names, each `dead` reader, and each `missing` module, with `launch_note` when it is present. Say those modules stay stale and that `/cad-map` again rebuilds only them. A refusal of the call is named in one line. One carrying `brackets` has billed its agents, and a `bad-args` one has billed nothing.
+Print `written`, each `refused` module with the reason it names, each `dead` reader, and each `missing` module, with `launch_note` when it is present. Say those modules stay stale and that `/cad-map` again rebuilds only them. A refusal of the call is named in one line.

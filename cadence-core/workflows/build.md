@@ -81,6 +81,41 @@ are not made for it. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-un
 once (one consult site - this step), for step 5f.
 </step>
 
+<step name="wave-workflow">
+Step 4a. A `wave` answer of two or more stories, every one with `planned: true`, with the `Workflow` tool in this
+session, takes step 5a's other conditions, the moves and the executor dispatches in one call. An
+answer with a story to plan goes to step 5 instead:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint wave-prep --id <N> --main-root <the main tree's root>
+```
+
+On `ok:false`, print `detail` and `hint` and end. Relay each `warnings[]` entry once.
+`side_by_side: false` prints its `why`; a story in `moved` builds one at a time from
+step 9's item 2 with `scratch` as the scratch directory, after step 5's settings call,
+one in `left` is named with its reason, and with none moved the run goes on at step 5.
+
+On `side_by_side: true`, launch `Workflow` by its named entry `cadence:build-wave`, or
+`scriptPath` `${CLAUDE_PLUGIN_ROOT}/workflows/build-wave.js`, with `args` as answered.
+Keep `scratch`, `pre` and the story IDs as literals and end the turn. A refused launch
+prints one line, and the stories build one at a time from step 9's item 2, after step
+5's settings call.
+
+On the notice, route and report on each story's status read in one call, never on
+the notice alone:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint wave-state --id <N> --stories <the story IDs, comma separated>
+```
+
+`done` is finished. Any other is handed back with the notice's `reason`, or, where the
+notice is cut short, its `back` entry in `settle_file`, else `not-reached`. When any is handed back,
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-wave.md` once (one consult site - this step)
+and take it through step 5c. The report names each advisory findings file
+(`cleared[].reviewer.findings` in `settle_file`), the `suite` outcome and each `unmarked`
+commit under `merged`. Then step 12 and step 13.
+</step>
+
 <step name="scratch">
 Step 5. Once, before the first story, make the run's scratch directory and keep
 the printed path as a literal, because each Bash call starts with `$D` empty:
@@ -92,7 +127,7 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]
 Then the settings, in one call:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes workflow.inline_plan_threshold workflow.plan_check review.triggers.diff.when testing.scope parallelization.enabled parallelization.use_worktrees parallelization.max_concurrent_agents
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_tasks workflow.max_plan_bytes workflow.plan_check review.triggers.diff.when testing.scope parallelization.enabled parallelization.use_worktrees parallelization.max_concurrent_agents
 ```
 
 Unless step 5a puts the wave side by side, steps 6 to 11 run for one story of the
@@ -120,7 +155,7 @@ when ALL of these hold:
 - the `Workflow` tool is in this session's tool list.
 - no story of the answer has `main_tree` true, which the wave call gives a story whose
   files reach a nested repository, a git repository inside the project that the project
-  ignores, since a worktree holds no ignored clone.
+  ignores, since a worktree holds no ignored clone, or whose plan sets `main_tree: true`.
 - the host forks a worktree from HEAD, which is this call answering `parallelSafe: true`:
 
   ```
@@ -132,23 +167,17 @@ missing, print one line naming it, and the wave builds one at a time in the main
 tree, steps 6 to 11 as written. Nothing is asked about the host's setting: a
 `parallelSafe: false` or an `ok:false` is a missing condition, and the line says so.
 
-**Side by side.** Plan every story of the wave first, steps 6 to 8c for each in the
+The code tests these: step 4a's `sprint wave-prep` for a wave whose stories are all
+planned, and step 6's `sprint plan-prep` for a wave with a story to plan. Each
+answers `side_by_side` and, when it is false, `why`, the one line to print, and this
+session makes none of the calls above itself.
+
+**Side by side.** The plan-wave workflow plans every story of the wave first, steps 6 to 8c for each in the
 answer's order, building none of them in between. A story that isn't built, held or
-not, leaves the wave and the report names it. When this run planned any story, step
-8c sends the run to step 12 after the last one, and the next run makes the moves and
-step 5b. When fewer than two stories are left,
-the ones left build one at a time in the main tree from step 9, and a story planned
-here is never planned again. Otherwise move each story that is left, in the main
-tree, and on `ok:false` print `detail` and `hint`; that story leaves the wave as
-above:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to in-progress
-```
-
-Then step 5b launches the wave. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-wave.md`
-once (one consult site - this step), for steps 5b to 5e, and again when the wave's notice resumes the run at step 5c,
-a turn that starts with nothing remembered.
+not, leaves the wave and the report names it. Step 8c sends the run to step 12 after
+the last one, and the next run's step 4a builds the wave. When fewer than two stories
+are left, the ones left build one at a time in the main tree from step 9, and a story
+planned here is never planned again.
 </step>
 
 <step name="build">
@@ -236,13 +265,12 @@ Then, for the story:
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story> --sprint <N> --role executor --out-dir <the scratch directory>
    ```
 
-4. Resolve and bracket the executor, relay each `warnings[]` entry once for the
-   run, and dispatch the `agent_type` it returns:
+4. Resolve the executor, relay each `warnings[]` entry once for the run, and
+   dispatch the `agent_type` it returns:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-executor \
-     --sprint <the sprint file> --story <the story's file> \
-     --bracket-read "CLAUDE.md,<the brief path>"
+     --sprint <the sprint file> --story <the story's file>
    ```
 
    The prompt is `execute.md`'s `execute_sequential` prompt, with the sprint where
@@ -256,14 +284,7 @@ Then, for the story:
    and the mode line "Sequential executor on the normal working tree." The prompt says
    the brief's `## Standing rules` bind the build, and that a brief with no such section
    has none.
-5. Close the bracket, then the range rule's close:
-
-   ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --sprint <the sprint file> --story <the story's file> --role cad-executor --agent-id <the id on the subagent return> --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return> --detail-file <path>
-   ```
-
-   `--detail-file` rides only a checkpoint return, and `--replay` only when the
-   digest's `Commits:` read `none (already applied)`.
+5. Make the range rule's close.
 
    On `PLAN COMPLETE`, and only when the close answered `ok:true`, step 9a's risk
    step runs after this close, then step 9b's diff review, both before item 6's move.

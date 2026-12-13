@@ -85,19 +85,18 @@ gets the skip or the run as step 9a's clone arm states them, the run with its `r
 **A range that passes still owes its `diff` review when that review never settled**
 (D-18, D-35), and so does one that didn't pass, unless `review.triggers.diff.when` is
 `phase_end`: then no range owes one, no settled record is tested for it, and the story
-goes on to its check once its risk gate passes (D-11). `off` owes nothing. `advisory` leaves
-no record to test, so the review fires again over the range and the run goes on. At
-`deferred`, `blocking` or `adjudicated` the review is step 9b's fire over the range,
-with the range's `first` and `last` as its refs, unless its settled record is there.
-The run tests that the file is there and reads nothing in it, in the story's records
-folder (`<the story's file>.records/`), each short sha as `git rev-parse --short`
-prints it:
+goes on to its check once its risk gate passes (D-11). `off` owes nothing. At every
+other gate the review is step 9b's fire over the range, with the range's `first` and
+`last` as its refs, unless its settled record is there. `advisory` waits for nothing. The run tests that the file is there and reads nothing
+in it, in the story's records folder (`<the story's file>.records/`), each short sha
+as `git rev-parse --short` prints it:
 
+- `advisory`: its findings file, `REVIEW-diff-<short first>-<short last>.md`.
 - `blocking` and `adjudicated`: `ADJUDICATION-diff-<short first>-<short last>.json`.
 - `deferred`: the fire's queue member, `DEFERRED-diff-<short first>-<short last>.json`.
 
 A clone's closed entry owes its `diff` review as a project entry does, and its
-settled-record test uses the same two file names in the story's records folder, with
+settled-record test uses the same three file names in the story's records folder, with
 the short shas printed by `git -C <dir> rev-parse --short=16`: the records folder is
 shared by the project and every clone, and the name carries no repository, so a
 clone's ends are spelled 16 long. Its fire is step 9b's clone arm.
@@ -168,8 +167,8 @@ stopped run had already closed is the gate's: it passed, or got its risk step, b
 this dispatch. Then it goes on as a built story does: the move to `review`, step 10's
 check, and step 11's fix round on a failing line.
 
-**A story never dispatched** is not a build that stopped. Step 5a moves every story of
-a wave to `in-progress` before the launch, so a refused launch or a failed brief that
+**A story never dispatched** is not a build that stopped. Step 4a moves every story of a
+wave to `in-progress` before the launch, so a refused launch or a failed brief that
 then ends the run on a failing story leaves one that no executor ever ran for. Once
 the question about a build that may still be running has been answered no, it is the
 `in-progress` story whose `range` is empty, whose `no_commit` is false, whose `result`

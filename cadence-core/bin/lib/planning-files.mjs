@@ -1669,6 +1669,11 @@ export function readFrontmatterList(text, key) {
   return { items: keys.get(key) ?? [], issues };
 }
 
+/** Whether a plan marks itself `main_tree: true`: a task must work outside a worktree, so its story builds in the main tree. @param {string} text */
+export function planMainTree(text) {
+  return readFrontmatterList(text, 'main_tree').items[0] === 'true';
+}
+
 /**
  * Where the frontmatter `files:` list is written, for a diagnostic that has to name a line: the key line itself
  * (`line`/`text`), plus `lines`, the list's own declaring lines (the key line alone for the inline form, the item

@@ -49,35 +49,15 @@ Assemble `{ instruction, artifact }`:
   Rank with `severity`: `blocker` for the surface whose deletion buys the most,
   `low` for the one that barely pays."
 
-Bracket the worker in the joined run record first. `<N>` is the target phase
-when the target IS a phase, and the STATE cursor's phase
-(`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" cursor get`)
-for a path or directory target. On an agile project it is 0, with no cursor read.
-The read-set is the target the USER named,
-resolved, so write that reference to a scratch file and pass the path
-(caller-derived text - references/conventions.md):
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase <N> --family lifecycle --event dispatch --plan cad-reviewer --role cad-reviewer --reviewer claude-subagent --read-file <path>
-```
-
-Then dispatch the `agent_type` that
+Dispatch the `agent_type` that
 `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" agent-type --stem cad-reviewer`
 prints (on `{ok:false}`, the bare `cad-reviewer`) through the spawn-agent seam
 with the payload above as its prompt. This is one dispatch that resolves no
 routing at all: it runs at the session's model and at the effort its agent file
 pins. There is no cross-model arm.
 
-Parse the returned `{findings:[...]}` and close the bracket at once, under
-seam-spawn-agent.md's bracket rule:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace close --phase <N> --plan cad-reviewer --role cad-reviewer --agent-id <the id on the subagent return> --reviewer claude-subagent --tokens <the token count on the subagent return> --turns <the tool-call count on the subagent return> --duration-ms <the wall clock on the subagent return>
-```
-
-When the dispatch failed or its return can't be parsed, write what failed to a
-scratch file, add `--detail-file <path>` to that line (caller-derived text -
-references/conventions.md), and report NO LIST, never an empty one.
+Parse the returned `{findings:[...]}`. When the dispatch failed or its return
+can't be parsed, say what failed and report NO LIST, never an empty one.
 </step>
 
 <step name="present">

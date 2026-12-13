@@ -20,14 +20,12 @@ import { classifyPhaseList, parseRequirements, parseUat, uatComplete } from '../
 import { codemapDir, deferredDir, phaseRecordsDir, phaseReportsDir, recordsPath } from '../lib/planning-store.mjs';
 import { agileDir, storyRecordsDir, storyRecordsDirs } from '../lib/agile-paths.mjs';
 import { agileFileJudge, fromRoot, judgeSprintStory, onAgilePath, tasksHome } from '../lib/project-homes.mjs';
-import { READS_FILE, isReadsRotationMarker } from '../lib/read-trace.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
 import { requirePhaseArg, requireInt } from '../lib/require-int.mjs';
 import { parseCursor } from '../lib/state-cursor.mjs';
 import { emit } from '../lib/seam-io.mjs';
 import { manifestPath } from '../lib/test-seam.mjs';
 import { isPlainObject } from '../lib/text-util.mjs';
-import { appendEvent, renderTrace, TERMINAL } from '../lib/trace.mjs';
 
 // raw argument list: arg-contract flags need the spelling, and parseArgs collapses bare, empty and flag-shaped into one
 const ARGV = process.argv.slice(2);
@@ -306,54 +304,6 @@ function readProject(dir) {
     cursor: cursorText !== null ? parseCursor(cursorText) : null,
   };
 }
-
-/**
- * The one `.planning/records/reads.jsonl` parse, shared by `cmdReads` and `trace suggest`, so the partial-tail rule lives once.
- * It reports `absent` and `unreadable` apart and decides nothing: `reads` fails on unreadable, `trace suggest` warns.
- * The rotation marker is dropped and reported as `rotated`, or it bills as a call and shows up as a phantom read.
- * @param {string} dir the planning directory
- * @returns {{status: 'ok'|'absent'|'unreadable', records: any[], file: string,
- *   rotated?: {file: string, ts: string}}}
- */
-function readReadsRecords(dir) {
-  const file = recordsPath(dir, READS_FILE);
-  let text;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch (e) {
-    return { status: e && e.code === 'ENOENT' ? 'absent' : 'unreadable', records: [], file };
-  }
-  const records = [];
-  /** @type {{file: string, ts: string}|null} */
-  let rotated = null;
-  for (const line of text.split('\n')) {
-    const t = line.trim();
-    if (!t) continue;
-    // a truncated last line is skipped, not fatal: a hook appends this file and can be killed mid-write
-    let parsed;
-    try { parsed = JSON.parse(t); } catch { continue; /* partial line */ }
-    if (isReadsRotationMarker(parsed)) {
-      rotated = { file: String(parsed.file || ''), ts: String(parsed.ts || '') };
-      continue;
-    }
-    records.push(parsed);
-  }
-  return { status: 'ok', records, file, ...(rotated ? { rotated } : {}) };
-}
-
-/**
- * Per-role dispatch-window ceilings the `window` arm falls back to when no config layer sets one.
- * `config.schema.json` is the source of truth; this map is here because the seam reads merged config, not the schema.
- * Change one place and not the other and the report disagrees with the row a user reads before setting the key.
- */
-const DISPATCH_WINDOW_DEFAULTS = Object.freeze({
-  'cad-planner': 200000,
-  'cad-assumptions-analyzer': 150000,
-  'cad-verifier': 100000,
-  'cad-reviewer': 150000,
-  'cad-executor': 200000,
-  'cad-plan-checker': 75000,
-});
 
 // the schema row whose `values` array is each named ladder
 // explicit map, no default branch: a fall-through gave risk-check the gate ladder for its surface list
@@ -1019,15 +969,13 @@ const FLAG_SENTENCES = {
   '--dir': 'needs a path after it: --dir <planning dir>',
   '--root': 'needs a path after it: --root <project root>',
   '--role': 'needs a role name after it: --role <name>',
-  '--step': 'needs a step name after it: --step <name>',
-  '--reviewer': 'needs a reviewer name after it: --reviewer <name>',
   '--trigger': 'needs a trigger name after it: --trigger <name>',
 };
 
 /**
  * The sentence a refused flag carries, without its subcommand prefix.
  * The `-file` arm repeats lib/text-flag-file.mjs's wording exactly: the door refuses a bare `--<field>-file` first.
- * `spec` can be absent: the shared `trace append|close` body validates flags `trace close` doesn't declare.
+ * `spec` can be absent: a body may validate a flag its row doesn't declare.
  * @param {string} flag @param {{type: string}|undefined} spec @returns {string}
  */
 function flagSentence(flag, spec) {
@@ -1129,51 +1077,6 @@ function readCapped(file, cap) {
 }
 
 /**
- * Write the run's brackets. A worker whose dispatch is on the record gets only its terminal, so a retry after a half-written
- * pair closes it, and one with both is skipped. When the run's `<run id>-notice` bracket is already there, an earlier call
- * billed the run's totals and billing it per agent as well would count it twice, so none are written. The same holds the other
- * way: with any `<run id>-` agent bracket on the record, the notice bracket is not written on top of them.
- * @param {string} dir the planning directory
- * @param {string} phase @param {string} runId @param {{plan: string, dispatch: any, terminal: any}[]} list
- * @returns {{written: number, already: number, failed: {plan: string, reason: string}[]}}
- */
-function writeBrackets(dir, phase, runId, list) {
-  const events = renderTrace(dir, phase).events.filter((e) => e.family === 'lifecycle');
-  const dispatched = new Set(events.filter((e) => e.event === 'dispatch').map((e) => String(e.plan)));
-  const closed = new Set(events.filter((e) => TERMINAL.includes(e.event)).map((e) => String(e.plan)));
-  const out = { written: 0, already: 0, failed: /** @type {{plan: string, reason: string}[]} */ ([]) };
-  const billedAsTotals = dispatched.has(`${runId}-notice`);
-  // the run file gone on a retry leaves only the notice's totals, and agents billed earlier already hold that spend
-  const billedPerAgent = [...dispatched].some((p) => p.startsWith(`${runId}-`) && p !== `${runId}-notice`);
-  for (const b of list) {
-    if (closed.has(b.plan) || (billedAsTotals && b.plan !== `${runId}-notice`) || (billedPerAgent && b.plan === `${runId}-notice`)) { out.already += 1; continue; }
-    for (const event of dispatched.has(b.plan) ? [b.terminal] : [b.dispatch, b.terminal]) {
-      const r = appendEvent(dir, event);
-      if (!r.written) { out.failed.push({ plan: b.plan, reason: r.reason || 'not-written' }); break; }
-      if (event === b.terminal) out.written += 1;
-    }
-  }
-  return out;
-}
-
-/**
- * The completion notice's run totals from the three `--notice-*` flags, or what is wrong with one. `codemap write` takes the same three.
- * @param {any} opts @param {string} seam the command's name, for the message
- * @returns {{ok: true, totals: {tokens?: number, turns?: number, duration_ms?: number}} | {ok: false, detail: string}}
- */
-function noticeTotals(opts, seam) {
-  /** @type {{tokens?: number, turns?: number, duration_ms?: number}} */
-  const totals = {};
-  for (const [flag, key] of [['notice-tokens', 'tokens'], ['notice-turns', 'turns'], ['notice-duration-ms', 'duration_ms']]) {
-    if (!(flag in opts)) continue;
-    const n = requireInt(opts[flag]);
-    if (!n.ok || n.value < 0) return { ok: false, detail: `${seam} --${flag} needs a non-negative whole number` };
-    totals[key] = n.value;
-  }
-  return { ok: true, totals };
-}
-
-/**
  * The stored map as `slice` reads it: the index with its checks, the current facts, each module's state and entry, and the
  * marks. A failure comes back as `error` instead of a refusal, so a seam that can do without a map reads it as no map.
  * @param {string} dir the planning directory
@@ -1226,7 +1129,6 @@ function readStoredMap(dir) {
 // one export list, so every body above stays byte-identical to what planning.mjs shipped
 export {
   ARGV,
-  DISPATCH_WINDOW_DEFAULTS,
   FLAG_SENTENCES,
   HERE,
   INDEX_FILE,
@@ -1252,7 +1154,6 @@ export {
   judgeRepo,
   listPlanFiles,
   memoryBackend,
-  noticeTotals,
   notRealDirDetail,
   ok,
   phaseGuard,
@@ -1267,7 +1168,6 @@ export {
   readPlanReports,
   readProject,
   readQueue,
-  readReadsRecords,
   realChain,
   readStoredMap,
   resolveIndex,
@@ -1276,5 +1176,4 @@ export {
   riskRef,
   routeLadder,
   storedIndex,
-  writeBrackets,
 };

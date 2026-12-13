@@ -9,7 +9,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  addItem, appendEntry, backlogProblem, combineBacklogs, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
+  addItem, appendEntry, backlogProblem, captureItem, combineBacklogs, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
 } from './agile-backlog.mjs';
 import {
   agileLockFile, backlogFile, epicFile, landingFile, landingOutFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
@@ -633,7 +633,8 @@ function refinedRefusal(agile, rec) {
 /**
  * Replace the fields of a story's content that the payload carries. Its ID, epic, item and status are not here: the epic is the
  * link a sprint was checked against, the item is set only by a cut, and a status moves only through the transition table.
- * @param {string} agile @param {string} id @param {unknown} input @returns {{ok: true, record: AgileRecord} | Refused}
+ * `changed` names each field whose value differs from before, a plan mark the edit took away included.
+ * @param {string} agile @param {string} id @param {unknown} input @returns {{ok: true, record: AgileRecord, changed: string[]} | Refused}
  */
 export function editStory(agile, id, input) {
   if (!validStoryId(id)) return no(`${JSON.stringify(id)} is not a story ID like ST-1`, 'bad-id');
@@ -643,7 +644,7 @@ export function editStory(agile, id, input) {
   if (Object.keys(given).length === 0) return no('the payload carries no field to replace');
   return underAgileLock(agile, () => {
     const had = readStory(agile, id);
-    if (!had.ok) return had;
+    if (had.ok === false) return had;
     const rec = { ...had.record, ...given };
     // a result was written for the acceptance lines as they stood, so new lines drop it unless the payload carries one: a stale check never pairs with an edited line
     if ('acceptance' in given && !('result' in given) && JSON.stringify(given.acceptance) !== JSON.stringify(had.record.acceptance)) rec.result = '';
@@ -657,7 +658,10 @@ export function editStory(agile, id, input) {
     const unrefined = rec.status === 'backlog' ? null : refinedRefusal(agile, rec);
     if (unrefined) return unrefined;
     writeRecord(storyRecord(agile, id), rec);
-    return readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
+    const now = readRecord(storyRecord(agile, id), STORY_FIELDS, 'id', id);
+    if (now.ok === false) return now;
+    const changed = Object.keys(now.record).filter((k) => JSON.stringify(now.record[k]) !== JSON.stringify(had.record[k]));
+    return { ...now, changed };
   });
 }
 
@@ -1833,17 +1837,19 @@ export function moveOldCaptures(agile) {
     return no(`${old} can't be read, so its captures weren't moved into the backlog: ${/** @type {any} */ (e)?.message}`);
   }
   const names = oldCaptureNames(text, true);
-  for (const name of names) {
-    const wrong = recordProblem({ id: 'BL-1', name, epic: '', done_when: [], outcome: '', requirements: [], spine_decisions: [] }, ITEM_FIELDS);
-    if (wrong) return no(`${old} holds a capture that can't be an item (the item ${wrong}): ${name}`);
+  // named by its first sentence with the whole capture as the outcome, as a todo carried in a switch is (BL-47)
+  const items = names.map(captureItem);
+  for (const [i, item] of items.entries()) {
+    const wrong = recordProblem({ id: 'BL-1', ...item, epic: '', done_when: [], requirements: [], spine_decisions: [] }, ITEM_FIELDS);
+    if (wrong) return no(`${old} holds a capture that can't be an item (the item ${wrong}): ${names[i]}`);
   }
-  if (names.length) {
+  if (items.length) {
     const file = backlogFile(agile);
     const had = readBacklogOrSeed(agile);
     if (had.ok === false) return had;
     let backlog = had.backlog;
-    for (const name of names) {
-      const made = addItem(backlog, { name, epic: '', done_when: [] });
+    for (const item of items) {
+      const made = addItem(backlog, { ...item, epic: '', done_when: [] });
       if ('reason' in made) return made;
       backlog = made.backlog;
     }
@@ -1923,6 +1929,49 @@ export function dropBacklogItem(agile, id) {
     writeBacklog(file, removeEntries(had.backlog, [id]));
     const now = readBacklog(file);
     return now.ok === false ? now : { ok: /** @type {const} */ (true), record: now.backlog.order };
+  });
+}
+
+/**
+ * Rewrite one item's done-when lines (BL-46), listed or cut, and the copy of them in every open sprint file that holds one, as one journaled write. A sprint copied them at
+ * its planning, so without this the item and its sprint would judge different lines. A closed sprint keeps its copy as it was judged. Lines emptied take the sprint's copy
+ * out, as planning makes none for an item with none.
+ * @param {string} agile @param {string} id @param {unknown} input {done_when: [...]}
+ */
+export function editBacklogItem(agile, id, input) {
+  if (validStoryId(id)) return no(`${id} is a story, and only a backlog item has done-when lines`, 'bad-id');
+  if (!validItemId(id)) return no(`${JSON.stringify(id)} is not an item ID like BL-1`, 'bad-id');
+  const bad = inputProblem(input, ['done_when'], ['done_when']);
+  if (bad) return no(bad);
+  const lines = /** @type {AgileRecord} */ (input).done_when;
+  return underAgileLock(agile, () => {
+    const migrated = moveOldCaptures(agile);
+    if (migrated) return migrated;
+    const had = readBacklogOrSeed(agile);
+    if (had.ok === false) return had;
+    const old = had.backlog.items.find((it) => it.id === id);
+    if (!old) return no(`${id} is not an item the backlog holds`, 'not-listed');
+    const item = { ...old, done_when: lines };
+    const wrong = recordProblem(item, ITEM_FIELDS);
+    if (wrong) return no(`the item ${wrong}`);
+    /** @type {{path: string, text: string}[]} */
+    const writes = [];
+    /** @type {number[]} */
+    const sprints = [];
+    for (const n of sprintNumbers(agile)) {
+      const got = readSprint(agile, n);
+      if (got.ok === false) return got;
+      const copies = /** @type {{item: string, lines: string[]}[]} */ (got.record.done_when);
+      // a closed sprint was judged against the lines it holds, so they stay
+      if (got.record.status === 'closed' || !copies.some((e) => e.item === id)) continue;
+      const done_when = lines.length ? copies.map((e) => (e.item === id ? { item: id, lines: [...lines] } : e)) : copies.filter((e) => e.item !== id);
+      writes.push({ path: sprintFile(agile, n), text: recordText({ ...got.record, done_when }) });
+      sprints.push(n);
+    }
+    writes.push({ path: backlogFile(agile), text: recordText({ ...had.backlog, items: had.backlog.items.map((it) => (it.id === id ? item : it)) }) });
+    const wrote = writeTogether(agile, writes);
+    if (wrote.ok === false) return wrote;
+    return { ok: /** @type {const} */ (true), record: item, sprints };
   });
 }
 
