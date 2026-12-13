@@ -7,6 +7,8 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-13
+
 ### Changed
 
 - **`/cad-agile` asks whether a new epic's items go at the top or the bottom of the backlog.** They always went at the
@@ -34,8 +36,8 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 - **Every phase is planned inside one workflow.** `/cad-plan` runs `planning.mjs plan-prep`, settles its asks, then
   launches `workflows/plan-phase.js`, where a haiku clerk runs `planning.mjs plan-step` between the planner, checker and
   reviewer, through the commit. Main gets the phase back only where it needs you; `plan.md` names where it resumes. A
-  clean run drops from about 20 main calls to 4. Recall now searches the phase's name and goal. Tests:
-  `planning-plan-run.test.mjs`.
+  clean run drops from about 20 main calls to 4. Recall now searches the phase's name and goal. WARNINGs alone are
+  folded by a planner run, not by main. Tests: `planning-plan-run.test.mjs`.
 - **The planner runs its Verify commands and checks outside tools against their docs before it returns a plan.** In a
   measured planning run both plan-checker BLOCKERs, each costing a revise and a re-check, were the planner's own to catch:
   a Verify command that printed nothing and could never pass, and a permissions list built on how Claude Code behaved
@@ -4233,6 +4235,7 @@ about the code.
   is now their only statement; `/cad-milestone`'s retune step and
   `/cad-report`'s closing pointer route there instead of restating them.
 
+[5.1.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.0
 [5.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.0.0
 [4.5.1]: https://github.com/crenshawdev/cadence/releases/tag/v4.5.1
 [4.5.0]: https://github.com/crenshawdev/cadence/releases/tag/v4.5.0
