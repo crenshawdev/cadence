@@ -749,7 +749,7 @@ export function dirtyOutside(root, planning) {
 }
 
 /**
- * What a path holds: git's blob id of its bytes (`git hash-object --no-filters`), a link's target, `deleted` when nothing is there, or `unhashable` for a folder or a file that
+ * What a path holds: a SHA-256 of its bytes, a link's target, `deleted` when nothing is there, or `unhashable` for a folder or a file that
  * can't be read, which never matches, so it blocks as it always did.
  * @param {string} file
  */
@@ -760,7 +760,7 @@ function contentMark(file) {
     if (st.isSymbolicLink()) return `link:${readlinkSync(file)}`;
     if (!st.isFile()) return 'unhashable';
     const bytes = readFileSync(file);
-    return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    return createHash('sha256').update(bytes).digest('hex');
   } catch { return 'unhashable'; }
 }
 

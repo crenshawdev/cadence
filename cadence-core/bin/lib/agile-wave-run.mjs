@@ -56,7 +56,7 @@ export function paths(dir, n) {
 
 /** A safe scratch directory, the one build.md's mktemp line would make. */
 function scratchDir() {
-  const d = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'cad-'));
+  const d = mkdtempSync(join(tmpdir(), 'cad-'));
   if (!SAFE_PATH.test(d)) throw new Error(`scratch-unsafe: ${d}`);
   return d;
 }
