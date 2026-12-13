@@ -148,6 +148,13 @@ export function wavePrep(dir, n, mainRoot) {
   };
 }
 
+/** Remove a story's kept worktree, then its branch, once the branch has nothing left to give. @param {string} root @param {string} branch */
+function dropBranch(root, branch) {
+  const kept = git(root, ['worktree', 'list', '--porcelain']).out.split('\n\n').find((b) => b.includes(`branch refs/heads/${branch}`));
+  if (kept) git(root, ['worktree', 'remove', kept.split('\n')[0].replace(/^worktree /, '')]);
+  git(root, ['branch', '-d', branch]);
+}
+
 /**
  * Steps 5d and 5e for the stories whose executors came back PLAN COMPLETE, in the wave's order: merges, ranges,
  * cleanup, the suite, the risk runs, each story's status and move, and the advisory diff reviewer's prompt file.
@@ -168,6 +175,13 @@ export async function waveSettle(dir, n, { pre, stories, outDir }) {
     const branch = `cadence/sprint-${n}-${id}`;
     const tip = git(root, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`]);
     if (!tip.ok) { back.push({ story: id, reason: 'no-commit', detail: `${branch} does not exist, so the build landed nothing` }); continue; }
+    // a branch still at the wave's start landed nothing too, and a merge of it would only make an empty range
+    const ahead = git(root, ['rev-list', '--count', `${pre}..${tip.out}`]);
+    if (ahead.ok && ahead.out === '0') {
+      dropBranch(root, branch);
+      back.push({ story: id, reason: 'no-commit', detail: `${branch} holds no commit past the wave's start, so the build landed nothing` });
+      continue;
+    }
     const m = git(root, ['merge', '--no-ff', '--no-edit', branch]);
     if (!m.ok) {
       const conflicted = git(root, ['diff', '--name-only', '--diff-filter=U']);
@@ -177,9 +191,7 @@ export async function waveSettle(dir, n, { pre, stories, outDir }) {
     }
     const range = cli(root, 'agile.mjs', ['story', 'range', '--id', id, '--first', pre, '--last', tip.out]);
     if (range.ok !== true) { back.push({ story: id, reason: 'range-refused', detail: range.detail }); continue; }
-    const kept = git(root, ['worktree', 'list', '--porcelain']).out.split('\n\n').find((b) => b.includes(`branch refs/heads/${branch}`));
-    if (kept) git(root, ['worktree', 'remove', kept.split('\n')[0].replace(/^worktree /, '')]);
-    git(root, ['branch', '-d', branch]);
+    dropBranch(root, branch);
     merged.push({ story: id, first: pre, last: tip.out, unmarked: range.unmarked || [] });
   }
 
@@ -209,10 +221,7 @@ export async function waveSettle(dir, n, { pre, stories, outDir }) {
   const runs = new Map();
   if (stop === null) {
     for (const s of merged) {
-      const r = s.first === s.last
-        ? cli(root, 'planning.mjs', ['trace', 'append', '--sprint', p.sprint, '--story', p.story(s.story), '--family', 'outcome', '--event', 'risk_check_skipped', '--sha', s.first])
-        : cli(root, 'planning.mjs', ['risk-check', 'run', '--sprint', p.sprint, '--story', p.story(s.story), '--base', s.first, '--head', s.last]);
-      runs.set(s.story, r);
+      runs.set(s.story, cli(root, 'planning.mjs', ['risk-check', 'run', '--sprint', p.sprint, '--story', p.story(s.story), '--base', s.first, '--head', s.last]));
     }
   }
   const phaseEnd = v['review.triggers.diff.when'] === 'phase_end';
