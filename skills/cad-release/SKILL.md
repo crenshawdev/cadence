@@ -1,6 +1,6 @@
 ---
 name: cad-release
-description: "Cuts a release on the agile path: ships everything accepted since the last release, writes its notes from the stories, merges the release branch into main with a tag and starts the release branch again from main"
+description: "Cuts a release on the agile path: ships everything accepted since the last release under its branch's version, writes its notes from the stories, merges the release branch into main with a tag and deletes the branch here and on its remote"
 argument-hint: ""
 allowed-tools:
   - Read
@@ -12,9 +12,10 @@ allowed-tools:
 
 <objective>
 Cut a release when you decide to. It ships everything accepted since the last
-release, shows which requirements ship and which are still open, asks for the
-version, and leaves main merged and tagged with the release branch starting
-from it. It pushes nothing.
+release under the version its branch was named for, shows which requirements
+ship and which are still open, and leaves main merged and tagged. The release
+branch is then deleted here and on its remote, so the next release gets a branch
+of its own. That delete is the only push.
 </objective>
 
 <execution_context>

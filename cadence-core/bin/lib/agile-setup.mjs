@@ -3,13 +3,14 @@
 // pure: the merged layers and whether git names who commits come in, names go out; nothing is read or written here
 'use strict';
 
+import { tagSafeVersion } from './agile-paths.mjs';
 import { isBranchName } from './config-value.mjs';
 import { deepMerge, isAcceptedTestScope, isPlainObject } from './config-merge.mjs';
 import { forgeRecordComplete } from './forge-decision.mjs';
 import { resolveProtectedBranches } from './protected-branches.mjs';
 import { answeredSurfaces } from './surface-scan.mjs';
 
-/** @typedef {'reviewers' | 'forge' | 'surfaces' | 'release_branch' | 'git_identity' | 'records' | 'testing'} SetupQuestion */
+/** @typedef {'reviewers' | 'forge' | 'surfaces' | 'git_identity' | 'records' | 'testing'} SetupQuestion */
 
 /** @param {any} root @param {string[]} path */
 function at(root, ...path) {
@@ -45,6 +46,22 @@ export function answeredReleaseBranch({ layers }) {
   return isBranchName(name) && unusableReleaseBranch({ layers }) === null ? name : null;
 }
 
+// every release gets its own branch, release/v<number>, named when the first step after a release asks for the version
+export const RELEASE_PREFIX = 'release/';
+const RELEASE_VERSION = /^v[0-9]/;
+
+/** Is this a version a release branch can carry: v then the number, and one git takes as a tag. @param {unknown} v */
+export function releaseVersionOk(v) {
+  return typeof v === 'string' && RELEASE_VERSION.test(v) && tagSafeVersion(v) && isBranchName(`${RELEASE_PREFIX}${v}`);
+}
+
+/** The version a release branch's name carries, null for a name that isn't release/v<number>. @param {string | null} name */
+export function releaseVersionOf(name) {
+  if (typeof name !== 'string' || !name.startsWith(RELEASE_PREFIX)) return null;
+  const v = name.slice(RELEASE_PREFIX.length);
+  return releaseVersionOk(v) ? v : null;
+}
+
 /**
  * The questions no layer answers, in the order they're asked. Testing is last because an answered surface is one of the
  * places its policy tests harder. "Answered" is read off the config, never off a flag saying setup ran.
@@ -61,8 +78,6 @@ export function openQuestions(merged, identified, recordsIgnored = false) {
     ['forge', forgeRecordComplete({ provider: at(config, 'git', 'forge_provider'), repo: at(config, 'git', 'forge_repo'),
       host: at(config, 'git', 'forge_host') })],
     ['surfaces', answeredSurfaces(at(config, 'review', 'triggers', 'risk_surface', 'surfaces')).answered],
-    // repo_only, so only the repository's own layer answers it, which `answeredReleaseBranch` reads
-    ['release_branch', answeredReleaseBranch(merged) !== null],
     ['git_identity', identified],
     // committing records git ignores fails at every records commit, so the two settings have to agree before any step runs
     ['records', at(config, 'planning', 'commit_docs') === false || !recordsIgnored],

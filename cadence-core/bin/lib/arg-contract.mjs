@@ -917,8 +917,10 @@ export const CONTRACTS = {
     setup: {},
     // the next step /cad-next takes, read-only, and a refusal while a setup question is open
     step: {},
-    // makes the release branch from main, or reuses it; writes nothing under the planning folder
-    'release-branch': {},
+    // makes the open release's branch from main, or reuses it; with no release open, --version (v then the number) names the next one and its name is recorded in config
+    'release-branch': {
+      '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // what a release cut now would ship (D-13) and the requirements it ships and leaves open, read-only
     'release gather': {},
     // a release's notes (D-11), read-only, rendered from its stored record; the version is --version
@@ -937,8 +939,8 @@ export const CONTRACTS = {
     'release tag': {
       '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the release branch's move to the tagged commit (D-12); the version is --version
-    'release forward': {
+    // the tagged release's branch deleted on its remote and here, and its name cleared from config; the version is --version
+    'release close': {
       '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // the record calls: a payload is the JSON file holding the record's content fields, an id the record named. Not required
@@ -1164,7 +1166,7 @@ export const CONTRACTS = {
     'fix-branch': {
       '--slug': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // merges main into the release branch, HEAD on the release branch; takes no branch
+    // merges main into the release branch, HEAD on the release branch; takes no branch, and with no release open it merges nothing
     'pull-in': {},
     // the backlog: show takes nothing, add takes a payload, and a move names its entry as --id and one placement - --to (top or a position), --before or --after
     'backlog show': {},

@@ -1,6 +1,6 @@
 // @ts-check
 // agile-release-write.mjs - `release write`: the release's one record, `releases/<version>/release.json`, made under the agile lock from the stories the gather lists at that moment (D-11, D-19)
-// and the three calls that carry a written release to main: `release merge`, `release tag` and `release forward`, each one a call of its own so a stop between two is finished by the next run (D-18)
+// and the three calls that carry a written release to main and close it: `release merge`, `release tag` and `release close`, each one a call of its own so a stop between two is finished by the next run (D-18)
 // no git child here: agile.mjs hands the git reads over, as it does for the retrospective's write
 'use strict';
 
@@ -99,8 +99,8 @@ function committed(agile, version, g) {
  *   accept: (version: string, cutAt: string | null, sha: string) => any, mainTip: () => any,
  *   recordText: (sha: string, version: string) => any, standing: (version: string, pin: string | null, mainTip?: string) => any, contains: (tip: string, sha: string) => any,
  *   outside: (mainTip: string, cutAt: string, pin: string, version: string) => any, merge: (sha: string, version: string, mainTip: string) => any,
- *   makeTag: (version: string, commit: string, text: string) => any,
- *   move: (from: string, to: string) => any}} ReleaseGit
+ *   makeTag: (version: string, commit: string, text: string) => any, tagState: (version: string) => any, remote: () => any, remoteTip: (remote: string) => any,
+ *   hasCommit: (sha: string) => boolean, deleteRemote: (remote: string, at: string) => any, deleteLocal: (at: string) => any}} ReleaseGit
  */
 
 /**
@@ -237,39 +237,65 @@ export function tagRelease(agile, version, g) {
 }
 
 /**
- * `release forward` (D-12, D-18): the release branch moved to the commit the version's tag names, keeping its name, only as a fast-forward, with HEAD off it. A branch that already holds the tagged
- * commit stays; one that holds something else is for `pull-in` to settle.
+ * `release close`: the released version's branch deleted on its remote and here, since every release gets a branch of its own and none is reused. Only a branch the version's own tag
+ * holds is deleted, so no commit goes with it, and one already gone is passed over, so a stopped close is finished by the next. agile.mjs clears git.release_branch_name after.
  * @param {string} agile @param {string} version @param {ReleaseGit} g
  */
-export function forwardRelease(agile, version, g) {
+export function closeRelease(agile, version, g) {
   if (!tagSafeVersion(version)) return badVersion(version);
   return underAgileLock(agile, () => {
-    const nothing = 'nothing was moved';
-    const on = g.current();
-    if (on === g.branch) {
-      return no(`HEAD is on ${g.branch}, and moving a branch under HEAD would leave the working tree behind it`, `run git switch --no-overwrite-ignore ${g.main ?? 'main'}, then re-run; ${nothing}`, 'wrong-branch');
+    const nothing = 'nothing was deleted';
+    if (g.current() === g.branch) {
+      return no(`HEAD is on ${g.branch}, and a branch HEAD is on can't be deleted`, `run git switch --no-overwrite-ignore ${g.main ?? 'main'}, then re-run; ${nothing}`, 'wrong-branch');
     }
-    const got = found(agile, version, g, nothing);
-    if (got.ok === false) return got;
-    const st = g.standing(version, got.pin);
-    if (st.ok === false) return st;
-    if (st.tag.kind === 'none') return no(`${version} is not a tag yet`, `run agile.mjs release tag --version ${version}, then re-run; ${nothing}`, 'not-tagged');
-    if (!st.own) return stray(version, st, nothing);
     const at = g.tip();
     if (at.ok === false) return at;
-    if (at.sha === null) return no(`the release branch ${g.branch} doesn't exist`, `run agile.mjs release-branch, then re-run; ${nothing}`, 'no-release-branch');
-    const tagged = st.tag.commit;
-    const base = { ok: /** @type {const} */ (true), version, release_branch: g.branch, commit: tagged };
-    const held = g.contains(at.sha, tagged);
-    if (held.ok === false) return held;
-    if (held.held) return { ...base, moved: false, detail: `${g.branch} already holds the tagged commit, so it stays where it is` };
-    const ahead = g.contains(tagged, at.sha);
-    if (ahead.ok === false) return ahead;
-    if (!ahead.held) {
-      return no(`${g.branch} holds a commit the tagged commit ${tagged} doesn't, so it is not a fast-forward`,
-        `with HEAD on ${g.branch}, run agile.mjs pull-in, which merges ${g.main ?? 'main'} into it, then re-run; ${nothing}`, 'release-diverged');
+    let tagged;
+    if (at.sha !== null) {
+      const got = found(agile, version, g, nothing);
+      if (got.ok === false) return got;
+      const st = g.standing(version, got.pin);
+      if (st.ok === false) return st;
+      if (st.tag.kind === 'none') return no(`${version} is not a tag yet`, `run agile.mjs release tag --version ${version}, then re-run; ${nothing}`, 'not-tagged');
+      if (!st.own) return stray(version, st, nothing);
+      tagged = st.tag.commit;
+      const held = g.contains(tagged, at.sha);
+      if (held.ok === false) return held;
+      if (!held.held) {
+        return no(`${g.branch} holds a commit the tagged commit ${tagged} doesn't`,
+          `look at what ${g.branch} holds and carry it to a fix or the next release, delete the branch by hand once it can go, then re-run; ${nothing}`, 'release-diverged');
+      }
+    } else {
+      // the branch is gone, so there is no commit to pin the release from: its annotated tag is what says it was released
+      const tag = g.tagState(version);
+      if (tag.ok === false) return tag;
+      if (tag.kind !== 'annotated') return no(`${version} is not an annotated tag, and ${g.branch} is gone`, `run agile.mjs release tag --version ${version}, then re-run; ${nothing}`, 'not-tagged');
+      tagged = tag.commit;
     }
-    const moved = g.move(at.sha, tagged);
-    return moved.ok === false ? moved : { ...base, moved: true };
+    const r = g.remote();
+    if (r.ok === false) return r;
+    let remoteDeleted = false;
+    if (r.remote !== null) {
+      const there = g.remoteTip(r.remote);
+      if (there.ok === false) return there;
+      if (there.sha !== null) {
+        const held = g.hasCommit(there.sha) ? g.contains(tagged, there.sha) : { ok: /** @type {const} */ (true), held: false };
+        if (held.ok === false) return held;
+        if (!held.held) {
+          return no(`${g.branch} on ${r.remote} is at ${there.sha.slice(0, 10)}, which the tag ${version} doesn't hold`,
+            `fetch it and look at what it holds, delete it with git push ${r.remote} --delete ${g.branch} once it can go, then re-run; ${nothing}`, 'remote-diverged');
+        }
+        const gone = g.deleteRemote(r.remote, there.sha);
+        if (gone.ok === false) return gone;
+        remoteDeleted = true;
+      }
+    }
+    let deleted = false;
+    if (at.sha !== null) {
+      const gone = g.deleteLocal(at.sha);
+      if (gone.ok === false) return gone;
+      deleted = true;
+    }
+    return { ok: /** @type {const} */ (true), version, release_branch: g.branch, deleted, remote: r.remote, remote_deleted: remoteDeleted };
   });
 }

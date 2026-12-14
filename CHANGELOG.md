@@ -7,6 +7,26 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+### Fixed
+
+- **Every release gets a branch of its own, and none is reused.** The release branch was one name, asked once at
+  `/cad-agile` setup, and after a release `release forward` moved it up to the tag and kept the name, so the next
+  release went out on a branch named for the last one. The branch is now `release/<version>`, the version `v` then the
+  number. With no release open, refinement or sprint planning in `/cad-next` asks for the next version, and
+  `release-branch --version` makes the branch from main and records it in `git.release_branch_name`. `/cad-release`
+  asks for no version and ships under the branch's. Its last step, `release close`, replaces `release forward`: it
+  deletes the branch on its remote and here, keeps one holding a commit the tag doesn't, and clears the name. A version
+  that's already tagged is refused, so a released branch can't come back. Setup no longer asks for a release branch
+  name. Tests: `agile-branches.test.mjs`, `agile-release.test.mjs`, `agile-release-git.test.mjs`,
+  `agile-setup.test.mjs`.
+- **Fixes work between releases.** `fix-branch` needed a release branch name though it only branches off main, so it
+  refused while no release was open. It no longer does, `pull-in` with no release open merges nothing, and `/cad-task`
+  pulls main into a release branch only when one is open. Tests: `agile-fix.test.mjs`.
+- **Upgrading.** A `git.release_branch_name` that isn't `release/v<number>` is refused by `release-branch` with
+  `release-branch-old-name`. Finish or drop what that branch holds, run
+  `config.mjs unset --file .planning/config.json git.release_branch_name`, and the next `/cad-next` asks for the
+  version.
+
 ## [5.1.1] - 2026-12-14
 
 ### Fixed

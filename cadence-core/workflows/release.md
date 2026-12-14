@@ -1,10 +1,13 @@
 <purpose>
 The release, which the user runs when they decide to: it ships every story
-accepted since the last release. The stories and the requirements report are
-shown, the user types the version, and the run writes the release's record on the
+accepted since the last release. The version is the release branch's own,
+`release/<version>`, named when the branch was made. The stories and the
+requirements report are shown, and the run writes the release's record on the
 release branch, commits it, merges the release branch into main, tags the merge
-commit and moves the release branch to it. A script makes every write, and the
-model edits no agile file itself. Nothing is pushed, and no epic is closed.
+commit, then deletes the release branch here and on its remote and clears its
+name, since every release gets a branch of its own. A script makes every write,
+and the model edits no agile file itself. The branch's delete on the remote is
+the only push, and no epic is closed.
 </purpose>
 
 <process>
@@ -16,12 +19,17 @@ Step 1. The record is the release branch's, so the run starts there:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
 ```
 
-On `ok:false`, print `detail` and `hint`, one line each, and end, having asked
-and written nothing. On `ok:true`, switch only when the answer's `on_branch` is
+On `ok:false` with reason `release-branch-released`, the version is tagged and
+only its close is left: hold the answer's `version`, go to step 10 with it, then
+step 12, and end. On `ok:false` with reason `release-version-unanswered`, say no
+release is open, so there is nothing to release, and end. On any other
+`ok:false`, print `detail` and `hint`, one line each, and end, having asked and
+written nothing. On `ok:true`, switch only when the answer's `on_branch` is
 false: run `git switch --no-overwrite-ignore '<branch>'` with the answer's
 `branch` single-quoted, since git's default writes over an ignored local file the
 target branch tracks, and if git refuses, print what git said and end, having
-asked and written nothing. Hold that `branch` as the release branch's name.
+asked and written nothing. Hold that `branch` as the release branch's name and
+the answer's `version` as the release's version.
 </step>
 
 <step name="gather">
@@ -34,7 +42,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release gather
 On `ok:false`, print `detail` and `hint`, one line each, and end, having asked
 and written nothing. When the answer's `unfinished` isn't null, an earlier run
 wrote a release and stopped, and its `next` is the call that comes next (`merge`,
-`tag` or `forward`): ask for no version, go to the `resume` step and read no
+`tag` or `close`): ask for no version, go to the `resume` step and read no
 further here. When `epics` lists no story, say nothing has been accepted since the last release
 and end, having asked nothing.
 </step>
@@ -49,14 +57,9 @@ nothing.
 </step>
 
 <step name="version">
-Step 4. Ask for the version once, in plain prose with no options, and end the
-turn on the question (`references/seam-ask-user.md`, the open-ended arm):
-"Which version is this release? It is used exactly as you type it, as the
-release's folder and its tag." Suggest none, and derive none from a tag, a
-manifest or an earlier release.
-
-Go on only with the next message's text. When it holds a single quote or a space,
-or no text at all, say that is refused, make no call, and ask again.
+Step 4. Say the version, the one step 1 held, in one line: it is the release's
+folder and its tag. Ask nothing: the version was named when the release branch
+was made, and a release ships under its branch's version only.
 </step>
 
 <step name="write">
@@ -131,11 +134,12 @@ On `ok:false`, print `detail` and `hint`, one line each, say the next
 `/cad-release` finishes the release, and end.
 </step>
 
-<step name="forward">
-Step 10. Start the release branch again from main:
+<step name="close">
+Step 10. Delete the release branch on its remote and here, and clear its name,
+so the next release gets a branch of its own:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release forward --version '<version>'
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release close --version '<version>'
 ```
 
 On `ok:false`, print `detail` and `hint`, one line each, say the next
@@ -145,7 +149,7 @@ On `ok:false`, print `detail` and `hint`, one line each, say the next
 <step name="resume">
 Step 11, which only step 2 sends the run to. The answer's `unfinished` names the
 version a stopped run wrote, the call that comes `next` (`merge`, `tag` or
-`forward`), `main` and its `stories`. Say which version was stopped and which call
+`close`), `main` and its `stories`. Say which version was stopped and which call
 comes next, and ask for no version: it is the unfinished one's. Gather and write
 nothing new.
 
@@ -155,7 +159,7 @@ nothing new.
    never a name of your own. When it isn't there, or git refuses, end as step 7
    does.
 3. Go on from the call `next` names: for `merge`, step 8, step 9 and step 10; for
-   `tag`, step 9 and step 10; for `forward`, step 10. Each call takes the version
+   `tag`, step 9 and step 10; for `close`, step 10. Each call takes the version
    as `unfinished.version`, single-quoted.
 4. When `release merge` is refused `release-changed`, the release branch changed
    after the record was cut: switch back to the release branch held from step 1
@@ -170,9 +174,12 @@ record the re-cut wrote.
 
 <step name="report">
 Step 12. The version, how many stories shipped, the merge commit (or that main
-already held it), the tag, that the release branch now starts from main, that HEAD
-is on main, that nothing was pushed and `/cad-land` pushes, and the requirements
-the gather listed as still open.
+already held it), the tag, that the release branch was deleted here and on the
+remote the close's answer names (or that it had none there), that the next
+`/cad-next` asks for the next release's version, that HEAD is on main, that
+main and the tag aren't pushed and `/cad-land` pushes them, and the requirements
+the gather listed as still open. A run that only closed names the version and
+the close alone.
 
 The run ends here. It starts no other step.
 </step>

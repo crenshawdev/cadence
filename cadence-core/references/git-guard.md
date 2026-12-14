@@ -62,9 +62,9 @@ that did not parse means the advice came from DEFAULTS, not the user's settings.
 
 On an agile project (`.planning/agile/` exists and `.planning/PROJECT.md`
 doesn't) run it before the guard's question. Its `branch` is the release branch,
-from `git.release_branch_name`, and the question suggests it. Null -> the
-release branch has no name yet: say its `reason`, which points to `/cad-agile`,
-and suggest the slug, or with no slug let the user type the name. Act on its
+from `git.release_branch_name`, and the question suggests it. Null -> no
+release is open yet: say its `reason`, which points to `/cad-next`, where the
+next release's version is asked and its branch made. Act on its
 `action` only when that question wasn't asked. On `kept: true` the start was told
 to commit this release on that branch, so `ask` asks nothing; `refuse` still
 stops.

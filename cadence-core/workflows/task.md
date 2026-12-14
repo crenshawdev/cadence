@@ -58,23 +58,19 @@ and `agile_ship`.)
 
 Say first, asking nothing since every task here is a fix: "On this project a task
 is an urgent fix. It branches off main, merges into main and is pulled into the
-release branch. Work that isn't urgent goes to /cad-capture."
+open release's branch, when a release is open. Work that isn't urgent
+goes to /cad-capture."
 
-Make the release branch, which this call reuses once it exists, then the fix's
-branch, with `{slug}` the task's slug, derived here and used by every later step:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
-```
+Make the fix's branch, with `{slug}` the task's slug, derived here and used by
+every later step:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" fix-branch --slug '{slug}'
 ```
 
-On `ok:false` from either, print `detail` and `hint`, one line each, and end,
-having written nothing. Keep the branch the run started on
-(`git branch --show-current`), the release branch's `branch` and the fix's, and
-`from`, which is main. Every `git switch` in this arm carries
+On `ok:false`, print `detail` and `hint`, one line each, and end, having written
+nothing. Keep the branch the run started on (`git branch --show-current`), the
+fix's `branch` and `from`, which is main. Every `git switch` in this arm carries
 `--no-overwrite-ignore`, since git's default writes over an ignored local file
 the target branch tracks. Run `git switch --no-overwrite-ignore '<the fix's branch>'`,
 and if git refuses, print what git said and end. The guard then passes, since
@@ -301,10 +297,20 @@ that stays /cad-land's.)
    `git diff --name-only --diff-filter=U`, run `git merge --abort` so no merge
    is left in progress on main, and print those files, or what git said when
    there are none. Every one of these goes on to step 2.
-2. Pull main into the release branch whether or not step 1 merged, since what
-   main holds still comes in, and with `git.on_protected` set to `refuse` the
-   hook refuses every merge in step 1. Run
-   `git switch --no-overwrite-ignore '<the release branch>'`, then:
+2. Pull main into the open release's branch whether or not step 1 merged, since
+   what main holds still comes in, and with `git.on_protected` set to `refuse`
+   the hook refuses every merge in step 1. Find the release's branch, which this
+   call reuses and never makes while no release is open:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
+   ```
+
+   On `ok:false` with reason `release-version-unanswered`, no release is open:
+   say main holds whatever step 1 merged and the next release's branch is made
+   from it, and go on to step 3. On any other `ok:false`, print `detail` and
+   `hint`, and go on to step 3. On `ok:true`, hold its `branch` as the release
+   branch, run `git switch --no-overwrite-ignore '<the release branch>'`, then:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" pull-in
@@ -335,8 +341,8 @@ that stays /cad-land's.)
    On any other `ok:false`, print `detail` and `hint`.
 3. Run `git switch --no-overwrite-ignore '<the start branch>'`, and if git refuses, print what git
    said. Give `done` the fix's branch and whether
-   `git merge-base --is-ancestor '<the fix's branch>' '<main>'` and the same
-   against the release branch say it is in each.
+   `git merge-base --is-ancestor '<the fix's branch>' '<main>'` and, when a
+   release is open, the same against the release branch say it is in each.
 </step>
 
 <step name="done">

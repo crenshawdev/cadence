@@ -915,21 +915,6 @@ export function makeTag(root, name, commit, text) {
 }
 
 /**
- * Moves a local branch from the commit the caller read it at to a descendant of it, without checking anything out: the ref changes only while it still holds `from`. A branch checked out
- * in any worktree is refused, since its files would stay behind the ref.
- * @param {string} root @param {string} name @param {string} from @param {string} to @returns {{ok: true} | GitRefusal}
- */
-export function moveBranch(root, name, from, to) {
-  const trees = git(root, ['worktree', 'list', '--porcelain']);
-  if (!trees.ok) return failed('list the worktrees');
-  if (trees.stdout.split('\n').includes(`branch refs/heads/${name}`)) {
-    return { ok: false, reason: 'branch-checked-out', detail: `${name} is checked out in a worktree of this repository`,
-      hint: `switch that worktree to another branch, then re-run; ${name} was not moved` };
-  }
-  return git(root, ['update-ref', '-m', `release: fast-forward to ${to.slice(0, 10)}`, `refs/heads/${name}`, to, from]).ok ? { ok: true } : failed(`move the branch ${name}, which may have moved since it was read`);
-}
-
-/**
  * Whether every file that differs between two commits sits under `dir` (from the project's folder): a move of a branch that only changed records
  * changes nothing a suite ran against. Renames are not followed, so a file moved out of the folder counts on both sides.
  * @param {string} root @param {{from: string, to: string, dir: string}} what @returns {{ok: true, only: boolean} | GitRefusal}
@@ -952,6 +937,68 @@ export function mergeBaseOf(root, a, b) {
   const got = merging(root, ['merge-base', a, b]);
   if (got.ok) return { ok: true, sha: got.stdout.trim() };
   return got.timedOut || got.stdout.trim() !== '' ? mergeFailed('find where the release branch and the landing branch meet', got.timedOut) : { ok: true, sha: '' };
+}
+
+// a remote answers over the network, so it gets the merge's time, not a local ref read's
+const remoteGit = (/** @type {string} */ root, /** @type {string[]} */ args) => boundedRun('git', args, { cwd: root, timeout: MERGE_TIMEOUT_MS });
+
+/** @param {string} remote @param {string} what @param {boolean} timedOut @returns {GitRefusal} */
+const remoteFailed = (remote, what, timedOut) => ({ ok: false, reason: 'remote-failed', detail: `git couldn't ${what} on ${remote}${timedOut ? ' in time' : ''}`,
+  hint: `check that ${remote} can be reached and pushed to, then re-run; the local branch was kept` });
+
+/**
+ * The remote a branch is deleted from: its upstream's remote, else origin, else null when neither is configured. Only a name `git remote` lists is answered, so it never reaches git as a URL or an option.
+ * @param {string} root @param {string} name @returns {{ok: true, remote: string | null} | GitRefusal}
+ */
+export function branchRemote(root, name) {
+  const list = git(root, ['remote']);
+  if (!list.ok) return failed('list the remotes');
+  const remotes = lines(list.stdout);
+  const up = git(root, ['config', '--get', `branch.${name}.remote`]);
+  const own = up.ok ? up.stdout.trim() : '';
+  return { ok: true, remote: remotes.includes(own) ? own : remotes.includes('origin') ? 'origin' : null };
+}
+
+/**
+ * The commit a remote's branch points at, null when the remote has no such branch.
+ * @param {string} root @param {string} remote a name `branchRemote` answered @param {string} name @returns {{ok: true, sha: string | null} | GitRefusal}
+ */
+export function readRemoteBranch(root, remote, name) {
+  const full = `refs/heads/${name}`;
+  const got = remoteGit(root, ['ls-remote', '--heads', remote, full]);
+  if (!got.ok) return remoteFailed(remote, `read ${name}`, got.timedOut);
+  const line = lines(got.stdout).find((l) => l.endsWith(`\t${full}`));
+  return { ok: true, sha: line ? line.split('\t')[0] : null };
+}
+
+/** Whether this repository has the commit, so a question about what holds it can be asked. @param {string} root @param {string} sha */
+export function hasCommit(root, sha) {
+  return /^[0-9a-f]{40,64}$/.test(sha) && git(root, ['cat-file', '-e', `${sha}^{commit}`]).ok;
+}
+
+/**
+ * Deletes a remote's branch only while it is still at `at`: the lease refuses one somebody pushed to since it was read.
+ * @param {string} root @param {string} remote @param {string} name @param {string} at @returns {{ok: true} | GitRefusal}
+ */
+export function deleteRemoteBranch(root, remote, name, at) {
+  const got = remoteGit(root, ['push', `--force-with-lease=refs/heads/${name}:${at}`, remote, `:refs/heads/${name}`]);
+  return got.ok ? { ok: true } : remoteFailed(remote, `delete ${name}`, got.timedOut);
+}
+
+/**
+ * Deletes a local branch only while it points at `at`, and never one checked out in a worktree, whose files would stay behind it.
+ * @param {string} root @param {string} name @param {string} at @returns {{ok: true} | GitRefusal}
+ */
+export function deleteLocalBranch(root, name, at) {
+  const trees = git(root, ['worktree', 'list', '--porcelain']);
+  if (!trees.ok) return failed('list the worktrees');
+  if (trees.stdout.split('\n').includes(`branch refs/heads/${name}`)) {
+    return { ok: false, reason: 'branch-checked-out', detail: `${name} is checked out in a worktree of this repository`,
+      hint: `switch that worktree to another branch, then re-run; ${name} was kept` };
+  }
+  if (!git(root, ['update-ref', '-d', `refs/heads/${name}`, at]).ok) return failed(`delete the branch ${name}, which may have moved since it was read`);
+  git(root, ['config', '--remove-section', `branch.${name}`]);
+  return { ok: true };
 }
 
 /**
