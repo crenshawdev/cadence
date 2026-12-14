@@ -70,17 +70,6 @@ the order they came, the first marked (recommended).
 
 Hold the chosen option's `surfaces` list.
 
-**release branch.** Ask for the name, with no options:
-
-- header: "Release branch"
-- question: "What is your release branch called? This records the name and doesn't create the branch."
-
-Check it, and ask again with the error until it passes:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" check 'git.release_branch_name=<name>'
-```
-
 **git identity.** Ask both, with no options:
 
 - header: "Git name"
@@ -146,13 +135,12 @@ its `detail` and `hint`.
 4. One `config.mjs set` holding every held answer except testing, each key only
    when its question was asked: `review.reviewers`, `git.forge_provider`,
    `git.forge_repo` and, for forgejo, `git.forge_host`,
-   `review.triggers.risk_surface.surfaces`, `git.release_branch_name` and
-   `planning.commit_docs=false`:
+   `review.triggers.risk_surface.surfaces` and `planning.commit_docs=false`:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set \
      'review.reviewers=["claude-subagent","<provider>"]' git.forge_provider='<provider>' git.forge_repo='<owner/name>' \
-     'review.triggers.risk_surface.surfaces=["<surface>"]' git.release_branch_name='<name>' planning.commit_docs=false
+     'review.triggers.risk_surface.surfaces=["<surface>"]' planning.commit_docs=false
    ```
 
    For each outside provider chosen, read

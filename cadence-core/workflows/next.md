@@ -28,9 +28,21 @@ Act on the answer's `step`, never on your own reading of the records:
   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
   ```
 
-  On `ok:false`, print `detail` and `hint`, one line each, and end, having
-  asked and written nothing. On `ok:true`, switch only when the answer's
-  `on_branch` is false: run `git switch --no-overwrite-ignore '<branch>'` with
+  On `ok:false` with reason `release-version-unanswered`, no release is open:
+  ask once, in plain prose with no options, and end the turn on the question
+  (`references/seam-ask-user.md`, the open-ended arm): "What version is the next
+  release? Type v then the number, such as v1.2.0." Suggest none. Go on only
+  with the next message's text, and make the call again with it single-quoted:
+
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch --version '<version>'
+  ```
+
+  A text holding a single quote, a space or nothing, or an answer with reason
+  `bad-version` or `release-branch-released`, is refused: say its `detail` and
+  ask again. On any other `ok:false`, print `detail` and `hint`, one line each,
+  and end, having asked and written nothing. On `ok:true`, switch only when the
+  answer's `on_branch` is false: run `git switch --no-overwrite-ignore '<branch>'` with
   the answer's `branch` single-quoted (git's default writes over an ignored
   local file the branch tracks), and if git refuses, print what git said and
   end. After a switch the records are the release branch's, so run the `step`
@@ -39,9 +51,10 @@ Act on the answer's `step`, never on your own reading of the records:
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/refine.md` and follow it; its
   commit lands on the release branch.
 - `sprint-planning`: make the release-branch call as the `refinement` arm does,
-  and switch only when the answer's `on_branch` is false, with
-  `--no-overwrite-ignore` as it does. On `ok:false`, print
-  `detail` and `hint`, one line each, and end, having asked and written nothing.
+  asking for the version as it does when no release is open, and switch only
+  when the answer's `on_branch` is false, with `--no-overwrite-ignore` as it
+  does. On any other `ok:false`, print `detail` and `hint`, one line each, and
+  end, having asked and written nothing.
   If git refuses the switch, print what git said and end. After a switch, run
   the `step` call again, and when its `step` isn't `sprint-planning`, act on that
   step's arm and stop there, with no second release-branch call. Then Read

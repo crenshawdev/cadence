@@ -7,6 +7,7 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { epicsDir, releaseRecord, releasesDir, requirementsFile, tagSafeVersion, validEpicId, validStoryId } from './agile-paths.mjs';
 import { allStories, readBacklogOrSeed, readEpic, readSprint, readStory, sprintNumbers, underAgileLock } from './agile-records.mjs';
 import { reviewStanding } from './agile-step.mjs';
+import { releaseVersionOf } from './agile-setup.mjs';
 import { ACTIVE_BULLET, isRequirementId } from './planning-files.mjs';
 import { fenceScanner, isPlainObject } from './text-util.mjs';
 
@@ -223,7 +224,7 @@ export function gatherLocked(agile, gitFor, omit) {
 
 /**
  * The release written and not finished, read from git and stored nowhere (D-18): the first record, by version, that is not finished. A version that is not its own tag is `merge` while main
- * doesn't hold the release's commit and `tag` once it does, whatever the release branch gained since; one whose own tag the release branch doesn't hold yet is `forward`. `next` names a call and
+ * doesn't hold the release's commit and `tag` once it does, whatever the release branch gained since; one tagged while its own release branch is still there is `close`. `next` names a call and
  * makes none. A project with no repository, no main or no git reads handed over has nothing to find: null.
  * @param {Record<string, any>[]} records @param {() => any} gitFor
  * @returns {{ok: true, value: Record<string, any> | null} | Refused}
@@ -241,11 +242,8 @@ function findUnfinished(records, gitFor) {
     if (at.ok === false) return at.reason === 'no-main' ? none : at;
     let next = null;
     if (!at.own) next = at.merged ? 'tag' : 'merge';
-    else if (g.releaseTip !== null) {
-      const held = g.holds(at.tag.commit);
-      if (held.ok === false) return held;
-      if (!held.held) next = 'forward';
-    }
+    // tagged while its own branch is still open: the close is all that's left
+    else if (g.releaseTip !== null && releaseVersionOf(g.release) === rec.version) next = 'close';
     if (next === null) continue;
     const stories = rec.epics.reduce((/** @type {number} */ n, /** @type {ReleaseEpic} */ e) => n + e.stories.length, 0);
     const stray = at.own || at.tag.kind === 'none' ? {} : { stray: { kind: at.tag.kind, commit: at.tag.commit } };

@@ -46,7 +46,7 @@ export function adviseBranch(dir, git, { branch: branchOverride, releaseBranch =
   const configured = git.integration_branch_name;
   const nameProblem = agile ? undefined : configuredNameProblem(configured);
   const integrationName = agile ? releaseBranch : integrationBranchName(projectText, roadmapText, configured);
-  const noName = agile ? 'the release branch has no name yet - /cad-agile asks for it' : undefined;
+  const noName = agile ? 'no release is open yet - /cad-next asks for the next version and makes its branch' : undefined;
   // the guard reads the version itself, so it holds under any branch name
   const version = milestoneVersion(projectText, roadmapText);
   // the whole tag list, unranked: `decideBranch` only tests membership
