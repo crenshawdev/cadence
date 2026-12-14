@@ -53,7 +53,7 @@ jobs:
           fi
           git clone --quiet https://github.com/crenshawdev/cadence-docs docs
           git -C docs checkout --quiet --detach "$PIN"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
       # Zero-dep repo, so no install step.
@@ -81,7 +81,7 @@ jobs:
           fi
           git clone --quiet https://github.com/crenshawdev/cadence-tests tests
           git -C tests checkout --quiet --detach "$PIN"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - run: node --test tests/agile-suite-end.test.mjs
@@ -118,7 +118,7 @@ jobs:
           fi
           git clone --quiet https://github.com/crenshawdev/cadence-docs docs
           git -C docs checkout --quiet --detach "$PIN"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Run the suite with coverage
@@ -213,7 +213,7 @@ jobs:
           fi
           git clone --quiet https://github.com/crenshawdev/cadence-docs docs
           git -C docs checkout --quiet --detach "$PIN"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - run: node cadence-core/bin/self-verify.mjs
@@ -224,7 +224,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - run: npm install --no-save --no-package-lock --ignore-scripts typescript@7.0.2 @types/node@26.6.5
@@ -240,7 +240,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - run: npm install -g --ignore-scripts @anthropic-ai/claude-code@2.1.318 # zizmor: ignore[adhoc-packages]
