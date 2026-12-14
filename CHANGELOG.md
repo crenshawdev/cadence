@@ -7,6 +7,8 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+## [5.1.2] - 2026-12-14
+
 ### Fixed
 
 - **Every release gets a branch of its own, and none is reused.** The release branch was one name, asked once at
@@ -4265,6 +4267,7 @@ about the code.
   is now their only statement; `/cad-milestone`'s retune step and
   `/cad-report`'s closing pointer route there instead of restating them.
 
+[5.1.2]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.2
 [5.1.1]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.1
 [5.1.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.0
 [5.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.0.0
