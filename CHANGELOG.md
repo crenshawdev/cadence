@@ -7,6 +7,16 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-12-14
+
+### Fixed
+
+- **A plan its revision fixed goes on to the build.** On the agile path, `workflows/plan-wave.js` took only
+  `## PLANNING COMPLETE` or `## PHASE TOO BIG` from a planner, but the planner contract has a planner in revision mode
+  return `## REVISION COMPLETE`. So a revision or a warning fold that fixed the plan came back planner-unusable, and the
+  story stopped there. It now takes `## REVISION COMPLETE` too. The old path's `workflows/plan-phase.js` doesn't read a
+  revision's marker and wasn't affected. Tests: `agile-plan-run.test.mjs`.
+
 ## [5.1.0] - 2026-12-13
 
 ### Changed
@@ -4235,6 +4245,7 @@ about the code.
   is now their only statement; `/cad-milestone`'s retune step and
   `/cad-report`'s closing pointer route there instead of restating them.
 
+[5.1.1]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.1
 [5.1.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.0
 [5.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.0.0
 [4.5.1]: https://github.com/crenshawdev/cadence/releases/tag/v4.5.1
