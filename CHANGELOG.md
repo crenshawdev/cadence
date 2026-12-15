@@ -8,6 +8,8 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-15
+
 ### Added
 
 - **A welcome message after an install or update.** The first Claude Code session after either shows a banner and the
@@ -1334,6 +1336,7 @@ longer reads the twelve per-role `model.*` keys, so move any you set to
   don't control with Cadence, check its `.planning/config.json` for a dotted
   key.
 
+[6.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v6.0.0
 [5.1.2]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.2
 [5.1.1]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.1
 [5.1.0]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.0

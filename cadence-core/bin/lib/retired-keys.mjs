@@ -86,7 +86,7 @@ const retiredWindowCeiling = (key) => Object.freeze({
 // These keys read quietly and give unset instructions on write.
 const quietRetirement = (/** @type {string} */ detail) => (/** @type {string} */ key) => Object.freeze({
   replacement: null,
-  since: 'v5.2.0',
+  since: 'v6.0.0',
   quiet: true,
   detail: `${detail} \`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
 });
