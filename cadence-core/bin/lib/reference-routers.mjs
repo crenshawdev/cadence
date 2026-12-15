@@ -47,7 +47,7 @@ export const ROUTERS = Object.freeze([
     ['record (step 5, a survivor list settled under a non-advisory gate)', 'cadence-core/references/review-record.md'],
     ["cross-model (step 3's resolved set holds a non-claude-subagent provider)", 'cadence-core/references/review-cross-model.md'],
     ['risk_surface (the trigger contract, and any site running detection)', 'cadence-core/references/risk-surface.md'],
-    ["workflow (step 4, an adjudicated gate or /cad-verify's fire, the setting on in both layers, the tool present)",
+    ["workflow (step 4, an adjudicated gate, the setting on in both layers, the tool present)",
       'cadence-core/references/review-workflow.md'],
     ['inline (step 4, a fire that does not take the workflow path)', 'cadence-core/references/review-inline.md'],
     // not a cut a router split made: registering it makes "every gate
@@ -60,7 +60,7 @@ export const ROUTERS = Object.freeze([
     ['deferred (the gate, and the triage of a deferred queue at /cad-land)', 'cadence-core/references/triage-gate-deferred.md'],
     // fire sites re-read the router for the one-round re-arm cap, and this row is what keeps it one Read away
     ['blocking (the gate, and the one-round cap on its re-arm)', 'cadence-core/references/triage-gate-blocking.md'],
-    ["adjudicated (the gate, and /cad-verify's fire)", 'cadence-core/references/triage-gate-adjudicated.md'],
+    ['adjudicated (the gate)', 'cadence-core/references/triage-gate-adjudicated.md'],
     ['unfixed (a gate holding a finding it will not fix now)', 'cadence-core/references/triage-gate-unfixed.md'],
   ]),
   // a workflow, not a reference: the rare retired-key arm skips config.md and lands on its own file

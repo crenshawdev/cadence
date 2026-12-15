@@ -7,8 +7,7 @@ enforces it.
 ## 0. Locate config
 
 Read `.planning/config.json`. If it is absent, this project has no config yet
-(`cad-new-project` writes one for a blank page, `cad-adopt` for a repo that
-already has code and history). Offer to copy
+(`/cad-agile` writes one at setup). Offer to copy
 `cadence-core/templates/config.json` into place; stop if the user declines.
 
 ## 1. Route
@@ -19,11 +18,10 @@ Parse `$ARGUMENTS`:
 - Starts with `--surfaces`: go to **Risk surfaces** - re-open the one-time
   risk-surface question with the current answer and today's evidence beside it.
 - Starts with `--testing`: go to **Testing policy** - accept or reopen the one
-  project testing policy, then (only on this route) ask about verification
-  publishing.
-- Starts with `--roles`: go to **Roles interview** - the thirteen questions
-  that say what each of the six roles costs. A trailing `--global` re-enters
-  the full thirteen against the user-global layer instead of writing repo diffs.
+  project testing policy.
+- Starts with `--roles`: go to **Roles interview** - the eleven questions
+  that say what each of the five roles costs. A trailing `--global` re-enters
+  the full eleven against the user-global layer instead of writing repo diffs.
 - `--walk`: go to **Interactive menu (no args)**.
 - Starts with a `<key>=` token (a dotted key name, then `=`): go to **Direct set**.
   A value runs to the next `<key>=` token or the end, so it may hold spaces
@@ -54,7 +52,7 @@ A flag, `--walk` and `<key>=<value>` never read the switch.
 ## Interactive menu (no args)
 
 Reached with `--walk`, or with no arguments while `workflow.config_menu` is off. Goal: let the user adjust every knob the walk carries, presented as
-selectable lists, the twelve `roles.<role>.model` and `.effort` keys included. Two sets stay out:
+selectable lists, the ten `roles.<role>.model` and `.effort` keys included. Two sets stay out:
 `review.providers.*`, which needs live detection, so the menu routes it to
 **Review provider setup** rather than free-typing model ids; and
 `review.decision_review`'s two keys, which belong to an on-demand command.
@@ -96,7 +94,7 @@ selectable lists, the twelve `roles.<role>.model` and `.effort` keys included. T
    - `src` and `repo_only` say which layer a key is written to: `global` is the
      user-global layer only (`set --global`), `repo` either layer, and
      `repo_only` is refused at the user-global layer.
-   - The twelve `review.triggers.<t>.gate`, `.tier` and `.effort` keys are power
+   - The nine `review.triggers.<t>.gate`, `.tier` and `.effort` keys are power
      knobs: give them their own page, or a "Review triggers?" opt-in step.
    - Picking `review.triggers.risk_surface.surfaces` opens **Risk surfaces**
      (`/cad-config --surfaces`), which scans the project first and offers
@@ -177,8 +175,8 @@ For each `key=value` (dotted paths allowed, e.g. `workflow.plan_check=false`):
 `worktree.baseRef` is a Claude Code setting, not a Cadence key: it is absent
 from `config.schema.json`, never goes through `config.mjs`, and lives in the
 user's settings files. It decides where a subagent worktree forks from, so the
-parallel `/cad-execute` path depends on it: its `"fresh"` default is the remote
-default branch, and `choose_path` refuses to parallelize there. Inside a
+side-by-side build depends on it: its `"fresh"` default is the remote
+default branch, and the build refuses to parallelize there. Inside a
 worktree, `"head"` means that worktree's own `HEAD`.
 
 Run this step whenever `parallelization.use_worktrees` is true in the config as
@@ -222,7 +220,7 @@ site - this section) and follow it.
 
 ## Roles interview (`--roles`)
 
-Reached by `--roles`; a trailing `--global` re-enters the full thirteen against
+Reached by `--roles`; a trailing `--global` re-enters the full eleven against
 the user-global layer. Read
 `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-roles.md` (one consult
 site - this section) and follow its **Roles interview** arm.

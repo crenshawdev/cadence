@@ -15,16 +15,14 @@ Every reviewer returns the same shape:
 
 ## fire(trigger)
 
-**On an agile project** (`.planning/agile/` exists and `.planning/PROJECT.md`
-doesn't) there are no phases. A story's fire home is the story's records folder
-and a task's is `.planning/agile/tasks/<slug>/`, made for them, wherever a step
-says `.planning/phases/<N>/records/`. A story's fire passes its sprint and story
-to `adjudication`, `deferred record` and `review-file`, a task's passes
-`--task <slug>` to `review-file`, `adjudication` and `deferred record`, and
-`records-dir` isn't run. `--phase 0` with `--task` is `/cad-task`'s alone. A story's `plan` fire's
-re-arm is counted and recorded under its sprint and story, and its other
-receipts pass the same two flags. A task's `plan` fire's re-arm is counted and
-recorded with `<slug>` as its `<k>`, and its other receipts pass no `--plan`.
+**A fire's home.** A story's fire home is the story's records folder. A task's is
+`.planning/agile/tasks/<slug>/` on an agile project and `.planning/tasks/<slug>/`
+anywhere else. Either is made for the fire, and `<home>` names it below. A story's
+fire passes its sprint and story to `adjudication`, `deferred record` and
+`review-file`, and a task's passes `--phase 0 --task <slug>` to the same three. A
+story's `plan` fire's re-arm is counted and recorded under its sprint and story, and
+its other receipts pass the same two flags. A task's `plan` fire's re-arm is counted
+and recorded with `<slug>` as its `<k>`, and its other receipts pass no `--plan`.
 A sprint's own fire, the sprint review's, passes `--sprint <sprint>` alone
 wherever a story's fire passes both, and keeps its records in the folder beside
 the sprint's file.
@@ -50,10 +48,10 @@ and reasoning effort from its `reviewer_tiers` and `reviewer_efforts` maps
 (step 4). If the gate is `off`, return immediately (no-op). Else it is one of
 `advisory | deferred | blocking | adjudicated` (step 6). The gate is
 `review.triggers.<trigger>.gate`, or that key's schema default where no layer
-set it - `advisory` for `plan`, `blocking` for `risk_surface`, `off` for `diff`
-and `phase_diff`. ONE thing moves it after that: the plan-time risk floor raises
-the PLAN review to `blocking` when the phase's plans touch an answered risk
-surface. Nothing raises the other three.
+set it - `advisory` for `plan`, `blocking` for `risk_surface`, `off` for `diff`.
+ONE thing moves it after that: the plan-time risk floor raises
+the PLAN review to `blocking` when the story's files touch an answered risk
+surface. Nothing raises the other two.
 
 The seam has ALREADY applied config-wins precedence: a gate the user set is what
 fires, floor or no floor, and where the floor found it already configured the
@@ -72,7 +70,7 @@ backend does with a configured effort is `references/review-inline.md`'s.
 ### 2. Payload
 Assemble `{ instruction, artifact }` from the wiring table:
 - `instruction` = what to critique and how, specific to the trigger, e.g.
-  "Refute this phase plan against its goal" / "Refute this diff; find the input
+  "Refute this story plan against its goal" / "Refute this diff; find the input
   that breaks it."
 - **The testing policy rule** (every trigger). Read `testing.scope` from the
   calling workflow's own config batch when that batch holds it, and otherwise
@@ -111,16 +109,12 @@ and the resolve names the provider it dropped and at which tier as a
 
 ### 4. Run the reviewers
 After steps 1 to 3, this fire takes the WORKFLOW path only when both hold:
-the gate resolved `adjudicated`, or this is `/cad-verify`'s fire, which is always
-triaged as `adjudicated` and has no resolved gate, or the trigger is
+the gate resolved `adjudicated`, or the trigger is
 `risk_surface` and its gate resolved `blocking`; and the `Workflow` tool is in this
 session's tool list. `blocking` on any other trigger, and `advisory` and
 `deferred` on every trigger, never take it. Take the path and Read
 `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/review-workflow.md`, which runs
 the reviewers and the checking of their findings in place of everything below.
-On that path a `plan` fire over more than one plan file runs one reviewer per
-plan and one cross-plan reviewer, where today's path runs one reviewer over all
-of them.
 Otherwise start no workflow, Read
 `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/review-inline.md`, which
 dispatches the reviewers by hand, and keep the bullet below for any cross-model
@@ -180,8 +174,7 @@ before the return lands, so nothing is positioned to rule. An advisory fire
 reads as unrecorded.
 
 On every arm but `advisory`, which opens nothing here - `blocking`,
-`adjudicated`, `/cad-verify`'s fire and the later triage of a `deferred` queue
-member - these writes settle here, and their MECHANICS - the
+`adjudicated` and the later triage of a `deferred` queue member - these writes settle here, and their MECHANICS - the
 `trace append --family outcome --event adjudication` line with every flag rule
 around it, and the `planning.mjs adjudication` call that writes the
 ADJUDICATION RECORD - are one Read away. Read
@@ -191,7 +184,7 @@ Then report `<n> survivors of <m> raised` to the user at this step, so a
 nine-findings-all-killed fire is visible in the session and not only in the
 record.
 
-**A fire holding a `blocker` or `high` survivor records once each one is settled.** It writes the adjudication record and receipts, and runs `issue-filing unfixed`, after the fix commit for a fix and straight away for an override (`references/triage-gate.md` says how each is asked). `plan` triages before its commit, so there it is after `commit`. The review file is still written before triage, so the question can read it, and the `<n> survivors of <m> raised` line takes its figures from that file on these fires. A fire with no such survivor keeps the order above.
+**A fire holding a `blocker` or `high` survivor records once each one is settled.** It writes the adjudication record and receipts, and runs `issue-filing unfixed`, after the fix commit for a fix and straight away for an override (`references/triage-gate.md` says how each is asked). The review file is still written before triage, so the question can read it, and the `<n> survivors of <m> raised` line takes its figures from that file on these fires. A fire with no such survivor keeps the order above.
 
 **The adjudicated gate writes the REVIEW file as Markdown.** As you open the
 cited code and rule each finding, fill six headings for each survivor: What
@@ -200,9 +193,9 @@ uncertain, Your recommendation. On the workflow path the checkers have filled
 them already, and you fill only a finding a checker left. Compose them as a file
 in this run's scratch directory, the way `references/review-record.md` composes
 its payload, and run `planning.mjs review-file` before triage; that file is
-`.planning/phases/<N>/records/REVIEW-<trigger>-<discriminator>[-rN].md`. The GATE
+`<home>/REVIEW-<trigger>-<discriminator>[-rN].md`. The GATE
 and the path decide the file's format, and `review.mode` does not. Gate
-`adjudicated`, `/cad-verify`'s fire and a `blocking` `risk_surface` fire on the
+`adjudicated` and a `blocking` `risk_surface` fire on the
 workflow path write it, that last from the seam's `survivors.json` with the six
 headings its checkers filled. This arm is also reached by a `blocking` or
 `deferred` gate under `review.mode: adjudicated`, the schema default, and on
@@ -228,31 +221,28 @@ blocker nobody halted on. Where it is written is in
 
 **The discriminator grammar, stated ONCE here** because every record, review
 file, queue member and survivor write uses it. A fire over a
-COMMITTED range - `diff`, `phase_diff`, and `risk_surface` from `/cad-execute`
+COMMITTED range - `diff`, and `risk_surface` from a build
 or `/cad-task` - is named by it: `<short base sha>-<short head sha>`, each end
 as `git rev-parse --short=16 <ref>` prints the refs it passes as `--base` and
 `--head` (`REVIEW-risk_surface-4f1c2ab07e3d5a91-9d03e7f2b6c84e10.md`). The length
 is fixed at 16, never git's default, which grows with the repository's object
-count: a resumed run looks for the record by the name the fire wrote. A whole-phase fire is its
-own range with its own receipt, and a receipt resolves only the record with the
-same base and head. The `plan` trigger and the staged fires of `/cad-verify` and
-`/cad-debug` cover no committed range and keep `<command>-<short HEAD sha>`
-(`REVIEW-risk_surface-debug-a1b2c3d.md`). The command half is not decoration -
-`/cad-debug` and `/cad-verify` can both fire against the SAME unchanged HEAD,
+count: a resumed run looks for the record by the name the fire wrote. A receipt
+resolves only the record with the same base and head. The `plan` trigger and the
+staged fire of `/cad-debug` cover no committed range and keep
+`<command>-<short HEAD sha>` (`REVIEW-risk_surface-debug-a1b2c3d.md`). The command
+half is not decoration - two commands can fire against the SAME unchanged HEAD,
 so the sha alone still collides, and two fires sharing a filename do not merge,
-they overwrite. Gate `deferred` keeps today's names, `plan-<k>` per plan and
-`<command>-<short HEAD sha>` otherwise, and `--round 2`: its queue's cap counts
-`-r<n>` suffixes on disk. An `advisory` fire writes no record, so it keeps
-`REVIEW-<trigger>.md`, `-plan-<k>` per plan and `-phase` for a phase-end `diff`.
+they overwrite. Gate `deferred` keeps `<command>-<short HEAD sha>` and `--round 2`:
+its queue's cap counts `-r<n>` suffixes on disk. An `advisory` fire writes no
+record, so it keeps `REVIEW-<trigger>.md`.
 `risk_surface`, a story's `diff` and a sprint's `diff` (`review.md` step 2a) are
-out of both rules and take this grammar at every gate, `deferred` and `advisory` included. Old `plan-<k>[-rN]` files are
-not renamed and still read.
+out of both rules and take this grammar at every gate, `deferred` and `advisory` included.
 
 ### 6. Consequence (gate)
 RE-READ `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/triage-gate.md` before
 acting on ANY gate - `blocking` included, not only `adjudicated`. It routes this
-step: it holds the `advisory` line, the `git.auto_close` carve-out inside
-`/cad-land` and the `cad-verify` fix-list rule, and sends `deferred`, `blocking`
+step: it holds the `advisory` line and the `git.auto_close` carve-out inside
+`/cad-land`, and sends `deferred`, `blocking`
 and `adjudicated` to their own files, which hold the ONE-round cap on a blocking
 re-arm and the adjudicated multi-select triage. A `blocking` site that treats
 the read as an adjudicated-only errand lets an uncapped re-arm back in.
@@ -265,10 +255,9 @@ The gate column is each key's own schema default. A config layer writing
 
 | Trigger | Fired by | When | Payload artifact | Default gate |
 |---|---|---|---|---|
-| `plan` | `cad-plan` | after PLAN.md is written | (c) the PLAN file path(s), plus `.planning/ROADMAP.md`, `.planning/REQUIREMENTS.md` and `.planning/phases/<N>/CONTEXT.md` (optional) - the artifacts the plan is checked AGAINST. The three become one, the phase input `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" brief --phase <N> --role phase --out-dir <dir>` composes, by its absolute path, the PLAN path(s) unchanged. A site that composed that input this run names it; otherwise the fire runs the call first, `<dir>` made by `D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "scratch dir: $D"`. A refused answer is named in one line and the fire takes the three. | advisory |
-| `diff` | `cad-execute`; on an agile project `workflows/build-review.md` and `workflows/review.md` | at plan completion; once at phase end over `<PHASE_BASE>..HEAD` (the phase's oldest `phase_start` anchor) with `review.triggers.diff.when: phase_end`. Agile: per story in a build at `per_plan`, one at the sprint's review over the sprint's branch at `phase_end` | (a) refs `<pre-plan HEAD>..HEAD`; agile, the sprint's start to its tip | off |
-| `risk_surface` | `cad-execute`, `cad-debug`, `cad-task`, `cad-verify` | on detection match, ONCE per plan/task/fix - `cad-execute`/`cad-task` on the completed commit range, never mid-plan; `cad-debug`/`cad-verify` on their single staged fix | (c) the range-diff FILE path, or (b) the staged-diff scope for a single in-tree fix | blocking |
-| `phase_diff` | `cad-execute` (parallel path only) | after all worktree batches merge; with `review.triggers.diff.when: phase_end` it stands in for the `diff` fire | (a) refs `<PHASE_START>..HEAD` | off |
+| `plan` | `workflows/build-plan.md`, `cad-plan-review` | after a story's plan is written; on demand over a plan file | (c) for a story, the story's file and the story input the plan is checked AGAINST; for `cad-plan-review`, the plan's path and the documents that command names | advisory |
+| `diff` | `workflows/build-review.md` and `workflows/review.md` | per story in a build at `per_plan`, one at the sprint's review over the sprint's branch at `review.triggers.diff.when: phase_end` | (a) refs, the story's range, or the sprint's start to its tip | off |
+| `risk_surface` | `workflows/build-review.md`, `cad-debug`, `cad-task` | on detection match, ONCE per dispatch/task/fix - a build and `cad-task` on the completed commit range, never mid-plan; `cad-debug` on its single staged fix | (c) the range-diff FILE path, or (b) the staged-diff scope for a single in-tree fix | blocking |
 
 ## The `risk_surface` trigger's own contract
 
@@ -276,8 +265,8 @@ Everything specific to this trigger - the `risk-check run` seam call, the eight
 categories, the one-time surfaces ask, the resolved-set scoping and the
 survivor write step 5 names - is one Read away, and no other branch of this
 file needs it. TWO ways in: this fire's trigger IS `risk_surface`, or this site
-runs detection without firing anything (`/cad-execute`'s `risk_check`,
-`/cad-task`, `/cad-debug`, `/cad-verify`), where a range that matches nothing
+runs detection without firing anything (a build's risk step,
+`/cad-task`, `/cad-debug`), where a range that matches nothing
 reads nothing else here.
 
 Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/risk-surface.md`.

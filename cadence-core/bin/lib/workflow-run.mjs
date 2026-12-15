@@ -41,7 +41,7 @@ export const PAYLOAD_FILE = 'payload.json';
 export const REVIEW_INPUT_FILE = 'survivors.json';
 export const ANSWERS_FILE = 'answers.json';
 /** How many entries one envelope list carries before it says how many more there are. */
-export const LIST_CAP = 25;
+const LIST_CAP = 25;
 
 const SIX = HEADINGS.map(([key]) => key);
 const HEADING_OF = Object.fromEntries(HEADINGS);
@@ -179,7 +179,7 @@ function providerFindings(voice, env) {
  * @param {string} text
  * @returns {{ok: boolean, reason?: string, detail?: string, run?: any}}
  */
-export function parseCompleted(text) {
+function parseCompleted(text) {
   /** @type {any} */
   let run;
   try { run = JSON.parse(text); } catch { return refuse('run-not-json', 'the run file is not JSON'); }

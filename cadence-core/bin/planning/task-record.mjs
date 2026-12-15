@@ -23,7 +23,7 @@ import { appendEvent } from '../lib/trace.mjs';
 // where it lands and what it looks like is lib/task-record.mjs's, so the writer, recall walk and /cad-why read one fact
 
 function cmdTaskRecord(dir, opts) {
-  // the slug is a path segment, refused never sanitised: a merely trimmed milestone-prune --label escaped the tree
+  // Validate the slug before joining it to the task directory.
   if (!isTaskSlug(opts.slug)) {
     return fail('bad-args',
       'task-record --slug must be ONE path segment of lowercase letters, digits and '
@@ -132,7 +132,7 @@ function cmdTaskRecord(dir, opts) {
 
   // appended before the envelope and on every path past argument validation, so even a refusal records the attempt
   // that's why this writes the trace itself, not a reader plus a separate trace append that retypes every figure
-  // phase is 0 because the fast path carries no roadmap phase, and a --phase would be one more thing to misstate
+  // A task uses 0 in the trace phase field.
   // appendEvent never throws, so it can't change the verdict, and its {written, reason} rides the envelope as trace
   const res = appendEvent(dir, {
     phase: 0,

@@ -1,5 +1,5 @@
 <purpose>
-Execute a small, off-roadmap task with Cadence's two guarantees - atomic
+Execute a small task with Cadence's two guarantees - atomic
 conventional commits and the references/git-guard.md rail-1 guard - inline by
 default. `--plan` opts into a written PLAN.md for genuinely multi-step work.
 </purpose>
@@ -20,36 +20,14 @@ Classify $TASK before touching anything:
 - **Planned**: `--plan` was passed, OR the task is multi-step enough that you
   would want a written breakdown (4+ edits, ordering matters, partial
   completion would leave the repo broken).
-- **Too big**: feature-sized, belongs on the roadmap. Ask what is on disk
-  before naming a destination - run
-  `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" status` and let
-  its own answer pick the branch. Then say so and stop; no work path runs.
-
-  On `ok:true` there is a roadmap to append to, so the first stop is the one
-  command that appends. Take `total + 1` as `{N}` and print, substituting
-  `$TASK` and the resolved `{N}` rather than printing either literally:
-  "This is phase-sized. Run /cad-phase add $TASK to put it on the roadmap as
-  phase {N}, then /cad-context {N} and /cad-plan {N}. Or /cad-capture it for
-  later."
-
-  On `ok:false` with reason `no-planning-dir` there is no roadmap, so do NOT
-  compute `total + 1` and do NOT name the command that appends to one - it is
-  the command that refuses here. NAME BOTH doors and let the user pick: "This
-  is phase-sized, and there is no Cadence project here yet. /cad-adopt starts
-  one from a repo that already has code and history; /cad-new-project starts
-  one from a blank page. Either gets you a roadmap this can go on." Probe
-  nothing else to tell which applies, neither the git root nor a
-  `[ -d .planning ]` check: the seam's answer is the gate.
-
-  On `ok:false` with reason `agile-path`, print "This is bigger than a task.
-  Run /cad-capture $TASK to keep it in the backlog."
-
-  On any other `ok:false`, relay the envelope's `reason` and `hint` and stop.
+- **Too big**: feature-sized. Say so and stop; no work path runs. On an agile
+  project print "This is bigger than a task. Run /cad-capture $TASK to keep it in
+  the backlog." Anywhere else print "This is bigger than a task, and there is no
+  Cadence project here yet. /cad-agile starts one."
 
 When unsure between inline and planned, pick planned.
 
-On an agile project (`.planning/agile/` exists and `.planning/PROJECT.md`
-doesn't) every `.planning/tasks/` in this file is `.planning/agile/tasks/`.
+On an agile project (`.planning/agile/` exists) every `.planning/tasks/` in this file is `.planning/agile/tasks/`.
 </step>
 
 <step name="agile_branch">
@@ -123,7 +101,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get testing.scope workf
    active, the policy's behavior-change rule replaces that sanity check.
 4. Commit per references/git-guard.md rail 2 (specific files, conventional message).
 
-No PLAN.md, no SUMMARY.md and no STATE.md write. Never spawn a subagent on this
+No PLAN.md write. Never spawn a subagent on this
 path.
 </step>
 
@@ -146,8 +124,7 @@ policy active, read `references/test-policy.md` once.
    spawn-agent seam instead, and wait for its result.
 3. Append a 3-5 line "Outcome" section to the PLAN.md (what shipped, commit
    hashes, deviations). When step 2's cad-executor exception was taken, write
-   it from `.planning/tasks/{slug}/reports/plan-1.md`, read once here. No
-   separate SUMMARY.md for tasks.
+   it from `.planning/tasks/{slug}/reports/plan-1.md`, read once here.
 4. If `planning.commit_docs` is true and the plan file exists, commit it, plus
    that report file when one was written (`docs: task plan {slug}`).
 </step>
@@ -178,7 +155,7 @@ When HEAD has moved, the range is real:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check run --phase 0 --base <the echoed start sha> --head HEAD
 ```
 
-`--phase 0` because 0 is the one number no roadmap phase carries.
+`--phase 0` names a task's work.
 
 When that call answers `ok:false` with reason `surfaces-unanswered`, run
 `detect-surfaces --root .` and put the one-time surface question to the user IN
@@ -231,7 +208,7 @@ where the diff goes, who fixes a FAIL and whether the settle writes a record:
   `cad-executor`, dispatched with that PLAN.md and the persisted findings path
   like any executor. Its worker key is the plan key `1`, not this
   run's own `--plan {slug}` key, and no lease gate fires: the executor contract
-  skips `lease-check` whenever `<plandir>` is not `.planning/phases/<N>/`.
+  skips `lease-check` on a `/cad-task` dispatch.
 - **It wrote none** (inline, or planned with no `.planning/`): make this
   run's own directory - `D="$(mktemp -d "${TMPDIR:-/tmp}/cad-risk-XXXXXX")"` - write
   the diff to `$D/cadence-risk-task-{slug}.diff`, and fire with THAT path, still
@@ -272,7 +249,7 @@ under an EXISTING `.planning/` and creates NOTHING without one: there it answers
 Whether the run is done on that answer is decided by the `risk_check` step's
 completion rule.
 
-Git and this receipt are the record: STATE.md is never written for a task.
+Git and this receipt are the record.
 </step>
 
 <step name="agile_ship">
@@ -376,7 +353,6 @@ No next-step menu.
 
 <guardrails>
 - Never use worktrees - cad-task is always sequential.
-- If mid-task the scope grows past "planned", stop and re-route to
-  /cad-phase add, or /cad-capture on an agile project, rather than improvising a
-  phase inline.
+- If mid-task the scope grows past "planned", stop and re-route as the
+  "too big" arm says, rather than improvising a feature inline.
 </guardrails>

@@ -363,8 +363,7 @@ function isDocument(/** @type {string} */ path) {
 
 /**
  * The line kinds `scanDeclared` withholds from its content pass: an import, which brings a name into scope, and a
- * constant bound to a literal. Both name a construct without doing it, and four raises on this repo's phases rested
- * on exactly those.
+ * constant bound to a literal. Both can name a construct without using it.
  *
  * A line that calls something is still evidence. Every pattern is anchored at line start and must reach the end of
  * the line, so an import followed by a call isn't withheld, and a constant bound to a parse of a file read isn't

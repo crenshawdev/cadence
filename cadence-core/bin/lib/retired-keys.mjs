@@ -10,6 +10,7 @@
  * @property {string} detail one clause a user can act on without a lookup
  * @property {string} [since] the version that retired it, default 'v2.0.0' - the map spans more than one
  *   milestone, and naming the wrong one sends a user at the wrong changelog entry
+ * @property {boolean} [quiet] the read face never warns about it, whatever it holds
  * @property {unknown} [quietAt] a value the read face lets pass without a warning, the one an old template wrote
  */
 
@@ -29,7 +30,7 @@ const legacyTestSwitch = (key) => Object.freeze({
 });
 
 /**
- * The row all twelve per-role `model.*` fallbacks share. Only the key and its `roles.<role>.*` replacement differ.
+ * The row all ten per-role `model.*` fallbacks share. Only the key and its `roles.<role>.*` replacement differ.
  * @param {string} key
  * @param {string} replacement
  * @returns {RetiredKey}
@@ -81,6 +82,17 @@ const retiredWindowCeiling = (key) => Object.freeze({
   detail: 'Cadence no longer records what each agent spent, so there is no dispatch window to bound and nothing '
     + `reads this key; \`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
 });
+
+// These keys read quietly and give unset instructions on write.
+const quietRetirement = (/** @type {string} */ detail) => (/** @type {string} */ key) => Object.freeze({
+  replacement: null,
+  since: 'v5.2.0',
+  quiet: true,
+  detail: `${detail} \`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
+});
+
+const retiredPhaseKey = quietRetirement('it belonged to projects planned in phases, which Cadence no longer runs, and nothing reads it;');
+const retiredMapKey = quietRetirement('it belonged to the code map, which Cadence no longer builds.');
 
 /**
  * Every retired config key, keyed by the exact dotted token a user writes at the CLI: `checkPairs` looks a key
@@ -210,13 +222,13 @@ export const RETIRED_KEYS = Object.freeze({
   'workflow.check_inspection': legacyTestSwitch('workflow.check_inspection'),
   'workflow.independent_rerun': legacyTestSwitch('workflow.independent_rerun'),
   'model.overrides.cad-planner': retiredModelKey('model.overrides.cad-planner', 'roles.cad-planner.model'),
-  'model.overrides.cad-assumptions-analyzer': retiredModelKey('model.overrides.cad-assumptions-analyzer', 'roles.cad-assumptions-analyzer.model'),
+  'model.overrides.cad-assumptions-analyzer': retiredPhaseKey('model.overrides.cad-assumptions-analyzer'),
   'model.overrides.cad-verifier': retiredModelKey('model.overrides.cad-verifier', 'roles.cad-verifier.model'),
   'model.overrides.cad-reviewer': retiredModelKey('model.overrides.cad-reviewer', 'roles.cad-reviewer.model'),
   'model.overrides.cad-executor': retiredModelKey('model.overrides.cad-executor', 'roles.cad-executor.model'),
   'model.overrides.cad-plan-checker': retiredModelKey('model.overrides.cad-plan-checker', 'roles.cad-plan-checker.model'),
   'model.effort.cad-planner': retiredModelKey('model.effort.cad-planner', 'roles.cad-planner.effort'),
-  'model.effort.cad-assumptions-analyzer': retiredModelKey('model.effort.cad-assumptions-analyzer', 'roles.cad-assumptions-analyzer.effort'),
+  'model.effort.cad-assumptions-analyzer': retiredPhaseKey('model.effort.cad-assumptions-analyzer'),
   'model.effort.cad-verifier': retiredModelKey('model.effort.cad-verifier', 'roles.cad-verifier.effort'),
   'model.effort.cad-reviewer': retiredModelKey('model.effort.cad-reviewer', 'roles.cad-reviewer.effort'),
   'model.effort.cad-executor': retiredModelKey('model.effort.cad-executor', 'roles.cad-executor.effort'),
@@ -228,13 +240,29 @@ export const RETIRED_KEYS = Object.freeze({
   'workflow.multi_workflow': retiredWorkflowSwitch('workflow.multi_workflow',
     'workflows can run at the same time, and none waits for another'),
   'workflow.execute_workflows': retiredWorkflowSwitch('workflow.execute_workflows',
-    '/cad-execute runs a wave of more than one plan as a workflow whenever the Workflow tool is available'),
+    '/cad-next runs a wave of more than one story as a workflow whenever the Workflow tool is available'),
   'workflow.max_dispatch_tokens.cad-planner': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-planner'),
   'workflow.max_dispatch_tokens.cad-assumptions-analyzer': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-assumptions-analyzer'),
   'workflow.max_dispatch_tokens.cad-verifier': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-verifier'),
   'workflow.max_dispatch_tokens.cad-reviewer': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-reviewer'),
   'workflow.max_dispatch_tokens.cad-executor': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-executor'),
   'workflow.max_dispatch_tokens.cad-plan-checker': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-plan-checker'),
+  'granularity': retiredPhaseKey('granularity'),
+  'workflow.research': retiredPhaseKey('workflow.research'),
+  'workflow.skip_discuss': retiredPhaseKey('workflow.skip_discuss'),
+  'workflow.verifier': retiredPhaseKey('workflow.verifier'),
+  'parallelization.min_plans_for_parallel': retiredPhaseKey('parallelization.min_plans_for_parallel'),
+  'git.integration_branch': retiredPhaseKey('git.integration_branch'),
+  'git.integration_branch_name': retiredPhaseKey('git.integration_branch_name'),
+  'planning.max_capture_bullets': retiredPhaseKey('planning.max_capture_bullets'),
+  'review.triggers.phase_diff.gate': retiredPhaseKey('review.triggers.phase_diff.gate'),
+  'review.triggers.phase_diff.tier': retiredPhaseKey('review.triggers.phase_diff.tier'),
+  'review.triggers.phase_diff.effort': retiredPhaseKey('review.triggers.phase_diff.effort'),
+  'roles.cad-assumptions-analyzer.model': retiredPhaseKey('roles.cad-assumptions-analyzer.model'),
+  'roles.cad-assumptions-analyzer.effort': retiredPhaseKey('roles.cad-assumptions-analyzer.effort'),
+  'planning.code_map': retiredMapKey('planning.code_map'),
+  'roles.cad-mapper.model': retiredMapKey('roles.cad-mapper.model'),
+  'roles.cad-mapper.effort': retiredMapKey('roles.cad-mapper.effort'),
   // The old template wrote 3 into every project, so that value is nobody's choice and warns no one; `set` still refuses it.
   'workflow.inline_plan_threshold': Object.freeze({
     replacement: null,
@@ -289,7 +317,7 @@ function valueAt(config, dotted) {
 }
 
 /**
- * One warning string per retired key present in a merged config, in RETIRED_KEYS order, skipping a key that holds
+ * One warning string per retired key present in a merged config, in RETIRED_KEYS order, skipping a `quiet` row and a key that holds
  * its row's `quietAt`. The ordinary case is an empty array, so a caller can spread it onto its `warnings` list unconditionally.
  * @param {any} config a MERGED config object (never a file path)
  * @returns {string[]}
@@ -300,7 +328,7 @@ export function retiredKeysIn(config) {
   for (const [key, spec] of Object.entries(RETIRED_KEYS)) {
     const value = valueAt(config, key);
     if (value === ABSENT) continue;
-    if (Object.hasOwn(spec, 'quietAt') && value === spec.quietAt) continue;
+    if (spec.quiet || (Object.hasOwn(spec, 'quietAt') && value === spec.quietAt)) continue;
     const since = spec.since || 'v2.0.0';
     out.push(spec.replacement
       ? `config key "${key}" was retired in ${since} and is ignored: use "${spec.replacement}" instead (${spec.detail})`

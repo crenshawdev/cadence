@@ -51,7 +51,7 @@ the branch is taken, and nothing else in the review subsystem reads it.
   NEVER hand-assemble that JSON with `echo` or a heredoc - one unescaped quote
   or backslash in a diff makes the payload unparseable, which comes back as
   `bad-payload`. Both files are the model's own scratch inside that run
-  directory, never a phase artifact, and the directory is left for the operating
+  directory, never a project record, and the directory is left for the operating
   system to reap. The seam's cap measures the payload's string fields, brief
   included.
   Take this trigger's tier and effort off the step-1 line -

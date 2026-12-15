@@ -15,20 +15,13 @@ dispatch). Per backend:
   in this cwd. Parse the JSON object it returns.
 
   **An `advisory` gate writes its findings to a file.** No fire site halts on an
-  advisory return, and an overlapped fire (`plan`'s advisory arm, `diff`'s
-  advisory arm on a non-final plan) can end its session before it lands. So
+  advisory return, and an overlapped fire can end its session before it lands. So
   when step 1 resolved the gate `advisory`, the DISPATCH PROMPT names a findings
   path and the reviewer writes there the same JSON object it returns. BEFORE the
-  dispatch this site makes the phase's records folder (the reviewer's heredoc
-  makes no parent folder; a link there is refused), with `<N>` the phase in
-  hand, or the STATE cursor's phase for a milestone-scoped trigger:
+  dispatch this site makes the fire's home (the reviewer's heredoc
+  makes no parent folder).
 
-  ```
-  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" records-dir --phase <N>
-  ```
-
-  The findings path is `.planning/phases/<N>/records/REVIEW-<trigger>.md` (a
-  per-plan fire suffixes it: `REVIEW-diff-plan-<k>.md`; a `risk_surface` fire
+  The findings path is `<home>/REVIEW-<trigger>.md` (a `risk_surface` fire
   and a story's `diff` fire take their discriminator, so a resumed story can tell
   the review over its range already ran). The step that reports advisory findings reads the
   FILE; a path not yet on disk is reported as "review in flight - findings land

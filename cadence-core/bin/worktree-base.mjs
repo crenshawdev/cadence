@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // @ts-check
-// worktree-base.mjs - preflight for parallel /cad-execute (#68): reads the host's `worktree.baseRef` and judges it.
+// worktree-base.mjs - preflight for a side-by-side build (#68): reads the host's `worktree.baseRef` and judges it.
 // The default `fresh` forks from the remote branch, so unpushed plan files are missing and executors halt `blocked`.
 // Read-only, always: the setting is the user's, and silently editing it would be worse than what this guards.
 // Cascade, highest first: managed policy, project settings.local.json, project settings.json, then the user's.

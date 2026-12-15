@@ -367,7 +367,7 @@ async function previewRead(tokens) {
   const repoText = readCopy(repoFile);
   const globalText = readCopy(GLOBAL_CONFIG);
   if (repoText === null && pairs.some((p) => layerOf(p.key) === 'repo')) {
-    fail('read', `cannot read ${repoFile}: no such file`, 'create this repo\'s config with /cad-new-project or /cad-adopt, then re-run');
+    fail('read', `cannot read ${repoFile}: no such file`, 'create this repo\'s config with /cad-agile, then re-run');
   }
   if (!GLOBAL_CONFIG && pairs.some((p) => layerOf(p.key) === 'global')) {
     fail('read', 'no user-global config path: the home directory could not be found', 'set CADENCE_GLOBAL_CONFIG to the file and re-run');

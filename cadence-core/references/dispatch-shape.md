@@ -3,7 +3,7 @@
 Read by whoever writes or edits a workflow's dispatch or a deferred read.
 
 **Prompt shape (cache discipline).** Order every dispatch prompt stable-first:
-context that repeats across dispatches of the same role (phase/goal, shared
+context that repeats across dispatches of the same role (sprint/goal, shared
 files to read) goes BEFORE the volatile per-dispatch specifics (this plan, this
 scope, a continuation's completed-task table). The prompt cache matches the
 longest identical prefix, so the 2nd..Nth dispatch of a role reads most of its
@@ -26,11 +26,11 @@ with a file the agent is about to open anyway.
 **File round-trip (when the extra turn pays).** Routing an artifact through a
 file costs one extra turn - the parent's read-back - so it pays only when BOTH
 hold: the read-back folds into a turn the parent was taking anyway (writing
-SUMMARY, making the docs commit, merging a worktree), and the artifact lands
+a record, making the docs commit, merging a worktree), and the artifact lands
 LATE enough in the run that its bytes would otherwise ride every remaining turn.
 A small return the parent acts on immediately stays inline. The side with the
 SMALLER resident context extracts: the child (holding one plan) writes the file
-and the parent (holding the whole phase) reads a digest.
+and the parent (holding the whole run) reads a digest.
 
 The same test covers any deferred read: deferring a reference pays when the
 read folds into a turn the command was taking anyway AND only some branches

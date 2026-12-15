@@ -27,12 +27,12 @@ reset it. Before firing the narrowed round, read that count in ONE chained
 step - the render is bulk output, so it rides this RUN's own scratch directory
 and only the ANSWER reaches the transcript
 (`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/conventions.md` states the
-rule; the scratch file is the model's own, never a phase artifact):
+rule; the scratch file is the model's own, never a project record):
 
 ```
 D="$(mktemp -d "${TMPDIR:-/tmp}/cad-rearm-XXXXXX")" \
   && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D holds a character a carried literal cannot survive" >&2; exit 1;; esac \
-  && node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render --phase <N> > "$D/render.json" \
+  && node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace render (--sprint <sprint> | --phase 0) > "$D/render.json" \
   && node -e 'const f=require("fs");let r;try{r=JSON.parse(f.readFileSync(process.argv[1],"utf8"))}catch(e){console.error("scratch-unreadable: "+process.argv[1]+": "+e.message);process.exit(1)}if(!r||typeof r!=="object"){console.error("scratch-shape: "+process.argv[1]+" is not an object");process.exit(1)}if(!Array.isArray(r.outcomes)){console.error("scratch-shape: outcomes is not an array in "+process.argv[1]);process.exit(1)}if(!r.outcomes.every((o)=>o&&typeof o==="object")){console.error("scratch-shape: outcomes has a non-object entry in "+process.argv[1]);process.exit(1)}console.log(r.outcomes.filter((o)=>o.event==="rearm"&&o.trigger===process.argv[2]&&o.corr===r.corr&&(o.plan??"")===(process.argv[3]??"")).length)' "$D/render.json" "<trigger>" "<k>"
 ```
 
@@ -45,7 +45,7 @@ could not be EVALUATED. Treat it as the `blocking` bullet above treats a
 reviewer that could not run: STOP and ask the user.
 
 The count is keyed on FOUR things - the event name, the trigger FIELD, this
-run's `corr` and the PLAN `<k>` - the same key the append below writes, so that
+run's `corr` and the plan key `<k>` - the same key the append below writes, so that
 one number is the whole answer: non-zero means a `rearm` outcome for this
 trigger UNDER THIS PLAN is already recorded under that same id and the one round
 is SPENT - do not fire again, go straight to the STOP-and-ask arm in
@@ -54,18 +54,18 @@ never on its detail text, for the reason the receipt paragraph in
 `references/triage-gate.md` states.
 
 The plan key rides as the THIRD argument beside the trigger; without it a
-`rearm` written for plan 1 reads as SPENT for plan 2 on the same trigger. OMIT
-the argument on a fire that carries no plan (`/cad-debug`, `/cad-verify`,
+`rearm` written for one plan reads as SPENT for another on the same trigger. A
+story's is the path the record stores, `agile/stories/<story ID>.json`, with no
+`.planning/` before it. OMIT
+the argument on a fire that carries no plan (`/cad-debug`,
 `/cad-task`'s inline path): the append writes a `plan` field only when `--plan`
 was passed, so an omitted key is what matches them.
 
 Zero -> record the round as you fire it:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase <N> --family outcome --event rearm --trigger <trigger> --plan <k> --base <base> --sha <head> --detail "<trigger>"
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append (--sprint <sprint> [--story <story>] | --phase 0 [--plan <k>]) --family outcome --event rearm --trigger <trigger> --base <base> --sha <head> --detail "<trigger>"
 ```
-
-A story's fire passes `--sprint <sprint> --story <story>` in place of `--phase <N>` and `--plan`.
 
 The `--sha` makes this round a receipt for the range it re-armed on as well as
 the marker that spends the round; without it that range reads as unfired.

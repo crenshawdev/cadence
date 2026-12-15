@@ -293,14 +293,65 @@ Then, for the story:
    site - this step), for step 10's check of the story and step 11.
 
    On a checkpoint, a `PLAN PARTIAL`, a turn cap or an unusable return, take the
-   arm `execute.md` states in `execute_sequential` and `handle_checkpoint`, with
-   the story where they name the plan and its report at the path the dispatch
-   named. A continuation is a fresh dispatch in the main tree, under the story's
+   matching arm of "A build that came back unfinished" below.
+   A continuation is a fresh dispatch in the main tree, under the story's
    key, and the range rule holds for it. The dispatch it continues got no risk step,
    so the continuation's risk step covers the commits of the dispatch it continues:
    its base is read as step 9a reads a build's, from `story show` after the close, and
    its `risk-check status` call is made over that same base and head, never over the
    continuation's own start.
+
+**A build that came back unfinished.** The story's report, at the path the dispatch
+named, holds its completed tasks and their commits. Every question here goes through
+the ask-user seam, and on a stop the story stays `in-progress` and the run goes to
+step 12 naming it.
+
+- **A checkpoint**, routed by its type:
+  - **structural** (the plan is wrong at its core): run offer_consult per
+    `references/consult.md` with the deviation as the situation, then ask:
+
+    - header: "Plan change"
+    - question: "The executor stopped because the plan can't be carried out as written. What it needs is shown above. What do you want to do?"
+    - options:
+      - "Approve the change - the executor carries on with the change it proposed"
+      - "Adjust it - you say what to change, and the executor carries on with that"
+      - "Stop the story - nothing more runs, and the work so far stays committed"
+  - **human-verify, decision or blocked**: relay it to the user and collect the answer.
+  - **suite-red** (the full suite is still red after the executor's one repair
+    round): when its `Need:` lists no test the executor believes was already failing
+    before this plan, ask nothing and dispatch the continuation with the regression
+    as its first task. When it lists such tests, relay that list and ask:
+
+    - header: "Red before"
+    - question: "The executor thinks these tests were already failing before this plan. What do you want to do?"
+    - options:
+      - "Accept them as already red - they are recorded as open items and the plan finishes"
+      - "Fix them - the executor carries on with them as its first task"
+
+    On "Accept", the continuation records those tests as open items and writes
+    `PLAN COMPLETE` if nothing else is red. Never treat the checkpoint itself as
+    complete and never run the suite yourself.
+- **A `PLAN PARTIAL`** with no checkpoint: read the task numbers and hashes from the
+  report, confirm them against `git log` from the start's `first` to HEAD, then ask:
+
+  - header: "Plan stopped"
+  - question: "Story {story ID} stopped after {n} of {m} tasks. The finished tasks are committed. What do you want to do with the rest?"
+  - options:
+    - "Run the rest - a fresh session picks up at the next task and doesn't redo the finished ones"
+    - "Stop here - the story stays unfinished, and the next run takes it up"
+- **A turn cap or an unusable return**: the report may exist even when nothing was
+  returned. Read it, confirm it against that same `git log`, report what landed, then
+  ask:
+
+  - header: "Plan cut off"
+  - question: "Story {story ID} was cut off, or its result couldn't be read. {n} tasks are committed. What do you want to do?"
+  - options:
+    - "Run the rest again - a fresh session does the tasks not yet committed and leaves the committed ones alone"
+    - "Stop here - the story stays unfinished, and the next run takes it up"
+
+The continuation is a fresh `cad-executor` for the same story, never a resume. Its
+prompt carries the prompt file, the report's path, the checkpoint's outcome and
+"continue from task <k>". Never silently re-run a committed task.
 </step>
 
 <step name="records">

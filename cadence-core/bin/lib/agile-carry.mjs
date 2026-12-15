@@ -1,14 +1,14 @@
 // @ts-check
-// agile-carry.mjs - what a switch carries out of the old path's five files, and how the agile path's requirements file holds it
+// agile-carry.mjs - what a switch carries out of the old path's files, and how the agile path's requirements file holds it
 // pure: each file's text in, values out; it reads no disk, so the caller says where a text came from (the top of the planning folder or the archive)
 'use strict';
 
-import { ACTIVE_BULLET, idTokensIn, isRequirementId, normalize, sectionSpan } from './planning-files.mjs';
+import { ACTIVE_BULLET, idTokensIn, isRequirementId, normalize, parseRoadmapPhases, phaseCriteriaItems, sectionSpan } from './planning-files.mjs';
 import { fenceScanner } from './text-util.mjs';
 import { oldCaptureNames } from './agile-records.mjs';
 
 /** The old path's files whose open work a switch copies, each archived as well, in the order the check lists them. */
-export const COPIED = Object.freeze(['PROJECT.md', 'REQUIREMENTS.md', 'CAPTURE.md', 'records/DECLINED.md', 'records/FILED.md']);
+export const COPIED = Object.freeze(['PROJECT.md', 'REQUIREMENTS.md', 'ROADMAP.md', 'CAPTURE.md', 'records/DECLINED.md', 'records/FILED.md']);
 
 /** The heading over the highest ID of each prefix the old file used, which the next ID of a prefix counts past. Its presence in agile/REQUIREMENTS.md is the sign the copy was made. */
 export const HIGHEST_HEADING = '## Highest IDs carried from the old path';
@@ -154,7 +154,30 @@ export function projectText(text) {
 }
 
 /**
- * What a switch carries, read from the five old files' texts, each null for a file that isn't there. `captures` are backlog item names, `requirements`
+ * The phases nobody finished as backlog items, in phase order: the name and description from the phase list, and its success criteria
+ * as the lines that say it's done. A phase is finished when its box is checked.
+ * @param {string} text the old ROADMAP.md @returns {{name: string, outcome: string, done_when: string[]}[]}
+ */
+export function unfinishedPhases(text) {
+  return parseRoadmapPhases(text).filter((p) => !p.checked).map((p) => {
+    const name = p.name.trim() || `Phase ${p.n}`;
+    return { name, outcome: p.desc.trim() || name, done_when: phaseCriteriaItems(text, p.n) };
+  });
+}
+
+/**
+ * The one item that keeps review findings nobody ruled on from being lost in the archive, or null when there are none.
+ * @param {string[]} files where each sits once archived, from the planning folder
+ * @returns {{name: string, outcome: string, done_when: string[]} | null}
+ */
+export function unruledItem(files) {
+  if (!files.length) return null;
+  return { name: `Rule on the review findings left in ${files.length} archived file${files.length === 1 ? '' : 's'}`, outcome: files.join(', '),
+    done_when: ['Each finding in those files is fixed, filed or declined'] };
+}
+
+/**
+ * What a switch carries, read from the old files' texts, each null for a file that isn't there. `captures` are backlog item names, `phases` are the unfinished phases as items, `requirements`
  * is agile/REQUIREMENTS.md's whole text (always, with its heading), and `project`, `declined` and `filed` are the texts to write, null when the old file carries nothing.
  * @param {Record<string, string | null>} files keyed by COPIED's names
  */
@@ -165,6 +188,7 @@ export function readCarry(files) {
   const ledger = (/** @type {string | null} */ t) => (t !== null && t.trim() !== '' ? t : null);
   return {
     captures: oldCaptureNames(files['CAPTURE.md'] ?? '', true),
+    phases: unfinishedPhases(files['ROADMAP.md'] ?? ''),
     open, highest,
     requirements: renderRequirements(open, highest),
     project: projectText(files['PROJECT.md'] ?? ''),

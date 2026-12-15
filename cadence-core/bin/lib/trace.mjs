@@ -26,9 +26,6 @@ export const ROTATION_CLAIM_FILE = `${ROTATED_TRACE_FILE}.claim`;
 // the read hook's old record and its rotation residue: no longer written, still ignored so an existing one stays out of git
 export const READS_FILE = 'reads.jsonl';
 export const ROTATED_READS_FILE = 'reads.1.jsonl';
-export const READS_CLAIM_FILE = `${ROTATED_READS_FILE}.claim`;
-export const READS_ROTATE_TEMP_FILE = `${READS_FILE}.rotate`;
-export const READS_EVICT_TEMP_FILE = `${ROTATED_READS_FILE}.evict`;
 
 /** At or over this, `renderTrace` reports `capped` so a full record isn't read as a complete one. */
 export const MAX_TRACE_BYTES = 1048576;
@@ -36,21 +33,12 @@ export const MAX_TRACE_BYTES = 1048576;
 /** A family outside this list is refused at the seam. */
 export const FAMILIES = ['lifecycle', 'outcome'];
 
-
 export const ANCHOR = 'phase_start';
 
-
-/**
- * The last line of the record a rotation creates, so a reader can say a cut happened instead of inferring it.
- * It takes the carried anchor's `corr` and `phase`, so it files under the run that was cut.
- */
+/** The rotation marker carries the anchor's corr and phase fields when present. */
 export const ROTATION = ROTATION_EVENT;
 
-/**
- * A lifecycle event with no `phase` that marks a cycle boundary: a phase-scoped read and `correlationId` both start
- * after the newest one, so this cycle's phase 1 isn't summed with the last cycle's. A record without one reads as
- * one span.
- */
+/** Older traces can contain cycle_boundary markers. Scoped reads and anchor lookups start after the latest one. */
 export const CYCLE = 'cycle_boundary';
 
 /** @param {string} planningRoot */
@@ -82,13 +70,7 @@ export function key(v) {
   return v === undefined || v === null ? '' : String(v);
 }
 
-/**
- * Every line of the trace file, or null when it can't be read. Absence is data here.
- * Capped at `MAX_TRACE_BYTES` because a synchronous read of a huge file would hang `/cad-progress --trace`.
- * It reads the head, not the tail: the oldest events are the ones a cut can spare.
- * @param {string} planningRoot
- * @returns {string[]|null}
- */
+/** Read up to MAX_TRACE_BYTES from the start of the trace. @param {string} planningRoot @returns {string[]|null} */
 function readLines(planningRoot) {
   const file = tracePath(planningRoot);
   try {
@@ -137,29 +119,7 @@ function newestLifecycle(lines, name, want, stop) {
 }
 
 /**
- * True when the record's newest `CYCLE` marker has no event carrying a `phase` after it, so a cycle-opening add
- * needs no second one. Phase-less lines after it, a close's `/cad-suggest` say, don't move the boundary.
- * An unreadable record or one with no marker answers false.
- * @param {string} planningRoot
- * @returns {boolean}
- */
-export function cycleBoundaryIsNewest(planningRoot) {
-  const lines = readLines(planningRoot);
-  if (lines === null) return false;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    let e;
-    try { e = JSON.parse(lines[i]); } catch { continue; }
-    if (!e || typeof e !== 'object' || Array.isArray(e)) continue;
-    if (e.family === 'lifecycle' && e.event === CYCLE) return true;
-    if (key(e.phase) !== '') return false;
-  }
-  return false;
-}
-
-/**
- * The per-phase correlation id, derived and never stored.
- * `ownSha` lets the anchor event derive its own id, or the first `phase_start` gets the bare form and the rest
- * the sha form.
+ * Derive the correlation ID from the stored phase key and the anchor SHA when available.
  * @param {string} planningRoot
  * @param {any} phase
  * @param {string} [ownSha] the sha of the anchor event being written right now
@@ -170,12 +130,10 @@ export function correlationId(planningRoot, phase, ownSha) {
   if (typeof ownSha === 'string' && ownSha) return `${p}-${ownSha}`;
   const lines = readLines(planningRoot);
   if (lines === null) return p;
-  // the newest anchor wins, so a re-run of a phase gets a new id; an anchor behind a cycle marker is the last
-  // cycle's, and readEvents drops it at the same line (D-22), or the re-arm cap misses the rearm it just wrote
+  // Use the latest matching anchor within the same span as the scoped trace reader.
   const found = newestLifecycle(lines, ANCHOR, (e) => key(e.phase) === p, CYCLE);
   return found && typeof found.e.sha === 'string' && found.e.sha ? `${p}-${found.e.sha}` : p;
 }
-
 
 /**
  * One event, in the fixed key order `{corr, phase, ts, family, event, ...}`.
@@ -381,9 +339,9 @@ export function appendEvent(planningRoot, event) {
 /**
  * @typedef {object} TraceRender
  * @property {string} file the trace file's path
- * @property {string|null} corr the phase's derived id, or null with no `--phase`
+ * @property {string|null} corr the requested key's derived ID, or null for an unscoped read
  * @property {boolean} capped true when the file is at or over MAX_TRACE_BYTES
- * @property {{file: string, ts: any}} [rotated] present only with a rotation marker; the record's, not `--phase`'s
+ * @property {{file: string, ts: any}} [rotated] the latest rotation marker for the entire trace
  * @property {{lifecycle: number, outcome: number}} counts
  * @property {number} malformed lines that did not parse as JSON
  * @property {Record<string, any>[]} events
@@ -396,7 +354,7 @@ export function appendEvent(planningRoot, event) {
 function emptyRender(file, wanted) {
   return {
     file,
-    // refined from the phase's newest anchor in pass 1; an unreadable record keeps the bare phase key
+    // Keep the stored key until the reader finds an anchor.
     corr: wanted,
     capped: false,
     counts: { lifecycle: 0, outcome: 0 },
@@ -405,7 +363,7 @@ function emptyRender(file, wanted) {
   };
 }
 
-// pass 1: the record's lines, parsed, scoped to the phase and counted; false when there is no record to read
+// Parse and count the events that match the requested key.
 /** @param {string} planningRoot @param {string|null} wanted @param {TraceRender} out */
 function readEvents(planningRoot, wanted, out) {
   try {
@@ -417,7 +375,7 @@ function readEvents(planningRoot, wanted, out) {
 
   /** @type {any} the newest rotation marker in the record, or null for never */
   let rotated = null;
-  /** @type {any} the requested phase's newest anchor, or null for none */
+  /** @type {any} */
   let anchor = null;
 
   // pass 1: parse, scope, count. Accounting is pass 2 because the repair between them has to see later events
@@ -427,10 +385,9 @@ function readEvents(planningRoot, wanted, out) {
     let e;
     try { e = JSON.parse(line); } catch { out.malformed++; continue; }
     if (!e || typeof e !== 'object' || Array.isArray(e)) { out.malformed++; continue; }
-    // before the phase filter: a rotation cut every phase's events, so this describes the record, like `capped`
+    // Rotation applies to the entire trace.
     if (e.family === 'lifecycle' && e.event === ROTATION) rotated = e;
-    // also before it, and only with a phase: a cycle boundary drops what the phase gathered so far, anchor included,
-    // while an unscoped read keeps the whole record and counts the marker like any lifecycle line
+    // Only scoped reads reset at a cycle boundary in an older trace.
     if (wanted !== null && e.family === 'lifecycle' && e.event === CYCLE) {
       out.events = [];
       for (const f of FAMILIES) out.counts[f] = 0;
@@ -450,12 +407,7 @@ function readEvents(planningRoot, wanted, out) {
   return true;
 }
 
-// pass 2: repair pre-anchor events at read time only. /cad-plan's review writes outcomes before /cad-execute
-// writes the anchor, so one phase carries two ids.
-// A bare event goes to the first `phase_start` of its phase at or after it, forward where `correlationId`
-// scans back: a reader has the whole file, a writer doesn't.
-// Nothing is written back, so the file stays append-only. An event following a bare anchor keeps its id, or
-// the next run's outcomes would join the last run's (`anchoredBare`).
+// Match unanchored events to the next anchor for their phase key without changing the trace file.
 /** @param {TraceRender} out */
 function repairCorr(out) {
   /** @type {boolean[]} */
@@ -487,12 +439,7 @@ function repairCorr(out) {
   }
 }
 
-/**
- * Read the trace in line order and scope it to one phase. An absent file renders empty, never an error.
- * @param {string} planningRoot
- * @param {any} [phase] restrict to one phase
- * @returns {TraceRender}
- */
+/** Read events in order, optionally filtered by the stored phase key. @param {string} planningRoot @param {any} [phase] @returns {TraceRender} */
 export function renderTrace(planningRoot, phase) {
   const file = tracePath(planningRoot);
   const wanted = phase === undefined || phase === null ? null : key(phase);

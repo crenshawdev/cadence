@@ -33,7 +33,7 @@ export const BULK_SHAPES = Object.freeze([
     seam: 'planning.mjs',
     bounded: Object.freeze([]),
     forms: Object.freeze([]),
-    why: 'measured 68,044 B unscoped and 14,857 B at --phase 3 on this repository, 2026-08-17 - the largest response any Cadence prose prescribes',
+    why: 'measured 68,044 B unscoped and 14,857 B scoped on this repository, 2026-08-17 - the largest response any Cadence prose prescribes',
   }),
   Object.freeze({
     shape: 'recall',
@@ -52,28 +52,12 @@ export const BULK_SHAPES = Object.freeze([
     why: 'measured 60,763 B on a template repository, 2026-11-08 - every setting\'s label, text and value in force, which the sentence match reads from a file',
   }),
   Object.freeze({
-    shape: 'design read',
-    token: /\bdesign-read\b/g,
-    seam: 'planning.mjs',
-    bounded: Object.freeze([]),
-    forms: Object.freeze([]),
-    why: 'measured 13,547 B on the Seldon fixture design against a stamped project, 2026-11-20 - the requirements, phases and their spine decisions, then the same again as the rendered texts',
-  }),
-  Object.freeze({
-    shape: 'codemap slice',
-    token: /\bcodemap\s+slice\b/g,
-    seam: 'planning.mjs',
-    bounded: Object.freeze([]),
-    forms: Object.freeze([]),
-    why: 'bounded at 10,000 B by the seam itself (D-20), with rows measured at p50 333 B and max 22,998 B before the bound - watched so a site that prescribes it is a decision on the register',
-  }),
-  Object.freeze({
     shape: 'git diff',
     token: /\bgit diff\b/g,
     seam: null,
     bounded: Object.freeze(['--stat', '--shortstat', '--numstat', '--quiet', '--name-only', '--name-status']),
     forms: Object.freeze([/\.\./, /--cached\b/]),
-    why: 'unbounded by construction - the response is the RANGE\'s size, not the site\'s, and the four sites that issue one already write it to a file',
+    why: 'the size of the response depends on the range, so callers write it to a file',
   }),
 ]);
 
@@ -112,41 +96,23 @@ export const BULK_OUTPUT = Object.freeze([
   // it redirects to a scratch path and reads back only what its step branches on; the row keeps
   // matching the converted call, so deleting the redirect is a reported regression
   // moved with the blocking re-arm's read-back when triage-gate.md became a router
-  traceRenderSite('cadence-core/references/triage-gate-blocking.md', 'trace render --phase <N>', 14857),
+  traceRenderSite('cadence-core/references/triage-gate-blocking.md', 'trace render (--sprint <sprint> | --phase 0)', 14857),
 
-  // --- recall: three consumers and the reference that documents the envelope -
-  recallSite('cadence-core/workflows/context.md', 'recall "<key terms from the phase goal>"',
-    'under the 10,000-byte threshold, and the step branches on the hits themselves - a digest of a recall result is the recall result'),
-  recallSite('cadence-core/workflows/plan-spawn.md', 'recall "<key terms from the phase goal>"',
-    'under the threshold, same call and same reason as the context.md site'),
+  // --- recall: its consumer and the reference that documents the envelope ----
   recallSite('cadence-core/workflows/debug.md', 'recall "<key terms from the symptom / bug description>"',
-    'under the threshold, same reason as the other two consumers'),
+    'under the 10,000-byte threshold, and the step branches on the hits themselves - a digest of a recall result is the recall result'),
   recallSite('cadence-core/references/recall.md', 'recall "<terms>"',
     'the reference that documents the envelope rather than a step that spends it - the call is written to show what one JSON line holds, and it is under the threshold either way'),
-
-  // --- codemap slice: the planner's reference ---------------------------------
-  site('cadence-core/references/code-map.md', 'codemap slice',
-    'codemap slice --files a.mjs,b.mjs --symbols parseThing --terms billing,retry', 10000, '2026-11-06', 'none',
-    'the seam bounds its whole answer at or under 10,000 B and reports truncated (D-20), so the answer is never the bulk; measured with 10 callers per symbol, an oversized row sheds callers first'),
 
   // --- config catalog: the sentence match ------------------------------------
   site('cadence-core/workflows/config-menu.md', 'config catalog', 'catalog', 60763, '2026-11-08', 'redirect'),
 
-  // --- design read: the one check of the design add and of a new project -----
-  site('cadence-core/workflows/phase-design.md', 'design read', 'design-read --add --design "<path>"', 13547, '2026-11-20', 'redirect'),
-  // the new project's check: the add's answer plus the PROJECT.md text, measured from an empty root
-  site('cadence-core/workflows/new-project-design.md', 'design read', 'design-read --design "<path>" --first-phase 1', 16443, '2026-11-20', 'redirect'),
-
-  // --- git diff: the four that already write to a file -----------------------
-  // the cross-model arm was cold-split out of review-triggers.md with its
-  // composition block; the row moved, the prescription is byte-identical
+  // These calls write the diff to a file.
   gitDiffSite('cadence-core/references/review-cross-model.md', 'git diff <base_ref>..<head_ref>', 'redirect'),
   gitDiffSite('cadence-core/references/review-triggers.md', 'git diff <pre-plan HEAD>..HEAD', 'file',
-    'shape (c) DESCRIBES what the fire site already did - the orchestrator writes the range to a file and passes that path - so the destination is in the sentence rather than on the call, and workflows/execute-review.md is the surface that issues it'),
-  gitDiffSite('cadence-core/workflows/execute-review.md', 'git diff {pre-plan HEAD}..HEAD', 'file',
-    'the step writes it to `<plandir>/records/reports/plan-<k>-risk.diff` and fires with that path; the destination is on the next line of the same sentence, which is why the row settles the occurrence and the scan does not'),
+    'shape (c) DESCRIBES what the fire site already did - the orchestrator writes the range to a file and passes that path - so the destination is in the sentence rather than on the call'),
   gitDiffSite('cadence-core/workflows/task.md', 'git diff <the echoed start sha>..HEAD', 'file',
-    'the step writes it to `.planning/tasks/{slug}/risk-task-{slug}.diff` and fires with that path, exactly as execute-review.md does'),
+    'the step writes it to `.planning/tasks/{slug}/risk-task-{slug}.diff` and fires with that path'),
 
   // --- git diff: the three that describe a call another agent runs -----------
   // a Task-dispatched reviewer inherits the cwd and re-runs the command in
@@ -155,25 +121,14 @@ export const BULK_OUTPUT = Object.freeze([
   // re-inlining the biggest transport has to read as a regression
   reviewerDiffSite('cadence-core/references/review-triggers.md',
     'shape (b) names the command the REVIEWER re-runs in the cwd it inherits, so this surface issues nothing; the second occurrence moved to references/review-cross-model.md with the cold split and carries its own row there'),
-  // the other half of what used to be one row's two occurrences: the cold split put the sentence
-  // describing shape (b)'s redirect in review-cross-model.md and left the definition in
-  // review-triggers.md, and each file needs its own row since the key is surface, shape and call
   reviewerDiffSite('cadence-core/references/review-cross-model.md',
     'the arm names the command the REVIEWER re-runs in the cwd it inherits, and where shape (b) redirects it into the payload scratch file it is that same prescription written again, so this surface issues nothing of its own'),
   reviewerDiffSite('cadence-core/workflows/debug.md',
     'a description of the command the reviewer runs in the cwd it inherits, never one this workflow issues'),
-  reviewerDiffSite('cadence-core/workflows/verify-failures.md',
-    'a description of the command the reviewer runs in the cwd it inherits, never one this workflow issues'),
 
-  // --- git diff: the examined sites that prescribe no bulk output ------------
-  gitDiffSite('cadence-core/references/plan-revision.md', 'git diff -- .planning/phases/{N}/PLAN*.md', 'none',
-    'path-scoped to the plan files, so it is outside the watched forms (neither a whole range nor --cached) and its response is bounded by the paths it names - the row records that the site was examined'),
+  // The conventions reference illustrates a range.
   gitDiffSite('cadence-core/references/conventions.md', 'git diff <a>..<b>', 'none',
     'the parallel-work rule\'s own illustration of a call that must be serialized - it prescribes no step and issues nothing, and `git diff` carries no second token the scan could use to tell an illustration from an invocation'),
-  // the scan can't delimit this one, the call opens at the end of one
-  // line and its range closes on the next; this row settles it
-  gitDiffSite('cadence-core/workflows/coverage.md', 'git diff <phase-start>..<phase-end>', 'none',
-    'the wrapped mention names the call the batching rule must serialize; the diff this step actually prescribes is the `--stat`-bounded one in the Implementation bullet, which cannot break the rule'),
 ]);
 
 /** Whitespace, then `>` or `>>`, then something: a redirect, not a placeholder. */

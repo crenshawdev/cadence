@@ -1,7 +1,7 @@
 <purpose>
-An on-demand refute-then-adjudicate pass over ONE load-bearing decision - a
-`- D-NN (...)` line in a CONTEXT.md `## Durable decisions` / `## Decisions`
-section, or a row in PROJECT.md's Key Decisions table. It reuses the review
+An on-demand refute-then-adjudicate pass over ONE load-bearing decision - an
+`S-NN` line, or a line under Key decisions or Decisions, in a decision doc such as
+`.planning/agile/project.md`. It reuses the review
 subsystem (references/review-triggers.md): `cad-reviewer` (and, when
 configured, a cross-model provider) refutes the decision, then the main model
 grounds and rules each objection.
@@ -10,18 +10,11 @@ grounds and rules each objection.
 <process>
 
 <step name="resolve_target">
-Parse `$ARGUMENTS` for a path (from the invoking skill's `$ARGUMENTS`, a path
-to an existing decision doc - a CONTEXT.md or PROJECT.md). If the path or the
+Parse `$ARGUMENTS` for a path to an existing decision doc. If the path or the
 decision is missing or unclear, ask (ask-user seam): "Which decision? (path to
-a CONTEXT.md or PROJECT.md, plus which D-NN or Key Decisions row)" - on an agile
-project (`.planning/agile/` exists and `.planning/PROJECT.md` doesn't), "Which
-decision? (path to project.md under .planning/agile/, plus which
-S-NN or decision line)". Read the file and isolate:
-- a CONTEXT.md: the named `- D-NN (area): decision. Evidence: ...` line
-  under `## Durable decisions` or `## Decisions`.
-- a PROJECT.md: the named row of the `## Key Decisions` table.
-- an agile project's `project.md`, under `.planning/agile/`: the
-  named `S-NN` line, or the named line under Key decisions or Decisions.
+project.md under .planning/agile/, plus which S-NN or decision line)". Read the
+file and isolate the named `S-NN` line, or the named line under Key decisions or
+Decisions.
 
 If the file exists but the named decision cannot be found in it, say so and
 stop - do not guess which line the user meant.
@@ -30,8 +23,7 @@ stop - do not guess which line the user meant.
 <step name="refute">
 Assemble `{ instruction, artifact }`:
 - `artifact` = the decision's exact text (statement + rationale/evidence) plus
-  enough surrounding context (the phase goal, the CONTEXT.md scope boundary,
-  or the PROJECT.md section it sits in) for a reviewer to judge it without
+  enough surrounding context (the section it sits in) for a reviewer to judge it without
   re-deriving the whole document.
 - `instruction` = "Refute this decision. Find the case, constraint, or
   alternative under which it is wrong, already contradicted by the codebase,
@@ -143,7 +135,7 @@ Never report it as a bare "no findings".
 Close with the qualitative cost line from `report_cost`. Do NOT edit the
 decision doc or any other file - this is a review, not an auto-apply; the user
 decides what to amend and does it themselves (or via a follow-up
-`/cad-context` correction, `/cad-task`, etc; on an agile project, `/cad-task`).
+`/cad-task`).
 </step>
 
 </process>

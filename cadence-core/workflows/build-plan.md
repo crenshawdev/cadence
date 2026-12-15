@@ -47,7 +47,6 @@ Byte ceiling: {workflow.max_plan_bytes} bytes across the files the plan's `files
 Read before planning:
 - {the story input, by its absolute path}
 - The actual source files your tasks will touch
-- ${CLAUDE_PLUGIN_ROOT}/cadence-core/references/plan-graph.md, once, for its task fields section only
 
 The story input's `## Standing rules` bind the plan; an input with no such section has none.
 
@@ -99,7 +98,7 @@ wave's order as the table says. The report names each story's advisory findings 
 | `edit-refused`, `size-refused`, `mark-refused`, `step-unusable` | The story isn't built, named with `detail`. |
 | `not-reached` | Not planned this run; the next `/cad-next` plans it. |
 
-**The hold.** `## PHASE TOO BIG`: hold the story with what the planner said as why, and it
+**The hold.** `## STORY TOO BIG`: hold the story with what the planner said as why, and it
 isn't built. That reason is agent output, so it rides a file: write it with the
 Write tool to `<the scratch directory>/<story>-why.txt` and run
 
@@ -200,9 +199,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-plan-
   --sprint <the sprint file> --story <the story's file>
 ```
 
-The workflow dispatches the `agent_type` it returns,
-the way `plan-checks.md`'s `check_gate` does, with the sprint where it names the phase and
-the story where it names the plan. The prompt:
+The workflow dispatches the `agent_type` it returns. The prompt:
 
 ```markdown
 <verification_context>
@@ -218,7 +215,7 @@ Read:
 </verification_context>
 ```
 
-The workflow handles the return as `check_gate` does:
+The workflow handles the return:
 
 - `## VERIFICATION PASSED`: go on to step 8b.
 - `## ISSUES FOUND` with only WARNINGs: the planner, resolved by `--step fold`, folds
@@ -226,8 +223,7 @@ The workflow handles the return as `check_gate` does:
   and the run goes on. No revision and no re-check for warnings alone.
 - **Any BLOCKER:** one revision, and no more, as
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/plan-revision.md` states it,
-  with the story where it names the plan, and the sprint file and the story's file
-  on each resolve where it names the phase and the plan. Before the revision, `--step revise` copies
+  with the sprint file and the story's file on each resolve. Before the revision, `--step revise` copies
   the plan file to `<the scratch directory>/<story>-plan-before.md` as `cp` would. The
   narrowed re-check, resolved by `--step recheck`, reads the plan's text before and after the revision,
   those two files by path, with the blocker list. The revision is the planner once
@@ -261,17 +257,15 @@ workflow's clerk runs `sprint plan-step --step review`, which resolves the gate.
 `REVIEW-plan.md` in the story's records folder, and makes step 8c's mark, and the
 workflow dispatches the reviewer without waiting on it. Any other gate, or an advisory set that names a cross-model provider, hands
 the story back as `review-gate`, and this session fires the review by hand. Fire
-the `plan` trigger as `references/review-triggers.md` states, a story's fire, with
-the sprint and the story where it names the phase and the plan. Its artifact paths
-are the story's file, whose `plan` field is the plan under review, and the story
+the `plan` trigger as `references/review-triggers.md` states, a story's fire. Its
+artifact paths are the story's file, whose `plan` field is the plan under review, and the story
 input, and the payload names both and says how the story builds, from `worktree`
 in `<the scratch directory>/<story>-build.json`: true is side by side in the story's
 own worktree, false is the main tree, one story at a time.
 
 The gate comes from the fire's own resolve, and a gate resolved `off` fires
 nothing: say so in one line and go on to step 8c. The others act as
-`references/triage-gate.md` and the gate file it names state them, with the story in
-place of the plan file:
+`references/triage-gate.md` and the gate file it names state them:
 
 - **advisory:** fire, and the run goes on without waiting.
 - **blocking:** fire and wait. On FAIL this session fixes the findings in the

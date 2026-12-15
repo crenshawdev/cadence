@@ -14,19 +14,16 @@ import { join } from 'node:path';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { autoCloseLayers } from './lib/repo-auto-close.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
-import { integrationBranchName, configuredNameProblem } from './lib/branch-decision.mjs';
 import { answeredReleaseBranch } from './lib/agile-setup.mjs';
 import { agileDir, releasesDir, tagSafeVersion } from './lib/agile-paths.mjs';
 import { newerRelease } from './lib/release-decision.mjs';
 import { readRelease } from './lib/agile-release.mjs';
 import { convertingRefusal, onAgilePath } from './lib/project-homes.mjs';
-import { resolveReapBranch, decideCleanup, decideGateHalt } from './lib/close-decision.mjs';
+import { decideCleanup, decideGateHalt } from './lib/close-decision.mjs';
 // the one statement of what an entry means to a settling fire; here because lib/close-decision.mjs has no deps or I/O
 import { unfixedFromEntries } from './lib/filing-decision.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
 import { refuseBase } from './lib/base-ref.mjs';
-// readFileSync stays for readFindings' fd-0 read; readText returns '' on failure, which is a different question
-import { readText } from './lib/seam-input.mjs';
 // requireFlag raises the refusal the catch at the foot renders; --dir refuses, since wrong-tree advice gets acted on
 import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
 
@@ -102,43 +99,27 @@ function cleanup(dir, branchArg, baseArg, mergedArg) {
   const refused = refuseBase(dir, base);
   if (refused) {
     return emit({ ok: true, action: 'skip', returnToBase: false, pull: false, reap: false,
-      baseRefused: true, branch: null, clearIntegrationName: false, reason: `${refused}: leave HEAD and the integration branch in place`,
+      baseRefused: true, branch: null, reason: `${refused}: leave HEAD and the branch in place`,
       base, warnings });
   }
-  // a 4.5.1 agile project's branch lives in its release folder, which this Cadence no longer reads: guessing one from PROJECT.md could reap the wrong branch
+  // a 4.5.1 agile project's branch lives in its release folder, which this Cadence no longer reads
   const converting = convertingRefusal(join(dir, '.planning'));
   if (converting !== null) {
     return emit({ ok: true, action: 'skip', returnToBase: false, pull: false, reap: false,
-      baseRefused: false, branch: null, clearIntegrationName: false,
-      reason: `${converting.hint}: leave HEAD and the integration branch in place`, base, warnings });
+      baseRefused: false, branch: null,
+      reason: `${converting.hint}: leave HEAD and the branch in place`, base, warnings });
   }
   const mergedList = readMergedBranches(dir, base);
-  // a hand-edited layer never met `config.mjs set`, so a name failing the grammar counts as unset and is named
-  // it would otherwise reach `git branch -D`
-  const nameProblem = configuredNameProblem(git.integration_branch_name);
-  if (nameProblem !== null) warnings.push(`${nameProblem}; cleanup treats it as unset`);
-  const configured = nameProblem === null && typeof git.integration_branch_name === 'string'
-    ? git.integration_branch_name : null;
   const agile = onAgilePath(join(dir, '.planning')) ? agileDir(join(dir, '.planning')) : null;
   const closed = agile === null ? null : newestClosed(agile, warnings);
-  // an agile project reaps the answered release branch (D-07) or the `--branch` one, and only when git lists it merged:
-  // no integration_branch_name and no `cadence/*` guess, since either could name a branch that isn't the release branch
-  // and the value reaches `git branch -D`
+  // the answered release branch or the `--branch` one, and only when git lists it merged: the value reaches `git branch -D`,
+  // so nothing is guessed
   const named = branchArg !== undefined ? branchArg : answeredReleaseBranch({ layers });
-  const branch = agile !== null
-    ? (named !== null && mergedList.includes(named) ? named : null)
-    : resolveReapBranch(
-      branchArg !== undefined ? branchArg : integrationBranchName(
-        readText(join(dir, '.planning', 'PROJECT.md')),
-        readText(join(dir, '.planning', 'ROADMAP.md')),
-      ),
-      mergedList, configured);
+  const branch = named !== null && mergedList.includes(named) ? named : null;
   const mergedIntoBase = mergedArg !== undefined
     ? mergedArg === 'true'
     : (branch !== null && mergedList.includes(branch));
-  // any value in the key counts as set, a bad one included: it should stop applying too
-  const nameSet = git.integration_branch_name !== undefined && git.integration_branch_name !== null;
-  const decision = decideCleanup({ onLandCleanup, mergedIntoBase, branch, nameSet });
+  const decision = decideCleanup({ onLandCleanup, mergedIntoBase, branch });
   emit({ ok: true, ...decision, base, warnings, ...(agile !== null ? { release: closed } : {}) });
 }
 

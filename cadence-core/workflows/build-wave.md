@@ -36,7 +36,7 @@ sprint's branch one at a time, in the wave's order. For each, print
 `git rev-parse HEAD` again, and keep the two as the story's HEAD before the merge and
 the HEAD it produced. Read the merge's exit status before anything else is recorded.
 
-**A merge conflict** takes `execute-workflow.md` section 3's stop. The merge is left
+**A merge conflict** is a stop. The merge is left
 in place, the story and the conflicting paths (`git diff --name-only --diff-filter=U`)
 are named, and the user is asked through the ask-user seam. Nothing further is
 merged, reviewed or checked, and the run never aborts or resolves the merge. Step 12

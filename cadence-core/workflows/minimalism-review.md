@@ -10,22 +10,17 @@ RETARGETS its subject off correctness.
 
 <step name="resolve_target">
 Parse `$ARGUMENTS` for the target - the code this pass is asked to question.
-Three shapes, and the run NAMES the one it resolved:
+Two shapes, and the run NAMES the one it resolved:
 - **a path** - one file.
 - **a directory** - the files under it, which the reviewer globs for itself.
-- **a phase number** - the committed range that phase's
-  `.planning/phases/<N>/SUMMARY.md` records, as a `<base_ref>..<head_ref>` pair.
-  An agile project (`.planning/agile/` exists and `.planning/PROJECT.md` doesn't)
-  has no phases, so there a number does not resolve and the ask below leaves it out.
 
-When `$ARGUMENTS` is empty or resolves to more than one of those at once, ask
-ONCE (ask-user seam): "What should this pass try to delete? (a path, a
-directory, or a phase number)". Take that answer and continue - never a second
+When `$ARGUMENTS` is empty or resolves to both of those at once, ask
+ONCE (ask-user seam): "What should this pass try to delete? (a path or a
+directory)". Take that answer and continue - never a second
 round of questions.
 
-When the named target does not resolve - a path or directory that is not there,
-a phase with no SUMMARY.md, a range whose refs this tree does not carry - say
-which one failed and STOP. Do not widen the target to its parent and do not
+When the named target does not resolve - a path or directory that is not there -
+say which one failed and STOP. Do not widen the target to its parent and do not
 guess which file was meant.
 </step>
 
@@ -33,8 +28,7 @@ guess which file was meant.
 Assemble `{ instruction, artifact }`:
 - `artifact` = the target as a REFERENCE, never its bytes
   (references/dispatch-shape.md's handoff read discipline): the path for a file,
-  the directory for a directory, the `<base_ref>..<head_ref>` pair for a phase
-  range.
+  the directory for a directory.
 - `instruction` = "Hunt code that WORKS and should not exist. Four species:
   (1) reinvented standard library or reinvented dependency - a hand-rolled
   helper the language, its stdlib, or a dependency already in this project

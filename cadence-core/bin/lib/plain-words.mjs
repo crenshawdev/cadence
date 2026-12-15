@@ -1,5 +1,5 @@
 // @ts-check
-// plain-words.mjs - holds what a person reads in config.schema.json to the mechanical plain-words rules (phase 6, D-06).
+// Check the wording people read in config.schema.json.
 // A self-verify check files each issue as a CI problem. Four rules:
 //   label-missing             a walked key (one holding a `question`) has no non-empty `label`.
 //   label-duplicate           two keys in one `section` have labels that match ignoring case and spacing. Advanced keys count.

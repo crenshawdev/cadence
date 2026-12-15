@@ -2,7 +2,7 @@
 // @ts-check
 // skill-preload-proof.mjs - proves the host preloads the SECOND entry of an agent's `skills:` list (D-02).
 // The shared skill every Cadence agent carries rests on that claim, so it is a script with its answer stored
-// beside it in skill-preload-proof.result.json, and /cad-verify re-runs it on whatever host is installed then.
+// beside it in skill-preload-proof.result.json.
 // Two runs: a tool-less proof agent, then one real generated agent quoting the rule only cad-shared-rules holds.
 //
 // Usage: skill-preload-proof.mjs [--out <path>]

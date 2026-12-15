@@ -8,7 +8,7 @@ contradictory-answer re-ask are in `references/triage-gate.md`.
   USER's choice, not the model's. Present them as a NUMBERED list with one entry
   per survivor: severity, `file:line`, then What breaks, Why I should care, What
   is still uncertain and Your recommendation, each from the review file
-  `.planning/phases/<N>/records/REVIEW-<trigger>-<discriminator>[-rN].md`, whose
+  `REVIEW-<trigger>-<discriminator>[-rN].md` in the fire's home, whose
   path you print where the list prints. The recommendation is advice: nothing is
   preselected and no answer word is added. Then ask which to act on through
   `AskUserQuestion` with `multiSelect: true`, and END THE TURN on that question.
@@ -65,8 +65,7 @@ and the record waits.
     - "Override it - leave it unfixed and continue, and the finding is recorded as overridden with the reason you give"
 
 - **Proved and named**: no second question, since naming it is the answer, and
-  the answer is to fix. One whose fix is not then made, such as `/cad-verify`'s
-  Leave open or Re-plan, goes to the two-option ask.
+  the answer is to fix. One whose fix is not then made goes to the two-option ask.
 - **Settling**: each settled survivor is recorded as `references/review-record.md`
   states.
 - **A fix to a record git doesn't track**: a story's plan lives in its record
@@ -79,5 +78,4 @@ and the record waits.
 
 Adjudicated does not auto-halt like `blocking`, and it is not an auto-replan
 convergence loop - it grounds once and asks. As a configured gate, use it for
-the deep, rare triggers - `plan` and `phase_diff`. `/cad-verify`'s fire takes
-this arm whatever the setting.
+the deep, rare trigger, `plan`.

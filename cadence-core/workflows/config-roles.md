@@ -1,12 +1,11 @@
 # cad-config roles interview and stakes migration (cold branch)
 
-Loaded from config.md's **Roles interview** and **Stakes migration** arms, by
-`/cad-new-project` and `/cad-adopt` at setup, and by the spawn-agent seam on a
-retired-key warning.
+Loaded from config.md's **Roles interview** and **Stakes migration** arms, and by
+the spawn-agent seam on a retired-key warning.
 
 ## Roles interview (`--roles`)
 
-Thirteen questions: a model and a start rung for each of the six roles, then
+Eleven questions: a model and a start rung for each of the five roles, then
 one about the risk floor. `roles.<role>.model` and `roles.<role>.effort` are the
 whole answer, so the questions are the documentation.
 
@@ -19,31 +18,28 @@ lists, since `config.mjs get` merges the layers and cannot say which one HOLDS a
 key.
 
 - **First run** - that file has no `roles` key, or does not exist. Ask all
-  thirteen. Write all twelve values plus the floor answer in ONE
+  eleven. Write all ten values plus the floor answer in ONE
   `config.mjs set --global`, whatever the user picked.
-- **Any later run** - `/cad-config --roles` in a repository, or the confirmation
-  the two init workflows run once the global layer is populated. Show the twelve
+- **Any later run** - `/cad-config --roles` in a repository. Show the ten
   values in force with their layer labels (the two-label rule of `workflows/config.md`'s walk) and write
   ONLY the diffs, through a plain `config.mjs set`, into `.planning/config.json`.
   A pick equal to the value in force writes nothing here.
-- **`--roles --global`** - the full thirteen again, against the user-global
+- **`--roles --global`** - the full eleven again, against the user-global
   layer, with `config.mjs set --global`.
 
 Name the file the write landed in, by path, before the run ends.
 
-### 2. The four calls
+### 2. The three calls
 
 Ask through the ask-user seam
 (`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/seam-ask-user.md`), whose caps
-make this four calls, in rung-map order:
+make this three calls, in rung-map order:
 
-1. `cad-planner` model, `cad-planner` effort, `cad-assumptions-analyzer` model,
-   `cad-assumptions-analyzer` effort.
-2. `cad-verifier` model, `cad-verifier` effort, `cad-reviewer` model,
-   `cad-reviewer` effort.
-3. `cad-executor` model, `cad-executor` effort, `cad-plan-checker` model,
-   `cad-plan-checker` effort.
-4. The risk floor.
+1. `cad-planner` model, `cad-planner` effort, `cad-verifier` model,
+   `cad-verifier` effort.
+2. `cad-reviewer` model, `cad-reviewer` effort, `cad-executor` model,
+   `cad-executor` effort.
+3. `cad-plan-checker` model, `cad-plan-checker` effort, then the risk floor.
 
 Every question carries a default: the value in force, listed FIRST and labelled
 by the two-label rule of `workflows/config.md`'s walk - `(current)` when the
@@ -55,10 +51,9 @@ inherited option's `description` opens by saying so.
 Ask the role's question, word for word:
 
 - `cad-planner`: "Which model writes your plans? Everything built later follows them, so a stronger model costs more here and saves rework later."
-- `cad-assumptions-analyzer`: "Which model lists what a phase assumes, before any plan exists? It runs only when you choose to have the code read, at most once a phase, and a stronger one catches a wrong premise early."
-- `cad-verifier`: "Which model checks whether a phase met its goal, not just whether its tasks ran? It runs only when the deeper check is on, and a stronger one misses less."
+- `cad-verifier`: "Which model checks each built story against its acceptance lines? A stronger one misses less."
 - `cad-reviewer`: "Which model runs the Claude reviewer? If you use it, it runs on every review, so a cheaper model saves the most and a stronger one catches more."
-- `cad-executor`: "Which model writes the code, one run per plan? It is the largest cost in a phase, so a cheaper model saves the most and a stronger one makes fewer mistakes."
+- `cad-executor`: "Which model writes the code, one run per story? It is the largest cost in a sprint, so a cheaper model saves the most and a stronger one makes fewer mistakes."
 - `cad-plan-checker`: "Which model checks each plan before any code is written? It runs only when plan checking is on, and the work is short, so a cheaper model often does."
 
 Options, in this order, up to the cap of four:
@@ -87,7 +82,6 @@ with NO model parameter, naming the string in the resolve's `warnings[]`.
 Ask the role's question, word for word:
 
 - `cad-planner`: "How hard should the planner work when it starts? If the setting Retry a failure at higher effort is on, a failed try retries one step harder."
-- `cad-assumptions-analyzer`: "How hard should the assumptions analyzer work when it starts? If the setting Retry a failure at higher effort is on, a failed try retries one step harder."
 - `cad-verifier`: "How hard should the verifier work when it starts? If the setting Retry a failure at higher effort is on, a failed try retries one step harder."
 - `cad-reviewer`: "How hard should the Claude reviewer work when it starts? If the setting Retry a failure at higher effort is on, a failed try retries one step harder."
 - `cad-executor`: "How hard should the executor work when it starts? If the setting Retry a failure at higher effort is on, a failed try retries one step harder."
@@ -112,7 +106,7 @@ is how a repo layer un-pins a global one.
 
 One question, not per role. Ask it word for word:
 
-"Which risky areas should not make a phase's plan review blocking or turn on the deeper check? The review of the actual changes still runs."
+"Which risky areas should not make a story's plan review blocking? The review of the actual changes still runs."
 
 A plan Cadence could not read raises the bar too. No role's model or rung
 moves; what you just set is what dispatches.
@@ -125,16 +119,16 @@ Options:
 
 1. **Leave it as it is** `(recommended)` - "Changes nothing. Areas already
    skipped in your config stay skipped, and with none skipped every risky area
-   keeps the blocking plan review and the deeper check." Writes nothing, and
+   keeps the blocking plan review." Writes nothing, and
    leaves any waiver already on disk in place.
 2. **Choose areas to skip** - "The areas you pick no longer make the plan review
-   blocking or turn on the deeper check. The review of the actual changes still
+   blocking. The review of the actual changes still
    runs." Writes `review.triggers.risk_surface.waive_routing_floor` with the
    picked categories. It does NOT turn off the `risk_surface` review of the
    diff.
 
-The answer never affects `cad-planner` or `cad-assumptions-analyzer`, which
-dispatch before a plan exists.
+The answer never affects `cad-planner`, which
+dispatches before a plan exists.
 
 ### 6. Writing
 
@@ -168,13 +162,13 @@ migration, then re-issue the command that produced it.
 
    | Was | Model, per role | Start rung, per role |
    |---|---|---|
-   | `solo` | `sonnet` for all six | planner `high`, analyzer `high`, verifier `high`, reviewer `medium`, executor `high`, plan checker `low` |
-   | `shipped` | `opus` for all six except the plan checker, which is `sonnet` | planner `high`, analyzer `high`, verifier `medium`, reviewer `high`, executor `high`, plan checker `medium` |
-   | `critical` | `opus` for all six | `xhigh` for all six |
+   | `solo` | `sonnet` for all five | planner `high`, verifier `high`, reviewer `medium`, executor `high`, plan checker `low` |
+   | `shipped` | `opus` for all five except the plan checker, which is `sonnet` | planner `high`, verifier `medium`, reviewer `high`, executor `high`, plan checker `medium` |
+   | `critical` | `opus` for all five | `xhigh` for all five |
 
-3. Show the twelve values PER LAYER before writing anything - "your machine-wide
-   `solo` becomes these twelve; this repository's `critical` becomes these
-   twelve" - then run the **Roles interview**'s thirteen questions so the user
+3. Show the ten values PER LAYER before writing anything - "your machine-wide
+   `solo` becomes these ten; this repository's `critical` becomes these
+   ten" - then run the **Roles interview**'s eleven questions so the user
    confirms or adjusts each one, with the value in force starting at the
    expanded row.
 
@@ -190,9 +184,8 @@ migration, then re-issue the command that produced it.
 
    Report the files actually edited.
 
-5. Say in ONE line what did NOT come across: the review gates, the cross-model
-   reviewer tiers and efforts, and whether the deep verify pass ran. They now
+5. Say in ONE line what did NOT come across: the review gates and the cross-model
+   reviewer tiers and efforts. They now
    come from `cadence-core/config.schema.json`'s defaults; a project that wants
    other values sets `review.triggers.<t>.gate`, `review.triggers.<t>.tier` and
-   `review.triggers.<t>.effort` in the walk. The deep pass now runs when the
-   risk floor raises, with `workflow.verifier` still its off switch.
+   `review.triggers.<t>.effort` in the walk.

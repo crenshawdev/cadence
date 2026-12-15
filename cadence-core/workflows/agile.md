@@ -1,7 +1,7 @@
 <purpose>
 The agile path's one command: it adds an epic from a Seldon design (--brief) or
-its own questions, asking the setup questions the first time. An old-path
-project is archived first, once you say yes.
+its own questions, asking the setup questions the first time. A project planned
+in phases is archived first, once you say yes.
 </purpose>
 
 <process>
@@ -39,7 +39,7 @@ that list is empty.
 Ask once, no option recommended:
 
 - header: "Switch"
-- question: "Move this project to the agile path? The old path's commands stop working here."
+- question: "Move this project to the agile path? Unfinished phases become backlog items."
 - options:
   - "Switch - move them as listed"
   - "Stop - nothing is written"

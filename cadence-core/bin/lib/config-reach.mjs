@@ -47,7 +47,7 @@ const ROWS_HEADING = '## Reach rows';
 
 /**
  * Parse the `## Reach rows` table.
- * `rows` is null, never [], when the heading is absent (parseActiveIds in lib/planning-files.mjs does the same).
+ * An absent heading gives null rows.
  * A caller has to tell "section missing" from "section declares nothing", or one fault gets buried under a
  * missing-row issue for every schema key.
  * The section ends at the next `## ` heading. A body row starts with `|`; the header row (first cell `Key`) and

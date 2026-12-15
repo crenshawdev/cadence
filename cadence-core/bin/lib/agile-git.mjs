@@ -126,7 +126,6 @@ export function ensureReleaseBranch(root, name, main, records) {
   const had = readBranch(root, name);
   if (had.ok === false) return had;
   if (had.sha !== null) {
-    // reused and never moved (phase 5 D-13), but a branch without the records HEAD tracks would take the agile path away at the switch
     const lacks = recordsLacking(root, had.sha, records);
     if (lacks.ok === false) return lacks;
     if (lacks.path !== null) {

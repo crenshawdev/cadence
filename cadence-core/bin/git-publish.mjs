@@ -1,11 +1,9 @@
 #!/usr/bin/env node
 // @ts-check
-// the one seam that mutates: publish, verify-publish and reap run git, open and merge run the forge's CLI,
-// authorized only answers
+// publish and reap run git, open and merge run the forge CLI, and authorized reports the opt-in.
 // a subprocess push, open or merge, not a Bash call, so git-guard never asks on an unattended close
 // an empty or valueless --dir refuses instead of acting on the cwd
 // publish needs git.auto_close true in both the repo and user-global config; either half alone authorizes nothing
-// verify-publish is authorized only by cadence.publishForVerification in this repo's own .git/config
 // reap skips an absent branch (ok:true) so a close stays idempotent
 'use strict';
 
@@ -15,9 +13,7 @@ import { mergeLayers } from './lib/config-merge.mjs';
 // both layers, never the merged value: each half is a raw read that fails closed
 import { autoCloseLayers } from './lib/repo-auto-close.mjs';
 import { emit } from './lib/seam-io.mjs';
-import { authorizationDetail, decidePublish, decideReap, decideRequest, decideVerificationPublish, tornLayerRefusal } from './lib/publish-decision.mjs';
-// the verification publish's authorization read and the env scrub its git calls run under
-import { localGitEnv, publishAuthorized } from './lib/publish-authorization.mjs';
+import { authorizationDetail, decidePublish, decideReap, decideRequest, tornLayerRefusal } from './lib/publish-decision.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
 // requireFlag raises the refusal the catch at the foot renders; --dir refuses when empty so it can't default to the cwd
 import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
@@ -68,14 +64,6 @@ const GATE_HINTS = Object.freeze({
     'bad-remote': 'pass --remote a bare remote NAME, never a URL or a path',
     'remote-not-configured': 'run `git remote` and pass --remote one of the names it lists',
   }),
-  'verify-publish': Object.freeze({
-    'publish-not-authorized': 'run `/cad-config --testing` and answer yes to verification publishing, or publish the branch through `/cad-land`',
-    'no-branch': 'check out a branch first - a detached HEAD names nothing to publish',
-    'bad-branch': 'rename the branch to plain characters (no leading `-`, no `:`, no shell metacharacters) and re-run',
-    'protected-branch': 'check out a non-protected branch - a verification publish never pushes a protected one',
-    'bad-remote': 'pass --remote a bare remote NAME, never a URL or a path',
-    'remote-not-configured': 'run `git remote` and pass --remote one of the names it lists',
-  }),
   reap: Object.freeze({
     'no-branch': 'pass --branch the name of the branch to delete',
     'bad-branch': 'this seam only deletes plainly-named branches (no leading `-`, no `:`, no shell metacharacters) - delete this one by hand if the name is really what you want',
@@ -94,7 +82,7 @@ const GATE_HINTS = Object.freeze({
   }),
 });
 
-/** @param {'publish'|'verify-publish'|'reap'|'request'} arm @param {string} reason */
+/** @param {'publish'|'reap'|'request'} arm @param {string} reason */
 const gateHint = (arm, reason) => (GATE_HINTS[arm] || {})[reason]
   || 'the reason names the gate that stopped this - put the repository into a state that gate accepts, then re-run';
 
@@ -130,13 +118,6 @@ function publish(dir, remote) {
     return;
   }
 
-  pushDecided(dir, decision, warnings);
-}
-
-/** Run the push `decision` built, then emit its envelope. Shared, so the redacting error site exists once.
- *
- * The program is the literal 'git' and args are an array: no shell, no command string, no -c or --config. */
-function pushDecided(dir, decision, warnings) {
   try {
     execFileSync('git', ['-C', dir, ...decision.argv],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -148,33 +129,6 @@ function pushDecided(dir, decision, warnings) {
       hint: 'git itself refused: pull and rebase if it names a non-fast-forward, or fix the credentials for this remote, then re-run',
       warnings });
   }
-}
-
-/** Push the current branch so CI can run on it, only when this repo's own `.git/config` allows it.
- *
- * The repo-local GIT_* variables are deleted from this process first, so nothing here can be aimed at another repo. */
-function verifyPublish(dir, remote) {
-  const clean = localGitEnv();
-  for (const name of Object.keys(process.env)) if (!(name in clean)) delete process.env[name];
-  const currentBranch = readCurrentBranch(dir);
-  const { branches: protectedBranches, warnings, tornLayers } = readProtectedBranches(dir);
-  const decision = decideVerificationPublish({
-    authorized: publishAuthorized(dir), currentBranch, protectedBranches, remote,
-    configuredRemotes: readRemotes(dir),
-  });
-  if (decision.action !== 'publish') {
-    emit({ ok: false, reason: decision.reason, branch: decision.branch, remote: decision.remote,
-      detail: decision.detail, hint: gateHint('verify-publish', decision.reason), warnings });
-    return;
-  }
-
-  // a torn layer means the protected list ran as the default, so refuse before the push
-  const torn = tornLayerRefusal({ warnings, tornLayers });
-  if (torn) {
-    refuseTorn({ branch: currentBranch, remote }, torn, warnings, 'nothing is pushed');
-    return;
-  }
-  pushDecided(dir, decision, warnings);
 }
 
 function reap(dir, branch) {
@@ -277,8 +231,6 @@ try {
   // --dir refuses when empty, valueless or flag-shaped; --remote and --branch fall back (origin, and reap's no-branch)
   if (cmd === 'publish') {
     publish(arg('publish', '--dir') || process.cwd(), arg('publish', '--remote') || 'origin');
-  } else if (cmd === 'verify-publish') {
-    verifyPublish(arg('verify-publish', '--dir') || process.cwd(), arg('verify-publish', '--remote') || 'origin');
   } else if (cmd === 'reap') {
     reap(arg('reap', '--dir') || process.cwd(), arg('reap', '--branch'));
   } else if (cmd === 'authorized') {
@@ -291,7 +243,7 @@ try {
       { forge: arg('merge', '--forge'), sha: arg('merge', '--sha'), index: arg('merge', '--index') });
   } else {
     emit({ ok: false, reason: 'usage',
-      detail: 'subcommands: publish [--dir <path>] [--remote <name>] | verify-publish [--dir <path>] [--remote <name>] | reap [--dir <path>] --branch <name>'
+      detail: 'subcommands: publish [--dir <path>] [--remote <name>] | reap [--dir <path>] --branch <name>'
         + ' | authorized [--dir <path>] | open [--dir <path>] --forge <github|gitlab|forgejo> --base <branch>'
         + ' | merge [--dir <path>] --forge <github|gitlab|forgejo> [--sha <head>] [--index <n>]' });
   }

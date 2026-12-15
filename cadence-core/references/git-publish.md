@@ -5,14 +5,9 @@ complement this file's silences are is in `docs/INTERNALS.md`'s push-guard secti
 
 ## 3. Never auto-push
 
-No workflow pushes on its own, with two cases. One: under an accepted testing
-policy `/cad-verify` pushes a non-protected branch so CI can run on it, through
-`git-publish.mjs verify-publish`, and only when this repository's own
-`.git/config` holds `cadence.publishForVerification` as true
-(set by `/cad-config --testing` on an explicit yes). Nothing else authorizes it:
-not the user-global config, `.planning/config.json` or `git.auto_close`. The
-other: under `git.auto_close`, `/cad-land` 3(b) publishes the branch and opens
-and merges its request through `git-publish.mjs publish`, `open` and `merge`.
+No workflow pushes on its own, with one case: under `git.auto_close`,
+`/cad-land` 3(b) publishes the branch and opens and merges its request through
+`git-publish.mjs publish`, `open` and `merge`.
 Any other publishing is a human decision made through `/cad-land`.
 
 A Bash `git push` the guard sees asks when it can reach a protected branch

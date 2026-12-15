@@ -13,24 +13,48 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   text in `cadence-core/welcome.txt`: where to start, and what changed. It shows once and comes back only when a
   release changes that text. Claude never sees it, so it costs no tokens.
 
+### Removed
+
+- **The phase path.** Cadence runs only the agile path now. These commands are gone: `/cad-new-project`, `/cad-adopt`,
+  `/cad-context`, `/cad-plan`, `/cad-execute`, `/cad-verify`, `/cad-progress`, `/cad-pause`, `/cad-undo`, `/cad-phase`,
+  `/cad-milestone`, `/cad-audit`, `/cad-coverage` and `/cad-health`, along with `/cad-report` and `/cad-suggest`, which
+  only printed that they were deprecated. The workflows, templates, scripts and the assumptions analyzer agent behind
+  them went too. `/cad-plan-review` and `/cad-minimalism-review` take a path now, not a phase number.
+- **`/cad-map` and the code map.** The phase planner was what read the map, so nothing was left to build it for. A map
+  already in `.planning/records/codemap/` stays there, and you can delete it.
+- **Verification publishing.** `/cad-verify` was the only caller of `git-publish.mjs verify-publish`, so that call, the
+  question `/cad-config --testing` asked about it and the `publish_authorized` field of `test-policy check` are gone.
+  Nothing reads `cadence.publishForVerification` in `.git/config` now.
+- **The settings that went with them.** `granularity`, `workflow.research`, `workflow.skip_discuss`, `workflow.verifier`,
+  `parallelization.min_plans_for_parallel`, `git.integration_branch`, `git.integration_branch_name`,
+  `planning.max_capture_bullets`, `planning.code_map`, `review.triggers.phase_diff.*`,
+  `roles.cad-assumptions-analyzer.*` and `roles.cad-mapper.*`. A config that still holds one works as before with no
+  warning, and `config.mjs set` refuses it.
+
+**Upgrading a project planned in phases.** Run `/cad-agile` in it. Until you do, the commands that work on its plans and
+records stop and tell you to. It shows what it will move and asks first, then archives the phase files in
+`.planning/_archive-old-path/` and puts the unfinished work in the backlog. It no longer waits for the open cycle to
+close or its release to land: each unfinished phase becomes a backlog item with its success criteria as the done-when
+lines, and review findings nobody ruled on become one item that names their files. `/cad-why` still reads the archived
+history.
+
 ### Fixed
 
-- **The agent contracts match the code they run against.** A review of the seven role contracts found rules that
-  contradicted the workflows that dispatch them, or described steps Cadence no longer runs. The ones a run would hit:
+- **A blocked story's review re-runs once, as the gate says.** `trace render` had no way to pick out a story's records,
+  so the count of earlier re-runs always read zero and the cap never held. It takes `--sprint <file>` now, and the gate
+  reads the count through it.
+- **The agent contracts match the code they run against.** A review of the role contracts found rules that contradicted
+  the workflows that dispatch them, or described steps Cadence no longer runs. The ones a run would hit:
   - The executor no longer stops on a lint error the task didn't cause.
   - A continuation no longer renames away the earlier task rows.
   - The executor reads `workflow.lint_command` through `config.mjs get`, never from the repo's own config.
   - The verifier copies a story's acceptance lines without their numbers, so the script accepts them.
-  - A verifier gap carries `expected`, which `uat merge` reads, so the item retested is the behaviour it should show.
-  - The planner returns `## PHASE TOO BIG` with its reason first, and `/cad-plan` no longer asks a size question
-    when the reason is missing information or unshipped work.
-  - The plan checker holds a story plan to its acceptance lines, spine decisions and standing rules, and a phase plan
-    to its CONTEXT acceptance criteria.
+  - The planner returns `## STORY TOO BIG`, which was `## PHASE TOO BIG`, and opens it with the reason.
+  - The plan checker holds a plan to the story's acceptance lines, spine decisions and standing rules.
   - The reviewer has defined `high` and `medium` severities.
-  - The analyzer measures only local files and no longer re-raises decisions an earlier phase locked.
 - **Tests that were already red before a plan reach you.** The executor's base-commit proof is gone: it couldn't run in
   a worktree, and the exported base had no installed dependencies. When the suite is still red after the repair round,
-  the executor lists the tests it believes were already failing, and `/cad-execute` asks whether to accept them as
+  the executor lists the tests it believes were already failing, and `/cad-next` asks whether to accept them as
   open items or fix them.
 - **The `/cad-next` workflows match the scripts they call.** A review of the twelve agile workflow files found the same
   kind of drift. The ones a run would hit:

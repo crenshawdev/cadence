@@ -1,6 +1,6 @@
 // @ts-check
 // disk half of /cad-why's join: guarded I/O that fails open with warnings. why-record.mjs is the pure half.
-// the index covers live `phases/<N>/` and archived trees; delete-mode closes leave neither, so git history fills in
+// Read phase folders and archives on disk, then fill gaps from git history.
 // phaseDirsIn and taskRecordsIn are the only walks: a second enumerator is the split-brain that lost five filed bullets
 // the phase comes from a resolved directory name, never the commit scope: `feat(1-1)` exists in seven cycles
 // warnings carry a label and an errno code, never raw error text, which is third-party bytes
@@ -9,15 +9,52 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
-import { within } from './contained.mjs';
+import { insideRoot, within } from './contained.mjs';
 
 import { recordName } from './adjudication-record.mjs';
-import { phaseDirsIn } from './phase-plans.mjs';
 import { parseArchiveRows } from './planning-files.mjs';
 import { archivePath, phaseRecordsDir } from './planning-store.mjs';
 import { TASKS_DIR } from './project-homes.mjs';
 import { RECORD_FILE, taskRecordsIn } from './task-record.mjs';
 import { parseAdjudication, parseCommitRows, shaMatches } from './why-record.mjs';
+
+// numbered PLAN-<k>.md files in a split phase, PLAN.md in an unsplit one, and nothing else in the directory is a plan
+const PLAN_FILE = /^PLAN(-\d+)?\.md$/;
+
+// Milestone archives sit beside phases/ and carry their label after the prefix.
+const ARCHIVE_DIR = /^_archive-/;
+
+/** What a directory holds, or nothing when unreadable, so every walk below fails open. */
+function entriesIn(dir) {
+  try {
+    return readdirSync(dir, { encoding: 'utf8' });
+  } catch {
+    return [];
+  }
+}
+
+/** List plan directories under phases/ and milestone archives by label. @param {string} planningRoot @returns {Array<{label: string, path: string}>} */
+function phaseDirsIn(planningRoot) {
+  // contained, readdirSync follows a symlinked directory, so a link in an
+  // archive or phase entry would land this walk in another tree. Judged on where the path resolves, so a legitimately
+  // symlinked archive still works. Fails open: an unresolvable path adds nothing and throws nothing
+  const inside = (/** @type {string} */ dir) => insideRoot(planningRoot, dir);
+  const groups = ['phases', ...entriesIn(planningRoot).filter((e) => ARCHIVE_DIR.test(e))];
+  const found = [];
+  for (const group of groups) {
+    const dir = join(planningRoot, group);
+    if (!inside(dir)) continue;
+    for (const name of entriesIn(dir)) {
+      const path = join(dir, name);
+      if (!inside(path)) continue;
+      const names = entriesIn(path);
+      if (!names.some((f) => PLAN_FILE.test(f))) continue;
+      found.push({ label: `${group}/${name}`, path });
+    }
+  }
+  // label order, not directory order: readdirSync promises none and a reshuffling row list is unreadable as a diff
+  return found.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+}
 
 /**
  * Read one artifact under the planning root, refusing anything that isn't a regular file before opening it.
@@ -100,7 +137,6 @@ export function buildCommitIndex(planningRoot, under = '') {
   const warnings = [];
   for (const dir of dirs) {
     const { text, absent, code } = readArtifact(join(dir.path, 'SUMMARY.md'));
-    // absent is the ordinary mid-phase state, so it's silent
     if (absent) continue;
     if (text === null) {
       warnings.push(`${dir.label}/SUMMARY.md could not be read (${code}); its commits are not indexed`);
@@ -331,14 +367,14 @@ export function rangeMembers(repoDir, base, head) {
   return r.ok ? new Set(r.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) : null;
 }
 
-// git-history tier: a delete-mode close leaves no directory, so those closes live only in git history
+// Search git history for summaries missing from disk.
 // `--full-history` is load-bearing: without it git's simplification silently drops most closes
 // `-M` is pinned rather than inherited from the reading machine's diff.renames
 // the label is the `## <label>` heading the close added to ARCHIVE.md, not the subject; exactly one binds, else absent
 // a merge-shaped prune is reported, not resolved: `<prune>^` would pick a parent arbitrarily
 // PRUNE_ARGV can't produce one today; parsePruneRecords is exported to prove the guard
 
-/** The pathspec a milestone close deletes when it prunes a phase directory. */
+/** Search for phase summaries in earlier revisions. */
 const PRUNED_SUMMARY = '.planning/phases/*/SUMMARY.md';
 
 /** `\x01` separates records, so path lines can be told from the next header: no path or date contains it. */
@@ -356,7 +392,7 @@ export const PRUNE_ARGV = Object.freeze([
  */
 const ARCHIVE_PATHSPECS = Object.freeze([archivePath('.planning').split(sep).join('/'), '.planning/ARCHIVE.md']);
 
-/** The heading a close appends to ARCHIVE.md, as a diff line. */
+/** Match a milestone heading added to ARCHIVE.md in a historical diff. */
 const ADDED_SECTION = /^\+## (.+?)\s*$/;
 
 /** `.planning/phases/<N>/SUMMARY.md` with the phase number captured, read off the deleted path and never guessed. */
@@ -411,13 +447,7 @@ function pruneLabels(repoDir, commits) {
   return labels;
 }
 
-/**
- * Every commit that deleted a phase SUMMARY, newest first, with its milestone label and the phase paths it removed.
- * Order is explicit, commit date descending then full sha descending, never git's own emission order.
- *
- * @param {string} repoDir
- * @returns {{prunes: PruneCommit[], warnings: string[]}}
- */
+/** List historical phase summary deletions by commit date and SHA, newest first. @param {string} repoDir @returns {{prunes: PruneCommit[], warnings: string[]}} */
 export function findPruneCommits(repoDir) {
   const out = git(repoDir, PRUNE_ARGV);
   if (!out.ok && !out.stdout) return { prunes: [], warnings: [] };
@@ -476,11 +506,7 @@ export function parsePruneRecords(stdout) {
   return prunes;
 }
 
-// keyed on the commit the record names, not the directory name, so a renumbered phase resolves unchanged
-// matching is shaMatches alone, a prefix test, so 7 and 8 character abbreviations both work
-// a sha this clone lacks is a stated absence, not a dropped row; the probe takes shas on stdin, never argv
-// the disk tier wins: an archive close leaves every archived phase recoverable from its parent too, so merging flat
-// would make the same rows ambiguous under two labels. Ambiguity within a tier is still an answer
+// Prefer the on-disk record when the same commit also appears in a recovered phase.
 
 /**
  * One recovered phase directory: describe's shape with `path` null and a `recovered` anchor naming its tree.

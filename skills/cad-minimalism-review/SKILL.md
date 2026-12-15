@@ -1,7 +1,7 @@
 ---
 name: cad-minimalism-review
 description: "Ranked delete-list over code that works and should not exist - reinvented stdlib, one-implementation abstractions, dead flexibility, config nobody sets"
-argument-hint: "[path | directory | phase number]"
+argument-hint: "[path | directory]"
 allowed-tools:
   - Read
   - Glob
@@ -24,7 +24,7 @@ works, and return a ranked delete-list.
 Run minimalism-review.md end to end with `$ARGUMENTS`.
 
 Before any question to the user, send one `PushNotification` naming the
-command, the phase or position line and what is needed, in one line under 200
+command, the position line and what is needed, in one line under 200
 characters, and skip it when the host has no such tool
 (`references/seam-ask-user.md` has the full rule).
 </process>

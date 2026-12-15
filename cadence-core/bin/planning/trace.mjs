@@ -1,203 +1,21 @@
 // @ts-check
-// planning/trace.mjs - the `trace` family: the joined run record (.planning/records/trace.jsonl) and its .gitignore arm
-// both handlers live here: cmdTrace's `ignore` arm calls cmdTraceIgnore, and a split makes it a cross-command import
-// everything else serves one of the two
+// planning/trace.mjs - the `trace` family: the joined run record (.planning/records/trace.jsonl)
 'use strict';
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, sep } from 'node:path';
-import {
-  ARGV, RECORD_TOKEN, argRefusal, fail, intFlag, ok, phaseGuard, read, realChain,
-} from './core.mjs';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { ARGV, RECORD_TOKEN, argRefusal, fail, intFlag, ok, realChain, taskPhase } from './core.mjs';
 import { deriveCounts, recordName } from '../lib/adjudication-record.mjs';
 import { CONTRACTS, evaluateFlag } from '../lib/arg-contract.mjs';
 import { unfixedFromEntries } from '../lib/filing-decision.mjs';
-import { ensureRecordsDir, ensureRecordsIgnore, makeDir, phaseRecordsDir, recordsPath } from '../lib/planning-store.mjs';
 import { storyRecordsDir } from '../lib/agile-paths.mjs';
 import { fromRoot, judgeSprintStory, tasksHome } from '../lib/project-homes.mjs';
-import { requirePhaseArg } from '../lib/require-int.mjs';
 import { resolveTextFlag } from '../lib/text-flag-file.mjs';
-import {
-  ANCHOR, FAMILIES, READS_CLAIM_FILE, READS_EVICT_TEMP_FILE, READS_FILE, READS_ROTATE_TEMP_FILE,
-  ROTATED_READS_FILE, ROTATED_TRACE_FILE, TRACE_FILE, appendEvent, correlationId, renderTrace,
-} from '../lib/trace.mjs';
+import { ANCHOR, FAMILIES, appendEvent, correlationId, renderTrace } from '../lib/trace.mjs';
 
-// prose writes the phase anchor and outcome events through this seam; scripts with code call lib/trace.mjs directly
+// Workflows append run anchors and outcomes here.
 // `append` is best effort and says so: a write that didn't happen is ok:true with `written:false` and a reason
 // the trace records what a run did and may never change what it does
-// the ignore rules that keep the logs out of git live in the records folder's own `.gitignore`, which the write module
-// creates with the folder (lib/planning-store.mjs); this arm reports on them and writes that file when it is missing
-// `.planning` under the project root is where the rules are asked about, whatever `--dir` says, as it always was
-const PLANNING_NAME = '.planning';
-
-/**
- * A log's path under the project root as git is asked about it, with forward slashes.
- * Basenames come from lib/trace.mjs, so a path asked about here and a path written there can't
- * drift; the folder's name comes from the write module.
- * @param {string} base
- */
-const logPath = (base) => recordsPath(PLANNING_NAME, base).split(sep).join('/');
-
-/** The live run record's path. `line` in the answer, and the pathspec `traceTracked` asks `ls-files` about. */
-const TRACE_IGNORE_LINE = logPath(TRACE_FILE);
-
-/**
- * The generation a rotation at the record's size bound leaves behind.
- * Without it a rotation leaves up to `MAX_TRACE_BYTES` untracked for the next `git add .planning` to sweep up.
- * A second literal, not a glob: `line` is what `/cad-health` reports and `traceTracked` passes as a pathspec.
- */
-const ROTATED_IGNORE_LINE = logPath(ROTATED_TRACE_FILE);
-
-/**
- * The old reads record's six paths, still ignored so a project that has one keeps it out of git: the live file,
- * the prior generation, the claim sidecar, and the stamps and temps a killed rotation strands (patterns, since they carry a pid and a random suffix).
- * The trace's own `.rotate` and `.evict` temps are left out on purpose; they're the trace's residue.
- */
-const READS_IGNORE_LINES = Object.freeze([
-  logPath(READS_FILE),
-  logPath(ROTATED_READS_FILE),
-  logPath(READS_CLAIM_FILE),
-  `${logPath(READS_CLAIM_FILE)}.*`,
-  `${logPath(READS_ROTATE_TEMP_FILE)}.*`,
-  `${logPath(READS_EVICT_TEMP_FILE)}.*`,
-]);
-
-/**
- * Does a `check-ignore -v` match source travel with the repository?
- * That's why `-v`, not `-q`: `check-ignore` also reads `core.excludesFile` and `.git/info/exclude`, neither cloned.
- * A machine-local exclusion says `ignored:true` and a clone commits the run record. Only a root `.gitignore` counts.
- * @param {string|null} source the first field of `check-ignore -v` output
- * @returns {boolean}
- */
-function ignoreSourceTravels(source) {
-  if (!source) return false;
-  if (isAbsolute(source)) return false;            // core.excludesFile
-  const parts = source.split(/[/\\]/);
-  if (parts.includes('..') || parts.includes('.git')) return false; // outside, or info/exclude
-  return parts[parts.length - 1] === '.gitignore';
-}
-
-/**
- * Git's own answer about the ignore line, with the matching source, or `method: 'file'` when git can't answer at all.
- * Exit 1 from `check-ignore` is data (nothing matched); only a harder failure falls back.
- * `--no-index` is load-bearing: without it an indexed path reports nothing and the line was appended on every run.
- * Tracked is `traceTracked`'s separate question.
- * @param {string} root
- * @param {string} path the ignore rule to ask about, as a repo-relative path
- * @returns {{method: 'git'|'file', travels: boolean, source: string|null}}
- */
-function gitIgnoreState(root, path) {
-  const noGit = { method: /** @type {'file'} */ ('file'), travels: false, source: null };
-  try {
-    execFileSync('git', ['-C', root, 'rev-parse', '--git-dir'], { stdio: 'pipe' });
-  } catch { return noGit; }
-  let out = '';
-  try {
-    out = execFileSync('git',
-      ['-C', root, 'check-ignore', '--no-index', '-v', '--', path],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (e) {
-    if (e && e.status === 1) return { method: 'git', travels: false, source: null };
-    return noGit;
-  }
-  // output is `<source>:<line>:<pattern>`, a tab, the path; split from the right so a colon inside the source survives
-  const left = out.split('\n')[0].split('\t')[0];
-  const last = left.lastIndexOf(':');
-  const prev = last > 0 ? left.lastIndexOf(':', last - 1) : -1;
-  const source = prev >= 0 ? left.slice(0, prev) : null;
-  return { method: 'git', travels: ignoreSourceTravels(source), source };
-}
-
-/** Is the run record tracked? A non-repo tracks nothing, so false there. */
-function traceTracked(root) {
-  try {
-    execFileSync('git', ['-C', root, 'ls-files', '--error-unmatch', '--', TRACE_IGNORE_LINE],
-      { stdio: 'pipe' });
-    return true;
-  } catch { return false; }
-}
-
-/**
- * The literal fallback: does the records folder's `.gitignore` carry the rule for `path`, or does the root one carry
- * the path itself? Comments and blank lines skipped.
- * Used only when git couldn't answer, since it can't see a wholesale `.planning/` ignore, which is why git goes first.
- * @param {string} root
- * @param {string} path the ignore rule to look for, as a repo-relative path
- */
-function gitignoreCarriesLine(root, path) {
-  const wanted = [
-    [join(root, '.gitignore'), [path, `/${path}`]],
-    [recordsPath(join(root, PLANNING_NAME), '.gitignore'), [`/${basename(path)}`, basename(path)]],
-  ];
-  return wanted.some(([file, lines]) => {
-    const text = read(/** @type {string} */ (file));
-    if (text === null) return false;
-    return text.split('\n').some((raw) => {
-      const line = raw.trim();
-      return line && !line.startsWith('#') && /** @type {string[]} */ (lines).includes(line);
-    });
-  });
-}
-
-/**
- * `trace ignore` - the scaffold-time writer of the ignore line, and the read-only reporter `/cad-health` runs.
- * `ignored` and `tracked` are the state as found, before any write; `written` says what this call changed.
- * `--check` writes nothing: `/cad-health` reports on projects it didn't create and may not edit their `.gitignore`.
- * `/cad-new-project` writes the line at scaffold time, so an older project gets reported, not edited underneath.
- * @param {string} root @param {any} opts
- */
-function cmdTraceIgnore(root, opts) {
-  if (!existsSync(root)) {
-    return fail('no-root', `${root} not found`,
-      'point --root at the PROJECT root, the directory holding .gitignore - it is deliberately not'
-      + ' --dir, which names .planning/');
-  }
-  const planning = join(root, PLANNING_NAME);
-  const file = recordsPath(planning, '.gitignore');
-  const git = gitIgnoreState(root, TRACE_IGNORE_LINE);
-  const live = git.method === 'git' ? git.travels : gitignoreCarriesLine(root, TRACE_IGNORE_LINE);
-  // the sibling is asked separately; covering the record but not its rotated generation is a half-covered state
-  const rotatedGit = gitIgnoreState(root, ROTATED_IGNORE_LINE);
-  const rotated = rotatedGit.method === 'git'
-    ? rotatedGit.travels
-    : gitignoreCarriesLine(root, ROTATED_IGNORE_LINE);
-  // the reads rules go through the same readers one at a time: git first, the literal scan only where git can't answer
-  const missingReads = READS_IGNORE_LINES.filter((rule) => {
-    const g = gitIgnoreState(root, rule);
-    return !(g.method === 'git' ? g.travels : gitignoreCarriesLine(root, rule));
-  });
-  const common = {
-    root,
-    file,
-    // `line` stays the live record's literal so /cad-health's `ignored` and `tracked` readings don't change
-    line: TRACE_IGNORE_LINE,
-    rotated_line: ROTATED_IGNORE_LINE,
-    // its own field, never folded into `line`, which `traceTracked` hands to `ls-files --error-unmatch` as a pathspec
-    reads_lines: [...READS_IGNORE_LINES],
-    ignored: live && rotated && missingReads.length === 0,
-    tracked: traceTracked(root),
-    method: git.method,
-    ...(git.source ? { source: git.source } : {}),
-  };
-  if ('check' in opts) return ok({ ...common, written: false });
-  // already covered by lines that travel, which is what makes a re-run safe
-  if (common.ignored) return ok({ ...common, written: false, reason: 'already-ignored' });
-
-  // the records folder carries its own file, so the write is the write module's: the folder, then the file if none is
-  // there. An existing file is never edited, hand-written rules included; that is reported, not repaired
-  const had = existsSync(file);
-  makeDir(planning);
-  const records = ensureRecordsDir(planning);
-  if (!records.ok) {
-    return fail(records.reason, `the records folder could not be prepared under ${planning}`,
-      'a symlinked records folder is refused: replace it with a real directory and re-run `trace ignore`');
-  }
-  ensureRecordsIgnore(planning);
-  if (had) return ok({ ...common, written: false, reason: 'records-gitignore-kept' });
-  return ok({ ...common, written: existsSync(file) });
-}
-
 // the grammar the append body judges string flags by, read off arg-contract, not restated below
 const TRACE_GRAMMAR = CONTRACTS['planning.mjs']['trace append'];
 
@@ -205,14 +23,8 @@ const TRACE_GRAMMAR = CONTRACTS['planning.mjs']['trace append'];
 const TRACE_STRING_FLAGS = ['--plan', '--sha', '--base', '--trigger', '--anchor', '--authorization-id'];
 
 function cmdTrace(dir, sub, opts) {
-  if (sub === 'ignore') {
-    // --root is the PROJECT root, not --dir: git is asked about the project's own .planning/records/ paths
-    // a --root with nothing usable is refused at the door, or it would edit the cwd's tree, not the caller's (#42/#45)
-    return cmdTraceIgnore(typeof opts.root === 'string' ? opts.root : process.cwd(), opts);
-  }
   if (sub === 'append') {
-    // collision check right after the parse: an append reaches a phases/ path, so a clash recounts another phase
-    // an agile call names its sprint and story by file, in the phase and plan slots: the file judge answers for them, not phaseGuard
+    // a call names its sprint and story by file, in the phase and plan slots, or --phase 0 for a task's
     let parsedPhase;
     let story;
     // the file whose records folder holds the fire a receipt settles: a story's, or the sprint's when the fire is its own
@@ -221,7 +33,7 @@ function cmdTrace(dir, sub, opts) {
       for (const flag of ['phase', 'plan']) {
         if (opts[flag] !== undefined) {
           return fail('bad-args', `trace append --sprint and --story take the place of --phase and --plan, so --${flag} can't be given with them`,
-            'name the work by its sprint and story files or by --phase and --plan, never both - nothing was appended');
+            'name the work by its sprint and story files, or by --phase 0 and --plan for a task, never both - nothing was appended');
         }
       }
       const judged = judgeSprintStory(dir, opts.sprint, opts.story);
@@ -234,10 +46,7 @@ function cmdTrace(dir, sub, opts) {
       story = judged.story;
       recordsFile = story ?? judged.sprint;
     } else {
-      parsedPhase = phaseGuard('trace append', dir, opts.phase, 'trace append needs --phase <N>',
-        'pass --phase <N> for the phase this event belongs to, then re-run the append - nothing was'
-        + ' appended, so exactly one event lands',
-        're-run the append with one of the two spellings the detail names - nothing was appended');
+      parsedPhase = taskPhase('trace append', opts.phase);
       if (!parsedPhase) return;
     }
     // --detail-file is the safe transport for a derived detail (a verdict, an override's reason); see text-flag-file
@@ -258,10 +67,10 @@ function cmdTrace(dir, sub, opts) {
       return fail('bad-args', 'trace append needs --event <name>',
         'add --event <name> for what happened - an outcome such as adjudication, or phase_start; nothing was appended');
     }
-    // the one lifecycle event prose writes; the cycle boundary and the rotation marker are written by scripts
+    // The only lifecycle event accepted here is the run anchor.
     if (family === 'lifecycle' && event !== ANCHOR) {
       return fail('bad-args', `trace append --family lifecycle takes only --event ${ANCHOR}`,
-        `send --event ${ANCHOR} to anchor a phase's run, or --family outcome for what a run decided - nothing was appended`);
+        `send --event ${ANCHOR} to anchor a run, or --family outcome for what a run decided - nothing was appended`);
     }
 
     // --raised counts findings before adjudication: 0 of 0 found nothing, 0 of 9 refuted every one
@@ -314,9 +123,7 @@ function cmdTrace(dir, sub, opts) {
     const trimmed = (flag) => (flags[flag] === undefined ? undefined : String(flags[flag]).trim());
     const trigger = trimmed('--trigger');
 
-    // --anchor names an earlier window: correlationId derives from the newest phase_start, so after a re-anchor
-    // a settlement was stamped with the new window and could never settle the old fire
-    // it carries that window's anchor SHA, never a whole correlation id, so a receipt only names its own phase's window
+    // An explicit anchor SHA lets a receipt settle an earlier window for the same trace key.
     const anchor = trimmed('--anchor');
     const plan = story !== undefined ? story : flags['--plan'];
     const corr = anchor !== undefined ? correlationId(dir, parsedPhase.raw, anchor) : undefined;
@@ -326,7 +133,7 @@ function cmdTrace(dir, sub, opts) {
 
     // the settled figures are typed in by hand, so the record is recounted here and a disagreeing figure refused
     // an absent record skips the check (an old fire, an advisory arm), or those fires would be unrecordable here too
-    const loadRecord = fireRecordLoader(dir, parsedPhase.raw, {
+    const loadRecord = fireRecordLoader(dir, {
       trigger, plan, sha: flags['--sha'], base: flags['--base'], round, recordsFile,
     });
     const recount = recountReceipt(loadRecord, { round, settled });
@@ -337,7 +144,6 @@ function cmdTrace(dir, sub, opts) {
     if (!override.ok) return fail(override.reason, override.detail, override.hint);
 
     const res = appendEvent(dir, {
-      // the caller's spelling is what separates 1.10 from 1.1; normalized, both phases shared one trace key and corr id
       phase: parsedPhase.raw,
       family,
       event,
@@ -363,12 +169,20 @@ function cmdTrace(dir, sub, opts) {
   }
   if (sub === 'render') {
     let phase;
-    if (opts.phase !== undefined) {
-      const parsedPhase = requirePhaseArg(opts.phase);
-      if (!parsedPhase.ok) {
-        return fail('bad-args', 'trace render --phase must be a phase number',
-          'send a plain phase number, or drop --phase to render the whole record');
+    if (opts.sprint !== undefined) {
+      if (opts.phase !== undefined) {
+        return fail('bad-args', 'trace render --sprint takes the place of --phase, so --phase can\'t be given with it',
+          'name the run by its sprint file or by --phase 0, never both - nothing was read');
       }
+      const judged = judgeSprintStory(dir, opts.sprint, undefined);
+      if (judged.ok === false) {
+        return fail('bad-args', `trace render ${judged.reason}`,
+          'name a plain file inside the agile folder, with no space or comma in its path - nothing was read');
+      }
+      phase = judged.sprint;
+    } else if (opts.phase !== undefined) {
+      const parsedPhase = taskPhase('trace render', opts.phase);
+      if (!parsedPhase) return;
       phase = parsedPhase.raw;
     }
     const r = renderTrace(dir, phase);
@@ -387,7 +201,7 @@ function cmdTrace(dir, sub, opts) {
       ...(full ? { events: r.events } : { outcomes: r.events.filter((e) => e.family === 'outcome') }),
     });
   }
-  return fail('usage', 'trace <append|render|ignore>');
+  return fail('usage', 'trace <append|render>');
 }
 
 /** A commit as a receipt or a record name spells it: lower-cased hex, 7 to 40 characters, or ''. @param {any} v */
@@ -412,16 +226,16 @@ const RANGE_DISCRIMINATOR = /^([0-9a-f]{7,40})-([0-9a-f]{7,40})$/;
  * Finding none, it falls back to the legacy names (D-13): `plan-<k>` with its round for a per-plan fire, a head-sha
  * tail for every other. A `plan-<k>` record storing its ids is only this receipt's when both ends agree with them.
  * Two candidates answer '', not a guess: a check that might read another fire's rulings refuses a correct receipt.
- * Homes by phase: `phases/<N>/records/`, or every folder under `tasksHome` for a task's 0, since a receipt carries no slug.
+ * A task's receipt looks in every folder under `tasksHome`, since a receipt carries no slug.
  * A story's receipt looks in that story's own records folder, and its `plan` is the story's file, so no `plan-<k>` name is tried.
  * A sprint's own receipt looks in the folder beside the sprint's file, and tries no `plan-<k>` name either.
- * `deferred/<N>/` is deliberately left out (see fireHome); `trigger` goes through RECORD_TOKEN before `join`.
- * @param {string} dir @param {string|number} phaseRaw
+ * `trigger` goes through RECORD_TOKEN before `join`.
+ * @param {string} dir
  * @param {string|undefined} trigger @param {any} plan @param {any} sha
  * @param {number} round @param {any} [base] @param {string} [recordsFile] the story's file from the planning root, or the sprint's for its own fire
  * @returns {string}
  */
-function recordForFire(dir, phaseRaw, trigger, plan, sha, round, base, recordsFile) {
+function recordForFire(dir, trigger, plan, sha, round, base, recordsFile) {
   if (typeof trigger !== 'string' || !RECORD_TOKEN.test(trigger)) return '';
   /** @type {string[]} */
   let homes = [];
@@ -429,8 +243,6 @@ function recordForFire(dir, phaseRaw, trigger, plan, sha, round, base, recordsFi
     // a real folder first, as the tasks arm judges its own: a link to one is never walked, and one not made yet holds nothing
     const sdir = storyRecordsDir(join(dir, recordsFile));
     if (realChain(dir, fromRoot(dir, sdir))) homes = [sdir];
-  } else if (String(phaseRaw) !== '0') {
-    homes = [phaseRecordsDir(join(dir, 'phases', String(phaseRaw)))];
   } else {
     // judged first, as fireHome does: readdirSync follows a symlink and would walk outside the planning tree
     // each entry's isDirectory reads as lstat does, so a symlink to a directory is false
@@ -519,16 +331,16 @@ function recordForFire(dir, phaseRaw, trigger, plan, sha, round, base, recordsFi
  * The fire's record file, looked up and parsed on the first call and remembered for the second.
  * `null` is an absent record. An unreadable one comes back with `record: undefined` and the file's name, so each check
  * words its own refusal; the parse error isn't quoted back, since the redaction census counts echoes.
- * @param {string} dir @param {string|number} phaseRaw
+ * @param {string} dir
  * @param {{trigger: string|undefined, plan: any, sha: any, base?: any, round: number, recordsFile?: string}} fire
  * @returns {() => {rel: string, record: any, readable: boolean}|null}
  */
-function fireRecordLoader(dir, phaseRaw, fire) {
+function fireRecordLoader(dir, fire) {
   /** @type {{rel: string, record: any, readable: boolean}|null|undefined} */
   let loaded;
   return () => {
     if (loaded !== undefined) return loaded;
-    const file = recordForFire(dir, phaseRaw, fire.trigger, fire.plan, fire.sha, fire.round, fire.base, fire.recordsFile);
+    const file = recordForFire(dir, fire.trigger, fire.plan, fire.sha, fire.round, fire.base, fire.recordsFile);
     if (!file) return (loaded = null);
     const rel = relative(dir, file);
     try {
@@ -544,7 +356,6 @@ function fireRecordLoader(dir, phaseRaw, fire) {
  * The `adjudication` seam derives the three figures and they're copied by hand, so a mistyped one enters here.
  * Only when all three are present: a partial set can't be checked against a recount that answers all three.
  * An absent record omits the check (a fire predating the format, or an advisory arm that wrote none).
- * A fire `deferred carry` moved to `deferred/<N>/` is absent by design, so its counts stay self-asserted.
  * @param {ReturnType<typeof fireRecordLoader>} loadRecord
  * @param {{round: number, settled: Record<string, number>}} fire
  * @returns {{ok: boolean, reason: string, detail: string, hint: string}}
@@ -618,5 +429,4 @@ function overrideAccounted(loadRecord, fire) {
       + 'let stand; or fix the findings and re-write the record so no cleared halt is left in it' };
 }
 
-// only cmdTrace is dispatched; cmdTraceIgnore is exported beside it, though nothing imports it and no census names it
-export { cmdTrace, cmdTraceIgnore };
+export { cmdTrace };

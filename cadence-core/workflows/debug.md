@@ -7,8 +7,7 @@ after every step.
 ## State file: `.planning/debug/<slug>.md`
 
 The source of truth; a resume reads only this. `<slug>` is a short kebab of the
-symptom. On an agile project (`.planning/agile/` exists and
-`.planning/PROJECT.md` doesn't) every `.planning/debug/` in this file is
+symptom. On an agile project (`.planning/agile/` exists) every `.planning/debug/` in this file is
 `.planning/agile/debug/`. Schema:
 
 ```markdown
@@ -85,7 +84,7 @@ Repeat until a root cause is confirmed or a dead-end is reached:
    Skip this entirely when the backend is `none` - do not issue the call. Read
    `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/recall.md` (one
    consult site - this step) for the result shape and how matching past
-   deviations and UAT findings fold into the Hypotheses list.
+   records fold into the Hypotheses list.
 2. **Predict + test.** For the top untested hypothesis, state what you would
    observe if it were true, then run the CHEAPEST discriminating check (Read,
    Grep, a targeted Bash run, a log line). One variable at a time.
@@ -121,13 +120,12 @@ Repeat until a root cause is confirmed or a dead-end is reached:
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check run --phase 0 --base HEAD --staged
    ```
 
-   `--phase 0` because 0 is the one number no roadmap phase carries, and a debug
-   session sits outside the phase spine. `empty: true` on this arm is NOT a
+   `--phase 0` because a debug session belongs to no story. `empty: true` on this arm is NOT a
    pass: stage the fix and re-run rather than trusting it. A non-empty `matches`
    or an `inconclusive: true` fires the `risk_surface` review trigger
    (references/review-triggers.md) before the fix is trusted, and the artifact
    is the staged-diff scope - shape (b): the reviewer runs `git diff --cached`
-   in the cwd it inherits, never the diff text. On an agile project this session's
+   in the cwd it inherits, never the diff text. This session's
    slug is the fire's `<slug>`. That gate is `blocking`; RE-READ
    `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/triage-gate.md` before
    fixing a FAIL, since this workflow does not preload it. On the workflow

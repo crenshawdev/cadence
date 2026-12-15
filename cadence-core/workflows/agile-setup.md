@@ -51,13 +51,80 @@ When none answered, ask only this:
 Hold the answer as the list `["claude-subagent", ...the providers chosen]`.
 There is no way to leave it unanswered, so a later run never asks it again.
 
-**forge.** Read
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/new-project-setup.md` (one
-consult site - this step) and follow its item 6, Pick a forge, from the detect
-line above: questions a, b and c, and its Create repo question when `origin`
-names nothing. "None of these" stops the run with nothing written. Hold the
-provider, the repository, the host when asked, and whether to create it. Run
-none of that item's persist or create lines here.
+**forge.** Pick a forge, from the detect line above.
+Branch on `action` alone:
+
+- `configured` - this repository has already answered. Say NOTHING and ask
+  nothing.
+- `refuse` - print the envelope's `reason` and its `hint`, one line each, and
+  stop the run here with nothing written. A forge is a precondition: do not invent
+  a no-tracker mode, and do not fall through to the questions below.
+- `ask` - put the questions to the user through the ask-user seam
+  (`references/seam-ask-user.md`), in this order:
+
+  a. **Which forge**, as a structured choice over the envelope's `installed`
+     entries - one option per entry, naming the provider and the binary that
+     drives it. When `defaults.provider` names one of those providers, put
+     that option FIRST and label it `(recommended)`; when it is null, offer
+     them in the order the envelope lists and label NOTHING. Always offer one
+     more option than there are providers - **None of these**, last in the
+     list.
+
+     - header: "Code host"
+     - question: "Which service hosts this project's repository?"
+     - options:
+       - "{provider}" - uses the {binary} command, one option for each installed service
+       - "None of these" - none of these is the service this project uses, so setup stops here
+  b. **Which repository**, as `owner/name`. Pre-fill it from `defaults.repo`
+     when the envelope offers one, so the user CONFIRMS rather than retypes;
+     ask it outright when it does not.
+
+     - header: "Repository"
+     - question: "Which repository is this project on {provider}? Write it as owner/name."
+     - options:
+       - "{owner}/{name}" - the repository this project's remote already points to, shown only when setup found one, otherwise you type it
+
+  c. **Which Forgejo instance** - asked ONLY when the chosen provider is
+     `forgejo` and the envelope's `host` is null. Open-ended per the ask-user
+     seam, with NO default offered. Ask for the instance the user reaches in
+     a BROWSER - `forge.example.com` - and NOT the SSH endpoint the remote
+     URL carries, which is often a different name (`ssh.example.com`). Say
+     that the answer may carry a PORT when the instance is not on the default
+     one, spelled `host:port` - `forge.example.com:3001` - and that it is the
+     port the BROWSER reaches, never the SSH port. `github` and `gitlab` are
+     never asked this; their hosts are fixed.
+
+     - header: "Instance"
+     - question: "What address do you use in a browser to reach your Forgejo instance? Type just the host name, with no https:// and no path, and add the port as host:port only if it isn't the default one. This is the address you browse to, not the one git uses over SSH."
+     - options: none, you type the address
+
+  **On "None of these" the run REFUSES and stops with nothing written** - it does
+  not fall through. Say it in the same shape the `refuse` action uses, two lines: a
+  REASON naming what was looked for, reading the binaries off the envelope's
+  `installed` ("tea and gh are installed; no provider was picked"), and a
+  HINT naming how to set one later - `config.mjs set
+  git.forge_provider=<provider>` against this repository's own
+  `.planning/config.json`. Do not ask questions b
+  and c, and run NO `config.mjs set` on this arm, so nothing is half
+  persisted for the next run to read back as an answered question.
+
+  Do not re-ask inside this run and do not invent a no-forge mode: a forge is
+  a precondition, and the fix is to re-run /cad-agile once a
+  provider is picked.
+
+**Then offer to CREATE it, when there is nothing to create it beside.**
+Only on the arm where `git remote get-url origin` names nothing. Ask
+through the ask-user seam as a plain confirm, so no option carries
+`(recommended)`, and put all four facts in the question itself:
+
+  - header: "Create repo"
+  - question: "Create <owner>/<name> on <provider> now? It will be created as a private repository."
+  - options: "Create it - the repository is made on <provider> and set as this project's origin" / "Not now - setup carries on and nothing is created"
+
+Visibility is not a question and is never asked: every repository Cadence
+creates is private.
+
+Hold the provider, the repository, the host when asked, and whether to create it.
 
 **surfaces.** Run
 `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" detect-surfaces --root .`
@@ -94,7 +161,7 @@ set to be committed:
 Testing policy arm once and follow its items 1 to 3. The forge is already
 answered, so skip item 2's forge step. With `--brief`, the stack the user
 states is the design's `spine.md` stack decisions. Hold the accepted values.
-Item 4 waits for the write step, and item 5 is never asked.
+Item 4 waits for the write step.
 </step>
 
 <step name="write">
@@ -157,8 +224,21 @@ its `detail` and `hint`.
      --remote-url <url> --dir .
    ```
 
-   `--remote-url` is passed on forgejo and github and left off on gitlab, as
-   item 6 of `new-project-setup.md` states. On `ok:false`, stop.
+   `--confirmed` says the user was asked and answered "Create it": pass it only
+   on that answer.
+
+   `--remote-url` is passed on `forgejo` and `github` and OMITTED on `gitlab`.
+   Those two providers' create commands wire no git remote, so the seam adds
+   `origin` itself and needs the URL to point it at; `glab` wires its own. On
+   `forgejo` build it from the `git.forge_host` just confirmed above - WHOLE,
+   port and all, since the seam refuses a URL whose port the configured
+   instance does not serve - and on `github` from the fixed `github.com`, each
+   with the answered slug - `https://<host>/<owner>/<name>.git`.
+
+   On an `ok:false`, print the envelope's `reason` and `hint`, one line each,
+   and stop. Do not continue as though a repository exists, and
+   do not re-run the create: a `created:true` on that envelope means the
+   repository IS there and only the remote is missing.
 
 6. Item 4 of the testing arm, only when testing was asked: its `config.mjs set`,
    then:

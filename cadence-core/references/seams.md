@@ -31,7 +31,7 @@ never fabricating or defaulting an answer the seam was to collect; the
 deliberate no-default decisions.
 
 **`seam-spawn-agent.md`** - the relay rule for the `warnings[]` a `route.mjs resolve` returns;
-Routing (the quality bundle), the risk floor's `--phase`/`--plan` scoping,
+Routing (the quality bundle), the risk floor's `--story` scoping,
 and the retired-key warning that opens the migration instead of being relayed;
 Concurrent dispatch; the `maxTurns` turn bound and the two producers of an
 unusable return. Prompt shape, Return shape, Handoff read discipline and File

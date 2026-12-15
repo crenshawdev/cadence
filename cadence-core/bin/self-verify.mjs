@@ -763,10 +763,7 @@ function checkRungBodies(agentBodies, problems) {
   }
 }
 
-// 8. the rung ladder both ways, RUNG_FILES against the agents/ listing. It iterates the map, so it can't live in that
-// walk. Map -> disk: every file the map names must exist, and route.mjs never checks the agent it returns exists, so
-// a missing rung would fail at dispatch instead of in CI. Gated on isFullTree: RUNG_FILES lives in code, so a fixture
-// can't supply its own and a minimal one would report thirty absent files for a ladder it never claimed.
+// 8. Check every rung against the agent files in a full tree and flag undeclared rung files in any tree.
 function checkRungLadder(root, isFullTree, agentFiles, problems) {
   if (isFullTree) {
     for (const role of Object.keys(RUNG_FILES)) {

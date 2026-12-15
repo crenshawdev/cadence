@@ -1,8 +1,8 @@
 // @ts-check
 // deferred-queue.mjs - the one statement of what a deferred gate fire leaves behind, and what that artifact is called
 // a deferred gate lets the run continue, so the finding has to still be there at land time
-// a committed file, not the trace: trace.jsonl is gitignored and drops a phase's events at `uat_verdict complete`
-// findings are stored verbatim: `/cad-milestone` prunes the phase dir, and a bare count is nothing to act on
+// The queue is committed so other checkouts can read deferred findings.
+// findings are stored verbatim: a bare count is nothing to act on
 // membership is this file existing with no superseding record beside it
 // one flat return, no JSDoc union: CI typecheck runs `strict: false`, so narrowing doesn't happen
 'use strict';

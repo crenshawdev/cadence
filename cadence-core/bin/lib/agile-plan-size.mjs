@@ -1,8 +1,5 @@
 // @ts-check
-// agile-plan-size.mjs - a story's plan sized against the ceilings the caller passes (D-19): the story form of `plan-size`, reading no config and writing nothing
-// the task count is planTaskTitles' on the story's `plan`, and the declared bytes are measured as planning/plan-size.mjs measures a plan's: regular files only,
-// a path that adds nothing counted apart, since a total alone misleads when the files aren't made yet
-// plan-size's requirement count has no story form: a story holds no requirement list to count
+// Compare the task count and declared file sizes in a story plan with the supplied ceilings.
 'use strict';
 
 import { lstatSync } from 'node:fs';
@@ -37,7 +34,7 @@ export function storyPlanSize(agile, id, maxTasks, maxBytes) {
     const had = readStory(agile, id);
     if (had.ok === false) return had;
     const tasks = planTaskTitles(had.record.plan).length;
-    // the paths are the project root's, the planning folder's parent, which is what plan-size's own derivation reaches
+    // Declared paths are relative to the project root.
     const { bytes, absent } = declaredBytes(resolve(agile, '..', '..'), had.record.files);
     /** @type {{kind: string, story: string, measured: number, ceiling: number, detail: string}[]} */
     const over = [];

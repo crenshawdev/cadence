@@ -8,8 +8,8 @@ How a workflow asks the human a question and blocks on the answer.
 - Push first: before either arm below blocks - the `AskUserQuestion` call or
   the open-ended question that ends the turn - send one `PushNotification`,
   loading it by name first when the host lists it as deferred. The message is
-  one line under 200 characters, no markdown, naming the command, the phase (the
-  position line where the workflow has one) and what the user needs to answer.
+  one line under 200 characters, no markdown, naming the command, the
+  position line where the workflow has one and what the user needs to answer.
   One push per question, sent by the session that asks. A host without the
   tool, or one that cannot load it, skips the push and still asks.
 - Structured choice: the `AskUserQuestion` tool, at most four options per
@@ -25,8 +25,7 @@ How a workflow asks the human a question and blocks on the answer.
 recommends first and label it `(recommended)`, except in the no-default
 decisions below. The label is a display convention, never a pre-selection: the
 user still chooses and the seam still blocks. Take the recommendation from
-analysis the step already does - the analyzer's ranked alternatives, the
-sweep's severity order, the config value in hand - and never add a pass to
+analysis the step already does - the severity order, the config value in hand - and never add a pass to
 produce one. With no evident best option, such as a plain confirm or equal
 alternatives, keep the natural order and omit the label.
 

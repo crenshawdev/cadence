@@ -468,7 +468,7 @@ two, and no setting, no earlier answer and no default answers for the user.
 
 <step name="send-back">
 Step 7. Send it back. The sprint goes through the landing's four calls, in
-phase 5's order, and the run switches branches between them from each answer, since
+order, and the run switches branches between them from each answer, since
 no call checks one out. The run moves no story and edits no record itself: the finish
 does both.
 

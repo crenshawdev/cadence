@@ -30,11 +30,6 @@ export const FS_WRITE_EXCEPTIONS = Object.freeze([
     reason: 'all of them sit in the run\'s scratch directory under the temp folder, as build.md\'s mktemp line makes it; the story\'s records folder goes through the write module',
   }),
   Object.freeze({
-    path: 'cadence-core/bin/planning/plan-run.mjs',
-    writes: 'the plan-phase run\'s agent prompt files, its recall set and run token, and the plans\' before-revision copies',
-    reason: 'all of them sit in the run\'s scratch directory under the temp folder, as plan.md\'s mktemp line makes it; the phase\'s records folder goes through records-dir and the plans are the planner\'s own writes',
-  }),
-  Object.freeze({
     path: 'cadence-core/bin/lib/agile-plan-run.mjs',
     writes: 'the plan-wave run\'s agent prompt files, the plan file\'s before-revision copy and the planned-mark payload',
     reason: 'all of them sit in the run\'s scratch directory under the temp folder, as build.md\'s mktemp line makes it; the story\'s records folder goes through the write module',
@@ -58,11 +53,6 @@ export const FS_WRITE_EXCEPTIONS = Object.freeze([
     path: 'cadence-core/bin/lib/git-signing.mjs',
     writes: 'a scratch folder for one test signature, made and removed under the operating system temp directory',
     reason: 'git writes the test commit there so the project gains nothing, and the folder is gone when the call answers',
-  }),
-  Object.freeze({
-    path: 'cadence-core/bin/lib/codemap-launch.mjs',
-    writes: 'removes a stale refresh entry or diff from the code-map scratch directory (the writes there go through the module)',
-    reason: 'the scratch directory is the run\'s own output directory outside .planning, and the remove is a force-remove that the module\'s unlinkFile, which throws on a missing file, does not do',
   }),
 ]);
 

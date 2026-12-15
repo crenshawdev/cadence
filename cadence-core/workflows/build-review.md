@@ -53,7 +53,7 @@ diff from that base to that head, written to a file in the scratch directory as 
 **The fire's gate is `blocking`, whatever the resolve's review map says for
 `risk_surface`.** A setting of `off` doesn't skip the fire, and `advisory`,
 `deferred` and `adjudicated` are run as `blocking`. This is the one place the build's six files
-leave that setting: the route, the config schema and `/cad-execute` still follow it.
+leave that setting: the route and the config schema still follow it.
 On FAIL, a continuation `cad-executor` fixes the blocker and high findings in the
 main tree under the story's key, with the commit scope `{sprint}-{story ID}` and
 under step 9's range rule, or the user explicitly overrides.
@@ -105,7 +105,7 @@ field of the story.
 `review.triggers.diff.when` at `phase_end`, as step 5's settings call read it, no
 story's diff review fires in a build, and the sprint's review fires one over the
 sprint's branch. Any other value, `null` included, means `per_plan`, and the review
-fires for every story as above, the way `execute.md` reads the key in `locate`.
+fires for every story as above.
 Every place in the build's six files that sends a story to this review sends it only when the
 key isn't `phase_end`: the
 build's dispatch, a continuation's, the fix round, the reviews after a wave's merges
@@ -113,8 +113,7 @@ and the unfinished arm. The risk step stays per story and blocking, as step 9a
 states it. A build never fires the sprint's review itself.
 
 Fire the `diff` trigger as `references/review-triggers.md` states, a story's fire,
-with the sprint and the story where it names the phase and the plan, and the refs
-`{base_ref, head_ref}`. After a build's or a continuation's dispatch:
+with the refs `{base_ref, head_ref}`. After a build's or a continuation's dispatch:
 
 - A dispatch that landed no commit, told the way step 9a tells it, fires no diff
   review. The run says so in one line and goes on.

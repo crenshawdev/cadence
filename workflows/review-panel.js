@@ -204,7 +204,7 @@ const checkedAgainst = (what) => (against ? `\nCheck ${what} against: ${against}
 const perPlan = (p) => () => local(`${LOCAL}-plan-${p.plan}`, [
   a.instruction, '',
   `The plan to review: ${p.path}${p.input === undefined ? checkedAgainst('it') : `\nCheck it against: ${p.input}`}`,
-  'The other plans or stories of the phase or sprint each have a reviewer of their own and one more reads across them, so review this one alone.',
+  'The other plans or stories each have a reviewer of their own and one more reads across them, so review this one alone.',
 ].join('\n'), base);
 const crossPlan = () => local(`${LOCAL}-cross-plan`, [
   `You are the cross-plan reviewer for a ${a.trigger} review of ${paths.length} plans. Each plan has a reviewer of its own, so read across them for two things only and raise nothing else:`,
@@ -218,7 +218,7 @@ const runs = a.reviewers.flatMap((voice) => (split && voice === LOCAL
   ? [...a.plans.map((p) => ({ voice: `${LOCAL}-plan-${p.plan}`, go: perPlan(p) })), { voice: `${LOCAL}-cross-plan`, go: crossPlan }]
   : [{ voice, go: () => review(voice) }]));
 
-// a plan reviewer with its own input sends its checkers to its plan and that input, never the whole phase's files
+// a plan reviewer with its own input sends its checkers to its plan and that input, never every plan's files
 const readsOf = new Map(split ? a.plans.filter((p) => p.input !== undefined).map((p) => [`${LOCAL}-plan-${p.plan}`, `${p.path} ${p.input}`]) : []);
 
 // Each voice's findings go to its one checker as soon as that voice returns, and nothing merges before then.

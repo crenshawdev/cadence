@@ -113,4 +113,4 @@ The clean-start job (the service started from clean state with provisioned depen
 
 ## Waiting on CI
 
-`/cad-verify` and `/cad-land` read the required jobs of one commit with `ci-status`, from the main session, with the same bounded wait: `--wait` a number of seconds (held to 540 per call). A timeout leaves the answer pending, never a pass: nothing is recorded as passed and nothing lands. A re-run resumes the wait.
+`/cad-land` reads the required jobs of one commit with `ci-status`, from the main session, with a bounded wait: `--wait` a number of seconds (held to 540 per call). A timeout leaves the answer pending, never a pass: nothing is recorded as passed and nothing lands. A re-run resumes the wait.

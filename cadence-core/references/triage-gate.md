@@ -15,7 +15,6 @@ reviewer ran.
   this file before a fix lands reads that file too.
 - **adjudicated** - Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/triage-gate-adjudicated.md`.
-  `/cad-verify`'s fire, which has no gate of its own, reads it too.
 
 A gate that holds a finding it will not fix now - the `blocking` arm's
 below-blocker/high remainder, the `adjudicated` arm's non-survivors, a
@@ -24,7 +23,7 @@ below-blocker/high remainder, the `adjudicated` arm's non-survivors, a
 reads another gate's file.
 
 **A return that is not the findings object is NEITHER outcome** at the
-`blocking` and `adjudicated` arms (`/cad-verify`'s fire included) and in the
+`blocking` and `adjudicated` arms and in the
 narrowed round below. Prose, a fragment or an empty return in place of the
 `{ "findings": [...] }` object `skills/cad-reviewer-contract/SKILL.md`'s
 `<returns>` block specifies means the gate could not be evaluated: say so and
@@ -38,9 +37,7 @@ fire happened, so all five settle points append one: `adjudication`
 (`references/triage-gate-blocking.md`), the `deferral`
 (`references/triage-gate-deferred.md`), and the two here. Each
 carries `--trigger <trigger>` in that structured flag rather than inside a
-detail, where one spelling clears a range and another refuses it, plus
-`--plan <k>` when the fire is per-plan, omitted when it is not (`/cad-debug`,
-`/cad-task`, `/cad-verify`).
+detail, where one spelling clears a range and another refuses it.
 
 **Every receipt names the RANGE it settles**, on `--base <base> --sha <head>` -
 BOTH ends, since two ranges can share a head and differ at the base.
@@ -48,7 +45,7 @@ BOTH ends, since two ranges can share a head and differ at the base.
 nothing. Pass the same head the fire's own artifact was built from. A settle
 for a window the run has already moved PAST names that window on `--anchor <sha>`,
 the sha that window's own `phase_start` recorded: without it the receipt is
-stamped with the phase's NEWEST anchor and joins nothing the earlier window
+stamped with the NEWEST anchor and joins nothing the earlier window
 fired. An ordinary same-window receipt omits the flag.
 
 **Every blocking settle also leaves the ADJUDICATION RECORD.** The receipt says
@@ -71,10 +68,8 @@ Nothing `blocker`/`high` survives - PASS, and record it, or every matched range
 whose fire found no blocker becomes permanently unclearable:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase <N> --family outcome --event gate_pass --trigger <trigger> --plan <k> --base <base> --sha <head> --survivors <n> --downgraded <n> --refuted <n> [--round <round>] [--anchor <sha>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append (--sprint <sprint> [--story <story>] | --phase 0) --family outcome --event gate_pass --trigger <trigger> --base <base> --sha <head> --survivors <n> --downgraded <n> --refuted <n> [--round <round>] [--anchor <sha>]
 ```
-
-A story's fire passes `--sprint <sprint> --story <story>` in place of `--phase <N>` and `--plan` on this receipt and the override one below.
 
 The user explicitly overrides a FAIL - record that instead. The reason is the
 user's own words, so it rides `--detail-file <path>` and never an inline
@@ -88,7 +83,7 @@ shared id LABELS the pair without widening what either receipt settles - each
 range still needs a receipt naming its own two ends:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase <N> --family outcome --event override --trigger <trigger> --plan <k> --base <base> --sha <head> --survivors <n> --downgraded <n> --refuted <n> [--round <round>] [--anchor <sha>] [--authorization-id <id>] --detail-file <path>
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append (--sprint <sprint> [--story <story>] | --phase 0) --family outcome --event override --trigger <trigger> --base <base> --sha <head> --survivors <n> --downgraded <n> --refuted <n> [--round <round>] [--anchor <sha>] [--authorization-id <id>] --detail-file <path>
 ```
 
 When the record this fire wrote holds a `survived` `blocker` or `high` marked
@@ -137,19 +132,12 @@ what each answer does), after the first sentence of the block below.
 ask.** `/cad-land` fires no review of its own, so there is no triage prompt there
 to switch off. The key governs the unattended close's halt: with it true,
 `/cad-land` reads the `ADJUDICATION-risk_surface*.json` records this branch's
-own `risk_surface` fires wrote, under `.planning/phases/*/records/` and under
-`.planning/records/risk-carry/*/`, where `/cad-milestone` copies them before
-pruning, unions every round's `entries[]`, and pipes that to
+own `risk_surface` fires wrote, under the roots its step 3 names, unions every round's `entries[]`, and pipes that to
 `land-cleanup.mjs gate`. Only three things follow: an entry the record leaves genuinely unfixed
 halts the merge, a `REVIEW-risk_surface*.md` with no sibling record halts it by
 name, and an entry a person cleared with `overridden: true` is surfaced beside
 the halt without causing one. It never halts on the reviewer's raw claim - a
 finding fixed, refuted or downgraded during adjudication is answered work. No
 other command reads that key and `land-cleanup.mjs gate` does not run outside
-`/cad-land`, so a `plan`, `diff` or `phase_diff` fire keeps both its ask and its
+`/cad-land`, so a `plan` or `diff` fire keeps both its ask and its
 survivors whatever `auto_close` says.
-
-`cad-verify` routes fix requests through fire() (a review producing the fix
-list), not its own fixer loop. That fire names no wiring-table trigger and has
-no resolved gate: its list is always triaged through the `adjudicated` rule
-(`references/triage-gate-adjudicated.md`), before any of it is proposed as a fix.

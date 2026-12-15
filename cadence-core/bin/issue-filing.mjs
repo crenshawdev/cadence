@@ -67,7 +67,7 @@ function resolveForge(dir) {
       detail: `this repository has no forge to file on: ${missing.join(', ')} `
         + `${missing.length === 1 ? 'is' : 'are'} unset`,
       hint: 'run the forge setup step this repository never answered - it is part of '
-        + '`/cad-new-project` and `/cad-adopt`, and it is what persists '
+        + '`/cad-agile`, and it is what persists '
         + 'git.forge_provider, git.forge_repo and git.forge_host - then re-run this step' };
   }
 
@@ -704,7 +704,7 @@ function cmdFile(dir, payloadFile) {
 
   const mirror = mirrorFiled(dir, forge.provider, forge.repo, filed);
   if (mirror.ok === false) {
-    // every issue exists but the recall pointer doesn't, which isn't success: /cad-plan's recall finds them through it
+    // every issue exists but the recall pointer doesn't, which isn't success: recall finds them through it
     emit({ ok: false, reason: mirror.reason, provider: forge.provider, repo: forge.repo,
       filed, warnings: forge.warnings,
       detail: `every issue was created on ${forge.repo}, but the recall pointer could `

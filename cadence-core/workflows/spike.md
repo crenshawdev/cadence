@@ -1,7 +1,7 @@
 # cad-spike workflow
 
 Resolve one unknown with a throwaway experiment. On an agile project
-(`.planning/agile/` exists and `.planning/PROJECT.md` doesn't) every
+(`.planning/agile/` exists) every
 `.planning/spikes/` in this file is `.planning/agile/spikes/`.
 
 ## 1. Frame the question

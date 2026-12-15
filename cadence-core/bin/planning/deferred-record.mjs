@@ -5,7 +5,6 @@
 import { join, relative } from 'node:path';
 import { fail, fireHome, fireIdentity, firePayload, fireRange, fireTargetTaken, judgeRepo, ok } from './core.mjs';
 import { buildQueue, queueName } from '../lib/deferred-queue.mjs';
-import { onAgilePath } from '../lib/project-homes.mjs';
 import { atomicWrite, makeDir } from '../lib/planning-store.mjs';
 
 // the opposite of the adjudication record: that says a fire was judged, this says it wasn't yet
@@ -13,12 +12,6 @@ function cmdDeferredRecord(dir, opts) {
   const id = fireIdentity('deferred record', dir, opts);
   if (!id) return;
   const { n, trigger, discriminator, round, base, head, task, story } = id;
-  // the old path's land reads the phase homes alone, so a member under a task slug there would never be answered
-  if (task !== undefined && !onAgilePath(dir)) {
-    return fail('task-not-agile', `deferred record --task ${task}: a task's queue member is read on the agile path only, and this project is on the old one`,
-      'record the fire under its phase, with --phase and no --task - nothing was queued');
-  }
-
   // before the payload is read or the range resolved: the value reaches `git -C`
   const clone = judgeRepo('deferred record', dir, opts);
   if (!clone.ok) return;
@@ -53,7 +46,7 @@ function cmdDeferredRecord(dir, opts) {
   // refused, never overwritten, like the record beside it: forgetting --round on a re-arm would silently drop a round
   if (fireTargetTaken(dir, file, round, 'queue')) return;
 
-  // committed, since trace.jsonl is gitignored and dropped at uat_verdict complete, a queue there would evaporate
+  // committed, since trace.jsonl is gitignored and a queue there would never leave this machine
   const record = {
     phase: n,
     trigger,
@@ -66,7 +59,7 @@ function cmdDeferredRecord(dir, opts) {
     head_id: range.head,
     // the clone the two ids belong to, absent for the project's own repository, as on the adjudication record
     ...(clone.repo === null ? {} : { repo: clone.repo }),
-    // verbatim, not counted: /cad-milestone deletes the sibling REVIEW file, so a bare count would be untriageable
+    // verbatim, not counted: a bare count can't be triaged in a later session
     findings: queued.findings,
   };
   // no adjudication record, no fourth ruling: a finding with no ruling is a refusal, so RULINGS stays at three

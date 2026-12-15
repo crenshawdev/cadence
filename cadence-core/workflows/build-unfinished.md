@@ -7,7 +7,7 @@ Step 5f. An answer of `kind` `unfinished` holds the stories an earlier run left
 `in-progress` or in `review`, and no `ready` story beside them: those were its wave
 (D-10, D-20), so none is planned or built here. The stories are worked one at a
 time, in the answer's order, in the main tree on the sprint's branch and never
-through `execute-wave`.
+side by side.
 
 This arm skips step 5, so it makes first what step 5 makes: the run's scratch
 directory, with step 5's `mktemp` line and the printed path kept as a literal, and

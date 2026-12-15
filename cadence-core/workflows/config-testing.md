@@ -1,7 +1,6 @@
 # cad-config testing policy (cold branch)
 
 Loaded from config.md's **Testing policy** arm, and opened directly by
-`/cad-new-project` and `/cad-adopt` at their `testing_policy` step and by
 `/cad-agile` at its `setup` step.
 
 ## Testing policy (`--testing`)
@@ -33,8 +32,9 @@ site - this section).
 
    On the `--testing` route only, resolve the forge too. Run
    `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/forge.mjs" detect --dir .` and
-   follow the **Pick a forge** item of
-   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/adopt.md`. A refusal or a declined
+   follow the **forge** question of
+   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/agile-setup.md`, then write its
+   answers with the `config.mjs set` line of that file's write step. A refusal or a declined
    answer leaves it unset: say so and carry on.
 
 3. Present ONE recommendation through the ask-user seam
@@ -95,21 +95,4 @@ site - this section).
 
    A project with no gate yet reports its accepted commands and required jobs
    missing from the workflow files, and the policy file untracked. That is
-   expected: `/cad-plan` puts the CI task first when `check` finds no gate, and
-   that task commits the file.
-
-5. Publishing is a separate question, asked ONLY when this arm was reached by
-   `--testing`. Setup never asks it. Read the state from `check`'s
-   `publish_authorized`, and say what it authorizes: `/cad-verify` pushes the
-   current non-protected branch to its configured remote with nobody present, so
-   CI can run on the commit it records as pending. Ask through the ask-user seam,
-   the current state first. On an explicit yes, write it into this repository's
-   own `.git/config` and nowhere else:
-
-   ```
-   env -u GIT_DIR -u GIT_COMMON_DIR git config --local cadence.publishForVerification true
-   ```
-
-   When it is on, the same question can turn it off with `false`. A decline or
-   no answer writes nothing. It is never stored in `.planning/config.json` or a
-   global file.
+   expected until the gate is built.

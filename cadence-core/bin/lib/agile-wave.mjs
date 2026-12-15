@@ -1,7 +1,6 @@
 // @ts-check
 // agile-wave.mjs - the stories a sprint builds now (D-19, D-20), from its records alone; it writes nothing
-// the story form of plan-overlap and D-20's wave call in one: a wave of ready stories that build on nothing unfinished and share no file, or the unfinished
-// stories a stopped run left, and never both. A held story (D-31) never joins a wave, and a story that builds on it says so
+// Resume unfinished stories first. Otherwise select ready, unheld stories with satisfied dependencies and disjoint files.
 // either answer names each held story and each other story left out, so a workflow reports them without reading a record
 // it reads under the agile lock as `story show` does, so a half-finished write is finished first
 'use strict';

@@ -25,7 +25,7 @@ Parse `$ARGUMENTS`, then execute the matching branch of the config workflow
 end-to-end.
 
 Before any question to the user, send one `PushNotification` naming the
-command, the phase or position line and what is needed, in one line under 200
+command, the position line and what is needed, in one line under 200
 characters, and skip it when the host has no such tool
 (`references/seam-ask-user.md` has the full rule).
 </process>

@@ -1,7 +1,7 @@
 // @ts-check
 // agile-brief.mjs - what the planner, the executor and the verifier each read for a story (D-19), composed from the records alone
-// the story form of `brief`: it returns the text and its size and writes nothing; the call that asked puts it in a folder outside the agile one
-// the executor's brief is plan-brief.mjs's own composing, handed the story's record where a plan file's frontmatter and CONTEXT would be
+// it returns the text and its size and writes nothing; the call that asked puts it in a folder outside the agile one
+// the executor's brief is plan-brief.mjs's own composing
 // it reads under the agile lock as `story show` does, so a half-finished write is finished first
 'use strict';
 
@@ -97,7 +97,7 @@ export function composeStoryInput(agile, id, sprint, role, mainRoot) {
       if (story.plan.trim() === '') return no(`${id} has no plan to brief`, 'no-plan', `write ${id}'s plan with story edit, then re-run; nothing was written`);
       const decisions = new Map((item?.spine_decisions ?? []).map((d) => [d.id, decisionLine(d)]));
       const brief = composeBrief({
-        planFile: `${id}'s plan`, planRel: rel(storyRecord(agile, id)), planText: story.plan, projectText: null, contextText: null, mainRoot,
+        planFile: `${id}'s plan`, planRel: rel(storyRecord(agile, id)), planText: story.plan, mainRoot,
         story: { lease: story.files, standing: standingRules(rules, 'the build'), decisions, source: item === null ? `a spine decision of its item, and ${id} has none` : `the spine decisions of ${item.id}` },
       });
       return brief.ok === false ? no(brief.detail, 'bad-plan', brief.hint) : brief;

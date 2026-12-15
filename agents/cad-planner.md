@@ -1,6 +1,6 @@
 ---
 name: cad-planner
-description: The `high` rung of `cad-planner` (phase plan authoring); `bin/route.mjs` picks it, not the user.
+description: The `high` rung of `cad-planner` (plan authoring); `bin/route.mjs` picks it, not the user.
 tools: Read, Write, Edit, Bash, Grep, Glob, LSP, REPL, mcp__plugin_context7_context7__*, mcp__context7__*
 color: green
 effort: high

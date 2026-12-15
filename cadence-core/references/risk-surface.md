@@ -8,7 +8,7 @@ obligations and the discriminator grammar stay in `references/review-triggers.md
 Detection is a SEAM's answer, never a model's reading of this list:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check run --phase <N> --base <ref> --head <ref>
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check run (--sprint <sprint> --story <story> | --phase 0) --base <ref> --head <ref>
 ```
 
 maps the range's changed PATHS and its ADDED and REMOVED lines to
@@ -20,11 +20,11 @@ A change staged in this tree and not yet committed has no head commit to name,
 so the same call carries the scope's other spelling:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check run --phase <N> --base <ref> --staged
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check run --phase 0 --base <ref> --staged
 ```
 
-`--staged` is the one machine spelling for that scope - the `/cad-verify` and
-`/cad-debug` fires, whose reviewer scope is shape (b) - and it stands in place
+`--staged` is the one machine spelling for that scope - the
+`/cad-debug` fire, whose reviewer scope is shape (b) - and it stands in place
 of `--head`, never beside it. It reads the index against the resolved base.
 
 A match in one of eight categories fires the `risk_surface` trigger, and so does
@@ -43,8 +43,7 @@ in its `waive_routing_floor` sibling, and in `lib/surface-scan.mjs`'s
 - `api_contract` - public API/wire contracts
 - `untrusted_input` - untrusted-input parsing
 
-A phase whose plans declare one of these surfaces gets a blocking plan review
-and the deep-verify pass.
+A story whose files touch one of these surfaces gets a blocking plan review.
 
 **The set is chosen ONCE, at the first fire that needs it.** A `risk_surface`
 fire whose step-1 resolve reports `surfaces_answered: false` does not proceed to
@@ -106,9 +105,7 @@ safe is the reviewer's call.
 
 `references/review-triggers.md` step 5 states WHY this write happens at every
 gate and who consumes it. This is WHERE. Write the settled survivor list to
-`.planning/phases/<N>/records/REVIEW-risk_surface-<discriminator>.md`, or on an
-agile project, which has no phases, in the folder the command that fired names,
-under the same name. At gate `adjudicated`, and at a `blocking` gate on the workflow path, it is the Markdown
+`REVIEW-risk_surface-<discriminator>.md` in the fire's home. At gate `adjudicated`, and at a `blocking` gate on the workflow path, it is the Markdown
 file `planning.mjs review-file` writes (`references/review-record.md`), the
 workflow's from the seam's `survivors.json`. At a `blocking` gate on today's
 path, and at any other gate, it is the same JSON object every reviewer returns,
@@ -119,7 +116,7 @@ What `/cad-land`'s unattended close reads beside this file, and what halts it,
 is stated in `references/triage-gate.md`. A review and the
 `ADJUDICATION-risk_surface-*.json` record that rules it never share a basename.
 A range-named review is ruled only by the record with the same trigger and the same range, no
-round and no asymmetry: each round is its own range. A `plan-<k>[-rN]` or
+round and no asymmetry: each round is its own range. A
 `<command>-<sha>[-rN]` review is ruled by the record beside it - same trigger,
 same discriminator, same round - and a LATER round's record rules an earlier
 review too, because a re-arm's adjudication settles the round it re-armed.
@@ -128,7 +125,3 @@ review too, because a re-arm's adjudication settles the round it re-armed.
 discriminator is the grammar `references/review-triggers.md` step 5 states once.
 Two fires sharing a filename do not merge, they overwrite - a later empty settle
 erases an earlier survivor the user had overridden.
-
-A root `.planning/REVIEW-risk_surface-<label>.md` left by a `/cad-milestone`
-from before `risk-carry` reads `unruled` and halts every unattended close until
-someone settles it by hand, as `/cad-land`'s gate bullet states.

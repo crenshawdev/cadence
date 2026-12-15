@@ -1,7 +1,7 @@
 ---
 name: cad-plan-review
-description: "On-demand adversarial plan review of a phase PLAN.md before code - for a hand-written, imported or just-edited plan (/cad-plan fires this itself)"
-argument-hint: "[phase number | path/to/PLAN.md]"
+description: "On-demand adversarial review of a plan before code - for a hand-written, imported or just-edited plan (a build fires this itself)"
+argument-hint: "<path/to/PLAN.md>"
 allowed-tools:
   - Read
   - Glob
@@ -16,7 +16,7 @@ allowed-tools:
 <objective>
 Run the review subsystem's `plan` trigger on demand against a chosen plan the
 automatic review does not cover: one written by hand, imported from elsewhere,
-or edited after its first review. When /cad-plan writes a plan it fires this
+or edited after its first review. When a build plans a story it fires this
 trigger itself.
 
 There is no separate reviewer here and no convergence loop: this delegates to
@@ -24,25 +24,18 @@ There is no separate reviewer here and no convergence loop: this delegates to
 </objective>
 
 <process>
-1. **Resolve the target plan** from `$ARGUMENTS`:
-   - a number `N` -> `.planning/phases/<N>/PLAN*.md` (all slices of that phase).
-   - a path -> that file.
-   - empty -> the current phase from the STATE.md cursor; if that is ambiguous,
-     ask (ask-user seam) which phase.
-   On an agile project (`.planning/agile/` exists and `.planning/PROJECT.md`
-   doesn't) only a path resolves. A number or nothing -> stop with this line and
-   nothing after it: "This project is on the agile path and has no phases. Give
-   /cad-plan-review a plan's path, or run /cad-agile for what comes next."
-   If no plan file is found, report it and stop - there is nothing to review.
-   (Resolve the plan path and, for the empty-args case, the cursor read as one
-   batched step - independent; conventions.md Parallel work.)
+1. **Resolve the target plan** from `$ARGUMENTS`, which is the plan's path. Empty ->
+   ask (ask-user seam) for the path. If no plan file is found there, report it and
+   stop - there is nothing to review.
 
-2. **Fire the `plan` trigger** with the resolved PLAN file(s) as the artifact -
+2. **Fire the `plan` trigger** with the resolved plan file as the artifact -
    Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/review-triggers.md` here,
-   not preloaded (one site), and run the fire as it says. On an agile project the
-   `<slug>` is the plan's folder under `.planning/agile/tasks/`, or a short kebab
-   of its file name, and the plan is checked against `.planning/agile/release.md`
-   and `.planning/agile/REQUIREMENTS.md`, with no `brief` call.
+   not preloaded (one site), and run the fire as it says, a task's fire. The
+   `<slug>` is the plan's folder under `.planning/agile/tasks/` or
+   `.planning/tasks/`, or a short kebab
+   of its file name. On an agile project the plan is checked against
+   `.planning/agile/project.md` and `.planning/agile/REQUIREMENTS.md`, each if
+   present.
 
 3. **Report** the outcome: for advisory, the findings; for blocking, the
    PASS/FAIL and surviving blocker/high findings; for adjudicated, the grounded
@@ -50,7 +43,7 @@ There is no separate reviewer here and no convergence loop: this delegates to
    and let the user decide what to fix.
 
 Before any question to the user, send one `PushNotification` naming the
-command, the phase or position line and what is needed, in one line under 200
+command, the position line and what is needed, in one line under 200
 characters, and skip it when the host has no such tool
 (`references/seam-ask-user.md` has the full rule).
 </process>

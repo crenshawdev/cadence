@@ -4,9 +4,7 @@ A section of `build.md`, the agile path's build. It holds steps 10 and 11, `chec
 
 <step name="check">
 Step 10. A story in `review` is checked before the next story of the wave is
-planned, so nothing is built on a story that failed. Every story is checked: the
-resolve's `verify` answer and `workflow.verifier` belong to the old path's deep
-pass and are not read here.
+planned, so nothing is built on a story that failed. Every story is checked.
 
 Compose the verifier's dispatch into the scratch directory in one call, just before
 the verifier is dispatched. It writes the verifier's input, reads `built` and resolves

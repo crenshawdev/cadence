@@ -9,24 +9,12 @@ rule applies. Nothing here reaches an agent that has not read it.
   plugin runtime. No host probing, no locator shim. Skills @-include workflows
   from here.
 - Project state: `.planning/` in the repo root, in the SAME git repo as the
-  code it plans (PROJECT.md, REQUIREMENTS.md, ROADMAP.md, STATE.md,
-  phases/<N>/{PLAN,SUMMARY,UAT}.md). A phase whose code lives in a different
-  repo is NOT a supported mode; driving a separate code repo is the steerer's
-  job, and execute.md only warns when it detects the split.
-- Phase directory: `.planning/phases/<N>/`. The grammar for `<N>`, and the
-  guarantee that no spelling is ever silently redirected to a DIFFERENT phase's
-  directory, are stated in `references/roadmap-phases.md` and nowhere else.
-- Records folder: `.planning/records/` and `.planning/phases/<N>/records/` hold
-  what scripts and gates keep - the run and read records, the ledgers, the
-  carried queues and the code map at the top; executor reports, review,
-  adjudication and deferred files and findings in a phase. What a person reads
-  stays at the top of `.planning/` and of each phase.
-- State file: `.planning/records/state.json` holds phase, plan and requirement
-  status, the cursor and whether a cycle is open, and only scripts write it.
-  The ROADMAP `## Phases` list, the REQUIREMENTS `## Traceability` table and
-  `STATE.md` are generated from it and never edited by hand. A seam refusing
-  because the file does not parse is answered by running `/cad-progress`, never
-  by repairing the file.
+  code it plans. The agile path keeps its records under `.planning/agile/`.
+- Records folder: `.planning/records/` holds what scripts and gates keep - the
+  run and read records and the ledgers. A story's own records sit beside its file,
+  and a task's in the task's folder.
+- State file: `.planning/records/state.json` says which path the project is on, and
+  only scripts write it.
 
 ## Deliberate shortcuts
 
@@ -38,15 +26,7 @@ immediately by a colon, then three fields in order, separated by ` | `:
 2. `ceiling` and a colon, then what it does not handle;
 3. `trigger` and a colon, then what should prompt revisiting it.
 
-Both named fields are REQUIRED; the harvest names a marker missing one rather
-than dropping it.
-
-`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" debt-harvest --root .`
-collects every marker in the tracked tree into `.planning/CAPTURE.md`'s own
-`## Debt markers` section, rewritten wholesale on each run. The marker in
-tracked code is the durable record, so deleting it from source removes its
-bullet on the next run. That section is outside the recall walk: a harvested
-marker reaches `/cad-plan`'s recall only when promoted by hand.
+Both named fields are REQUIRED. The marker in tracked code is the durable record.
 
 A hand-maintained CENSUS - a count a human wrote down that the code has to keep
 true - is marked the same way, on ONE line at the site that asserts it. The
@@ -99,7 +79,7 @@ you need. Unknown keys are ignored, never fatal.
 - The conversion is a shell redirect plus a targeted read-back - never a new
   seam, flag or subcommand. Read back only the fields the step prints or
   branches on, one at a time, never the scratch file WHOLE. The file is the
-  model's own scratch, never a phase artifact.
+  model's own scratch, never a project record.
 - When the write and the read-back share ONE Bash invocation, chain both to the
   directory-making call with `&&`, so the read-back never runs on a failed
   write.
@@ -136,50 +116,9 @@ step's inputs are known-path, read-only, and mutually independent - several
 file Reads, a `git` probe, a seam `get` whose result nothing else in the batch
 consumes - issue them as parallel tool calls in ONE message. Serialize only a
 call that consumes a prior call's output (a `git diff <a>..<b>` that needs
-hashes a SUMMARY read just produced, a follow-up read whose path a first call
+hashes a read just produced, a follow-up read whose path a first call
 computed). A numbered list in a workflow is evaluation order, not a
 one-call-per-turn mandate.
-
-## State
-
-- `STATE.md` is a cursor of four required lines plus an optional `Plan:` line,
-  overwritten in place, never appended. The only writer is the seam
-  (`planning.mjs cursor set` - it derives name/total from the state file,
-  validates the status, stamps the date, and writes atomically); read it with
-  `cursor get`. Never hand-edit the file. No audit logs, activity tables or
-  session narratives - git history is the log.
-- Canonical cursor schema - every writer emits these four required lines and
-  the optional `Plan:` line under a `# State` heading, in this order:
-
-  ```
-  Phase: <N> of <total> (<phase name>)
-  Plan: <K> of <J> (<plan name>)      (optional)
-  Status: <lifecycle value>
-  Next: <the one command to run next>
-  Updated: <YYYY-MM-DD>
-  ```
-
-  With no cycle open there is no `Phase:` or `Status:` line: under `# State`, a
-  sentence saying no cycle is open, then `Next:` and `Updated:`.
-
-- The `Plan:` line: `cursor set` writes it from disk on every write, with no
-  flag. K is the lowest-numbered plan whose report is not `PLAN COMPLETE`, by its
-  file number (PLAN-<k>.md is k, a bare PLAN.md is 1). J is the phase's
-  plan-file count, and the name comes from the plan's heading; the line reads
-  `Plan: K of J` when the heading has no name. It is absent when the phase has no
-  plan files or every plan is complete, so `executed` and `phase complete`
-  cursors are four lines. It is never folded into `Phase:`, `Status:` or `Next:`.
-- Status lifecycle (the only permitted values, one per spine step):
-  `ready to plan` (new-project) -> `context gathered` (context) -> `planned`
-  (plan) -> `executed` (execute) -> `phase complete` (verify). `paused`
-  (cad-pause) is allowed at any point. Do not invent other values.
-- `paused` adds no line: `Status: paused`, with `Next:` holding cad-pause's
-  one-line resume pointer.
-- `cad-progress` treats the cursor as a hint: if it disagrees with the derived
-  state it rewrites it in this schema. Any skill that changes phase state
-  overwrites the cursor and commits it, with `.planning/records/state.json`, in
-  that step's docs commit - never leave either dirty. /cad-execute's per-plan and
-  per-batch rewrites ride its `state` step's docs commit.
 
 ## Subagents and reviews
 

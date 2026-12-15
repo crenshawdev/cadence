@@ -1,16 +1,14 @@
 // @ts-check
-// planning/capture.mjs - `capture`: one bullet into the project's captures, under the heading its kind owns
+// planning/capture.mjs - `capture`: one bullet into Cadence's own queue, under the heading its kind owns
 'use strict';
 
 import { readFileSync } from 'node:fs';
 import { fail, ok } from './core.mjs';
 import { CAPTURE_KINDS, appendCapture } from '../lib/capture-file.mjs';
-import { captureHome, missingRelease, onAgilePath } from '../lib/project-homes.mjs';
-import { requirePhaseArg } from '../lib/require-int.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
 
 // the heading is not an argument: the append used to be prose, and five bullets were lost to the wrong heading
-function cmdCapture(dir, opts) {
+function cmdCapture(opts) {
   const kind = typeof opts.kind === 'string' ? opts.kind.trim() : '';
   if (!CAPTURE_KINDS.includes(kind)) {
     return fail('bad-args', `capture --kind must be one of ${CAPTURE_KINDS.join(' | ')}`
@@ -55,45 +53,14 @@ function cmdCapture(dir, opts) {
         + ' filed');
     }
   }
-  // the agile path keeps a backlog and no capture file; --file is the --cadence queue, which is nobody's project
-  if (typeof opts.file !== 'string' && onAgilePath(dir)) {
-    const missing = missingRelease(dir);
-    if (missing !== null) return fail('no-release', missing, 'finish the start, then capture it again - nothing was captured');
-    return fail('bad-args', 'capture writes a capture file, and the agile path keeps a backlog and no capture file',
-      '/cad-capture adds this sentence as an item at the bottom of the backlog - run it instead; nothing was captured');
-  }
-  /** @type {string|undefined} */
-  let phase;
-  if ('phase' in opts) {
-    // todo only: a seed or note with --phase would be written untagged and the caller would think it tagged
-    if (kind !== 'todo') {
-      return fail('bad-args', 'capture --phase is admitted only with --kind todo'
-        + ' - a seed and a note carry no phase tag',
-      'drop --phase, or file this as --kind todo if the phase tag is the point - nothing was'
-      + ' captured, and dropping the flag silently would have left you believing it tagged'
-      + ' something');
-    }
-    const parsed = requirePhaseArg(opts.phase);
-    if (!parsed.ok) {
-      return fail('bad-args', 'capture --phase needs a phase number: --phase <N>',
-        'send a plain phase number, or drop --phase to file the item untagged - nothing was'
-        + ' captured');
-    }
-    // the caller's own spelling, so a 1.10 phase is tagged 1.10 and not 1.1
-    // exempt from phaseSpellingCollision on purpose: no phases/<N>/ path is resolved, raw is only a tag in CAPTURE.md
-    phase = parsed.raw;
-  }
-  // same refusal as debt-harvest --root: an unusable flag value never silently falls back to the default path
-  if ('file' in opts && (typeof opts.file !== 'string' || opts.file.trim() === '')) {
+  if (typeof opts.file !== 'string' || opts.file.trim() === '') {
     return fail('bad-args', 'capture --file needs a path after it: --file <path to CAPTURE.md>',
-      'name the CAPTURE.md to append to, or drop --file to use the one under --dir - nothing was'
-      + ' captured');
+      'name the CAPTURE.md of Cadence\'s own queue; a project\'s captures are backlog items, which /cad-capture adds - nothing was captured');
   }
-  const file = typeof opts.file === 'string' ? opts.file : captureHome(dir);
+  const file = opts.file;
   // --file is the /cad-capture --cadence arm and its `host: <origin URL>` can carry credentials, so strip once here
-  // ssh://git@host becomes ssh://<redacted>@host, over-redacted and accepted; the project arm writes the text unchanged
-  if (typeof opts.file === 'string') text = redactUrl(text);
-  const res = appendCapture(file, kind, text, phase);
+  // ssh://git@host becomes ssh://<redacted>@host, over-redacted and accepted
+  const res = appendCapture(file, kind, redactUrl(text));
   if (res.ok === false) {
     return fail(res.reason, res.detail,
       'nothing was captured, so the sentence is not in the queue - make the file the detail names'

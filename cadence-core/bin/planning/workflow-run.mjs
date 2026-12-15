@@ -9,10 +9,9 @@
 
 import { lstatSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { dirFlag, fail, ok, readCapped } from './core.mjs';
+import { dirFlag, fail, ok, readCapped, taskPhase } from './core.mjs';
 import { atomicWrite } from '../lib/planning-store.mjs';
 import { judgeSprintStory } from '../lib/project-homes.mjs';
-import { requirePhaseArg } from '../lib/require-int.mjs';
 import {
   ANSWERS_FILE, JOURNAL_REFUSAL, MAX_ANSWERS_BYTES, MAX_JOURNAL_BYTES, MAX_RUN_BYTES, PAYLOAD_FILE, REVIEW_INPUT_FILE,
   isWaveRun, joinJournal, journalReturns, mapRun, mergeAnswers, parseAnswers, parsePlanList, parseRun, parseWave,
@@ -75,24 +74,22 @@ function readEnvelopes(run) {
 }
 
 function cmdWorkflowRun(dir, opts) {
-  // an agile run names its sprint by file where an old-path one names --phase; the file judge answers for it, as at every seam
+  // a run names its sprint by file, or --phase 0 for a task's; the file judge answers for it, as at every seam
   let phase;
   if (opts.sprint !== undefined) {
     if (opts.phase !== undefined) {
       return fail('bad-args', 'workflow-run --sprint takes the place of --phase, so --phase can\'t be given with it',
-        'name the run by its sprint file or by --phase, never both - nothing was written');
+        'name the run by its sprint file or by --phase 0, never both - nothing was written');
     }
     const judged = judgeSprintStory(dir, opts.sprint, undefined);
     if (judged.ok === false) {
       return fail('bad-args', `workflow-run ${judged.reason}`,
         'name a plain file inside the agile folder, with no space or comma in its path - nothing was written');
     }
-    phase = { ok: true, raw: judged.sprint };
+    phase = { raw: judged.sprint };
   } else {
-    phase = requirePhaseArg(opts.phase);
-    if (!phase.ok) {
-      return fail('bad-args', 'workflow-run needs --phase <N>', 'pass --phase <N> for the phase this fire belongs to, then re-run');
-    }
+    phase = taskPhase('workflow-run', opts.phase);
+    if (!phase) return;
   }
   for (const flag of ['run-file', 'out-dir']) {
     if (typeof opts[flag] !== 'string' || !opts[flag].trim()) {

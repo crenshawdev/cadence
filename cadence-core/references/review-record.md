@@ -14,16 +14,14 @@ actually ran>` - to a scratch file and pass its path; the voice list is composed
 from what actually ran (caller-derived text - references/conventions.md):
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase <N> --family outcome --event adjudication --trigger <trigger> --plan <k> --base <base> --sha <head> --raised <findings the reviewers raised before adjudication> --survivors <n> --downgraded <n> --refuted <n> [--round <round>] --detail-file <path>
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append (--sprint <sprint> [--story <story>] | --phase 0) --family outcome --event adjudication --trigger <trigger> --base <base> --sha <head> --raised <findings the reviewers raised before adjudication> --survivors <n> --downgraded <n> --refuted <n> [--round <round>] --detail-file <path>
 ```
 
-`--plan <k>` is required whenever the fire was per-plan: `risk-check status`
-joins a receipt to a record on the run AND the plan, so a receipt without it
-joins nothing and leaves a fired, adjudicated range reading as never fired. Omit
-it only for a fire that is not per-plan (`/cad-debug`, `/cad-task`,
-`/cad-verify`). A story's fire passes `--sprint <sprint> --story <story>` in
-place of `--phase` and `--plan`, and a sprint's own fire passes `--sprint <sprint>`
-alone.
+`--story` is required whenever the fire was a story's: `risk-check status`
+joins a receipt to a record on the run AND the story, so a receipt without it
+joins nothing and leaves a fired, adjudicated range reading as never fired. A
+sprint's own fire passes `--sprint <sprint>` alone, and a fire of `/cad-task` or
+`/cad-debug` passes `--phase 0`.
 
 `--base <base> --sha <head>` name the RANGE this adjudication settled, by the
 range rule in `references/triage-gate.md`.
@@ -36,25 +34,24 @@ never folded into `--detail`. The seam recounts the record's rulings against
 them and REFUSES a receipt that disagrees. `--round <round>` is omitted on an
 ordinary fire and on a range-named re-arm, whose own ends name its record, and
 carries the round on any other re-armed one: without it a round-two settle is
-checked against round one's rulings. The TRIGGER travels on `--trigger`, and
-`--plan <k>` rides a per-plan fire: `risk-check status` joins a matched range to
+checked against round one's rulings. The TRIGGER travels on `--trigger`, and the
+story on `--story`: `risk-check status` joins a matched range to
 its receipt on those two fields and never on the detail
 (`references/triage-gate.md` states the rule at all five settle points).
 
-`<N>` is the phase in hand, or the STATE cursor's phase for a trigger whose
-range spans phases. The VOICE LIST is load-bearing: a `claude-subagent` voice
+The VOICE LIST is load-bearing: a `claude-subagent` voice
 never passes through `review-provider.mjs`, so it has no provider event of its
 own, and the survivor count alone cannot show a panel silently reduced to one
 voice. Name the set that RAN, never the set the trigger asked for.
 
 ## The review file
 
-At gate `adjudicated`, at `/cad-verify`'s fire and on a `blocking`
+At gate `adjudicated` and on a `blocking`
 `risk_surface` fire on the workflow path, write the REVIEW file with this seam
 before triage. Compose its payload as a file in this run's scratch directory:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" review-file (--phase <N> | --sprint <sprint> [--story <story>]) --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--round <round>] [--task <slug>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" review-file (--sprint <sprint> [--story <story>] | --phase 0 --task <slug>) --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--round <round>]
 ```
 
 The payload is `{raised, survivors: [...]}`, with `raised` the count of
@@ -116,28 +113,22 @@ None of these is a fourth `ruling` value: what varies is what a `survived`
 entry carries beside the ruling.
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" adjudication (--phase <N> | --sprint <sprint> [--story <story>]) --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--task <slug>] [--repo <clone>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" adjudication (--sprint <sprint> [--story <story>] | --phase 0 --task <slug>) --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <path> [--repo <clone>]
 ```
 
-`--task <slug>` is a `/cad-task` fire's on both paths, and required there: that
-workflow fires with `--phase 0` and keeps its artifacts under
-`.planning/tasks/<slug>/`, or `.planning/agile/tasks/<slug>/` on the agile path,
-so the record goes beside the sibling REVIEW file there. Without it `--phase 0`
-is refused, and `--phase 0` with `--task` is `/cad-task`'s alone. A phase fire
-passes nothing. A story's fire passes its sprint and story in place of `--phase`
+A task's fire passes `--phase 0 --task <slug>` and keeps its artifacts under
+`.planning/agile/tasks/<slug>/`, or `.planning/tasks/<slug>/` with no agile
+project, so the record goes beside the sibling REVIEW file there. Without `--task`,
+`--phase 0` is refused. A story's fire passes its sprint and story
 and keeps its records in the story's records folder, and the REVIEW file of
 that fire lands in the same folder as its adjudication record. `deferred record`
-takes both forms: `--task` on the agile path, and a story's sprint and story,
-and `--repo` too. A fire over a range made in an ignored nested clone passes
+takes both forms, and `--repo` too. A fire over a range made in an ignored nested clone passes
 `--repo <clone>`, the clone's root-relative directory, as `story range --repo`
 names it: both refs, each finding's cited file and a `fix_file` are read there,
 with paths relative to it, and the record still lands in the project and names
 the clone. That range without `--repo` is refused `unresolved-range`.
-The old path's land reads the two phase homes only, so the seam refuses `--task`
-there.
 
-It lands at `.planning/phases/<N>/records/ADJUDICATION-<trigger>-<discriminator>.json`,
+It lands at `<home>/ADJUDICATION-<trigger>-<discriminator>.json`, `<home>` being the
+fire's home `references/review-triggers.md` states,
 beside the sibling `REVIEW-<trigger>-<discriminator>.md`, on the discriminator
-grammar `references/review-triggers.md` step 5 states. It does NOT go inside
-`<plandir>/records/reports/`: the lease check exempts exactly one path there,
-so anything else staged from there answers `undeclared-files`.
+grammar `references/review-triggers.md` step 5 states.

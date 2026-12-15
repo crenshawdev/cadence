@@ -16,13 +16,12 @@ import { boundedRun } from '../lib/bounded-run.mjs';
 import { readTestingPolicy } from '../lib/config-merge.mjs';
 import { isForgeSlug } from '../lib/forge-decision.mjs';
 import { onPath } from '../lib/on-path.mjs';
-import { parseUat, renderUat } from '../lib/planning-files.mjs';
 import { atomicWrite, makeDir } from '../lib/planning-store.mjs';
-import { localGitEnv, publishAuthorized } from '../lib/publish-authorization.mjs';
+import { localGitEnv } from '../lib/publish-authorization.mjs';
 import { emit } from '../lib/seam-io.mjs';
 import { schemaPath } from '../lib/test-seam.mjs';
 import { sleep } from '../lib/text-util.mjs';
-import { fail, intFlag, ok, phaseGuard, read } from './core.mjs';
+import { fail, intFlag, ok, read } from './core.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // the same file and the same CADENCE_CONFIG_SCHEMA override as config.mjs, resolved by the one schemaPath
@@ -187,13 +186,12 @@ function againstRef(root, ref, now) {
  */
 function cmdCheck(root, base) {
   const { policy, forgeProvider, unusable } = effectivePolicy(root);
-  const publish_authorized = publishAuthorized(root);
   if (unusable) {
     return emit({ ok: false, ...unusable, hint: UNUSABLE_HINT, accepted: null, enforcement: 'unavailable', gate_found: null,
-      problems: [unusable.detail], publish_authorized, note: unusable.detail });
+      problems: [unusable.detail], note: unusable.detail });
   }
   if (!policy) {
-    return ok({ accepted: false, publish_authorized,
+    return ok({ accepted: false,
       detail: 'testing.scope is unset, so no policy was accepted and there is nothing to check', hint: NO_POLICY_HINT });
   }
   const problems = [];
@@ -249,7 +247,7 @@ function cmdCheck(root, base) {
       && policy.required_jobs.length > 0 && absent.length === 0;
   }
 
-  const answer = { accepted: true, enforcement, gate_found, problems, publish_authorized,
+  const answer = { accepted: true, enforcement, gate_found, problems,
     ...(against ? { base: against } : {}),
     ...(enforcement === 'unavailable'
       ? { note: forgeProvider === null ? unsetForge : `git.forge_provider is ${JSON.stringify(forgeProvider)}: enforcement is GitHub Actions only, so the workflow files were not compared` }
@@ -300,11 +298,10 @@ function judgeJob(job, runs) {
 }
 
 /**
- * @param {string} dir the planning directory
  * @param {string} root
  * @param {Record<string, any>} opts
  */
-function cmdCiStatus(dir, root, opts) {
+function cmdCiStatus(root, opts) {
   const sha = typeof opts.commit === 'string' ? opts.commit : '';
   if (!/^[0-9a-fA-F]{7,40}$/.test(sha)) {
     return fail('bad-args', '--commit must be 7 to 40 hexadecimal characters',
@@ -317,16 +314,6 @@ function cmdCiStatus(dir, root, opts) {
     if (!w.ok) return;
     wait = Math.min(w.value, MAX_WAIT_S);
   }
-  /** @type {{raw: string}|null} */
-  let phase = null;
-  if (opts.phase !== undefined) {
-    const parsed = phaseGuard('ci-status', dir, opts.phase, 'ci-status --phase needs a phase number',
-      'pass --phase <N> naming the phase whose UAT.md should record the commit, or drop it',
-      're-run with one of the two spellings the detail names - nothing was read');
-    if (!parsed) return;
-    phase = parsed;
-  }
-
   const config = readTestingPolicy(join(root, '.planning', 'config.json'));
   const { testing, accepted, forgeProvider, forgeRepo } = config;
   const unusable = unusableConfig(config);
@@ -364,31 +351,21 @@ function cmdCiStatus(dir, root, opts) {
     if (overall !== 'pending' || left <= 0) {
       const result = answer(overall, { jobs: judged || [],
         ...(judged === null ? { reason: 'gh api failed or timed out, so no check run could be read' } : {}) });
-      if (overall !== 'pass' || phase === null) return ok(result);
-      const file = join(dir, 'phases', phase.raw, 'UAT.md');
-      const text = read(file);
-      if (text === null) {
-        return emit({ ok: false, reason: 'no-uat', detail: `${file} not found, so the passing commit was not recorded`,
-          hint: 'create the phase checklist with `uat init --phase <N>` first, then re-run ci-status', ...result });
-      }
-      const uat = parseUat(text);
-      uat.fm.ci = sha.toLowerCase();
-      atomicWrite(file, renderUat(uat));
-      return ok({ ...result, recorded: true });
+      return ok(result);
     }
     sleep(Math.min(POLL_MS, left));
   }
 }
 
 /**
- * @param {string} dir the planning directory
+ * @param {string} _dir the planning directory
  * @param {string|undefined} sub
  * @param {Record<string, any>} opts
  */
-export function cmdTestPolicy(dir, sub, opts) {
+export function cmdTestPolicy(_dir, sub, opts) {
   const root = typeof opts.root === 'string' ? opts.root : process.cwd();
   if (sub === 'render') return cmdRender(root);
   if (sub === 'check') return cmdCheck(root, opts.base);
-  if (sub === 'ci-status') return cmdCiStatus(dir, root, opts);
+  if (sub === 'ci-status') return cmdCiStatus(root, opts);
   return fail('usage', 'test-policy render | check | ci-status');
 }

@@ -57,7 +57,6 @@ function plannerPrompt({ n, id, delivers, outDir, v, mode, worktree }) {
     'Read before planning:',
     `- ${f.input}`,
     '- The actual source files your tasks will touch',
-    `- ${PLUGIN}/cadence-core/references/plan-graph.md, once, for its task fields section only`,
     '',
     'The story input\'s `## Standing rules` bind the plan; an input with no such section has none.',
     '',

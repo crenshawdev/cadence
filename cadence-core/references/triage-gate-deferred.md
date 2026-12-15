@@ -8,24 +8,23 @@ triage takes, are in `references/triage-gate.md`.
   the RUN. Persist the findings by the `risk_surface` persistence rule in
   `references/review-triggers.md` step 5 - the settled `{ "findings": [...] }`
   object written to
-  `.planning/phases/<N>/records/REVIEW-<trigger>-<discriminator>.md`, on the same
+  `<home>/REVIEW-<trigger>-<discriminator>.md`, `<home>` being the fire's home that
+  file states, on the same
   discriminator grammar (the names step 5 keeps for a fire at this gate, and no
   unsuffixed path). This file stays JSON whatever `review.mode` says, because
   `deferred record --payload` parses it; only gate `adjudicated` writes the
   Markdown review file. Then pass THAT SAME FILE as the queue member's payload:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" deferred record --phase <N> --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload .planning/phases/<N>/records/REVIEW-<trigger>-<discriminator>.md [--round <round>] [--repo <clone>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" deferred record (--sprint <sprint> [--story <story>] | --phase 0 --task <slug>) --trigger <trigger> --discriminator <discriminator> --base <base> --head <head> --payload <home>/REVIEW-<trigger>-<discriminator>.md [--round <round>] [--repo <clone>]
 ```
 
   then leave the receipt that says this fire happened:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append --phase <N> --family outcome --event deferral --trigger <trigger> --plan <k> --base <base> --sha <head> [--round <round>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" trace append (--sprint <sprint> [--story <story>] | --phase 0) --family outcome --event deferral --trigger <trigger> --base <base> --sha <head> [--round <round>]
 ```
 
-  A story's fire passes `--sprint <sprint> --story <story>` in place of `--phase <N>` and `--plan`.
-  A task's fire on the agile path passes `--phase 0 --task <slug>` to `deferred record`.
   A fire over a clone's range passes `--repo <clone>` to `deferred record`, and the member is still written in the project.
 
   Then the run CONTINUES. No halt, no ask, no re-arm here, and nothing is fixed
@@ -53,9 +52,7 @@ THAT fire - and never by counting `rearm` outcome events under this run's
 `corr`. The triage runs under a `corr` that matches no `rearm` the deferring run
 wrote, so that count reads 0 every time and re-arms without end.
 
-On disk means the FILENAMES in the fire's home
-(`.planning/phases/<N>/records/`, or `.planning/records/deferred/<N>/` once a
-close has carried it there): the highest `-r<n>` suffix among that fire's
+On disk means the FILENAMES in the fire's home: the highest `-r<n>` suffix among that fire's
 `DEFERRED-<trigger>-<discriminator>*.json`, an unsuffixed name being round one.
 Count a member an adjudication has already SUPERSEDED - a settled round is a
 round spent. The re-armed round records itself the way it was queued: fire

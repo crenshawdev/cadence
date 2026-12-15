@@ -43,9 +43,7 @@ If the coverage gate comes up short, measure first and report the real gap. The 
   three are positions this tree already holds, so a contract that made every
   typed flag refuse would reverse two of them. `issue-check.mjs` falls back to a
   constant on a malformed `--timeout-ms`, because that seam's whole contract is
-  that it never fails a land; `route.mjs` warns on a `--phase` outside the
-  accepted shape and still resolves, because refusing there would route the
-  phase LOWER than its own risk baseline; the `--dir` family refuses.
+  that it never fails a land; the `--dir` family refuses.
 - Falling back means the flag reads as ABSENT and the caller's own default
   answers. The token after it is never consulted, which is what stopped a
   valueless `--branch` from reading the following `--dir` as a branch name.
@@ -53,8 +51,7 @@ If the coverage gate comes up short, measure first and report the real gap. The 
   own field, because one flag set can need both: in `trace append` a bare
   `--family` or `--event` refuses, while a bare `--plan`, `--sha` or `--base`
   is dropped. The two axes differ on
-  ordinary flags too - `release-bump.mjs`'s `--version` refuses a blank value
-  and falls back on a bare one.
+  ordinary flags too.
 - A new seam DECLARES its flags in `cadence-core/bin/lib/arg-contract.mjs`, one
   row per flag carrying all four fields (`required`, `type`, `value`, `bare`),
   rather than restating the rules in a parser of its own. That same table is
@@ -72,7 +69,7 @@ If the coverage gate comes up short, measure first and report the real gap. The 
   against the shipped binaries, so a row declaring a refusal nothing carries out
   reddens there. That census is what the gap needed: 98 rows were declared for
   one script and two of them were read, so a valueless flag wrote the boolean
-  `true` into a cursor, a checklist's front-matter and a recorded UAT result.
+  `true` into a record.
 - PRESENCE is the stated exception. The shared door judges only the flags a
   caller actually PASSED, and a flag that is genuinely ABSENT is answered by the
   bin that owns the wording, because the diagnostic for a missing enum-valued

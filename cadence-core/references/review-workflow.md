@@ -17,7 +17,6 @@ One `args` object:
 - Each provider in the set, composed before you launch. Run `references/review-cross-model.md`'s composer as written, check the run token there, and take the model, tier and effort off the step-1 line. Then pass:
   - `wrapper_agent_type`: the `agent_type` that `route.mjs agent-type --stem cad-reviewer-low` prints.
   - `providers`: `{"<name>": {"line", "envelope", "timeout_ms", "model"}}`. `line` is that file's seam call whole, with `--trigger <trigger>` on it and every path absolute, `${CLAUDE_PLUGIN_ROOT}` written out, because the variable is unset in a workflow agent. `envelope` is a new path in the scratch directory, where the wrapper tees the provider's own output. `timeout_ms` covers `review.request_timeout_ms`, at most 600000. `model` is the provider's, for the record.
-- `plans` and `cross_agent_type`, on a `plan` fire over more than one plan file only: `plans` is a list of `{"plan", "path", "input"}`, one per plan file, `plan` its number, `path` written exactly as `artifact` writes it, and `input` that plan's input, from `planning.mjs`'s `brief --phase <N> --plan <k> --role reviewer --out-dir <the printed directory>` run once per plan file before the launch, written as the absolute path the answer names. A refused answer is named in one line and that entry goes without `input`, so its reviewer reads the artifact, then the phase input. `cross_agent_type` is the `agent_type` that `route.mjs agent-type --stem cad-reviewer-low` prints. The script then runs one reviewer per plan, handed its own plan and the artifacts the plans are checked against, and one cross-plan reviewer that reads across them for a success criterion no plan delivers and a broken `depends_on` or tests-pin chain. A fire over one plan file passes neither and runs one reviewer. Each provider's payload is still composed once, over every plan file. Step 3's envelope then lists each under `voices` by its own name, `claude-subagent-plan-<k>` and `claude-subagent-cross-plan`.
 - `checker_artifact`: a checker holds no Bash, so it opens one file with Read. On a refs fire write the range's diff to a file in the printed directory, the way step 2's shape (c) does, and pass its path. On a staged scope write the staged diff the same way. On a path fire pass the same path as `artifact`. On a refs fire whose site names a repository `<dir>`, write that diff file from that repository with `git -C <dir>`.
 
 ## 2. Launch
@@ -33,10 +32,10 @@ Otherwise end the turn.
 The notice holds no finding text. The seam reads the run file whole, `workflows/<Run ID>.json` under the session directory `Transcript dir` names, and the findings and rulings from the run's journal beside it, `subagents/workflows/<Run ID>/journal.jsonl`, which it finds from the run file.
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" workflow-run --phase <N> --run-file <run file> --out-dir <the scratch directory printed in step 1> [--answers-file <path>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" workflow-run (--sprint <sprint> | --phase 0) --run-file <run file> --out-dir <the scratch directory printed in step 1> [--answers-file <path>]
 ```
 
-A story's run passes `--sprint <sprint>` in place of `--phase`. Calling it again is safe.
+A story's or a sprint's run passes its sprint, and a task's or a debug session's passes `--phase 0`. Calling it again is safe.
 
 A provider voice runs through a wrapper agent that retypes the envelope, so the seam judges the voice on the envelope file, which wins. A finding whose checked copy differs from the file, or that the agent left out, lands in `unruled`, and a retyped finding the file does not hold is dropped. With no readable envelope the seam uses the agent's own return. `notes` names each of these, `providers` says which source each voice came from, and a provider that reports `ok:false` is in `dropped` with its reason.
 
@@ -61,11 +60,11 @@ Merge duplicates and group shared root causes by editing `survivors.json`: join 
 
 Then run the review file seam on `survivors.json` and triage, as `references/review-record.md` and `references/triage-gate.md` state. Put each answer triage settles into the answers file, a fix's `fix_commit` or `fix_file` on any finding or an override, and run step 3's call again with `--answers-file` until `ready` is true. Only then write the record and the receipts from `payload.json`, which the merge never touched.
 
-**A blocking `risk_surface` fire** runs steps 1 to 3 as written, then merges and writes the review file from `survivors.json` as above. Then the gate is `references/triage-gate-blocking.md`'s, not a triage: nothing is asked when no `blocker` or `high` survives, and when one does the run halts, with the fix or the user's override as the only ways on. The seam's `needs_answer` and `ready: false` hold the record back until each such finding has a `fix_commit`, a `fix_file` or `overridden: true` in the answers file, and `risk-check status` refuses to report the plan done until the receipt is written.
+**A blocking `risk_surface` fire** runs steps 1 to 3 as written, then merges and writes the review file from `survivors.json` as above. Then the gate is `references/triage-gate-blocking.md`'s, not a triage: nothing is asked when no `blocker` or `high` survives, and when one does the run halts, with the fix or the user's override as the only ways on. The seam's `needs_answer` and `ready: false` hold the record back until each such finding has a `fix_commit`, a `fix_file` or `overridden: true` in the answers file, and `risk-check status` refuses the range until the receipt is written.
 
 ## Where each site resumes
 
-The launch ends the turn at every site, and the notice resumes the step that fired it, which states what follows: `/cad-plan` and `/cad-plan-review`, `/cad-execute` and step 5 of `references/execute-workflow.md`, `/cad-task`, `/cad-debug` and `/cad-verify`.
+The launch ends the turn at every site, and the notice resumes the step that fired it, which states what follows: the build's steps 8b, 9a and 9b, the sprint review's step 2a, `/cad-plan-review`, `/cad-task` and `/cad-debug`.
 
 ## Two notices close together
 

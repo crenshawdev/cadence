@@ -55,18 +55,10 @@ const noRanges = () => [];
  */
 const freshBuild = () => ({ range: noRanges(), no_commit: false, held: '', went_back: [], planned: false });
 
-/**
- * A story file phase 2's code wrote has neither of these, and the read takes them as empty (D-22); one before the mark has it unset (D-33).
- * A file that phase 5's code wrote holds one pair in `range`: `legacyRange` reads it as the list it stands for. One from before releases has no `requirements` (D-09),
- * and one from before 5.0's release has no `planned`, which reads as a plan still to check.
- */
+/** Supply defaults for fields missing from older story records. */
 const STORY_FILL = { size: '', item: '', range: Object.freeze(noRanges()), no_commit: false, held: '', went_back: Object.freeze([]), requirements: Object.freeze([]), planned: false };
 
-/**
- * A story's `range` as phase 5's code wrote it, one `{first, last}` pair: an empty pair reads as the empty list and a filled one as a list of that
- * range. A pair holding one ID is left as it is, so the field check refuses it. The file isn't touched; the record's next write writes the list.
- * @param {AgileRecord} rec
- */
+/** Read a single commit range as a list and leave incomplete pairs for validation. @param {AgileRecord} rec */
 function legacyRange(rec) {
   const pair = rec.range;
   if (!plain(pair) || !onlyKeys(pair, ['first', 'last'])) return;
@@ -88,11 +80,7 @@ const SPRINT_FIELDS = { number: 'sprint-number', epic: 'epic-or-empty', stories:
 /** A sprint file written before the branch field has none, and the read takes it as empty: no branch has been made (D-15). One before `done_when` reads it empty too (D-14). */
 const SPRINT_FILL = { branch: '', done_when: [] };
 
-/**
- * A sent-back sprint's landing working file (Phase 5, D-06). It is the script's alone and git ignores it, so a landing that runs while the project's
- * records are committed changes no tracked file. It holds what the start settled, then what the pick and the suite call recorded.
- * @type {Record<string, Kind>}
- */
+/** The local landing file tracks the sprint, commits and suite result. @type {Record<string, Kind>} */
 const LANDING_FIELDS = {
   sprint: 'sprint-number', release_branch: 'branch', landing_branch: 'branch-or-empty', landing_base: 'commit-or-empty', sprint_branch: 'branch', sprint_tip: 'commit',
   going_back: 'story-ids', accepted: 'landing-picks', picked_tip: 'commit-or-empty', passed: 'commit-or-empty',
@@ -338,7 +326,7 @@ function textProblem(agile, w) {
     const bad = backlogProblem(fillItems(rec));
     return bad ? `isn't a valid backlog: ${bad}` : null;
   }
-  // a record the way the read takes it: a file an earlier phase wrote, and a branch's copy of one the landing carries, lacks fields the fill supplies
+  // Validate the story with the same defaults as a read.
   const whole = plain(rec) ? { ...STORY_FILL, ...rec } : rec;
   if (plain(whole)) legacyRange(whole);
   const bad = recordProblem(whole, STORY_FIELDS) ?? (whole.id === story ? null : `says its id is ${JSON.stringify(whole.id)}, not ${story}`);
@@ -560,12 +548,7 @@ function nextStoryId(agile) {
   return storyId(top + 1);
 }
 
-/**
- * The backlog a locked call edits: its file, or when the project has none yet the stories already waiting, as a project phase 2's code
- * wrote has them: every `backlog` story and every `ready` story no open sprint holds, in ID order, with no items. The first locked write
- * saves that order. A story or sprint that doesn't read valid refuses, since what is waiting can't be told without it.
- * @param {string} agile @returns {{ok: true, backlog: import('./agile-backlog.mjs').Backlog} | Refused}
- */
+/** Seed a missing backlog from waiting stories in ID order. @param {string} agile @returns {{ok: true, backlog: import('./agile-backlog.mjs').Backlog} | Refused} */
 export function readBacklogOrSeed(agile) {
   const file = backlogFile(agile);
   try { lstatSync(file); return readBacklog(file); } catch (e) {
@@ -1814,12 +1797,7 @@ export function closeEpic(agile, id) {
   });
 }
 
-/**
- * What the old capture file's bullets say, in file order: the walk's three sections read as recall read them (checkbox and phase tag
- * stripped), a note's date dropped, the `- None.` placeholders skipped. A section's heading may come in any order, so the order is the file's.
- * With `openOnly`, the `[closed]` ones are left out too.
- * @param {string} text @param {boolean} [openOnly] @returns {string[]}
- */
+/** Read capture names in file order for the backlog, optionally skipping closed items. @param {string} text @param {boolean} [openOnly] @returns {string[]} */
 export function oldCaptureNames(text, openOnly = false) {
   const lines = normalize(text).split('\n');
   const spans = Object.values(CAPTURE_HEADINGS).map((heading) => ({ heading, ...sectionSpan(lines, heading) })).filter((s) => s.start >= 0);

@@ -87,41 +87,6 @@ export function decidePublish({ autoClose, currentBranch, protectedBranches, rem
       remote: typeof remote === 'string' ? remote : null,
       reason: 'auto-close-off', detail: missing };
   }
-  return branchPush({ currentBranch, protectedBranches, remote, configuredRemotes },
-    'sanctioned unattended integration-branch publish');
-}
-
-/**
- * Decide whether the seam may push the current branch so CI can verify it. Total, like decidePublish.
- * Only a literal `true` from the repo's own `.git/config` counts; `git.auto_close` authorizes nothing.
- * After that the gates and argv are decidePublish's own via `branchPush`.
- *
- * @param {{ authorized?: unknown, currentBranch?: unknown,
- *   protectedBranches?: unknown, remote?: unknown, configuredRemotes?: unknown }} args
- * @returns {{ action:'publish'|'refuse', argv:string[], branch:string|null, remote:string|null, reason:string, detail?:string }}
- */
-export function decideVerificationPublish({ authorized, currentBranch, protectedBranches, remote, configuredRemotes } = {}) {
-  if (authorized !== true) {
-    return {
-      action: 'refuse', argv: [],
-      branch: typeof currentBranch === 'string' ? currentBranch : null,
-      remote: typeof remote === 'string' ? remote : null,
-      reason: 'publish-not-authorized',
-      detail: 'cadence.publishForVerification is not true in this repository\'s own .git/config, so nothing is pushed for CI verification. '
-        + 'Only that local setting authorizes it: not the user-global config, not .planning/config.json, and not git.auto_close.',
-    };
-  }
-  return branchPush({ currentBranch, protectedBranches, remote, configuredRemotes },
-    'sanctioned verification publish');
-}
-
-/**
- * Gates 2 to 7 of decidePublish, shared with decideVerificationPublish.
- * @param {{ currentBranch?: unknown, protectedBranches?: unknown, remote?: unknown, configuredRemotes?: unknown }} args
- * @param {string} okReason
- * @returns {{ action:'publish'|'refuse', argv:string[], branch:string|null, remote:string|null, reason:string }}
- */
-function branchPush({ currentBranch, protectedBranches, remote, configuredRemotes }, okReason) {
   const protectedList = Array.isArray(protectedBranches) ? protectedBranches : [];
   const remotes = Array.isArray(configuredRemotes) ? configuredRemotes : [];
   const branch = typeof currentBranch === 'string' ? currentBranch : null;
@@ -141,7 +106,7 @@ function branchPush({ currentBranch, protectedBranches, remote, configuredRemote
     argv: ['push', '--set-upstream', '--', rem, `refs/heads/${branch}:refs/heads/${branch}`],
     branch,
     remote: rem,
-    reason: okReason,
+    reason: 'sanctioned unattended integration-branch publish',
   };
 }
 
