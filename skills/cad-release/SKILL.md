@@ -25,8 +25,7 @@ of its own. That delete is the only push.
 <process>
 Execute the release workflow end-to-end.
 
-Before any question to the user, send one `PushNotification` naming the
-command, the position line and what is needed, in one line under 200
-characters, and skip it when the host has no such tool
-(`references/seam-ask-user.md` has the full rule).
+Before you ask the user anything, send one `PushNotification` naming the command
+and what is needed, in one line under 200 characters. Skip it when the host has
+no such tool (`references/seam-ask-user.md`).
 </process>

@@ -99,7 +99,7 @@ export const RUNG_FILES = Object.freeze({
     high: 'cad-plan-checker-high',
     xhigh: 'cad-plan-checker-xhigh',
     max: 'cad-plan-checker-max',
-  }, { ...READ_ONLY, color: 'green', gloss: 'goal-backward plan gate', skills: ['cad-plan-checker-contract', 'cad-shared-rules'] }),
+  }, { ...READ_ONLY, color: 'green', gloss: 'story plan checking', skills: ['cad-plan-checker-contract', 'cad-shared-rules'] }),
 });
 
 /**
@@ -220,7 +220,7 @@ export function agentFileText(stem) {
   const lines = [
     '---',
     `name: ${stem}`,
-    `description: The \`${rung}\` rung of \`${role}\` (${row.gloss}); \`bin/route.mjs\` picks it, not the user.`,
+    `description: The \`${rung}\` rung of \`${role}\` (${row.gloss}). \`cadence-core/bin/route.mjs\` picks it.`,
     `tools: ${row.tools.join(', ')}`,
     ...(row.disallowedTools.length ? [`disallowedTools: ${row.disallowedTools.join(', ')}`] : []),
     `color: ${row.color}`,

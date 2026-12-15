@@ -17,8 +17,8 @@ import { readText } from './seam-input.mjs';
 /**
  * @param {string} dir the project root @param {any} git the merged `git` settings
  * @param {{branch?: string, releaseBranch?: string | null}} [given] `branch` overrides the current one, and `releaseBranch`
- *   is the answered `git.release_branch_name` (`answeredReleaseBranch`), the only name the branch takes
- * @returns {{action: 'create' | 'ask' | 'stay', branch: string | null, currentBranch: string, reason: string, kept?: true}}
+ *   is the open branch from `answeredReleaseBranch`
+ * @returns {{action: 'create' | 'ask' | 'stay', branch: string | null, currentBranch: string, reason: string, kept?: true, switch_refused?: string}}
  */
 export function adviseBranch(dir, git, { branch: branchOverride, releaseBranch = null } = {}) {
   const planning = join(dir, '.planning');
@@ -39,5 +39,6 @@ export function adviseBranch(dir, git, { branch: branchOverride, releaseBranch =
   }
   const auto = git.auto_branch === 'auto';
   return { action: auto ? 'create' : 'ask', branch: releaseBranch, currentBranch: branch,
+    switch_refused: 'Stop before staging or committing. Report the git error, keep the current changes and retry the switch once the cause is resolved.',
     reason: auto ? 'auto: make the release branch and move to it before the first commit' : 'ask: prompt once before making the release branch' };
 }

@@ -244,6 +244,7 @@ function expand(token, triggers, providers, roles) {
   let out = [token];
   const subst = (list, re, values) =>
     list.flatMap((t) => re.test(t) ? values.map((v) => t.replace(re, v)) : [t]);
+  out = subst(out, /<tier>?/g, ['flagship', 'balanced', 'cheap']);
   out = subst(out, /<t(?:rigger)?>?/g, triggers);
   out = subst(out, /<(?:name|provider)>?/g, providers);
   out = subst(out, /<role>?/g, Array.isArray(roles) ? roles : []);
@@ -396,7 +397,7 @@ function makeLintProse(root, problems, v) {
     const joined = text.replace(/(\\+)(\r?\n)[ \t]*/g, (_m, slashes, nl) => (slashes.length % 2
       ? `${slashes.slice(0, -1)} `
       : `${slashes}${nl}`));
-    for (const m of joined.matchAll(/([a-z-]+\.mjs)"?\s+([a-z-]+)(?:\s+([a-z-]+))?([^\n]*)/g)) {
+    for (const m of joined.matchAll(/([a-z-]+\.mjs)"?\s+([a-z-]+)(?:[ \t]+([a-z-]+))?([^\n]*)/g)) {
       const [, script, w1, w2, restRaw] = m;
       const contract = CONTRACTS[script];
       // prose names third-party scripts too, and a deleted row looks the same, which is why check 14 exists

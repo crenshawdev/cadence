@@ -10,11 +10,7 @@ import { buildEntries, fixFileIssue } from './adjudication-record.mjs';
 import { readJsonPage } from './issue-decision.mjs';
 import { redactUrl, redactCredentials } from './redact-url.mjs';
 
-/**
- * The two raised severities a `blocking` gate halts over. Everything else is that arm's remainder, which gets filed.
- * A `survived` finding below this pair is one that was confirmed and not fixed, with no commit id because none exists.
- * The only other way to write it down was to downgrade the finding, which records "the adjudicator lowered it".
- */
+// A survived finding at either severity must be fixed or overridden.
 export const HALTING_SEVERITIES = Object.freeze(['blocker', 'high']);
 
 /** A copy of adjudication-record.mjs's unexported `FIX_COMMIT`; its test is what stops the two drifting. */
@@ -60,7 +56,8 @@ export function unfixedFromEntries(entries) {
     filing.push(e);
     if (stoodAtAHalt) haltingSurvivors.push(e);
   }
-  return { filing, haltingSurvivors, halting };
+  const problems = distinctProblems(filing.map((finding) => ({ finding })));
+  return { filing: problems.map((e) => e.finding), haltingSurvivors, halting };
 }
 
 /**
@@ -76,6 +73,21 @@ export function unfixedFindings(payload) {
   const built = buildEntries(payload);
   if (!built.ok) return { ok: false, detail: built.detail, findings: [] };
   return { ok: true, detail: '', findings: unfixedFromEntries(built.entries).filing };
+}
+
+/** Keep the first disposition and every voice for the same file and claim. @param {any[]} entries */
+export function distinctProblems(entries) {
+  const problems = new Map();
+  for (const entry of entries) {
+    const f = entry.finding;
+    const key = fingerprint(f);
+    if (!problems.has(key)) problems.set(key, { ...entry, finding: { ...f, voices: [] } });
+    const { voices } = problems.get(key).finding;
+    for (const voice of [f.voice, ...(Array.isArray(f.voices) ? f.voices : [])]) {
+      if (typeof voice === 'string' && voice && !voices.includes(voice)) voices.push(voice);
+    }
+  }
+  return [...problems.values()];
 }
 
 /** Hex characters of the digest a fingerprint token is. A collision would mistake a new finding for a declined one,
@@ -180,10 +192,11 @@ export function fingerprintInTitle(title) {
  */
 export function issueBody(finding) {
   const f = finding && typeof finding === 'object' ? /** @type {any} */ (finding) : {};
+  const by = Array.isArray(f.voices) ? f.voices.map(clean).join(', ') : clean(f.voice);
   const at = `${clean(f.file) || '(no file)'}:${Number.isSafeInteger(f.line) ? f.line : '?'}`;
   return [
     `Raised at ${at} as **${clean(f.severity) || '(no severity)'}**`
-      + `${f.voice ? ` by ${clean(f.voice)}` : ''}`
+      + `${by ? ` by ${by}` : ''}`
       + `${f.ruling ? `, ruled ${clean(f.ruling)}` : ''}.`,
     '',
     `**Claim.** ${clean(f.claim) || '(no claim)'}`,

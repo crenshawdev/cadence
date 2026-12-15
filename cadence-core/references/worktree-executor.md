@@ -1,47 +1,36 @@
-# Worktree-mode rules for a plan executor
+# Working in a story's own worktree
 
-Read at `<worktree_mode>` in `skills/cad-executor-contract`, and only when the
-dispatch prompt's mode line reads "Workflow worktree executor on branch
-`cadence/sprint-<N>-<story ID>` - worktree mode, workflow rules apply." Every
-rule below holds for the whole dispatch; none applies on the sequential path.
+Read this when your dispatch says "Workflow worktree executor on branch
+`cadence/sprint-<N>-<story ID>`". Other stories are being built beside yours, each
+in its own copy of the project, and the session merges the branches afterwards.
 
-- Brief: before task 1, before any implementation or commit, confirm the brief at
-  its ABSOLUTE path outside the worktree, never relative to it, since the worktree
-  may lack an ignored `.planning/`. It names the story's file in the main tree.
-  Missing -> HALT and return a `blocked` checkpoint naming the path.
-- Base: before you make the branch, confirm the worktree's HEAD is the commit
-  your prompt names as the sprint branch's. Any other commit -> HALT `blocked`
-  naming both commits; repair nothing. The host decides where a worktree starts,
-  so this is the check that it started where the build needs it.
-- Branch, before task 1: create `cadence/sprint-<N>-<story ID>` from the
-  worktree's HEAD and work on it, so the per-commit branch check holds that
-  name. Already the current branch -> the host restarted you in this worktree,
-  go on. Exists but is not current -> HALT `blocked` naming it and its head;
-  never delete, reset or force it, since a resumed story's earlier work may be
-  on it.
-- Before EVERY commit, verify `git branch --show-current` is your assigned
-  branch and not a protected one. Mismatch -> HALT and return a `blocked`
-  checkpoint. Never repair refs yourself.
-- Lease: `lease-check` with `--dir <main tree>/.planning`, and the sprint's and
-  the story's files by their main-tree absolute paths as `--sprint` and
-  `--story`, so the lease is read from the main tree's record whether or not
-  `.planning/` is tracked.
-- One plain command per Bash call. The host refuses a command that leaves the
-  worktree, chains a git verb with anything else, writes a file through a
-  heredoc, or names the main checkout, and each refusal costs a turn. Read a
-  file outside the worktree with the Read tool, and write a file, the report
-  included, with the Write tool.
-- Staying inside: every file operation stays in the worktree, except reading
-  the files the prompt and the brief name outside it, and writing your report
-  at the path the prompt names, and its rotated sibling when it rotates, in the
-  run's scratch directory. Never write into the main tree; the host refuses it.
-- Report: it goes to the path the prompt names, and you NEVER commit it. Write
-  its first line as your contract says, `PLAN COMPLETE` included.
-- No agile write: run no `agile.mjs` call and write nothing under
-  `.planning/agile/`. The story's status, plan, result and ranges are the main
-  session's writes in the main tree.
-- Never `git stash` (the stash is shared across worktrees), never
-  `git clean`, never blanket `git reset --hard` or `git restore .`, and
-  never `git merge`, `git rebase` or `git fetch` - reconciling a stale
-  worktree is the orchestrator's serialized merge. To discard one file you
-  changed: `git checkout -- path/to/file`.
+**Before the first task**
+
+1. Read your brief at the full path the dispatch gives. It is in the main copy, so
+   a path inside yours won't find it. When it isn't there, return a `blocked`
+   checkpoint naming the path.
+2. See where you are with `git branch --show-current` and `git rev-parse HEAD`.
+   - You are on your branch already: you were restarted. Check that the commit the
+     dispatch names is an ancestor of HEAD, and go on from the commits that carry
+     your story's scope.
+   - HEAD is the commit the dispatch names: make your branch there and switch to it.
+   - Your branch exists but isn't checked out, or HEAD is some other commit: change
+     nothing and return a `blocked` checkpoint with the commit you expected and the
+     one you found. Earlier work may be on that branch.
+
+**While you work**
+
+- Before each commit, check that `git branch --show-current` still prints your
+  branch. When it doesn't, return a `blocked` checkpoint and leave the branches as
+  they are.
+- Write only inside your copy, and in the report file the dispatch names. You may
+  read the files it names outside.
+- The story's records are in the main copy, so the file check takes
+  `--dir <main copy>/.planning` and the full paths of the sprint's and the story's
+  files. It may add a file to the story there. Make no other change to the records.
+- Run one plain command in each Bash call. The host refuses one that leaves your
+  copy, joins a git command to another, or writes a file through a heredoc, and
+  each refusal costs a turn. Use the Read and Write tools for files.
+- Never use `git stash`, which all copies share, nor `git clean`, `git reset
+  --hard`, `git restore .`, `git merge`, `git rebase` or `git fetch`. To drop your
+  own change to one file, use `git checkout -- <path>`.

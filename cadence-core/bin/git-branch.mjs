@@ -4,7 +4,7 @@
 // or ask on the release branch, and never runs `checkout -b` itself. One JSON line.
 //   decide [--dir <path>] [--branch <name>]
 //     --dir is the planning root: absent means cwd, an empty or valueless one refuses.
-//     On an agile project the branch is git.release_branch_name alone; anywhere else the answer is stay.
+//     The branch advice uses the same open release as the agile commands.
 //     --branch overrides the current branch.
 'use strict';
 
@@ -13,6 +13,7 @@ import { mergeLayers } from './lib/config-merge.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 import { adviseBranch } from './lib/branch-advice.mjs';
 import { answeredReleaseBranch } from './lib/agile-setup.mjs';
+import { releaseLayers } from './lib/agile-git.mjs';
 // no flag rule here: arg-contract declares them. `--dir` refuses though this seam mutates nothing, since an advisory
 // reader answering about the wrong tree is the same quiet wrong answer
 import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
@@ -20,7 +21,8 @@ import { CONTRACTS, rowReader } from './lib/arg-contract.mjs';
 function decide(dir, branchOverride) {
   // warnings[] rides every result: a torn layer means the advice came from defaults, and the caller has to see that
   const { config, layers, warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
-  emit({ ok: true, ...adviseBranch(dir, config.git || {}, { branch: branchOverride, releaseBranch: answeredReleaseBranch({ layers }) }), warnings });
+  const releaseBranch = answeredReleaseBranch({ layers: releaseLayers(dir, layers) });
+  emit({ ok: true, ...adviseBranch(dir, config.git || {}, { branch: branchOverride, releaseBranch }), warnings });
 }
 
 // --- dispatch ----------------------------------------------------------------

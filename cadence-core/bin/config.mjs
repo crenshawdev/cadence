@@ -16,18 +16,20 @@ import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'nod
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
-import { GLOBAL_CONFIG, layerIdentity, mergeLayers, isPlainObject, sharesGlobal } from './lib/config-merge.mjs';
-import { retiredKeyError, retiredKeysIn } from './lib/retired-keys.mjs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { GLOBAL_CONFIG, bothLayers, mergeLayers, isPlainObject, sharesGlobal } from './lib/config-merge.mjs';
+import { POLICY_FILE, writePolicy } from './planning/testing-policy.mjs';
+import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from './lib/retired-keys.mjs';
 import { atomicWrite, makeDir } from './lib/planning-store.mjs';
 import { DONE, emit } from './lib/seam-io.mjs';
 import { schemaPath } from './lib/test-seam.mjs';
 import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
 import { checkValue, checkGrammar } from './lib/config-value.mjs';
-import { AUTO_CLOSE_KEY, autoCloseLayers } from './lib/repo-auto-close.mjs';
+import { AUTO_CLOSE_KEY } from './lib/repo-auto-close.mjs';
 import { flatten, layerRows } from './lib/config-layers.mjs';
 import { dependentsOf } from './lib/setting-conditions.mjs';
-import { dottedKeyPaths, withoutDottedKeys } from './lib/global-only-keys.mjs';
+import { GLOBAL_ONLY_KEYS, dottedKeyPaths, withoutDottedKeys } from './lib/global-only-keys.mjs';
 import { targetLayer, rolesFor, candidateKeys, buildPreview } from './lib/config-preview.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -76,6 +78,7 @@ function validate(file) {
   /** @type {{key: string, error: string, value?: any}[]} */
   const errors = dottedKeyPaths(cfg).map((key) => ({ key, error: 'unknown key: a key spelled with a dot is not a setting - nest it' }));
   for (const [path, v] of Object.entries(leaves)) {
+    if (Object.hasOwn(RETIRED_KEYS, path) && RETIRED_KEYS[path].quiet) continue;
     // hasOwn, not SCHEMA[path]: a `__proto__` leaf found Object.prototype and read as "unknown schema type undefined"
     const spec = Object.hasOwn(SCHEMA, path) ? SCHEMA[path] : undefined;
     if (!spec) { errors.push({ key: path, error: 'unknown key' }); continue; }
@@ -163,17 +166,25 @@ function setInto(obj, dotted, value) {
 }
 
 // `create` (the --global path) starts from an empty config and makes the parent dir; a corrupt file still fails.
-function set(file, tokens, create) {
+function set(file, tokens, create, explicit) {
   // The layer comes from the target file, not the flag: `--file <the user-global path>` returns global:false and
   // wrote straight through a flag-only rule. layerIdentity, not string equality, because `./` spellings,
   // symlinks and trailing slashes open the same door (8063832d). An unresolvable identity (null) equals nothing,
   // and GLOBAL_CONFIG is '' where homedir throws, so '' must never match a real target.
-  const fileId = layerIdentity(file);
-  const targetsGlobal = create
-    || (Boolean(GLOBAL_CONFIG) && fileId !== null && fileId === layerIdentity(GLOBAL_CONFIG));
+  const targetsGlobal = create || sharesGlobal(file);
   // ahead of every read and write, so a multi-pair set with one marked key leaves the file untouched
   const { pairs, errors } = checkPairs(tokens, targetsGlobal);
   if (errors.length) fail('invalid', errors, INVALID_HINT);
+  const user = pairs.filter(({ key }) => GLOBAL_ONLY_KEYS.includes(key) || targetLayer(SCHEMA[key]) === 'global');
+  if (user.length) {
+    if ((!targetsGlobal && (explicit || user.length !== pairs.length)) || !isAbsolute(GLOBAL_CONFIG)
+        || sharesGlobal('.planning/config.json')) {
+      fail('invalid', user.map(({ key }) => ({ key, error: 'requires a separate, absolute user config path' })),
+        'set these keys separately with --global and give CADENCE_GLOBAL_CONFIG an absolute path outside the project');
+    }
+    file = GLOBAL_CONFIG;
+    create = true;
+  }
   let cfg;
   try { cfg = JSON.parse(readFileSync(file, 'utf8')); }
   catch (e) {
@@ -186,11 +197,27 @@ function set(file, tokens, create) {
   const pathErrors = checkPaths(cfg, pairs);
   if (pathErrors.length) fail('invalid', pathErrors,
     `edit ${file} by hand to free the path each error names, then re-run`);
-  for (const { key, value } of pairs) setInto(cfg, key, value);
+  const before = flatten(cfg, '', {});
+  const changed = [...new Map(pairs.map((p) => [p.key, p])).values()]
+    .filter(({ key, value }) => !isDeepStrictEqual(before[key], value));
+  if (!changed.length) return out({ ok: true, file, changed });
+  for (const { key, value } of changed) setInto(cfg, key, value);
   if (create) makeDir(dirname(file));
   // atomicWrite, not a bare write: every other seam reads this layer mid-session and a crash can't leave it torn
   atomicWrite(file, JSON.stringify(cfg, null, 2) + '\n');
-  out({ ok: true, file, changed: pairs });
+  out({ ok: true, file, changed, ...syncPolicy(file, cfg, changed.map((p) => p.key)) });
+}
+
+function syncPolicy(file, cfg, keys) {
+  if (!keys.some((key) => key === 'testing' || key.startsWith('testing.')) || sharesGlobal(file)) return {};
+  const parent = dirname(resolve(file));
+  const root = basename(parent) === '.planning' ? dirname(parent) : parent;
+  try { writePolicy(root, cfg.testing); }
+  catch (e) {
+    fail('policy-write', `saved ${file}, but could not write ${join(root, POLICY_FILE)}: ${e.message}`,
+      'repair the path and run planning.mjs test-policy render --root <project>');
+  }
+  return { policy: join(root, POLICY_FILE) };
 }
 
 // Removes dotted paths from exactly one layer file, never the merged view.
@@ -226,7 +253,7 @@ function unset(file, keys) {
     removed.push(key);
   }
   if (removed.length) atomicWrite(file, JSON.stringify(cfg, null, 2) + '\n');
-  out({ ok: true, file, removed });
+  out({ ok: true, file, removed, ...syncPolicy(file, cfg, removed) });
 }
 
 // The effective value set: schema defaults, then the global layer, then the repo layer (the shared merge lib,
@@ -234,7 +261,7 @@ function unset(file, keys) {
 // asGlobal is the --global arm: it hands GLOBAL_CONFIG in as the file, which makes one file both layers, and
 // only the caller knows the read was aimed at the global layer. It moves the `source` label, nothing else.
 function get(file, keys, asGlobal) {
-  const { config, source, warnings, scopeWarnings } = mergeLayers(file, { asGlobal });
+  const { config, source, warnings, scopeWarnings, tornLayers } = mergeLayers(file, { asGlobal });
   // A key the schema dropped resolves at its default and looks configured, so name it. Otherwise an upgraded
   // repo quietly routes on a value nothing reads. scopeWarnings rides in the same way: get is the read face,
   // so folding it in once is the whole wiring. It stays off mergeLayers's own warnings, which git-publish reads
@@ -247,13 +274,13 @@ function get(file, keys, asGlobal) {
   // hasOwn, not a bare SCHEMA[k], same as validate: a requested `__proto__` or `toString` found Object.prototype
   // and passed this filter as a spec, and assigning into values at `__proto__` stored nothing, so
   // `get __proto__` answered ok with empty values. unknown-key was always the right answer.
-  const unknown = wanted.filter((k) => !Object.hasOwn(SCHEMA, k));
+  const unknown = wanted.filter((k) => !Object.hasOwn(SCHEMA, k) && k !== 'git.release_branch_name');
   if (unknown.length) fail('unknown-key', unknown,
     'run `config.mjs keys` for the keys this schema carries, then ask for one of those');
   for (const k of wanted) {
     // redundant given the filter today, but a future path that builds wanted another way would inherit the hole
     const spec = Object.hasOwn(SCHEMA, k) ? SCHEMA[k] : undefined;
-    values[k] = layered[k] !== undefined ? layered[k] : spec && spec.default;
+    values[k] = layered[k] !== undefined ? layered[k] : spec ? spec.default : null;
     // a hand-edited layer never went through set's grammar, so a stored non-model-id answers null and the key is named
     if (spec && spec.grammar === 'model_id' && checkGrammar(spec, values[k]) !== null) {
       allWarnings.push(`${k}: the stored value is not a model id and was read as null`);
@@ -261,7 +288,8 @@ function get(file, keys, asGlobal) {
     }
     // no special case for review.triggers or retired `stakes`: a layered value or a schema default always answers
   }
-  out({ ok: true, values, source, ...(allWarnings.length ? { warnings: allWarnings } : {}) });
+  out({ ok: true, values, source, ...(tornLayers.length ? { unreadable: tornLayers } : {}),
+    ...(allWarnings.length ? { warnings: allWarnings } : {}) });
 }
 
 // --- the walk's read ---------------------------------------------------------
@@ -294,8 +322,7 @@ function layersRead(group, advanced, key, catalog) {
   const cwd = process.cwd();
   const repoFile = join(cwd, '.planning', 'config.json');
   const { config, layers, warnings, scopeWarnings, tornLayers } = mergeLayers(repoFile);
-  const ac = autoCloseLayers(cwd);
-  const both = { [AUTO_CLOSE_KEY]: { on: ac.authorized } };
+  const both = bothLayers(cwd, [AUTO_CLOSE_KEY, 'git.guard_bypass']).keys;
   const read = layerRows({ keys: SCHEMA, merged: { config, layers, tornLayers }, files: { repo: repoFile, global: GLOBAL_CONFIG }, both });
   const allWarnings = [...(warnings || []), ...(scopeWarnings || []), ...read.warnings];
   const head = { ok: true, unreadable: read.unreadable, ...(allWarnings.length ? { warnings: allWarnings } : {}) };
@@ -488,7 +515,7 @@ try {
     if (errors.length) out({ ok: false, reason: 'invalid', detail: errors, hint: INVALID_HINT });
     else out({ ok: true });
   }
-  else if (cmd === 'set') { const { file, tokens, global } = optFile(rest); set(file, tokens, global); }
+  else if (cmd === 'set') { const { file, tokens, global } = optFile(rest); set(file, tokens, global, rest.includes('--file')); }
   // no global argument: the file alone says which layer, and unset never creates one
   else if (cmd === 'unset') { const { file, tokens } = optFile(rest); unset(file, tokens); }
   else if (cmd === 'get') { const { file, tokens, global } = optFile(rest); get(file, tokens, global); }

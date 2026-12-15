@@ -58,7 +58,7 @@ function indented(body) {
 /**
  * Check a payload and render the file.
  * @param {unknown} payload
- * @param {{trigger: string, discriminator: string, round: number, base: string, head: string}} fire
+ * @param {{trigger: string, discriminator: string, round: number, base: string, head: string, repo?: string | null}} fire
  * @returns {{ok: boolean, detail: string, text: string, survivors: number, raised: number}}
  */
 export function buildReviewFile(payload, fire) {
@@ -106,7 +106,7 @@ export function buildReviewFile(payload, fire) {
   const head = [
     `# Review ${fire.trigger}-${fire.discriminator}${fire.round > 1 ? ` (round ${fire.round})` : ''}`,
     '',
-    `Range: ${oneLine(fire.base)}..${oneLine(fire.head)}`,
+    `Range: ${oneLine(fire.base)}..${oneLine(fire.head)}${fire.repo ? ` in ${oneLine(fire.repo)}` : ''}`,
     '',
     `${raised} raised, ${n} survived.`,
     '',
@@ -121,7 +121,30 @@ export function buildReviewFile(payload, fire) {
 export const RE_RULINGS = Object.freeze(['refuted', 'proved']);
 const MARK = /^Re-ruled: (refuted|proved)\. /;
 const SECTION = /^## (\d+)\. /;
-const COUNT = /^(\d+) raised, \d+ survived\.$/;
+const COUNT = /^(\d+) raised, (\d+) survived\.$/;
+
+// Only the writer's unindented headings can introduce a finding or change its ruling.
+export function openReview(text, stem) {
+  const [header, ...sections] = text.replace(/\r\n/g, '\n').split(/^## /m);
+  const lines = header.split('\n');
+  const count = COUNT.exec(lines[4]);
+  const range = /^Range: (.+)\.\.(\S+)(?: in (.+))?$/.exec(lines[2]);
+  if (lines[0] !== `# Review ${stem}` || !range || !count) return null;
+  const findings = [];
+  for (const section of sections) {
+    const rows = section.split('\n');
+    const at = /^(\d+)\. \[(blocker|high|medium|low)\] `(.+)`:(\d+)$/.exec(rows[0]);
+    const start = rows.indexOf(`### ${HEADINGS[0][1]}`);
+    const end = rows.indexOf(`### ${HEADINGS[1][1]}`);
+    if (!at || start < 0 || end <= start) return null;
+    const claim = rows.slice(start + 1, end).map((r) => r.replace(/^    /, '')).join('\n').trim();
+    if (!claim) return null;
+    findings.push({ file: at[3], line: Number(at[4]), severity: at[2], claim,
+      refuted: rows.some((r) => MARK.exec(r)?.[1] === 'refuted') });
+  }
+  if (findings.filter((f) => !f.refuted).length !== Number(count[2])) return null;
+  return { base: range[1], head: range[2], ...(range[3] ? { repo: range[3] } : {}), raised: Number(count[1]), findings, open: true };
+}
 
 /**
  * Put a re-ruling line ahead of one survivor's headings. Only the seam's own unindented lines are read, and a body

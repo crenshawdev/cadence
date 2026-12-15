@@ -1,7 +1,7 @@
 // @ts-check
 // route-relay.mjs - the pure rule behind self-verify's `unrelayed-route-resolve`: a prose file that issues a
 // `route.mjs resolve` must also carry the relay rule for the `warnings[]` it returns. Disk half: self-verify.
-// seams.md already mandated the relay and it failed: a bad gate setting warned for days, unread.
+// Without it a bad gate setting warns on every run and nobody reads it.
 // An issue is the `${CLAUDE_PLUGIN_ROOT}` invocation form, never a backticked mention. A relay is one paragraph
 // carrying both `relay` and `warnings`, so one in each of two sections can't satisfy each other.
 // Presence only, not per dispatch. Delegating without issuing the command is out of reach.
@@ -49,6 +49,6 @@ export function relayIssues(text) {
     const line = text.slice(0, m.index).split('\n').length;
     return { code: CODE,
       detail: `line ${line} issues \`route.mjs resolve\` but no paragraph in this file `
-        + 'states the relay rule for its `warnings[]` (references/seams.md)' };
+        + 'states the relay rule for its `warnings[]` (references/seam-spawn-agent.md)' };
   });
 }

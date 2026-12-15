@@ -14,36 +14,31 @@ allowed-tools:
 ---
 
 <objective>
-Run the review subsystem's `plan` trigger on demand against a chosen plan the
-automatic review does not cover: one written by hand, imported from elsewhere,
-or edited after its first review. When a build plans a story it fires this
-trigger itself.
-
-There is no separate reviewer here and no convergence loop: this delegates to
-`fire(plan)` once, and the resolved gate decides what happens to the findings.
+Review a plan before anyone builds from it: one written by hand, brought in from
+elsewhere, or changed after its first review. A build reviews the plans it writes, so
+those don't need this.
 </objective>
 
 <process>
-1. **Resolve the target plan** from `$ARGUMENTS`, which is the plan's path. Empty ->
-   ask (ask-user seam) for the path. If no plan file is found there, report it and
-   stop - there is nothing to review.
+1. **The plan.** `$ARGUMENTS` is its path. When it is empty, ask for it. When there is no
+   file there, say so and stop.
 
-2. **Fire the `plan` trigger** with the resolved plan file as the artifact -
-   Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/review-triggers.md` here,
-   not preloaded (one site), and run the fire as it says, a task's fire. The
-   `<slug>` is the plan's folder under `.planning/agile/tasks/` or
-   `.planning/tasks/`, or a short kebab
-   of its file name. On an agile project the plan is checked against
-   `.planning/agile/project.md` and `.planning/agile/REQUIREMENTS.md`, each if
-   present.
+2. **The review.** Read
+   `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/review-triggers.md` and fire `plan`
+   once, as a task's review:
+   - `<slug>` is the plan's folder when it is in `.planning/agile/tasks/` or
+     `.planning/tasks/`, and otherwise a short kebab-case form of its file name.
+   - Its name starts with `plan-review`.
+   - It is checked against `.planning/agile/project.md` and
+     `.planning/agile/REQUIREMENTS.md`, each one that exists, and anything the plan
+     itself says it was written from.
 
-3. **Report** the outcome: for advisory, the findings; for blocking, the
-   PASS/FAIL and surviving blocker/high findings; for adjudicated, the grounded
-   survivor list. Do NOT auto-apply changes to the plan - present the survivors
-   and let the user decide what to fix.
+3. **The fixes** are the user's, or yours when they pick "Fix it" for a finding. Change
+   nothing in the plan that nobody picked, whatever the gate.
 
-Before any question to the user, send one `PushNotification` naming the
-command, the position line and what is needed, in one line under 200
-characters, and skip it when the host has no such tool
-(`references/seam-ask-user.md` has the full rule).
+4. **Report** what stands, what was fixed and where the review file is.
+
+Before you ask the user anything, send one `PushNotification` naming the command
+and what is needed, in one line under 200 characters. Skip it when the host has
+no such tool (`references/seam-ask-user.md`).
 </process>

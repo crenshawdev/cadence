@@ -1,66 +1,67 @@
 # Bug patterns
 
-Each entry is one pattern, the SIGNATURE that suggests it, and the CHEAPEST check
-that rules it in or out in one step. A pattern you cannot cheaply discriminate
-does not belong at the top of a hypothesis list. Matching nothing here means the
-bug is specific to this code, and the hypotheses come from reading it.
+Each entry is a pattern, the sign that suggests it, and the cheapest check that
+rules it in or out. Don't put a pattern at the top of the list when you have no
+cheap check for it. When nothing here fits, the bug belongs to this code, and the
+ideas come from reading it.
 
-1. **The code that ran is not the code you are reading.** Stale build, an older
-   process still up, a cached module, an installed copy shadowing the repo, the
-   wrong branch or worktree. *Signature:* a fix changes nothing at all, or the
-   error cites a line that does not match the file. *Check:* print an identity
-   from inside the running path - resolved filename, version, mtime - and
-   compare it to the file you edited.
+Live data can hold a password, a key or somebody's personal details. When a check
+prints a value, print what answers the question: its type, its length, the
+character codes around the suspect spot. Never print or save one that is, or might
+be, a secret.
 
-2. **The input is not what you think it is.** Trailing whitespace, CRLF, retained
-   quotes, a wrapped or stringified value, an encoding difference. *Signature:*
-   the same function is correct in a test and wrong on live data. *Check:* dump
-   the RAW value at the boundary (bytes, or `JSON.stringify`), never the parsed
-   or printed reading of it.
+1. **The code that ran isn't the code you are reading.** A stale build, an older
+   process still up, a cached module, an installed copy in front of the repository,
+   the wrong branch or worktree. *Sign:* a fix changes nothing at all, or the error
+   names a line that doesn't match the file. *Check:* print the resolved file name,
+   version and modified time from inside the running path, and compare them with the
+   file you edited.
+
+2. **The input isn't what you think it is.** Trailing whitespace, CRLF, quotes left
+   on, a value wrapped or turned into a string, another encoding. *Sign:* the same
+   function is right in a test and wrong on live data. *Check:* at the boundary,
+   before anything parses it, print the value's type, its length and the codes of
+   its first and last characters.
 
 3. **An error was swallowed.** A bare `catch`, a `|| default`, an ignored return
-   code. The failure you see is the fallback behaving correctly. *Signature:* a
-   plausible but wrong result with no error anywhere. *Check:* grep the path for
-   catch/default/`?.`/`??` and make the catch speak once.
+   code. What you see is the fallback working. *Sign:* a believable wrong result and
+   no error anywhere. *Check:* search the path for catches, defaults, `?.` and `??`,
+   and make each one speak once.
 
-4. **The value is overridden downstream.** Config layering, a later assignment, a
-   default applied after your write, an env var beating the file. *Signature:*
-   the change has no effect where it is written, and the written value is
-   correct. *Check:* print the EFFECTIVE value at the consumer with its source,
-   not the value at the setter.
+4. **Something later overrides the value.** Layered config, a second assignment, a
+   default applied after your write, an environment variable that beats the file.
+   *Sign:* the value is right where it is written and has no effect. *Check:* at the
+   place that uses it, print the value in force and where it came from.
 
-5. **Order or timing.** Read before write, init order, a listener attached after
-   the event fires, an unawaited promise. *Signature:* intermittent, or passes
-   alone and fails in a suite, or fails only on the fast/slow machine.
-   *Check:* log the suspect pair with sequence numbers, or serialize them once
-   and see if the symptom disappears.
+5. **Order or timing.** A read before the write, the order things start in, a
+   listener added after the event, a promise nobody awaits. *Sign:* it comes and
+   goes, passes alone and fails in the suite, or fails only on the fast or the slow
+   machine. *Check:* number the two suspects in the log, or force them one after the
+   other and see whether the symptom goes.
 
-6. **A falsy-but-valid value.** `0`, `""`, `false`, `null` vs `undefined`, an
-   empty array, taken as absent by a truthiness test. *Signature:* the bug exists
-   only for the zero/empty/first case. *Check:* run exactly the `0` and `""`
-   inputs.
+6. **A valid value that counts as false.** `0`, `""`, `false`, or `null` against
+   `undefined`. *Sign:* it fails only for zero, for empty or for the first one.
+   *Check:* run exactly `0` and `""`.
 
-7. **Boundaries.** Off-by-one, inclusive vs exclusive ranges, the empty and
-   single-element cases, exactly-at-the-limit. *Signature:* correct in the middle,
-   wrong at the first or last element or at a cap. *Check:* run empty, one, and
-   limit-exactly.
+7. **Boundaries.** Off by one, inclusive against exclusive, empty, one element,
+   exactly at the limit. *Sign:* right in the middle and wrong at either end.
+   *Check:* run empty, one, and exactly the limit.
 
-8. **Shared mutable state.** A module-level cache, a fixture reused across cases,
-   a global mutated by a neighbour. *Signature:* order-dependent failures; passes
-   in isolation. *Check:* run the failing case alone, then run the suite in
-   reverse.
+8. **Shared state that changes.** A cache in a module, a fixture used by several
+   cases, a global a neighbor sets. *Sign:* the result depends on the order, and it
+   passes alone. *Check:* run the failing case alone, then the suite in reverse.
 
-9. **The environment differs.** cwd, PATH, uid, TZ, locale, a missing env var, a
-   different runtime version. *Signature:* works in your shell, fails under the
-   tool, the hook, CI, or the editor. *Check:* print cwd, the relevant env keys
-   and the interpreter path FROM INSIDE the failing process.
+9. **The environment differs.** Working directory, PATH, user, time zone, locale, a
+   missing variable, another runtime version. *Sign:* it works in your shell and
+   fails under the tool, the hook, CI or the editor. *Check:* from inside the failing
+   process, print the working directory, the interpreter's path, and for each
+   variable that matters whether it is set.
 
-10. **The symptom is downstream of the real failure.** What crashed is the second
-    thing to go wrong; the first was absorbed or reported as a nullish value.
-    *Signature:* the stack points at code that has not changed and is otherwise
-    correct. *Check:* walk one frame up and find the first value that is already
-    wrong.
+10. **The symptom comes after the real failure.** What crashed is the second thing
+    to go wrong, and the first was absorbed. *Sign:* the stack points at code that
+    hasn't changed and is right. *Check:* walk up a frame at a time to the first
+    value that is already wrong.
 
-11. **A recent change did it.** *Signature:* it worked, and nothing in this file
+11. **A recent change did it.** *Sign:* it used to work, and nothing in this file
     changed. *Check:* `git log -S<symbol>` on the symbol in the failing path, or
-    bisect the smallest window you can name - one command before any theory.
+    bisect the smallest range you can name, before any theory.

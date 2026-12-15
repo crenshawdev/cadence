@@ -1,140 +1,68 @@
 # Cadence conventions
 
-Loaded on demand, never preloaded: a skill or workflow cites it by path where a
-rule applies. Nothing here reaches an agent that has not read it.
+Rules a command points to when it needs one. Nothing loads this page by itself.
 
 ## Paths
 
-- Engine: `${CLAUDE_PLUGIN_ROOT}/cadence-core/`, resolved by the Claude Code
-  plugin runtime. No host probing, no locator shim. Skills @-include workflows
-  from here.
-- Project state: `.planning/` in the repo root, in the SAME git repo as the
-  code it plans. The agile path keeps its records under `.planning/agile/`.
-- Records folder: `.planning/records/` holds what scripts and gates keep - the
-  run and read records and the ledgers. A story's own records sit beside its file,
-  and a task's in the task's folder.
-- State file: `.planning/records/state.json` says which path the project is on, and
-  only scripts write it.
-
-## Deliberate shortcuts
-
-A corner cut on purpose is marked at the line it was cut, in the file's own
-comment syntax, on ONE line. The marker is the token `CADENCE-DEBT` followed
-immediately by a colon, then three fields in order, separated by ` | `:
-
-1. the one-line description of what was cut;
-2. `ceiling` and a colon, then what it does not handle;
-3. `trigger` and a colon, then what should prompt revisiting it.
-
-Both named fields are REQUIRED. The marker in tracked code is the durable record.
-
-A hand-maintained CENSUS - a count a human wrote down that the code has to keep
-true - is marked the same way, on ONE line at the site that asserts it. The
-marker is the token `CADENCE-CENSUS` followed immediately by a colon, then the
-id of its row in `cadence-core/bin/lib/census-registry.mjs`, then ` | `, then
-`asserts` and a colon, then one line naming what the assertion pins. A marker
-missing its id or its `asserts` clause is named as malformed rather than
-dropped. A marked site whose id NO registry row names reddens the suite, so the
-row is added in the commit that plants the marker. Everything else about
-censuses is in `census-registry.mjs`.
-
-Documentation about either token describes the fields in prose, as this section
-does, and never writes a literal marker line: one would be a real marker.
+- Cadence's own files: `${CLAUDE_PLUGIN_ROOT}/cadence-core/`.
+- The project's records: `.planning/` at the repository's root, with the agile
+  records under `.planning/agile/`. What scripts and gates keep is in
+  `.planning/records/`, a story's records sit beside its file, and a task's sit in
+  the task's folder.
+- `.planning/records/state.json` says which path the project is on. Only scripts
+  write it.
 
 ## Config resolution
 
-The only correct read is the seam - one call for every key the workflow uses:
-`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get <key> ...`.
-It layers repo (.planning/config.json) over the user-global file over the
-schema defaults, so a raw file read sees at most one layer. Read only the keys
-you need. Unknown keys are ignored, never fatal.
+Read settings with one call that names every key you need:
+`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get <key> ...`. It puts the
+project's file over the user's file over the defaults, which reading one file by
+hand doesn't. A key the schema doesn't have fails the whole call, so fix the name
+and run it again.
 
 ## Caller-derived text
 
-- The derivation test, asked once per value: is it derived from agent output or
-  repository content, rather than authored by the workflow itself? If yes, it
-  reaches the seam as a PATH - write it to a scratch file and pass
-  `--<field>-file <path>` (or `-F <path>` at the one `git tag` site). A
-  double-quoted shell word carrying `$(...)` or a backtick executes before Node
-  starts, and a path cannot.
-- If no, it stays inline: a slash command, an enum word, a template the workflow
-  composed itself, or a human typing at a shell.
-- No site decides this for itself. Every one is classified in
-  `cadence-core/bin/lib/text-transport.mjs`, and self-verify reports a site the
-  register does not classify - so a NEW site is registered, not argued.
+Text that came from an agent, a file, a commit or a forge goes to a script as a path:
+write it to a scratch file with the Write tool and pass `--<field>-file <path>`, or
+`-F <path>` for `git tag` and `git commit`. Inside double quotes the shell runs
+`$(...)` and backticks before the script ever starts, and a path can't do that.
+
+Text the command wrote itself goes inline: a fixed word, a template, or something the
+user typed at a shell.
 
 ## Bulk tool output
 
-- The size test, asked once per tool call a prose site PRESCRIBES: does that
-  call's own measured response cross 10,000 bytes? If yes, then its output
-  rides a file, not the transcript: redirect the call into a scratch path
-  inside THIS RUN's own directory (`> "$D/<name>"`, where `D` is a directory
-  this run made with `mktemp -d`) and hand the transcript a DIGEST of what the
-  step actually needs.
-- The directory is made for the run with this template, never a shared name:
-  `D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")"`, and everything the step
-  writes goes inside it. The argument-less spelling is GNU-only. Leave the
-  directory for the operating system's tmp reaping; never `rm -rf` a path the
-  step computed.
-- The conversion is a shell redirect plus a targeted read-back - never a new
-  seam, flag or subcommand. Read back only the fields the step prints or
-  branches on, one at a time, never the scratch file WHOLE. The file is the
-  model's own scratch, never a project record.
-- When the write and the read-back share ONE Bash invocation, chain both to the
-  directory-making call with `&&`, so the read-back never runs on a failed
-  write.
-- When they are SPLIT across two fenced blocks, a shell variable cannot carry
-  it - the Bash tool persists the working directory and not shell state. So the
-  writing block ECHOES the directory once, and beside it a run TOKEN it also
-  wrote into that directory; the later block carries both as literals, a path
-  and never a `$(...)`, per Caller-derived text above. The later block compares
-  the directory's token file against the token it was handed and refuses when
-  they differ, since an earlier run's well-formed file still resolves. Compare
-  against an id carried independently of the file, never one read out of it.
-- A read-back REFUSES rather than answering from a file it could not trust. It
-  names `scratch-unreadable` on stderr and exits non-zero when the file cannot
-  be read or parsed, `scratch-shape` when the field the step needs is absent,
-  and `scratch-stale` when the token does not match. No default may stand in for
-  a missing value: `(r.outcomes||[]).length` answers `0` and
-  `JSON.stringify({a:r.a})` prints `{}`, and both read as an answer. At a
-  blocking gate a refusal is NEITHER verdict: it goes to that gate's
-  STOP-and-ask arm.
-- If no, the call stays inline: a response under the threshold, a form its own
-  flags already bound (`--stat`, `--name-only`), a call another agent runs in
-  its own context.
-- No site decides this for itself. Every one is classified in
-  `cadence-core/bin/lib/bulk-output.mjs` with its measured figure, and the
-  per-run path and the read-back's refusal are held at every site by
-  `cadence-core/bin/lib/scratch-path.mjs`; self-verify reports a site that
-  either one leaves unclassified or unguarded - so a NEW site is registered,
-  not argued.
+When a call's output is over about 10,000 bytes, its output rides a file, not the
+transcript: redirect it (`> "$D/<name>"`, where `D` is a directory this run made) and
+read back only the fields the step uses.
+
+- Make the directory once for the run:
+  `D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")"`. Other runs share the temp folder,
+  so never use a fixed name there. Leave the directory for the system to clean up,
+  and never `rm -rf` a path a step computed.
+- When one command both writes and reads back, join them with `&&`, so nothing reads
+  after a failed write.
+- Shell variables don't last from one command to the next. When a later command reads
+  the file, have the first print the directory and a token it also saved inside, and
+  use both printed values. The later command compares the token, because a file left
+  by an earlier run would still open.
+- A read-back stops when it can't trust the file: `scratch-unreadable` when it can't
+  be read or parsed, `scratch-shape` when the field isn't there, `scratch-stale` when
+  the token differs. Never fill in a default, because an empty list reads as a real
+  answer. At a blocking gate this counts as neither a pass nor a fail, so ask.
+
+A call its own flags keep short (`--stat`, `--name-only`), or one that runs in another
+agent's context, stays inline.
 
 ## Parallel work
 
-Ordering a workflow's STEPS does not serialize the CALLS inside them. When a
-step's inputs are known-path, read-only, and mutually independent - several
-file Reads, a `git` probe, a seam `get` whose result nothing else in the batch
-consumes - issue them as parallel tool calls in ONE message. Serialize only a
-call that consumes a prior call's output (a `git diff <a>..<b>` that needs
-hashes a read just produced, a follow-up read whose path a first call
-computed). A numbered list in a workflow is evaluation order, not a
-one-call-per-turn mandate.
+Numbered steps give the order things are decided in. Calls inside them that don't
+need each other's answers go out together in one message.
 
-## Subagents and reviews
+## Reporting
 
-- Host-runtime specifics live in the three portability seams and nowhere else:
-  `references/seams.md` is the router that names them and the one file each
-  call Reads. No workflow or skill inlines a host-specific alternative beside
-  a seam's binding.
-- Spawn agents only through the spawn-agent seam
-  (references/seam-spawn-agent.md).
-- Every second opinion goes through the review trigger interface
-  (references/review-triggers.md). No skill embeds its own reviewer loop.
-
-## Reporting style
-
-- The "safe to /clear first" closer: when a command's durable output is on
-  disk (and committed where config says so), its done-report says so in one
-  line naming WHAT survives the clear, then marks it with `clear-point.mjs`.
-- Terse completion reports: what changed, commit hash(es), files touched.
-- No next-step menus unless the workflow genuinely forks. One suggestion max.
+- Say what changed, the commit hashes and the files.
+- When everything the command produced is saved, and committed where the config says
+  so, say in one line that it is safe to `/clear` and what survives it, and mark it
+  with `clear-point.mjs`.
+- Suggest at most one next step, unless the work really forks.

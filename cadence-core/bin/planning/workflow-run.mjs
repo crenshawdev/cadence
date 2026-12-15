@@ -17,7 +17,7 @@ import {
   isWaveRun, joinJournal, journalReturns, mapRun, mergeAnswers, parseAnswers, parsePlanList, parseRun, parseWave,
 } from '../lib/workflow-run.mjs';
 
-/** A provider's teed envelope is one JSON line, so this is generous. */
+/** A provider's saved reply is one JSON line, so this is generous. */
 const MAX_ENVELOPE_BYTES = 1024 * 1024;
 
 /**
@@ -55,19 +55,24 @@ function loadAnswers(outDir, answersFile) {
 }
 
 /**
- * Each provider voice's envelope as parsed from the file the wrapper teed it to, null where it can't be read as JSON.
+ * Each provider voice's envelope as parsed from the file outside-review wrote, null where it can't be read as JSON.
  * @param {any} run a run `parseRun` accepted
  * @returns {Map<string, any>}
  */
 function readEnvelopes(run) {
   const found = new Map();
   for (const v of run.result.voices) {
-    // a voice that did not run may still carry what its provider teed before the wrapper failed to answer
+    // a voice that did not run may still carry what its provider saved before the wrapper failed to answer
     if (typeof v.envelope !== 'string' || !v.envelope.trim()) continue;
     const r = readCapped(v.envelope, MAX_ENVELOPE_BYTES);
     /** @type {any} */
     let parsed = null;
     try { parsed = r.text === null ? null : JSON.parse(r.text); } catch { /* an unreadable envelope falls back to the agent's return */ }
+    if (Array.isArray(parsed?.voices)) {
+      const row = parsed.voices.find((entry) => entry?.voice === v.voice);
+      parsed = row?.returned ? { ...row, ok: true, findings: row.returned.findings }
+        : { ok: false, reason: row?.reason || 'missing provider reply' };
+    }
     found.set(v.voice, parsed);
   }
   return found;

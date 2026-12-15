@@ -8,7 +8,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import {
-  RISK_DIFF_MAX_BUFFER, fail, judgeRepo, ok, planKey, resolveIndex, resolveRange, resolveRef, riskRef,
+  RISK_DIFF_MAX_BUFFER, fail, judgeRepo, ok, planKey, resolveRange, riskRef,
   routeLadder, taskPhase,
 } from './core.mjs';
 import { isPlainObject, mergeLayers } from '../lib/config-merge.mjs';
@@ -108,27 +108,12 @@ function cmdRiskCheckRun(dir, opts) {
     plan = parsedPlan.key;
   }
 
-  // a scope is `--base <ref> --head <ref>` for a committed range or `--base <ref> --staged` for the index
-  // neither end is defaulted: a defaulted head is a range the caller never stated, and this record is the evidence
-  // `--staged` is read by presence, so the contract declares it boolean
+  // Both refs are evidence of what the caller checked.
   const base = riskRef(opts.base);
   const head = riskRef(opts.head);
-  const staged = 'staged' in opts;
-  // both spellings is a malformed call, not a precedence question: picking one answers for a scope nobody asked about
-  // tests `'head' in opts`, not the validated head, so a flag-shaped `--head` beside `--staged` is refused, not dropped
-  if ('head' in opts && staged) {
-    return fail('bad-args',
-      'risk-check run takes --head <ref> or --staged, never both - they are two spellings of one'
-      + ' scope',
-      'drop whichever one this check does not cover - --head <ref> for a committed range, --staged'
-      + ' for the index against --base - then re-run this check');
-  }
-  if (!base || (!head && !staged)) {
-    return fail('bad-args',
-      'risk-check run needs --base <ref> and then one of --head <ref> or --staged, with neither'
-      + ' ref opening with `-`',
-      'name the scope this check covers - --head <ref> for a committed range, or --staged for the'
-      + ' index against --base - then re-run this check');
+  if (!base || !head) {
+    return fail('bad-args', 'risk-check run needs --base <ref> and --head <ref>, neither opening with `-`',
+      'name both ends of the committed range and run this check again');
   }
 
   // before the surface read and the append: a refused --repo leaves no record, as a bad --surfaces token leaves none
@@ -187,53 +172,19 @@ function cmdRiskCheckRun(dir, opts) {
   let diffError = null;
   // ids for the caller's refs, resolved before any read: status compares ids, not spellings
   // a failed ref keeps the other end's id: resolveRange returns '' for the end git couldn't name, so only it is null
-  let baseId = null;
-  let headId = null;
-  /** the staged scope's second end, null on a ref range: the index has no commit id, so `git write-tree` names it
-   * @type {string|null} */
-  let indexId = null;
-  /**
-   * The `git diff` argv this scope names, or null when it didn't resolve and there's nothing to read.
-   * Built per arm and read once so both scopes share one catch, which also holds the `planning-detail-sites` census.
-   * `-C top` reads the repo and not the cwd, ids and not spellings, and the trailing `--` stops a ref becoming a path.
-   * `--no-ext-diff --no-textconv`: a `diff=<driver>` attribute in a cloned repo can print nothing and fake a clear.
-   * @type {string[] | null}
-   */
-  let diffArgs = null;
-  if (staged) {
-    // staged sits before resolveRange so that function never learns a staged spelling; the index isn't a commit
-    // resolveRef is the single-ref half resolveRange is built on, so both arms share one refusal vocabulary
-    // the scope is the index against the base: the gate fires before the commit, so unadded worktree files are outside
-    // the diff names the index by the write-tree object and not `--cached`, for the reason below
-    const b = resolveRef('base', base, clone.top);
-    baseId = b.id || null;
-    if (!b.ok) diffError = b.error;
-    else {
-      // the index id is taken before the body is read: a record keyed by the base alone satisfied any later index
-      // the body comes from that same tree, never `--cached`: two reads of the live index leave a swap window
-      // an index git can't name fails like a bad ref: no read and a `no-diff` refusal, as its record could never match
-      const ix = resolveIndex(b.top);
-      indexId = ix.id || null;
-      if (!ix.ok) diffError = ix.error;
-      else {
-        diffArgs = ['-C', b.top, 'diff', '--no-ext-diff', '--no-textconv', ...projectPrefixes(clone.repo), b.id, ix.id, '--'];
-      }
-    }
-  } else {
-    const range = resolveRange(base, head, clone.top);
-    baseId = range.base || null;
-    headId = range.head || null;
-    if (!range.ok) diffError = range.error;
-    else {
-      diffArgs = ['-C', range.top, 'diff', '--no-ext-diff', '--no-textconv', ...projectPrefixes(clone.repo), baseId, headId, '--'];
-    }
-  }
-  if (diffArgs) {
+  const range = resolveRange(base, head, clone.top);
+  const baseId = range.base || null;
+  const headId = range.head || null;
+  if (!range.ok) diffError = range.error;
+  else {
+    // Read from the repository root with resolved IDs and end options before paths.
+    // A clone can use a diff driver or textconv to hide changes.
+    const diffArgs = ['-C', range.top, 'diff', '--no-ext-diff', '--no-textconv', ...projectPrefixes(clone.repo), range.base, range.head, '--'];
     try {
       body = execFileSync('git', diffArgs,
         { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: RISK_DIFF_MAX_BUFFER });
     } catch (e) {
-      // redacted like cmdLeaseCheck's no-staged-set detail, since a git failure can carry a remote URL with credentials
+      // A git failure can carry a remote URL with credentials.
       diffError = redactUrl(e && e.message ? e.message : String(e));
     }
   }
@@ -251,13 +202,9 @@ function cmdRiskCheckRun(dir, opts) {
     ...(clone.repo === null ? {} : { repo: clone.repo }),
     // both spellings and both ids, written even when null, so an unresolved run is visibly unidentifiable
     base,
-    // null on the staged arm: the index isn't a commit, and an `undefined` flag would drop the field a reader checks
-    head: staged ? null : head,
+    head,
     base_id: baseId,
     head_id: headId,
-    // only the staged arm writes these, so a row without them reads as a ref range; index_id rides the same spread
-    // written even when null, like the ids above, so a staged record the gate can never match says so
-    ...(staged ? { staged: true, index_id: indexId } : {}),
     checked: scan.checked,
     categories: scan.categories,
     // tokens on the record, `{category, signal}` pairs on the envelope: the record is counted, the fire site needs why
@@ -275,10 +222,9 @@ function cmdRiskCheckRun(dir, opts) {
     ...(plan === undefined ? {} : { plan }),
     ...(clone.repo === null ? {} : { repo: clone.repo }),
     base,
-    head: staged ? null : head,
+    head,
     base_id: baseId,
     head_id: headId,
-    ...(staged ? { staged: true, index_id: indexId } : {}),
     checked: scan.checked,
     categories: scan.categories,
     matches: scan.matches,
@@ -290,10 +236,7 @@ function cmdRiskCheckRun(dir, opts) {
   // a range that couldn't be read is never ok, so a caller can't take "git refused" for "clean"
   if (diffError !== null) {
     return emit({ ok: false, reason: 'no-diff', detail: diffError, ...envelope,
-      hint: staged
-        ? 'name a --base this repository can resolve, then re-run this check - git could not read'
-          + ' the index against it, so nothing here says the staged change is clean'
-        : 'name a --base and --head this repository can resolve, then re-run this check - git'
+      hint: 'name a --base and --head this repository can resolve, then re-run this check - git'
           + ' could not read the range, so nothing here says the diff is clean' });
   }
   return ok(envelope);
@@ -304,15 +247,8 @@ const RISK_TRIGGER = 'risk_surface';
 /** Appended in place of a check for a plan that landed no commits, so status reads that row as `skipped`. */
 const RISK_SKIP_EVENT = 'risk_check_skipped';
 
-/**
- * The five `outcome` events a risk_surface fire can settle at, all accepted by `risk-check status` as proof:
- * `adjudication` (survivors reported), `rearm` (narrowed second round), `gate_pass` (nothing blocker/high),
- * `override` (user cleared a FAIL, reason on file) and `deferral` (a deferred gate queued what it found).
- * `gate_pass` exists because a clean pass wrote nothing, so a matched clean range could never clear.
- * `deferral` has its own name: `gate_pass` reads as clean in every recount, and `override` is the manufactured clear.
- * Producers: references/triage-gate.md and references/review-triggers.md.
- */
-const FIRE_RECEIPTS = ['adjudication', 'rearm', 'gate_pass', 'override', 'deferral'];
+// Starting the re-check spends the round. Only its outcome can settle the range.
+const FIRE_RECEIPTS = ['adjudication', 'gate_pass', 'override'];
 
 function cmdRiskCheckStatus(dir, opts) {
   const agile = agileScope('risk-check status', dir, opts);
@@ -322,11 +258,8 @@ function cmdRiskCheckStatus(dir, opts) {
   const n = parsedPhase.value;
 
   // a named range is all or none: a plan number alone isn't a range identity, and a partial one reads as the wide answer
-  // all of it is `--plan <k> --base <ref>` plus one scope, `--head <ref>` or `--staged`, since run records both
-  // on the sprint form the story stands where --plan does
   const named = (f) => (f === 'plan' && agile ? agile.story !== undefined : f in opts);
-  const given = ['plan', 'base', 'head', 'staged'].filter(named);
-  const staged = 'staged' in opts;
+  const given = ['plan', 'base', 'head'].filter(named);
   const planFlag = agile ? '--story' : '--plan';
 
   // judged like `run`'s, before anything is read: the value reaches `git -C`
@@ -336,22 +269,16 @@ function cmdRiskCheckStatus(dir, opts) {
   if (clone.repo !== null && !given.length) {
     return fail('bad-args',
       'risk-check status --repo says where --base and --head are read, so it goes with the named range'
-      + ` (${agile ? '--story <file>' : '--plan <k>'} --base <ref> and one of --head <ref> or --staged)`,
-      `name the range in that clone with ${planFlag}, --base and one scope, or drop --repo for the`
+      + ` (${agile ? '--story <file>' : '--plan <k>'} --base <ref> --head <ref>)`,
+      `name the range in that clone with ${planFlag}, --base and --head, or drop --repo for the`
       + ` ${agile ? 'sprint' : 'task'}-wide answer, which has no repository`);
   }
-  /** @type {{plan: string, base: string, head: string|null, base_id: string,
-   *   head_id: string|null, repo?: string, staged?: boolean, index_id?: string|null} | null} */
+  /** @type {{plan: string, base: string, head: string, base_id: string, head_id: string, repo?: string} | null} */
   let wanted = null;
   if (given.length) {
-    const scopes = ['head', 'staged'].filter((f) => f in opts);
-    if (!named('plan') || !('base' in opts) || scopes.length !== 1) {
-      return fail('bad-args',
-        `risk-check status takes ${agile ? '--story <file>' : '--plan <k>'} --base <ref> and exactly one of --head <ref> or`
-        + ' --staged, or none of the four',
-        `send ${planFlag} and --base with ONE scope - --head <ref> for a committed range, --staged for`
-        + ` the index against --base - or none of them for the ${agile ? 'sprint' : 'task'}-wide answer; a half-named`
-        + ' range would report on a record some other range left');
+    if (given.length !== 3) {
+      return fail('bad-args', `risk-check status takes ${planFlag}, --base <ref> and --head <ref> together`,
+        'name the complete range or omit all three for the wide answer');
     }
     // the same predicate risk-check run reads, so enforce and report can't disagree on what a key is
     const parsedPlan = agile ? { ok: true, key: agile.story } : requirePlanKey(opts.plan);
@@ -361,63 +288,21 @@ function cmdRiskCheckStatus(dir, opts) {
       'send the key the work ran under, a task\'s slug, then re-run');
     }
     const base = riskRef(opts.base);
-    const head = staged ? null : riskRef(opts.head);
-    if (!base || (!staged && !head)) {
-      return fail('bad-args',
-        'risk-check status needs --base <ref>, and --head <ref> unless --staged names the scope,'
-        + ' with neither ref opening with `-`',
-        'name the scope you are asking about, as refs this repository can resolve - --base <ref>'
-        + ' --head <ref>, or --base <ref> --staged - then re-run this check');
+    const head = riskRef(opts.head);
+    if (!base || !head) {
+      return fail('bad-args', 'risk-check status needs --base <ref> and --head <ref>, neither opening with `-`',
+        'name both ends of the committed range and run this check again');
     }
-    // ids are the identity, so the asked range resolves here; an unresolvable ref is a refusal, never a match
-    // a staged ask resolves only its base; head_id stays null, which keeps staged and ref-range rows apart below
-    let baseId;
-    let headId = null;
-    let indexId = null;
-    if (staged) {
-      const b = resolveRef('base', base, clone.top);
-      // the staged scope has two ends, the index second: a base-only match is the hole an unscanned index slipped in
-      // one refusal for both: a bad `--base` answers with its own detail, an unnameable index names `index`
-      const ix = b.ok ? resolveIndex(b.top) : { ok: false, id: '', error: b.error };
-      if (!ix.ok) {
-        return emit({
-          ok: false,
-          reason: 'unresolved-range',
-          phase: n,
-          plan: parsedPlan.key,
-          base,
-          head: null,
-          staged: true,
-          detail: ix.error,
-          hint: b.ok
-            ? 'git could not name this repository\'s index, so there is no staged scope to ask'
-              + ' about - an unmerged index has no single identity, so finish or abort the merge'
-              + ' and re-run this check'
-            : 'name a --base this repository can resolve, then re-run this check',
-        });
-      }
-      baseId = b.id;
-      indexId = ix.id;
-    } else {
-      const resolved = resolveRange(base, head, clone.top);
-      if (!resolved.ok) {
-        return emit({
-          ok: false,
-          reason: 'unresolved-range',
-          phase: n,
-          plan: parsedPlan.key,
-          base,
-          head,
-          detail: resolved.error,
-          hint: 'name a --base and --head this repository can resolve, then re-run this check',
-        });
-      }
-      baseId = resolved.base;
-      headId = resolved.head;
+    // Match commit IDs so a moved ref cannot reuse an earlier check.
+    const resolved = resolveRange(base, head, clone.top);
+    if (!resolved.ok) {
+      return emit({
+        ok: false, reason: 'unresolved-range', phase: n, plan: parsedPlan.key, base, head, detail: resolved.error,
+        hint: 'name a --base and --head this repository can resolve, then re-run this check',
+      });
     }
-    wanted = { plan: parsedPlan.key, base, head, base_id: baseId, head_id: headId,
-      ...(clone.repo === null ? {} : { repo: clone.repo }),
-      ...(staged ? { staged: true, index_id: indexId } : {}) };
+    wanted = { plan: parsedPlan.key, base, head, base_id: resolved.base, head_id: resolved.head,
+      ...(clone.repo === null ? {} : { repo: clone.repo }) };
   }
 
   // one reader of the record, through renderTrace
@@ -451,10 +336,6 @@ function cmdRiskCheckStatus(dir, opts) {
       head_id: typeof e.head_id === 'string' && e.head_id ? e.head_id : null,
       // null is the project's own repository: a record answers an ask only when both name the same one
       repo: typeof e.repo === 'string' && e.repo ? e.repo : null,
-      // `=== true` because a ref-range row has no such field; it keeps the two scopes from satisfying each other
-      staged: e.staged === true,
-      // the index a staged record was written over; null on a ref range or an older row, and null never matches
-      index_id: typeof e.index_id === 'string' && e.index_id ? e.index_id : null,
       // `=== true` and never truthiness: an older seam wrote neither field, and an absent verdict isn't a passing one
       checked: e.checked === true,
       inconclusive: e.inconclusive === true,
@@ -486,10 +367,9 @@ function cmdRiskCheckStatus(dir, opts) {
   /**
    * The fire's own receipts, keyed by plan.
    * "The detector ran" and "the fire happened" are different claims; proving only the first passed a skipped fire.
-   * Five event names, the five outcomes a fire can reach; FIRE_RECEIPTS is the list.
    * The trigger is read off the structured `trigger` field, never parsed out of `detail`, where it has four spellings.
    * Each receipt carries the range it settled, so a later range can't ride an earlier fire.
-   * @type {{key: string, sha: string|null, base: string|null}[]}
+   * @type {{key: string, repo: string|null, sha: string|null, base: string|null}[]}
    */
   const receipts = [];
   for (const e of r.events) {
@@ -500,7 +380,7 @@ function cmdRiskCheckStatus(dir, opts) {
       const why = typeof e.detail === 'string' ? e.detail.trim() : '';
       if (!why) continue;
     }
-    receipts.push({ key: planKey(e.plan), sha: typeof e.sha === 'string' ? e.sha : null, base: typeof e.base === 'string' ? e.base : null });
+    receipts.push({ repo: e.repo ?? null, key: planKey(e.plan), sha: typeof e.sha === 'string' ? e.sha : null, base: typeof e.base === 'string' ? e.base : null });
   }
 
   /**
@@ -514,7 +394,7 @@ function cmdRiskCheckStatus(dir, opts) {
     return x.length >= 7 && y.startsWith(x);
   };
   // both ends required: a receipt with no `--base` matching on head alone let a fire over B..C settle A..C
-  const settledBy = (/** @type {any} */ rc, /** @type {any} */ f) => shaMatches(rc.sha, f.head_id) && shaMatches(rc.base, f.base_id);
+  const settledBy = (/** @type {any} */ rc, /** @type {any} */ f) => rc.repo === f.repo && shaMatches(rc.sha, f.head_id) && shaMatches(rc.base, f.base_id);
   // every fired record this row answers for needs its own receipt
   const settles = (/** @type {string} */ k, /** @type {any[]} */ satisfying) =>
     satisfying
@@ -523,26 +403,22 @@ function cmdRiskCheckStatus(dir, opts) {
 
   /**
    * One owed or asked range's state. Commit ids on both sides: comparing spellings let a record under `--head HEAD`
-   * satisfy a later, wider one. A staged ask matches a staged row only, and its index is the second end.
+   * satisfy a later, wider one.
    * An owed range a later dispatch extended is answered by its halves' records, chained end to end.
-   * @param {{plan: string, base: string, head: string|null, base_id: string, head_id: string|null, repo?: string,
-   *   staged?: boolean, index_id?: string|null}} asked @param {boolean} [owedRange]
+   * @param {{plan: string, base: string, head: string, base_id: string, head_id: string, repo?: string}} asked @param {boolean} [owedRange]
    */
   const judge = (asked, owedRange = false) => {
     const k = planKey(asked.plan);
     const found = byPlan.get(k) || [];
-    const sameRange = (/** @type {any} */ f) => f.repo === (asked.repo ?? null) && (asked.staged
-      ? f.staged && f.base_id !== null && f.base_id === asked.base_id
-        && f.index_id !== null && f.index_id === asked.index_id
-      : !f.staged && f.base_id !== null && f.head_id !== null
-        && f.base_id === asked.base_id && f.head_id === asked.head_id);
+    const sameRange = (/** @type {any} */ f) => f.repo === (asked.repo ?? null)
+      && f.base_id === asked.base_id && f.head_id === asked.head_id;
     // only a record whose read succeeded can satisfy the gate; the rest are reported so an attempt isn't an absence
     const exact = found.filter((f) => f.checked && sameRange(f));
     const satisfying = exact.length || !owedRange ? exact : chainOf(asked, found.filter((f) => f.checked)) || [];
     const fired = satisfying.some((f) => f.matches.length > 0 || f.inconclusive || f.matched_unnamed);
-    // a skip never answers a staged ask, whose index is unread, and only stands in for a range of one commit
+    // A skip only stands in for an empty range.
     const skipped = skipsByPlan.get(k) || [];
-    const skipMatches = (/** @type {{sha: string}} */ sk) => !asked.staged && asked.base_id !== null
+    const skipMatches = (/** @type {{sha: string}} */ sk) => asked.base_id !== null
       && asked.base_id === asked.head_id && shaMatches(sk.sha, asked.base_id);
     const state = satisfying.length
       ? (fired && !settles(k, satisfying) ? 'unfired' : 'recorded')
@@ -565,7 +441,7 @@ function cmdRiskCheckStatus(dir, opts) {
     /** @type {Map<string, any[]>} */
     const from = new Map();
     for (const f of usable) {
-      if (f.staged || !f.base_id || !f.head_id || f.repo !== (asked.repo ?? null)) continue;
+      if (!f.base_id || !f.head_id || f.repo !== (asked.repo ?? null)) continue;
       if (!from.has(f.base_id)) from.set(f.base_id, []);
       from.get(f.base_id).push(f);
     }
@@ -584,7 +460,7 @@ function cmdRiskCheckStatus(dir, opts) {
     return walk(asked.base_id);
   }
 
-  const same = (/** @type {any} */ o) => wanted !== null && !wanted.staged && planKey(o.plan) === planKey(wanted.plan)
+  const same = (/** @type {any} */ o) => wanted !== null && planKey(o.plan) === planKey(wanted.plan)
     && o.first === wanted.base_id && o.last === wanted.head_id && (o.repo ?? null) === (wanted.repo ?? null);
   // an owed range's row carries its ends and a named ask nobody recorded carries only `wanted`, so the shapes differ
   /** @type {({plan: string, state: string} & Record<string, unknown>)[]} */
@@ -619,7 +495,7 @@ function cmdRiskCheckStatus(dir, opts) {
       // the --phase form refuses a sprint's file, so the sprint form's hint names the flags that take it
       hint: unfiredOnly
         ? `fire the blocking ${RISK_TRIGGER} review for each ${agile ? 'story' : 'plan'} listed and record its outcome`
-          + ` (one of ${FIRE_RECEIPTS.join(', ')}) naming that ${agile ? 'story' : 'plan'} and its range with --base and --sha,`
+          + ` (one of ${FIRE_RECEIPTS.join(', ')}) naming that ${agile ? 'story' : 'plan'} and its range with --base and --sha (also --repo for a clone),`
           + ' then re-run this check'
         : agile
           ? `run risk-check run --sprint ${opts.sprint} --story <file> --base <ref> --head <ref>`
@@ -637,6 +513,7 @@ function cmdRiskCheckStatus(dir, opts) {
 }
 
 function cmdRiskCheck(dir, sub, opts) {
+  if ('staged' in opts) return fail('bad-args', 'risk-check only checks commits', 'use --base <ref> --head <ref>');
   if (sub === 'run') return cmdRiskCheckRun(dir, opts);
   if (sub === 'status') return cmdRiskCheckStatus(dir, opts);
   return fail('usage', 'risk-check <run|status>');

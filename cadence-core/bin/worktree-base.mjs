@@ -83,12 +83,12 @@ function resolveBaseRef(dir) {
     if (found === null) continue;
     if (found === SAFE_BASE_REF) {
       emit({ ok: true, baseRef: found, source: file, parallelSafe: true,
-        reason: 'head: worktrees fork from the local HEAD, so this phase\'s unpushed CONTEXT and PLAN files are in them' });
+        reason: 'head: worktrees fork from the local HEAD, so they include local sprint commits' });
       return;
     }
     if (found === DEFAULT_BASE_REF) {
       emit({ ok: true, baseRef: found, source: file, parallelSafe: false,
-        reason: 'fresh: worktrees fork from the remote default branch, so unpushed CONTEXT and PLAN files are missing from them - set worktree.baseRef to "head" (/cad-config offers it) or run sequentially' });
+        reason: 'fresh: worktrees fork from the remote default branch, so they can lack local sprint commits - set worktree.baseRef to "head" (/cad-config offers it) or run sequentially' });
       return;
     }
     emit({ ok: true, baseRef: found, source: file, parallelSafe: false,
@@ -97,7 +97,7 @@ function resolveBaseRef(dir) {
   }
 
   emit({ ok: true, baseRef: DEFAULT_BASE_REF, source: 'default', parallelSafe: false,
-    reason: 'unset everywhere in the settings cascade, so the "fresh" default applies: worktrees fork from the remote default branch and lack this phase\'s unpushed CONTEXT and PLAN files - set worktree.baseRef to "head" (/cad-config offers it) or run sequentially' });
+    reason: 'unset everywhere in the settings cascade, so the "fresh" default applies: worktrees fork from the remote default branch and can lack local sprint commits - set worktree.baseRef to "head" (/cad-config offers it) or run sequentially' });
 }
 
 // --- dispatch ----------------------------------------------------------------

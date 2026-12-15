@@ -70,15 +70,11 @@ function site(surface, shape, call, bytes, measured, transport, reason) {
   return Object.freeze({ surface, shape, call, bytes, measured, transport, ...(reason === undefined ? {} : { reason }) });
 }
 
-// every trace render, recall and git diff figure was taken on 2026-08-17, so their builders fix the date
-/** @param {string} surface @param {string} call @param {number} bytes */
-const traceRenderSite = (surface, call, bytes) => site(surface, 'trace render', call, bytes, '2026-08-17', 'redirect');
+// every recall and git diff figure was taken on 2026-08-17, so their builders fix the date
 /** @param {string} surface @param {string} call @param {string} reason */
 const recallSite = (surface, call, reason) => site(surface, 'recall', call, 8617, '2026-08-17', 'none', reason);
 /** @param {string} surface @param {string} call @param {'redirect'|'file'|'none'} transport @param {string} [reason] */
 const gitDiffSite = (surface, call, transport, reason) => site(surface, 'git diff', call, 'unbounded', '2026-08-17', transport, reason);
-/** @param {string} surface @param {string} reason */
-const reviewerDiffSite = (surface, reason) => gitDiffSite(surface, 'git diff --cached', 'none', reason);
 
 /**
  * The register: one row per examined site. surface is a root-relative POSIX path, shape the watched shape's id, call
@@ -92,43 +88,15 @@ const reviewerDiffSite = (surface, reason) => gitDiffSite(surface, 'git diff --c
  *   transport: 'redirect'|'file'|'none', reason?: string}>}
  */
 export const BULK_OUTPUT = Object.freeze([
-  // --- trace render: the one converted site ---------------------------------
-  // it redirects to a scratch path and reads back only what its step branches on; the row keeps
-  // matching the converted call, so deleting the redirect is a reported regression
-  // moved with the blocking re-arm's read-back when triage-gate.md became a router
-  traceRenderSite('cadence-core/references/triage-gate-blocking.md', 'trace render (--sprint <sprint> | --phase 0)', 14857),
-
-  // --- recall: its consumer and the reference that documents the envelope ----
-  recallSite('cadence-core/workflows/debug.md', 'recall "<key terms from the symptom / bug description>"',
-    'under the 10,000-byte threshold, and the step branches on the hits themselves - a digest of a recall result is the recall result'),
+  recallSite('cadence-core/workflows/debug.md', "recall '<words from the symptom>'",
+    'under the 10,000-byte threshold, and the step uses the hits themselves'),
   recallSite('cadence-core/references/recall.md', 'recall "<terms>"',
-    'the reference that documents the envelope rather than a step that spends it - the call is written to show what one JSON line holds, and it is under the threshold either way'),
+    'the reference shows what one call answers, and it is under the threshold'),
 
-  // --- config catalog: the sentence match ------------------------------------
   site('cadence-core/workflows/config-menu.md', 'config catalog', 'catalog', 60763, '2026-11-08', 'redirect'),
 
-  // These calls write the diff to a file.
-  gitDiffSite('cadence-core/references/review-cross-model.md', 'git diff <base_ref>..<head_ref>', 'redirect'),
-  gitDiffSite('cadence-core/references/review-triggers.md', 'git diff <pre-plan HEAD>..HEAD', 'file',
-    'shape (c) DESCRIBES what the fire site already did - the orchestrator writes the range to a file and passes that path - so the destination is in the sentence rather than on the call'),
-  gitDiffSite('cadence-core/workflows/task.md', 'git diff <the echoed start sha>..HEAD', 'file',
-    'the step writes it to `.planning/tasks/{slug}/risk-task-{slug}.diff` and fires with that path'),
-
-  // --- git diff: the three that describe a call another agent runs -----------
-  // a Task-dispatched reviewer inherits the cwd and re-runs the command in
-  // its own context, so the bytes never reach this transcript
-  // registered anyway, because a row outlives its occurrence and
-  // re-inlining the biggest transport has to read as a regression
-  reviewerDiffSite('cadence-core/references/review-triggers.md',
-    'shape (b) names the command the REVIEWER re-runs in the cwd it inherits, so this surface issues nothing; the second occurrence moved to references/review-cross-model.md with the cold split and carries its own row there'),
-  reviewerDiffSite('cadence-core/references/review-cross-model.md',
-    'the arm names the command the REVIEWER re-runs in the cwd it inherits, and where shape (b) redirects it into the payload scratch file it is that same prescription written again, so this surface issues nothing of its own'),
-  reviewerDiffSite('cadence-core/workflows/debug.md',
-    'a description of the command the reviewer runs in the cwd it inherits, never one this workflow issues'),
-
-  // The conventions reference illustrates a range.
-  gitDiffSite('cadence-core/references/conventions.md', 'git diff <a>..<b>', 'none',
-    'the parallel-work rule\'s own illustration of a call that must be serialized - it prescribes no step and issues nothing, and `git diff` carries no second token the scan could use to tell an illustration from an invocation'),
+  gitDiffSite('cadence-core/references/review-triggers.md', 'git diff <base>..<head>', 'none',
+    'the command a reviewer runs in its own context, so the diff never reaches this transcript'),
 ]);
 
 /** Whitespace, then `>` or `>>`, then something: a redirect, not a placeholder. */
@@ -143,7 +111,7 @@ const NAMED_RE = /^[`,.;:)\]!?]/;
  *   | {form: 'unclear', why: string} | {form: 'named'}}
  */
 function following(rest) {
-  if (rest.trim() === '') {
+  if (rest.trim() === '' || rest.trim() === '\\') {
     return { form: 'unclear', why: 'the call ends its line, so its arguments are on another one' };
   }
   if (NAMED_RE.test(rest)) return { form: 'named' };
@@ -177,6 +145,12 @@ export function bulkOutputIssues(surface, text, rows = BULK_OUTPUT) {
       const forShape = here.filter((r) => r.shape === shape.shape);
       if (seen.form === 'unclear') {
         // The register is the authority; the scan is only how it is applied.
+        // a call registered with no arguments is whole here, and it has lost its redirect
+        if (forShape.some((r) => r.transport === 'redirect' && r.call === m[0])) {
+          issues.push({ kind: CODES.inline, file: surface,
+            detail: `\`${m[0]}\` is registered as riding a scratch file and this line prescribes it with the output in the transcript - restore the redirect and the targeted read-back (cadence-core/references/conventions.md states the rule)` });
+          continue;
+        }
         if (forShape.length) continue;
         issues.push({ kind: CODES.unclear, file: surface,
           detail: `\`${shape.shape}\` is prescribed where the scan cannot delimit it (${seen.why}) and no register row for \`${shape.shape}\` in this surface settles it - add the row rather than leaving the site unreadable` });

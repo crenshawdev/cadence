@@ -217,6 +217,7 @@ export const CONTRACTS = {
     'lease-check': {
       '--sprint': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--story': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--add': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'detect-commands': {
       '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -229,6 +230,7 @@ export const CONTRACTS = {
     'test-policy check': {
       '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--commit': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // a valueless --commit or --wait refuses, or it would silently read as the flag being absent
     'test-policy ci-status': {
@@ -246,20 +248,16 @@ export const CONTRACTS = {
     },
     // The record a /cad-task run leaves under .planning/tasks/<slug>/, so recall and /cad-why can both reach it.
     // --slug is joined onto a directory path, so it's one path segment or nothing written. No declared type states
-    // that, so the seam refuses in its own bad-args vocabulary through lib/task-record.mjs's predicate. --base and
-    // --head are both required, as on risk-check run: a defaulted head is a range the caller never stated.
+    // Both ends are required for a finished record, while --start only reserves a name.
     'task-record': {
       '--slug': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--head': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--start': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--head': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--text': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--text-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // The detection the blocking risk_surface gate fires on, and the record that proves it ran. --surfaces narrows to
-    // the project's set and refuses any token outside the eight. --base is required; a defaulted head is a range
-    // nobody stated. --head is `required: false` because exactly one of --head <ref> and --staged names the scope, an
-    // either-or the four fields can't state. risk-check run refuses both-or-neither. --staged is boolean, so both
-    // axes are fallback.
+    // Both refs are required because the record must identify the commits the caller checked.
     'risk-check run': {
       // --phase is `required: false` because exactly one of --phase 0, a task's, and --sprint <file> names the work; the seam refuses neither
       '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
@@ -269,15 +267,12 @@ export const CONTRACTS = {
       '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--plan': { required: false, type: 'plan-key', value: 'refuse', bare: 'refuse' },
       '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--head': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--staged': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--head': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--surfaces': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       // the ignored nested clone the range was made in, as `story range --repo` names it: the seam reads both refs and the diff there and refuses any other directory
       '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // The completion gate. --sprint alone keeps story-level matching; the optional named range (--plan --base plus
-    // exactly one of --head and --staged) needs a record for that scope, so an earlier narrower range can't satisfy a
-    // later one. --staged mirrors the run row; exactly-one is the seam's check.
+    // A named range needs its own record, so an earlier narrower range cannot satisfy a later one.
     'risk-check status': {
       // --phase is `required: false` for the reason it is on `risk-check run`: a sprint stands in its place
       '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
@@ -288,7 +283,6 @@ export const CONTRACTS = {
       // optional here, required on run: the named range is all-or-none and the seam owns that rule
       '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--head': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--staged': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
       // the ignored nested clone the named range is read in, as on the run row; it goes with the named range, never the sprint-wide answer
       '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
@@ -319,7 +313,7 @@ export const CONTRACTS = {
       '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // The adjudicated gate's REVIEW-<trigger>-<discriminator>.md: Markdown, six headings per survivor. --base and
-    // --head ride the file's header; fireIdentity requires both, as it does for the record and the queue member.
+    // --head ride the file's header; fireIdentity requires both, as it does for the record.
     'review-file': {
       // --phase is `required: false` for the reason it is on `adjudication`: a sprint and a story stand in its place
       '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
@@ -333,6 +327,8 @@ export const CONTRACTS = {
       '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--round': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
       '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // a range made in an ignored nested clone, named as on `adjudication`
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       // the correction face: marks survivor <n> re-ruled, the payload then being {ruling, found} and not the survivors
       '--mark': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
     },
@@ -353,25 +349,17 @@ export const CONTRACTS = {
       // Without it a wave is told by its file.
       '--plans': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the queue member a deferred gate leaves beside its REVIEW file: findings on disk, nothing ruled yet
-    'deferred record': {
-      // --phase is `required: false` for the reason it is on `adjudication`: a sprint and a story stand in its place
+    'rearm-count': {
       '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
       '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--discriminator': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--head': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--round': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // the ignored nested clone the range was made in: both refs resolve there, and the member still lands in the project
+      '--sha': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the queue as a whole: every member with no ADJUDICATION sibling
-    'deferred list': {},
     'trace append': {
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       // --phase is `required: false` because exactly one of --phase 0, a task's, and --sprint <file> names the work; the seam refuses neither
       '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
       // the sprint and story, a file in the agile folder each, standing where --phase and --plan do. The seam
@@ -482,6 +470,11 @@ export const CONTRACTS = {
     },
     reap: {
       '--branch': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
+      '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    release: {
+      '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--version': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     authorized: {},
     // a valueless flag refuses here by name; a missing one or a wrong shape is decideRequest's, with its gate's hint
@@ -491,6 +484,7 @@ export const CONTRACTS = {
     },
     merge: {
       '--forge': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--sha': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--index': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
@@ -503,8 +497,11 @@ export const CONTRACTS = {
       '--branch': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
       '--base': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
       '--merged': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
+      '--sync': { required: false, type: 'boolean', value: 'refuse', bare: 'refuse' },
     },
-    gate: {},
+    gate: {
+      '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
   },
   // forge.mjs decides where issue writes go and issue-check.mjs reads that back at land; --dir is spelled alike on both
   'forge.mjs': {
@@ -573,6 +570,25 @@ export const CONTRACTS = {
     },
     resolve: {},
   },
+  'outside-review.mjs': {
+    '*': {},
+    run: {
+      '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
+      '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--range': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--path': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--against': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--instruction-file': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--out': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--advisory': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--decision': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--provider': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+  },
   'review-provider.mjs': {
     '*': {
       '--key-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -588,6 +604,9 @@ export const CONTRACTS = {
       '--model': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--effort': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'key-check': {
+      '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     'detect-models': {
       '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -652,11 +671,13 @@ export const CONTRACTS = {
     'stage-switch': {},
     // converts a project the 4.5.x agile path made (layout 2), once; a stopped run is finished by the next
     convert: {},
-    // the setup questions still open, read-only, so /cad-agile can ask them before it writes anything
-    setup: {},
+    // Setup can run before the switch and only writes the base when requested.
+    setup: {
+      '--save-base': { required: false, type: 'boolean', value: 'refuse', bare: 'refuse' },
+    },
     // the next step /cad-next takes, read-only, and a refusal while a setup question is open
     step: {},
-    // makes the open release's branch from main, or reuses it; with no release open, --version (v then the number) names the next one and its name is recorded in config
+    // Reuse the release branch or open --version from the configured base and record its name in local Git config.
     'release-branch': {
       '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
@@ -802,7 +823,7 @@ export const CONTRACTS = {
     'sprint ready': {
       '--set': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the build-wave workflow's prep, settle and check (build.md step 5a); the sprint's number is --id
+    // the build-wave workflow's prep, settle and check; the sprint's number is --id
     'sprint wave-prep': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--main-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -813,14 +834,19 @@ export const CONTRACTS = {
       '--stories': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // --round 2 is build-check.md step 11's check after the fix, whose result file is <story>-result-2.json
+    'sprint wave-outside': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // --round 2 is the check after a fix, whose result file is <story>-result-2.json
     'sprint wave-check': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--round': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // build.md step 9's executor dispatch for one story built in the main tree: its brief, resolve and prompt file
+    // the executor dispatch for one story built in the main tree: its brief, resolve and prompt file
     'sprint exec-prompt': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -869,6 +895,7 @@ export const CONTRACTS = {
     'sprint promote': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--lesson': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--commit': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // where the sprint's review stands (D-26), read-only; the sprint's number is --id
@@ -899,13 +926,14 @@ export const CONTRACTS = {
       '--settled': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
     'sprint landing-suite': {
+      '--retry': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // the landing's finish, HEAD on the release branch: merges the commit the suite passed on, sends the stories back and deletes the sprint's branch; it takes the sprint's number and nothing else
     'sprint landing-finish': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // D-35: drops a started landing, its branch and its working files and nothing else, so it can be started again; it takes the sprint's number and nothing else
+    // Keep a copy of a moved sprint branch before dropping the landing branch and working files.
     'sprint landing-drop': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },

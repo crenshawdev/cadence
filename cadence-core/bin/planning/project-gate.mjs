@@ -6,7 +6,7 @@
 
 import { lstatSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fail } from './core.mjs';
+import { ARGV, fail } from './core.mjs';
 import { OLD_PATH, agileDir } from '../lib/agile-paths.mjs';
 import { invalidHint, invalidReason } from '../lib/project-homes.mjs';
 import { REBUILDABLE, emptyState, readState, stampEmpty, statePath } from '../lib/project-state.mjs';
@@ -19,6 +19,9 @@ const there = (path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined
  * @param {string} dir the planning directory the call resolved @returns {boolean}
  */
 export function gateProject(dir) {
+  // Setup scans the source before it can move the planning records.
+  const [command, sub] = ARGV.filter((word, i) => !word.startsWith('--') && !ARGV[i - 1]?.startsWith('--'));
+  if (command === 'detect-surfaces' || command === 'detect-commands' || (command === 'test-policy' && sub === 'render')) return true;
   // no folder, or a file where it belongs, is the handler's to report
   let st = null;
   try { st = statSync(dir); } catch { /* absent */ }

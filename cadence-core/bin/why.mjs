@@ -19,7 +19,8 @@
 // an unreadable planning artifact never fails the query; it adds to warnings[] and thins the join
 'use strict';
 
-import { join as joinPath } from 'node:path';
+import { dirname, join as joinPath, resolve } from 'node:path';
+import { insideRoot } from './lib/contained.mjs';
 import { execFileSync } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import { oldPathArchive } from './lib/agile-paths.mjs';
@@ -32,7 +33,7 @@ import {
 } from './lib/why-query.mjs';
 import { capChain, renderChain } from './lib/why-render.mjs';
 import {
-  buildCommitIndex, buildTaskIndex, buildRecoveredIndex, mergeCommitIndexes,
+  buildCommitIndex, buildTaskIndex, buildStoryIndex, storyDetails, buildRecoveredIndex, mergeCommitIndexes,
   resolveCommit, readPhaseRecords, readAdjudications, rangeMembers,
   touchedPaths, closeOver, archiveSections,
 } from './lib/why-corpus.mjs';
@@ -109,6 +110,7 @@ function brief(m) {
   // a task-tier row carries its slug, how the renderer tells it from a phase directory (never the label)
   // phase and milestone are null there, because a placeholder would print as a number
   if (m.dir.slug) out.slug = m.dir.slug;
+  if (m.dir.story) Object.assign(out, { story: m.dir.story, range: m.range, repo: m.dir.repo });
   return out;
 }
 
@@ -177,6 +179,15 @@ function joinChain(dir, path, index, raws, old) {
     if (join.state !== 'resolved') return { ...e, join };
 
     const phaseDir = index.dirs.find((/** @type {any} */ d) => d.label === join.label);
+    if (join.story) {
+      const adjudications = reviewsIn(phaseDir).map((r) => r.name);
+      if (!memo.has(join.label)) memo.set(join.label, storyDetails(phaseDir, adjudications));
+      const { decision, files } = memo.get(join.label);
+      join.decision = decision;
+      join.review = { ...reviewFor(phaseDir, e.sha), files, adjudications };
+      join.declared = { planFile: join.plan || null, tasks: declaringTasks(phaseDir.plan, path) };
+      return { ...e, join };
+    }
     const key = `${join.label}\x1f${join.plan}`;
     if (!memo.has(key)) memo.set(key, readPhaseRecords(phaseDir, join.plan, dir));
     const records = memo.get(key);
@@ -257,6 +268,15 @@ function positionalQuery(argv) {
  */
 const GIT_FAILED_HINT = 'this query needs a readable git repository: run it inside one, or point --dir at a working tree where `git log` answers, then re-run';
 
+function historyRepo(root, path) {
+  const project = resolve(root);
+  for (let at = dirname(resolve(root, path)); at !== project && at !== dirname(at); at = dirname(at)) {
+    if (!insideRoot(project, at) || !lstatSync(joinPath(at, '.git'), { throwIfNoEntry: false })) continue;
+    return { dir: at, repo: fromRoot(project, at), file: fromRoot(at, resolve(root, path)) };
+  }
+  return { dir: root, repo: null, file: path };
+}
+
 const argv = process.argv.slice(2);
 const ROWS = CONTRACTS['why.mjs'];
 /** One flag read through its declared row: the `''` row if it declares the flag, else the script-global `'*'` row. */
@@ -264,7 +284,7 @@ const row = rowReader(argv, ROWS);
 const arg = (name) => row('', name);
 
 try {
-  const dir = arg('--dir') || process.cwd();
+  const root = arg('--dir') || process.cwd();
   const top = arg('--top');
 
   const query = positionalQuery(argv);
@@ -275,9 +295,11 @@ try {
       hint: 'pass ONE path, optionally with a line after a colon - `why.mjs cadence-core/bin/route.mjs:144` - and re-run' });
   } else {
     const { path, line } = parsed;
+    const { dir, file, repo } = historyRepo(root, path);
+    const prefix = repo ? `Repository ${repo}/\n` : '';
 
     // probe first, so a mistyped path gets the smallest invocation that can answer it and no empty chain goes unsaid
-    const probe = runGit(dir, probeArgv(path));
+    const probe = runGit(dir, probeArgv(file));
     const probeResult = classifyResult({
       status: probe.status, stderr: probe.stderr, stdoutEmpty: probe.stdout.trim() === '',
     });
@@ -285,13 +307,13 @@ try {
     if (probeResult.outcome === 'not-in-history') {
       emit({
         ok: true, path, line, result: 'not-in-history',
-        text: `No commits: git has never seen "${path}" in this repository's history.`,
+        ...(repo ? { repo } : {}), text: `${prefix}No commits: git has never seen "${path}" in this repository's history.`,
       });
     } else if (probeResult.outcome === 'git-failed') {
       emit({ ok: false, reason: 'git-failed', detail: 'the not-in-history probe',
         hint: GIT_FAILED_HINT });
     } else {
-      const chain = line === undefined ? runGit(dir, bareArgv(path)) : runGit(dir, lineArgv(path, line));
+      const chain = line === undefined ? runGit(dir, bareArgv(file)) : runGit(dir, lineArgv(file, line));
       const result = classifyResult({
         status: chain.status, stderr: chain.stderr, stdoutEmpty: chain.stdout.trim() === '',
       });
@@ -299,12 +321,12 @@ try {
       if (result.outcome === 'not-in-history') {
         emit({
           ok: true, path, line, result: 'not-in-history',
-          text: `No commits: git has never seen "${path}" at the point this query resolves against.`,
+          ...(repo ? { repo } : {}), text: `${prefix}No commits: git has never seen "${path}" at the point this query resolves against.`,
         });
       } else if (result.outcome === 'line-past-end') {
         emit({
           ok: true, path, line, result: 'line-past-end',
-          text: `Line ${line} is past the end of "${path}" (or the path is absent at the commit this query resolves against) - no diffs to report.`,
+          ...(repo ? { repo } : {}), text: `${prefix}Line ${line} is past the end of "${path}" (or the path is absent at the commit this query resolves against) - no diffs to report.`,
         });
       } else if (result.outcome === 'git-failed') {
         emit({ ok: false, reason: 'git-failed',
@@ -321,17 +343,24 @@ try {
           buildRecoveredIndex(dir),
           old === null ? [] : [buildCommitIndex(old, under), buildTaskIndex(old, under)],
         );
+        const stories = buildStoryIndex(joinPath(root, '.planning'), dir, repo);
+        index.tiers.unshift(stories);
+        index.dirs.unshift(...stories.dirs);
+        index.warnings.push(...stories.warnings);
         const raws = parseEntries(chain.stdout);
         // bare arm only, since -L carries its own simplification, and only after the chain succeeded
-        const excluded = line === undefined ? simplificationReport(dir, path, raws) : null;
+        const excluded = line === undefined ? simplificationReport(dir, file, raws) : null;
         // join only the commits the render will show; `total` still counts the whole chain
         const joined = joinChain(dir, path, index, capChain(raws, top), old);
-        const rendered = renderChain(joined.entries, { top, total: raws.length, excluded, path });
+        const rendered = renderChain(joined.entries, { top, total: raws.length, excluded, path: file });
+        const warnings = [...index.warnings, ...joined.warnings];
         emit({
           ok: true, path, line, result: 'chain',
-          text: rendered.text, shown: rendered.shown, total: rendered.total, entries: rendered.entries,
+          ...(repo ? { repo } : {}),
+          text: prefix + warnings.map((w) => `Warning: ${w}\n`).join('') + rendered.text,
+          shown: rendered.shown, total: rendered.total, entries: rendered.entries,
           excluded,
-          warnings: [...index.warnings, ...joined.warnings],
+          warnings,
         });
       }
     }

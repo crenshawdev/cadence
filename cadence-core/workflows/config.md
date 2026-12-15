@@ -1,263 +1,169 @@
 # cad-config workflow
 
-Configure `.planning/config.json`. `cadence-core/config.schema.json` is the
-source of truth for its shape and validation, and the `bin/config.mjs` seam
-enforces it.
+Shows and changes Cadence's settings. They live in two files: the project's
+`.planning/config.json`, and the user's own, `~/.claude/cadence/config.json` or wherever
+`CADENCE_GLOBAL_CONFIG` points. The project's wins over the user's, and both over the
+defaults. A list is replaced whole, not joined. `bin/config.mjs` does every read and
+write: never edit either file by hand. Show each entry of `warnings` once in the run.
 
-## 0. Locate config
-
-Read `.planning/config.json`. If it is absent, this project has no config yet
-(`/cad-agile` writes one at setup). Offer to copy
-`cadence-core/templates/config.json` into place; stop if the user declines.
-
-## 1. Route
-
-Parse `$ARGUMENTS`:
-- Starts with `--review`: go to **Review provider setup** (a trailing
-  `redetect` just means re-run detection and reassign; same flow).
-- Starts with `--surfaces`: go to **Risk surfaces** - re-open the one-time
-  risk-surface question with the current answer and today's evidence beside it.
-- Starts with `--testing`: go to **Testing policy** - accept or reopen the one
-  project testing policy.
-- Starts with `--roles`: go to **Roles interview** - the eleven questions
-  that say what each of the five roles costs. A trailing `--global` re-enters
-  the full eleven against the user-global layer instead of writing repo diffs.
-- `--walk`: go to **Interactive menu (no args)**.
-- Starts with a `<key>=` token (a dotted key name, then `=`): go to **Direct set**.
-  A value runs to the next `<key>=` token or the end, so it may hold spaces
-  (`git.protected_branches=["main", "develop"]`). An `=` further into the text
-  does not make it a setting.
-- Any other text is a sentence: Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-menu.md`
-  and follow its **A sentence**. A reply to the opening screen that is not a
-  number from 1 to 6 goes the same way.
-- Empty: Read the same file and follow its **Opening screen**. That file is also
-  where the reply to the screen goes; Direct set never reads it.
-
-The menu is opt-in. Before either of those last two arms, read the switch (a
-repo value counts):
+## 1. Can the files be read?
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.config_menu
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.config_menu parallelization.use_worktrees
 ```
 
-- `true`: the arms above work as written.
-- Not `true` (the default is `false`): empty goes to **Interactive menu (no
-  args)**, the walk, exactly as `/cad-config` did before the menu. A sentence, or
-  a pick of a group, is not taken: say in one line that the menu is off, give
-  `/cad-config workflow.config_menu=true` as the command that turns it on, read
-  no menu file and write nothing.
+When the answer has `unreadable`, a file is damaged. Name it, say it has to be repaired
+first, and stop, before asking anything. When `.planning/config.json` isn't there, say
+that the project has no settings yet and that `/cad-agile` makes them, and ask whether to
+start an empty file here. On a yes, write `{}` to it. On a no, stop, unless the request
+only touches the user's own file.
 
-A flag, `--walk` and `<key>=<value>` never read the switch.
+When a warning says `stakes` was retired and is ignored, do the **Stakes migration** below
+first, then go on.
 
-## Interactive menu (no args)
+## 2. What was asked
 
-Reached with `--walk`, or with no arguments while `workflow.config_menu` is off. Goal: let the user adjust every knob the walk carries, presented as
-selectable lists, the ten `roles.<role>.model` and `.effort` keys included. Two sets stay out:
-`review.providers.*`, which needs live detection, so the menu routes it to
-**Review provider setup** rather than free-typing model ids; and
-`review.decision_review`'s two keys, which belong to an on-demand command.
+| `$ARGUMENTS` | Go to |
+|---|---|
+| `--review`, with or without `redetect` | Review provider setup |
+| `--surfaces` | Risk surfaces |
+| `--testing` | Testing policy |
+| `--roles`, with or without `--global` | Roles interview |
+| `--walk` | The walk |
+| starts with `<key>=` | Direct set |
+| nothing, with `workflow.config_menu` true | Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-menu.md`, its **Opening screen** |
+| nothing, otherwise | The walk |
+| a sentence, with the menu on | the same file, its **A sentence** |
+| a sentence, with the menu off | Say that the menu is off and that `/cad-config workflow.config_menu=true` turns it on, and change nothing |
 
-### The walk
+In `<key>=<value>`, a value runs to the next `<key>=` or to the end, so it can hold spaces.
 
-1. Read the current config. Show a one-screen summary (each knob = current value). Reached with no arguments, end it with this line: `A menu of six settings groups is off. /cad-config workflow.config_menu=true turns it on.`
-2. Read the walk's rows with
-   `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" keys --walk`
-   (sections in walk order).
-   Walk them **in order, 4 knobs per `AskUserQuestion` call** (the ask-user seam). For each knob:
-   - one question; its text = the knob's `question`, options = the first item of
-     each `explain` entry (`[value, text?]`),
-   - **each option carries the entry's second item, `text`, as its
-     `description`**,
-   - **Label the value in force, and name the LAYER it comes from. Two labels,
-     never zero.** Compare step 0's raw read of `.planning/config.json` against
-     `config.mjs get`:
-     - the knob IS in the repo file -> that option is `(current)`.
-     - the knob is NOT in the repo file -> the effective value's option is
-       `(in force)`, and its `description` opens by saying the value is active
-       but INHERITED.
-     List the labelled option FIRST either way.
-   - **A pick equal to the value already in force writes NOTHING**, on both
-     arms: re-picking `(current)` and re-picking `(in force)` are each a no-op.
-   - **A key with more than four options does not fit the seam.** The cap is 4
-     options and `Other` is the free-type entry, so show the value in force plus
-     the three the user is most likely to want, and name every omitted value in
-     the last option's `description` with the words "reachable via `Other`".
-     `review.triggers.<t>.gate` is the live case, at five.
-   - A `hint` is shown as text, never offered as an option. A `null` entry on
-     a list key explains the unset state and is not written, because `set`
-     refuses it. A key with fewer than two options offers the value in force and
-     a fixed `Leave unchanged`, both writing nothing; `Other` types a new value.
-   - `type` says how a key is answered: `bool` and `enum` are picked;
-     `int`, `string` and `string_or_null` are typed through `Other` (empty
-     becomes `null`); `array_string` and `array_enum` are comma-typed and
-     written as an array.
-   - `src` and `repo_only` say which layer a key is written to: `global` is the
-     user-global layer only (`set --global`), `repo` either layer, and
-     `repo_only` is refused at the user-global layer.
-   - The nine `review.triggers.<t>.gate`, `.tier` and `.effort` keys are power
-     knobs: give them their own page, or a "Review triggers?" opt-in step.
-   - Picking `review.triggers.risk_surface.surfaces` opens **Risk surfaces**
-     (`/cad-config --surfaces`), which scans the project first and offers
-     answers from what it finds.
-3. A page whose knobs the user leaves unchanged is a no-op (step 2's no-op
-   rule); only diffs are applied.
-4. After the last page, show the changed keys as a diff. A value typed through
-   `Other` can carry `$(...)`, so write each changed value as JSON to its own
-   file in a directory this run made
-   (`D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "$D"`) and pass the
-   preview and `set` each key as `<key>="$(cat <path>)"` (`references/conventions.md`,
-   Caller-derived text). Run `config.mjs preview <key>="$(cat <path>)"…` once for
-   the whole batch, show what it answers and ask for a yes in a turn of its own,
-   then write via the **Validation seam** (`config.mjs set`). The preview's
-   `files` says which file gets what; a batch for both layers is two `set` calls.
-   The user may pick `Skip rest` on any page to stop and preview and write what
-   changed so far.
-5. `review.providers` is not in the page walk - offer it as a final step
-   (`Configure review providers now?`) that enters **Review provider setup**.
-6. Then run **Worktree base ref** below - a HOST setting, offered only when
-   the config now in hand runs plans in parallel worktrees.
+## The walk
 
-### Validation seam
+Every setting in turn, for someone who wants to see them all. The outside reviewers and
+the decision review's two keys aren't in it.
 
-Never write config JSON by hand; go through the seam:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" validate            # whole file ok?
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" check <key=value>…  # dry-run one or more pairs
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set   <key=value>…  # validate then write (atomic: all-or-nothing)
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset <key>…        # remove keys from ONE layer; absent key = ok, no bytes changed
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get   [key …]       # EFFECTIVE values (repo > global > defaults)
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" keys                # dump schema (types/enums/defaults/purpose)
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" keys --walk         # the walk's rows only: question + value explanations
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" preview <key=value>…  # read-only: the file, before and after, what changes
-```
-
-Never read a config file raw for a VALUE. There are exactly three exceptions:
-the walk's layer labels (step 2); the **Roles interview**'s first-run test, which
-reads the user-global file for the PRESENCE of a `roles` key; and the **Stakes
-migration**, which reads both files for a key it is about to remove from them.
-
-Each prints one JSON line (`{ok, …}`); `--file <path>` overrides the default
-`.planning/config.json`, and `--global` targets the user-global layer at
-`~/.claude/cadence/config.json` (`CADENCE_GLOBAL_CONFIG` relocates it), which
-`set` auto-creates. Collect the menu's diffs and apply them with one `set` call
-per file.
-
-**Config layering.** Precedence is **repo > global > built-in defaults**: nested
-objects merge, arrays replace wholesale, and every layer must be independently
-valid. Use `--global` for machine-wide defaults and the per-repo file to override
-per project.
+1. Show a one-screen summary of the values in force. When the user ran `/cad-config` alone,
+   end it with: `A menu of six settings groups is off. /cad-config workflow.config_menu=true
+   turns it on.`
+2. Read the settings with
+   `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" keys --walk`, and the values in
+   force with `config.mjs get`. Ask them in that order, four to a call
+   (`references/seam-ask-user.md`), each with its own `question`:
+   - The options come from `explain`: each entry's value, with its text as the
+     description. Put the value in force first, labelled `(current)` when this project's
+     file holds it and `(in force)` when it comes from the user's file or the defaults,
+     and say which.
+   - With more than four values, offer the one in force and the three most likely, and
+     name the rest in the last description as "reachable via `Other`".
+   - With fewer than two, offer the value in force and "Leave unchanged".
+   - Numbers and text are typed through `Other`, and an empty answer means unset. A list
+     is typed one entry a line, never split at commas, because a command or a path can
+     hold one. Show a `hint` as text, not as an option.
+   - Put the `review.triggers` gates, tiers and efforts behind one question, whether to
+     go through them. For the risk surfaces setting, go to **Risk surfaces** instead.
+   - The user can stop at any page.
+3. Only a value that differs from the one in force is a change. With none, say nothing
+   changed and write nothing.
+4. Otherwise do **Saving**. Then offer **Review provider setup** once, and do **Where
+   worktrees start**.
 
 ## Direct set
 
-Route a `worktree.baseRef=…` pair to **Worktree base ref** instead, and say it
-is a Claude Code setting the user's own settings file owns.
+`worktree.baseRef=head` or `=fresh` is a setting of Claude Code, not of Cadence: go to
+**Where worktrees start** with that value. Save everything else as **Saving** says, with no
+question first when the user typed the keys and values out.
 
-For each `key=value` (dotted paths allowed, e.g. `workflow.plan_check=false`):
-- Validate and write in one shot through the **Validation seam**:
-  `config.mjs set <key=value>…`. It rejects an unknown key, a bad value, a
-  target file whose top level is not a JSON object, or a dotted path running
-  through a container that already holds a non-object (`{ok:false,
-  reason:"invalid", detail:[…]}`) atomically - nothing is written unless every
-  pair is valid - and echoes `{ok:true, changed:[…]}` on success.
-- `check` dry-runs the same pairs and speaks the same contract - `{ok:true}`,
-  or `{ok:false, reason:"invalid", detail:[…]}` - without writing anything, and
-  a key retired by a release carries a `detail` naming the key that replaced it.
-- On rejection, surface the seam's `detail` (the invalid keys and why). For a
-  per-key detail, look up the allowed values via `config.mjs keys`. A `(root)`
-  detail means the target file's top level is not a JSON object: repair or
-  replace the file. A `cannot set through "…"` detail means that container holds
-  an array or a scalar and must be removed or replaced first - the seam will not
-  overwrite it. Do not retry with a malformed config.
+## Saving
 
-## Worktree base ref (a HOST setting - offered, never written silently)
+Every change goes through here. Put each new value as JSON in its own file, in a folder
+made for the run, because typed text can hold something the shell would run:
 
-`worktree.baseRef` is a Claude Code setting, not a Cadence key: it is absent
-from `config.schema.json`, never goes through `config.mjs`, and lives in the
-user's settings files. It decides where a subagent worktree forks from, so the
-side-by-side build depends on it: its `"fresh"` default is the remote
-default branch, and the build refuses to parallelize there. Inside a
-worktree, `"head"` means that worktree's own `HEAD`.
+```
+D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "$D"
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" preview <key>="$(cat <D>/<file>)" ...
+```
 
-Run this step whenever `parallelization.use_worktrees` is true in the config as
-it now stands, WITHOUT also requiring `parallelization.enabled`. Skip the step
-only when `use_worktrees` is false.
+`preview` writes nothing. Show what it answers: the file each change goes to, what is in
+force before and after, and what starts or stops applying. Ask for a yes, then save, one
+call for each file it named:
 
-1. Read the effective value:
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set [--global] <key>="$(cat <D>/<file>)" ...
+```
 
-   ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/worktree-base.mjs" resolve
-   ```
+- Some settings only count in the user's own file, such as the test command and the key
+  file. The script saves them there even without `--global`, and refuses a call that mixes
+  them with project settings, so give them a call of their own.
+- A call saves all of its changes or none. On `ok:false`, show each entry of `detail` and
+  what it allows, and don't try a guess.
+- An empty `changed` means the value was already there. Otherwise name the file it wrote,
+  `file`, and what `changed`.
+- `policy` names a file that belongs to the project and was written with the setting:
+  `.github/cadence/coverage-policy.json`. Say it has to be committed too.
 
-2. `parallelSafe: true` -> say so in one line (the value and the file it came
-   from) and stop. Nothing to change.
-3. Otherwise ask through the ask-user seam, quoting the exact JSON
-   (`"worktree": { "baseRef": "head" }`) and naming the file each option
-   writes: the project's `.claude/settings.json` (recommended - it travels
-   with the repo, so every clone's parallel runs behave the same) /
-   `~/.claude/settings.json` (all projects) / leave it (parallel execution
-   keeps falling back to sequential). Declining is a valid answer and ends the
-   step.
-4. On accept: READ the target file first and show the user its current
-   `worktree` block (or that there is none), then merge the one key in,
-   preserving every other setting byte-for-byte, and write it back. Never
-   replace a settings file wholesale, never write one whose contents you did
-   not read, and never touch a managed-policy file. Re-run the seam and report
-   the value it now resolves to and the file it came from.
+**`git.auto_close`** does nothing until both files turn it on. When `preview` answers a
+`second_file`, ask:
+
+- header: "Both files"
+- question: "This setting is still off. It only turns on when your own config file, {file}, turns it on too. A value there applies in every project that also turns it on. Do you want to write it there too?"
+- options:
+  - "Write it there too - the setting is on in this project"
+  - "Only this project - the setting stays off"
+
+On "Write it there too", make the same `set` call again with `--global`.
+
+To drop a setting instead of changing it, use `config.mjs unset [--global] <key>`.
+
+## Where worktrees start
+
+Stories are built side by side only when Claude Code starts a worktree from the local
+HEAD. That is its own setting, `worktree.baseRef`, in the user's Claude Code settings
+files. Look when `parallelization.use_worktrees` is on, or when the user asked for it:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/worktree-base.mjs" resolve
+```
+
+With `parallelSafe: true` and nothing asked, say the value and its file, and stop.
+Otherwise ask where to write `"worktree": { "baseRef": "head" }`, or the value the user
+named:
+
+- header: "Worktrees"
+- question: "Stories are built one at a time, because Claude Code starts worktrees from the remote branch. Where should the setting that changes this go?"
+- options:
+  - "This project (recommended) - .claude/settings.json, so every clone builds the same way"
+  - "All your projects - ~/.claude/settings.json"
+  - "Leave it - stories are built one at a time"
+
+Read the file first and show its `worktree` part. Change that one key and nothing else,
+then run the call again and report what it answers.
 
 ## Risk surfaces (`--surfaces`)
 
-Reached by `--surfaces`, by the walk's pick of
-`review.triggers.risk_surface.surfaces` or from the menu. Read
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-surfaces.md` (one consult
-site - this section) and follow it.
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-surfaces.md` and follow it.
 
 ## Testing policy (`--testing`)
 
-Reached by `--testing`. Read
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-testing.md` (one consult
-site - this section) and follow it.
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-testing.md` and follow it.
 
 ## Roles interview (`--roles`)
 
-Reached by `--roles`; a trailing `--global` re-enters the full eleven against
-the user-global layer. Read
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-roles.md` (one consult
-site - this section) and follow its **Roles interview** arm.
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-roles.md` and follow its **Roles
+interview**.
 
-## Stakes migration (a retired routing key is still on disk)
+## Stakes migration
 
-Open this arm whenever a `config.mjs get` or a `route.mjs resolve` envelope
-comes back carrying the retired-key warning that names `stakes`; nothing else
-reaches it. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-roles.md`
-(one consult site - this section) and follow its **Stakes migration** arm.
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-roles.md` and follow its **Stakes
+migration**.
 
-## Review provider setup (cold branch)
+## Review provider setup
 
-The assignment flow (detect -> classify -> assign -> write) lives in
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-review.md` - Read it and
-follow it when `--review` was passed or the user opts in from the menu. It
-rejoins here at **Wrap-up**.
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-review.md` and follow it.
 
-## Wrap-up
+## Before ending
 
-Summarize the final tier map per provider and note which triggers now have a
-cross-model reviewer (a trigger whose `tier` resolves to a non-null id on a
-reviewer that both this repository's and the user-global `review.reviewers`
-name). Remind the user this is re-runnable (`/cad-config --review`).
-
-**Flag dangling enrollment, user-global half included.** If `review.reviewers`
-names a cross-model provider (`openai`, `gemini`, `deepseek` or `deepinfra`) but one or more `review.triggers.<t>.tier`
-values resolve to `null` for it (that provider's tier is unassigned), say so
-explicitly: the trigger silently falls back to `claude-subagent`, so the
-cross-model setup is inert for it. Name the trigger and the empty tier and
-offer to assign it or drop the provider from `reviewers`. Flag too a provider
-this repository's `review.reviewers` names but the user-global config's does
-not: the user-global config must name it too, or every trigger drops it.
-
-## Degradation contract
-
-If detection fails for everything (offline, no keys, rate limited), the review
-subsystem still works via `claude-subagent`; consult is simply not offered.
-cad-config only ever writes validated ids and never blocks the spine on a
-network call.
+When a review setting changed, read `review.reviewers`, with and without `--global`, and
+the tier of each trigger. Say which outside models now review here. Name each one that
+won't, and why: the user's own file doesn't list it, or it has no model at the tier a
+trigger asks for. Those reviews go to Claude. Offer to fix it with `/cad-config --review`.

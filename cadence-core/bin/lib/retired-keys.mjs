@@ -151,6 +151,8 @@ export const RETIRED_KEYS = Object.freeze({
   'risk.override.secrets': retiredRiskOverride('secrets'),
   'risk.override.api_contract': retiredRiskOverride('api_contract'),
   'risk.override.untrusted_input': retiredRiskOverride('untrusted_input'),
+  'git.release_branch_name': quietRetirement('The release branch is recorded in local Git config as cadence.releaseBranch.')('git.release_branch_name'),
+  'review.mode': quietRetirement("Each reviewer's findings are checked separately.")('review.mode'),
   'review.triggers.pre_ship.gate': Object.freeze({
     replacement: null,
     since: 'v3.2.0',

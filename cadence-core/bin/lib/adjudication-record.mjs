@@ -32,22 +32,14 @@ export const HALTING_SEVERITIES = Object.freeze(['blocker', 'high']);
  * The three rulings, and deliberately no fourth.
  *
  * `survived` means the finding stood, fixed or not. Raised at blocker or high,
- * its entry names the fix commit; raised below that, it was confirmed and not
- * fixed and carries no commit because none exists. Without this reading the
- * only way to store the unfixed remainder was to downgrade it, which records
- * "the adjudicator lowered it" over "it stood and nobody fixed it".
+ * its entry names a fix or an override. Other severities may also name a fix.
  *
  * A finding with no ruling is a refusal, not a fourth value.
  */
 export const RULINGS = Object.freeze(['survived', 'downgraded', 'refuted']);
 
 /**
- * A gate fire's record filename. The writer, the receipt recount and the
- * deferred queue's supersession test must all name the same file, or a recount
- * reads another fire's rulings and passes whenever two rounds' counts happen to
- * match. Round 1 keeps the sibling `REVIEW-<trigger>-<discriminator>.md` name;
- * later rounds carry `-rN` so a re-arm lands beside round one.
- *
+ * The writer and receipt recount must use the same name for each round.
  * @param {string} trigger @param {string} discriminator @param {number} round
  */
 export const recordName = (trigger, discriminator, round) =>
@@ -156,12 +148,7 @@ export function deriveCounts(entries) {
 
 /**
  * One raised finding against `FINDING_SCHEMA`'s bounds: '' when it passes, else
- * the detail naming the broken rule, prefixed with `at`.
- *
- * Exported because the deferred queue stores the same bytes, and two copies of
- * these bounds would let the queue hold a shape the record refuses, found only
- * at adjudication time. It runs at all because a `claude-subagent` voice's
- * return is parsed by the model, so this is the only validation that arm gets.
+ * the detail naming the broken rule, prefixed with `at`. This is the local reviewer’s only validation.
  *
  * @param {unknown} f @param {string} at the payload path, for the detail
  * @returns {string}
@@ -251,7 +238,6 @@ export function buildEntries(payload) {
     const rulings = block.rulings;
     if (!Array.isArray(rulings)) return no(`${at}.rulings must be an array`);
 
-    // same bounds and words the deferred queue stores a finding against
     for (let i = 0; i < findings.length; i += 1) {
       const issue = findingIssue(findings[i], `${at}.returned.findings[${i}]`);
       if (issue) return no(issue);
@@ -339,8 +325,7 @@ export function buildEntries(payload) {
             + `overridden: true - a finding raised at ${HALTING_SEVERITIES.join(' or ')} that STOOD is `
             + 'one a blocking gate is halting over, so its entry names the commit that fixed it, '
             + 'the untracked file that was fixed, or marks the user override that let it stand. '
-            + 'Only those two severities are asked: a survived finding raised below them was '
-            + 'confirmed and NOT fixed, and carries no commit id because none exists');
+            + 'A fix at any severity can name its commit');
         }
       }
     }

@@ -78,6 +78,13 @@ export function newerRelease(a, b) {
   return sa !== sb ? (sa ? -1 : 1) : b.at - a.at;
 }
 
+export function releaseTag(version, tags, workflows) {
+  if (!/^\d/.test(version)) return version;
+  if (tags.includes('v' + version)) return 'v' + version;
+  const trigger = workflows.some((text) => /^\s*tags:\s*(?:\[\s*|\n\s*-\s*)?['"]?v(?:\*|\[|\d)/m.test(text));
+  return trigger || tags.some((name) => /^v\d+\.\d+/.test(name)) ? 'v' + version : version;
+}
+
 /** @param {string|null|undefined} a @param {string|null|undefined} b @returns {-1|0|1|null} */
 function compareParsed(a, b) {
   const x = parseVersion(a);

@@ -3,6 +3,7 @@
 'use strict';
 
 import { readFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { fail, ok } from './core.mjs';
 import { CAPTURE_KINDS, appendCapture } from '../lib/capture-file.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
@@ -58,6 +59,10 @@ function cmdCapture(opts) {
       'name the CAPTURE.md of Cadence\'s own queue; a project\'s captures are backlog items, which /cad-capture adds - nothing was captured');
   }
   const file = opts.file;
+  if (!isAbsolute(file) || (process.env.CADENCE_GLOBAL_CONFIG && !isAbsolute(process.env.CADENCE_GLOBAL_CONFIG))) {
+    return fail('bad-args', 'CADENCE_GLOBAL_CONFIG and --file must be absolute paths',
+      'use the full path to the user config and its adjacent CAPTURE.md');
+  }
   // --file is the /cad-capture --cadence arm and its `host: <origin URL>` can carry credentials, so strip once here
   // ssh://git@host becomes ssh://<redacted>@host, over-redacted and accepted
   const res = appendCapture(file, kind, redactUrl(text));

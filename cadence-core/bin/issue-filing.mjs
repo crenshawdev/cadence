@@ -23,7 +23,7 @@ import { onPath } from './lib/on-path.mjs';
 import { teaLoginNameForHost } from './lib/issue-decision.mjs';
 import { PROVIDER_TABLE, missingForgeKeys } from './lib/forge-decision.mjs';
 import {
-  FILING_TABLE, LOOKUP_CHUNK, fingerprint, issueBody, issueTitle, normalizeLookup,
+  FILING_TABLE, LOOKUP_CHUNK, distinctProblems, fingerprint, issueBody, issueTitle, normalizeLookup,
   normalizeVisibility, unfixedFindings,
 } from './lib/filing-decision.mjs';
 
@@ -485,17 +485,7 @@ function readEntries(payloadFile) {
     return null;
   }
 
-  // one fingerprint, one entry, first occurrence wins, decided before anything else looks at the set
-  // the tracker path can't see it: the second identical entry's create would run before any lookup learned of the first
-  const entries = [];
-  const seenPrints = new Set();
-  for (const e of read.entries) {
-    const print = fingerprint(e.finding);
-    if (seenPrints.has(print)) continue;
-    seenPrints.add(print);
-    entries.push(e);
-  }
-  return entries;
+  return distinctProblems(read.entries);
 }
 
 /**

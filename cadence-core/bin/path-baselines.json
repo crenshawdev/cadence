@@ -17,7 +17,7 @@
       "files": [
         "skills/cad-land/SKILL.md",
         "cadence-core/references/git-guard.md",
-        "cadence-core/references/git-publish.md"
+        "cadence-core/workflows/land-publish.md"
       ],
       "baseline": 39475
     },

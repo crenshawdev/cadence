@@ -125,7 +125,6 @@ const PR_INDEX = /^[1-9][0-9]*$/;
  *   6. open: 'bad-base'. merge: 'bad-sha' (GitHub's alone takes one), 'bad-index' (Forgejo's alone needs one)
  *   7. else run.
  *
- * The argv is the one cad-land ran in Bash before, so moving it here changed where it runs and nothing it does.
  * A flag a forge doesn't take refuses rather than being dropped, so a merge never quietly loses its head check.
  *
  * @param {{ op?: unknown, forge?: unknown, autoClose?: unknown, currentBranch?: unknown,
@@ -161,11 +160,41 @@ export function decideRequest({ op, forge, autoClose, currentBranch, protectedBr
   if (sha != null && (program !== 'gh' || typeof sha !== 'string' || !HEAD_SHA.test(sha))) return refuse('bad-sha');
   if (program === 'tea' ? !(typeof index === 'string' && PR_INDEX.test(index)) : index != null) return refuse('bad-index');
   if (program === 'gh') {
-    return run(['pr', 'merge', branch, '--merge', '--delete-branch',
+    return run(['pr', 'merge', branch, '--merge',
       ...(typeof sha === 'string' ? ['--match-head-commit', sha] : [])]);
   }
-  if (program === 'glab') return run(['mr', 'merge', branch, '--yes', '--remove-source-branch', '--auto-merge=false']);
+  if (program === 'glab') return run(['mr', 'merge', branch, '--yes', '--auto-merge=false']);
   return run(['pr', 'merge', '--style', 'merge', /** @type {string} */ (index)]);
+}
+
+export function requestList(program, branch) {
+  if (program === 'gh') return ['pr', 'list', '--state', 'open', '--head', branch,
+    '--json', 'number,baseRefName,headRefName,headRefOid,url,isCrossRepository'];
+  if (program === 'glab') return ['mr', 'list', '--source-branch', branch, '--output', 'json'];
+  return ['pr', 'list', '--state', 'open', '--fields', 'index,base,head,url', '--output', 'json'];
+}
+
+export function openRequest(text, branch) {
+  const rows = JSON.parse(text);
+  if (!Array.isArray(rows)) throw new Error('the forge did not return a list of open requests');
+  const matches = [];
+  for (const row of rows) {
+    if (row.state && !/^open(?:ed)?$/i.test(row.state)) continue;
+    const source = row.headRefName ?? row.source_branch ?? row.head?.ref ?? row.head;
+    if (typeof source !== 'string') throw new Error('the forge did not identify the source branch');
+    if (source.split(':').at(-1) !== branch) continue;
+    if (row.isCrossRepository || (row.source_project_id && row.source_project_id !== row.target_project_id)
+        || (row.head?.repo?.id && row.head.repo.id !== row.base?.repo?.id)) {
+      throw new Error('a request from another repository has the same branch name');
+    }
+    const index = String(row.number ?? row.iid ?? row.index);
+    if (!PR_INDEX.test(index)) throw new Error('the forge did not identify the request number');
+    matches.push({ index, base: row.baseRefName ?? row.target_branch ?? row.base?.ref ?? row.base,
+      head: row.headRefOid ?? row.sha ?? row.head?.sha ?? row['head-commit'],
+      url: row.url ?? row.web_url ?? row.html_url ?? '' });
+  }
+  if (matches.length > 1) throw new Error('multiple requests name this source branch');
+  return matches[0] || null;
 }
 
 /**

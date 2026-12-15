@@ -1,80 +1,55 @@
-<purpose>
-An on-demand delete-hunting pass over code the user names. It asks whether that
-code needs to exist at all, and returns a ranked delete-list. It uses the review
-subsystem's own reviewer (references/review-triggers.md's `claude-subagent`
-backend): the base `cad-reviewer`, dispatched with a minimalism instruction that
-RETARGETS its subject off correctness.
-</purpose>
+# cad-minimalism-review workflow
 
-<process>
+Asks whether the code the user names needs to exist, and returns a ranked list of
+what could be deleted. It changes nothing.
 
-<step name="resolve_target">
-Parse `$ARGUMENTS` for the target - the code this pass is asked to question.
-Two shapes, and the run NAMES the one it resolved:
-- **a path** - one file.
-- **a directory** - the files under it, which the reviewer globs for itself.
+## 1. Find the target
 
-When `$ARGUMENTS` is empty or resolves to both of those at once, ask
-ONCE (ask-user seam): "What should this pass try to delete? (a path or a
-directory)". Take that answer and continue - never a second
-round of questions.
+`$ARGUMENTS` names one file or one folder. When it names neither, or both, ask once
+(`references/seam-ask-user.md`): "What should this pass try to delete? (a file or a
+folder)", and go on with that answer.
 
-When the named target does not resolve - a path or directory that is not there -
-say which one failed and STOP. Do not widen the target to its parent and do not
+When the target isn't there, say so and stop. Don't widen it to the folder above or
 guess which file was meant.
-</step>
 
-<step name="dispatch">
-Assemble `{ instruction, artifact }`:
-- `artifact` = the target as a REFERENCE, never its bytes
-  (references/dispatch-shape.md's handoff read discipline): the path for a file,
-  the directory for a directory.
-- `instruction` = "Hunt code that WORKS and should not exist. Four species:
-  (1) reinvented standard library or reinvented dependency - a hand-rolled
-  helper the language, its stdlib, or a dependency already in this project
-  ships; (2) an abstraction with ONE implementation - an interface, base class,
-  factory, wrapper or indirection layer with a single subclass or a single
-  caller; (3) dead flexibility - a parameter, hook, mode, strategy or extension
-  point nothing exercises; (4) config nobody sets - a key, flag or environment
-  variable no code path reads, or that every caller leaves at its default. For
-  each, name the file and the line, and say what deleting it would cost.
-  Correctness defects are NOT the subject of this pass - a bug you find here is
-  out of scope, and 'it works' is not a defence against any of the four species.
-  Rank with `severity`: `blocker` for the surface whose deletion buys the most,
-  `low` for the one that barely pays."
+## 2. Send the reviewer
 
-Dispatch the `agent_type` that
-`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" agent-type --stem cad-reviewer`
-prints (on `{ok:false}`, the bare `cad-reviewer`) through the spawn-agent seam
-with the payload above as its prompt. This is one dispatch that resolves no
-routing at all: it runs at the session's model and at the effort its agent file
-pins. There is no cross-model arm.
+Get the agent's name, and use plain `cad-reviewer` when the call answers `ok:false`:
 
-Parse the returned `{findings:[...]}`. When the dispatch failed or its return
-can't be parsed, say what failed and report NO LIST, never an empty one.
-</step>
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" agent-type --stem cad-reviewer
+```
 
-<step name="present">
-Present the delete-list ranked by `severity` - every `blocker`, then `high`,
-then `medium`, then `low` - each entry carrying the reviewer's own `file`,
-`line`, `claim` and `failure_scenario` as it returned them. On this pass
-`failure_scenario` reads as what keeping the surface costs; it is the
-reviewer's answer and not yours to rewrite.
+Dispatch it once with the target's path, never its text, and this instruction:
 
-Zero findings is a RESULT with its own line - "the pass read `<target>` and
-found nothing to delete" - naming the target that was read. Never a bare "no
-findings".
+> Find code that works and should not exist. There are four kinds. (1) Something the
+> language, its standard library or a dependency already in this project provides.
+> (2) An abstraction with one implementation: an interface, base class, factory or
+> wrapper with a single subclass or a single caller. (3) Flexibility nothing uses: a
+> parameter, hook, mode or extension point no caller exercises. (4) Configuration
+> nobody sets: a key, flag or environment variable no code reads, or one every caller
+> leaves at its default.
+>
+> When the target is a folder, list its files first and cover all of them. Search the
+> whole repository for callers before you call something unused: tests, config,
+> scripts and names built from strings count.
+>
+> `claim` says what can go and which kind it is. `failure_scenario` says what deleting
+> it would cost: who has to change, and what stops working, or "nothing". `severity`
+> is how much the deletion buys, from `blocker` for the most to `low` for barely worth
+> it. A bug is not a finding here, and "it works" is no defense.
 
-Close in one line with what happens next: this is a list, not a change. The
-user picks what to delete and deletes it, or parks it (`/cad-capture`).
-</step>
+When the dispatch fails or its answer can't be parsed, say what failed and that
+there is no list. Don't show an empty one.
 
-</process>
+## 3. Show the list
 
-<guardrails>
-- Applies NOTHING. This pass edits, deletes, moves, stages and commits nothing -
-  no source file, no planning file, no config key - and leaves
-  `git status --short` as it found it.
-- Never auto-fires: it runs only when the user invokes `/cad-minimalism-review`
-  on code they chose. It has no gate and no verdict.
-</guardrails>
+Order it by `severity`, the most valuable deletion first, and give each entry its
+file and line, the claim, and the `failure_scenario` under the label "Cost of
+deleting". Keep the reviewer's words. Don't print the word `blocker` as if something
+were broken: call the four ranks most, much, some and little.
+
+With no findings, say that the pass read `<target>` and found nothing to delete.
+
+Close with one line: nothing was changed, and the user can delete what they pick or
+park it with `/cad-capture`.

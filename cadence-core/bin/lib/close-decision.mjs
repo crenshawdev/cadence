@@ -6,8 +6,7 @@
 /**
  * Decide whether a land cleans up. Total: any `onLandCleanup` other than the literal `true` leaves work in place.
  * With it on, return to base and pull, and reap only when `mergedIntoBase === true` and a branch name resolved.
- * An unmerged branch is never deleted and `git branch -D` is never handed a null (GitHub's auto_close deletes the
- * branch at merge, so re-derivation resolves null).
+ * An unmerged branch is never deleted and a missing branch cannot be reaped.
  *
  * @param {{ onLandCleanup?: boolean, mergedIntoBase?: boolean, branch?: string|null }} args
  * @returns {{ action:'cleanup'|'skip', returnToBase:boolean, pull:boolean, reap:boolean, branch:string|null, reason:string }}

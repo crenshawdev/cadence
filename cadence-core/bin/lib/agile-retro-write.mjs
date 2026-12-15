@@ -5,10 +5,10 @@
 // the model's payload holds What went well, What could we do better and Change next and never Evidence, which this script works out inside the lock (D-09)
 'use strict';
 
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { addItem } from './agile-backlog.mjs';
 import { backlogFile, landingFile, rulesFile, sprintRetroFile, validSprintNumber } from './agile-paths.mjs';
-import { readStored, retroEvidence, validLink } from './agile-retro.mjs';
+import { readRules, readStored, retroEvidence, validLink } from './agile-retro.mjs';
 import { moveOldCaptures, readBacklogOrSeed, readLanding, readSprint, readStory, underAgileLock, writeTogether } from './agile-records.mjs';
 import { reviewStanding } from './agile-step.mjs';
 import { isPlainObject } from './text-util.mjs';
@@ -77,51 +77,18 @@ export function writeRetro(agile, id, input, gitFor, reads) {
     const record = { sprint: n, evidence: got.evidence, went_well: given.went_well, do_better: given.do_better,
       change_next: given.change_next.map((e, i) => ({ line: e.line, item: items[i].id, ...(e.repeats ? { repeats: { sprint: e.repeats.sprint, lesson: e.repeats.lesson } } : {}) })) };
     const text = (/** @type {unknown} */ v) => `${JSON.stringify(v, null, 2)}\n`;
-    const written = writeTogether(agile, [{ path: file, text: text(record) }, ...(items.length ? [{ path: backlogFile(agile), text: text(backlog) }] : [])]);
-    return written.ok === false ? written : { ok: /** @type {const} */ (true), record, items };
+    const writes = [{ path: file, text: text(record) }, ...(items.length ? [{ path: backlogFile(agile), text: text(backlog) }] : [])];
+    const written = writeTogether(agile, writes);
+    return written.ok === false ? written : { ok: /** @type {const} */ (true), record, items, paths: writes.map((w) => w.path) };
   });
 }
 
-const RULE_KEYS = ['text', 'sprint', 'lesson', 'repeats', 'commit'];
-
-/** What a rules file holds wrong, or null: `{rules: [...]}`, each rule exactly its five fields and none twice for one lesson. @param {unknown} rec */
-function rulesProblem(rec) {
-  if (!isPlainObject(rec) || Object.keys(rec).length !== 1 || !Array.isArray(rec.rules)) return 'is not {rules: [...]}';
-  /** @type {Set<string>} */
-  const seen = new Set();
-  for (const [i, r] of rec.rules.entries()) {
-    const at = `rule ${i + 1}`;
-    if (!isPlainObject(r) || Object.keys(r).length !== RULE_KEYS.length || !RULE_KEYS.every((k) => k in r)) return `${at} is not an object of exactly ${RULE_KEYS.join(', ')}`;
-    if (typeof r.text !== 'string' || r.text.trim() === '') return `${at} holds no text`;
-    if (typeof r.sprint !== 'number' || !validSprintNumber(r.sprint) || !Number.isSafeInteger(r.lesson) || r.lesson < 1) return `${at} names no sprint and position`;
-    if (!validLink(r.repeats)) return `${at} holds no link to the lesson it repeats`;
-    if (typeof r.commit !== 'string' || !/^[0-9a-f]{40,64}$/.test(r.commit)) return `${at} holds no full commit ID`;
-    const lesson = `${r.sprint}/${r.lesson}`;
-    if (seen.has(lesson)) return `${at} is a second rule for sprint ${r.sprint} lesson ${r.lesson}`;
-    seen.add(lesson);
-  }
-  return null;
-}
-
-/** The rules file read and checked, none yet when it isn't there. A link, a folder or a file that doesn't read valid is refused naming it. @param {string} agile @returns {{ok: true, rules: Record<string, any>[]} | Refused} */
-function readRules(agile) {
-  const file = rulesFile(agile);
-  let st;
-  try { st = lstatSync(file); } catch (e) {
-    return /** @type {any} */ (e)?.code === 'ENOENT' ? { ok: true, rules: [] } : no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
-  }
-  if (!st.isFile()) return no(`${file} is a link or folder, not a record`, 'invalid-record');
-  let rec;
-  try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { return no(`${file} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-record'); }
-  const bad = rulesProblem(rec);
-  return bad ? no(`${file} ${bad}`, 'invalid-record') : { ok: true, rules: rec.rules };
-}
 
 /**
  * The git reads a promotion makes, handed over so this file runs no git child (D-15): `commit` answers `{ok: true, sha}` for the commit a value names, `{ok: false, why}` when it names none and a refusal when git can't answer;
  * `own` answers `{ok: true, picks}` for the commits a closed range holds past its first, with the same two failures, and `copies` answers `{ok: true, copies: {copy, originals}[]}` for the commits a landing branch
  * holds past its base, each with the originals it is the copy of, or a refusal when git can't answer.
- * @typedef {{commit: (value: string) => any, own: (range: {first: string, last: string}) => any, copies: (landing: {base: string, tip: string, picks: string[]}) => any}} PromoteReads
+ * @typedef {{repo?: string, commit: (value: string) => any, own: (range: {first: string, last: string}) => any, copies: (landing: {base: string, tip: string, picks: string[]}) => any}} PromoteReads
  */
 
 /**
@@ -148,8 +115,9 @@ function inRanges(agile, sprintRec, sha, reads) {
   for (const story of sprintRec.stories) {
     const got = readStory(agile, story);
     if (got.ok === false) return got;
-    for (const [i, range] of got.record.range.entries()) {
-      if (range.last === '') continue;
+    const archived = got.record.went_back.find((w) => w.sprint === sprintRec.number);
+    for (const [i, range] of (archived?.range ?? got.record.range).entries()) {
+      if (range.last === '' || range.repo !== reads.repo) continue;
       const picks = reads.own(range);
       if (picks.ok === true) { if (picks.picks.includes(sha)) return { ok: true, held: true, unread }; continue; }
       if ('why' in picks) unread.push(`${story} range ${i + 1}: ${picks.why}`);
@@ -216,7 +184,7 @@ export function promoteLesson(agile, id, lesson, commit, reads) {
       if (held.ok === false) return held;
       if (!held.held) {
         // a sent-back sprint's accepted stories reached the release branch as copies the landing picked, and the ranges still name the originals (D-15)
-        const copy = had.record.review === 'sent-back' ? copyHeld(agile, had.record, named.sha, reads) : { ok: /** @type {const} */ (true), held: false, why: '' };
+        const copy = !reads.repo && had.record.review === 'sent-back' ? copyHeld(agile, had.record, named.sha, reads) : { ok: /** @type {const} */ (true), held: false, why: '' };
         if (copy.ok === false) return copy;
         if (!copy.held) diff = `commit ${named.sha.slice(0, 10)} is none of the own commits of a closed range recorded for sprint ${n}'s stories${held.unread.length ? ` (unread: ${held.unread.join('; ')})` : ''}${copy.why}`;
       }
@@ -228,9 +196,9 @@ export function promoteLesson(agile, id, lesson, commit, reads) {
     }
     const sha = /** @type {{sha: string}} */ (named).sha;
     const already = rules.rules.find((r) => r.sprint === n && r.lesson === position);
-    if (already) return { ok: /** @type {const} */ (true), added: false, rule: already };
-    const rule = { text: entry.line, sprint: n, lesson: position, repeats: { sprint: /** @type {any} */ (entry.repeats).sprint, lesson: /** @type {any} */ (entry.repeats).lesson }, commit: sha };
+    if (already) return { ok: /** @type {const} */ (true), added: false, rule: already, paths: [] };
+    const rule = { text: entry.line, sprint: n, lesson: position, repeats: { sprint: /** @type {any} */ (entry.repeats).sprint, lesson: /** @type {any} */ (entry.repeats).lesson }, commit: sha, ...(reads.repo ? { repo: reads.repo } : {}) };
     const written = writeTogether(agile, [{ path: rulesFile(agile), text: `${JSON.stringify({ rules: [...rules.rules, rule] }, null, 2)}\n` }]);
-    return written.ok === false ? written : { ok: /** @type {const} */ (true), added: /** @type {const} */ (true), rule };
+    return written.ok === false ? written : { ok: /** @type {const} */ (true), added: /** @type {const} */ (true), rule, paths: [rulesFile(agile)] };
   });
 }

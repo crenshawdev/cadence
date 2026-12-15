@@ -6,8 +6,6 @@ allowed-tools:
   - Read
   - Grep
   - Glob
-  - AskUserQuestion
-  - PushNotification
 ---
 
 <objective>
@@ -21,9 +19,4 @@ stale or unverifiable.
 
 <process>
 Run the verify workflow end-to-end.
-
-Before any question to the user, send one `PushNotification` naming the
-command, the position line and what is needed, in one line under 200
-characters, and skip it when the host has no such tool
-(`references/seam-ask-user.md` has the full rule).
 </process>

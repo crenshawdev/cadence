@@ -1,11 +1,11 @@
 // @ts-check
-// planning/review-file.mjs - `review-file`: the adjudicated gate's Markdown review file, six headings per survivor
-// the JSON gates (blocking, deferred, advisory) keep their own file; this seam is the adjudicated arm's alone
+// planning/review-file.mjs - `review-file`: the Markdown review file of a gate that waits, six headings per survivor
+// an advisory review keeps its own JSON file
 'use strict';
 
 import { lstatSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { fail, fireHome, fireIdentity, firePayload, fireTargetTaken, intFlag, ok } from './core.mjs';
+import { fail, fireHome, fireIdentity, firePayload, fireTargetTaken, intFlag, judgeRepo, ok } from './core.mjs';
 import { buildReviewFile, markSurvivor, reviewFileName } from '../lib/review-file.mjs';
 import { atomicWrite, makeDir } from '../lib/planning-store.mjs';
 
@@ -37,6 +37,8 @@ function cmdReviewFile(dir, opts) {
   const id = fireIdentity('review-file', dir, opts);
   if (!id) return;
   const { n, trigger, discriminator, round, base, head, task, story } = id;
+  const clone = judgeRepo('review-file', dir, opts);
+  if (!clone.ok) return;
 
   // a file, as for the record: the six bodies carry reviewer quoting that one stray quote in a heredoc would break
   const payload = firePayload(opts,
@@ -44,7 +46,7 @@ function cmdReviewFile(dir, opts) {
     'write the survivors to a file in the run\'s scratch directory and pass --payload <path>');
   if (!payload.ok) return;
   if ('mark' in opts) return markFile(dir, opts, id, payload.value);
-  const built = buildReviewFile(payload.value, { trigger, discriminator, round, base, head });
+  const built = buildReviewFile(payload.value, { trigger, discriminator, round, base, head, repo: clone.repo });
   if (!built.ok) {
     return fail('bad-payload', built.detail,
       'repair the payload file at the point the detail names, then re-run - nothing was written, so the'

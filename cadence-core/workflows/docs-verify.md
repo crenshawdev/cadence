@@ -1,52 +1,55 @@
 # cad-docs-verify workflow
 
-Verify the checkable claims in the target docs against the live code. Report
-only; never rewrite. A false "stale" is worse than an "unverifiable".
+Check what the docs claim against the code. This command reports and changes
+nothing. A wrong "stale" sends someone to break a correct page, so when you can't
+tell, say "unverifiable".
 
-## 1. Resolve targets
-`$ARGUMENTS` = a path or glob, else the default set: `README.md` plus `docs/**`
-(and any `*.md` at the repo root that reads like user docs - not `.planning/`).
-List what will be checked.
+## 1. Choose the pages
 
-## 2. Extract checkable claims
-Per doc, pull out the claims that can be tested against the repo. Ignore prose
-opinion and intent; target concrete, falsifiable statements:
-- **Paths** - referenced files/dirs ("see `src/foo.ts`", "config lives in `x/`").
-- **Commands** - CLI examples, install/build/run/test invocations, script names.
-- **Code symbols** - function/class/method names, exported API, CLI flags, env
-  vars, config keys.
-- **Structure/behavior** - "X does Y", "the default is Z", counts and version
-  numbers stated as fact.
-Record each claim with its doc + line so the report can point at it.
+`$ARGUMENTS` is a path or a glob. With none, take `README.md`, the other user pages
+at the root and everything under `docs/`.
 
-## 3. Verify each claim against the repo
-Checks across claims are independent - batch them (path checks one pass, symbol
-Greps parallel in one message, cited-code Reads one batch), serializing only a
-check that needs a prior result. Use the cheapest
-check that decides each claim:
-- Path -> does it exist (Glob / test -e)?
-- Command -> does the entrypoint/script exist (package.json scripts, a bin, the
-  binary on PATH)? Where safe and read-only, run `--help` or a dry form to
-  confirm the flag/subcommand exists. Never run a destructive or state-changing
-  command to verify it.
-- Symbol / flag / config key / env var -> Grep the source for its definition.
-- Structure/behavior -> Read the cited code and compare to the claim; a stated
-  default or count is checked against the actual value.
+Leave out `.planning/`, changelogs and history pages, which describe the past on
+purpose, and generated output such as a built book: find the source it is built
+from (`book.toml`, the site's config) and check that. List the pages you will check.
 
-## 4. Classify and report
-Each claim is one of:
-- **accurate** - the code confirms it.
-- **stale** - the code contradicts it (path gone, symbol renamed/removed, flag
-  no longer exists, default changed). Give the correct value when it is knowable.
-- **unverifiable** - cannot be decided mechanically (needs runtime, external
-  service, or judgment). Say why; do not guess a verdict.
+## 2. Collect the claims
 
-Emit a per-doc table: `claim | location | verdict | correct value (if stale)`.
-Lead with a one-line count (`N accurate, M stale, K unverifiable`) and list the
-stale claims first - they are the actionable output.
+Take the statements the repository can prove or disprove, each with its page and
+line:
 
-## 5. Hand off
-Stop at the report. Do not edit docs. If the user wants the stale claims fixed,
-that is a separate edit they make or direct - name the exact file+line and the
-correct value so the fix is mechanical. Optionally offer that follow-up via the
-ask-user seam, but never auto-apply.
+- **Paths and links:** files, folders and the pages a link points to.
+- **Commands:** install, build, run and test lines, and the names of scripts.
+- **Names:** functions, classes, flags, environment variables, config keys.
+- **Facts about behavior:** a default, a count, a version, "X does Y".
+
+Leave opinion and intent alone.
+
+## 3. Check each one
+
+Use the cheapest check that settles it, and batch the ones that don't depend on
+each other.
+
+- **A link** is relative to the page that holds it, not to the project's root. A
+  path in prose or in a command is relative to where the page tells the reader to
+  be, and that is the root unless it says otherwise.
+- **A command:** read the script, the manifest entry or the code that parses its
+  flags. Don't run it. Many scripts act before they look at their arguments, so
+  `--help` isn't safe either.
+- **A name:** search the source for its definition, not just for a mention.
+- **A behavior:** read the code and compare.
+
+## 4. Report
+
+Start with one line of counts: `N accurate, M stale, K unverifiable`. Then one table
+for each page, stale claims first:
+
+`claim | location | verdict | correct value`
+
+- **accurate:** the code confirms it.
+- **stale:** the code contradicts it. Give the correct value when the code shows it,
+  and the file and line you took it from.
+- **unverifiable:** it needs the program running, an outside service or somebody's
+  judgment. Say which.
+
+End there. The table holds what a fix needs.

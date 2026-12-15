@@ -196,9 +196,7 @@ export function scanTree(tree = {}) {
 }
 
 /**
- * The most options one ask-user question may carry, per seams.md. A test reads
- * the cap out of seams.md and holds this to it, so raising the seam moves the
- * requirement.
+ * The most options one question may carry, as seam-ask-user.md says. A test holds the two together.
  */
 export const OPTION_CAP = 4;
 

@@ -33,21 +33,27 @@ In a new or existing repository:
 /cadence:cad-agile
 ```
 
-That starts the agile path. In a folder with no `.planning/`, it marks the project as on the agile path. It then adds an epic, from a Seldon design with `--brief <design folder>` or from its own questions, and the first run asks the setup questions once. It adds an epic while other work is open, and refuses a design already added.
+The first run asks for the settings the project doesn't have yet, then adds an epic: a Seldon design with `--brief <design folder>`, or your own answers. After that, `/cadence:cad-next` takes the next step each time you run it.
 
 ## The agile path
 
-`/cadence:cad-agile` starts it. On a project planned in phases, it moves those files into `.planning/_archive-old-path/` with their names and layout unchanged, and leaves `config.json`, `records/codemap`, `seldon/` and any file Cadence didn't write where they are. It copies the open work as well as archiving it: each unfinished phase becomes a backlog item with its success criteria as its done-when lines, review findings nobody ruled on become one backlog item naming the archived files, open captures become backlog items, the open requirements and the highest number of each prefix go to the agile path's requirements file, and the project file and the two ledgers of what was declined and filed are copied. It lists what it archives, what it leaves and what it copies, asks before it moves anything, and commits the move. A run cut short partway is finished by the next one. The commands that work from its records refuse the project until then, and only `/cadence:cad-why` reads the archive.
+| Step | Command | What you decide |
+|---|---|---|
+| Add an epic and its rough items | `/cadence:cad-agile` | What it should achieve, and what must be true when each item is done. |
+| Order the backlog | `/cadence:cad-backlog` | What comes first. It also drops an item or changes its done-when lines. |
+| Refine the top of it into stories | `/cadence:cad-next` | Whether the stories, their acceptance lines and their sizes are right. |
+| Plan a sprint | `/cadence:cad-next` | Which ready stories go in. |
+| Build it | `/cadence:cad-next` | Only what the plan couldn't settle. |
+| Review the sprint | `/cadence:cad-next` | Whether you accept it, send it back or have it fixed. |
+| Look back | `/cadence:cad-next` | What to change next. Each change joins the backlog. |
+| Cut a release | `/cadence:cad-release` | When. |
+| Publish it | `/cadence:cad-land` | How. |
 
-A project the agile path of Cadence 4.5.0 to 4.7.0 made is refused by every other command too, until it's converted: `/cadence:cad-agile` offers to convert it, and on a yes converts it once and commits the result. Converting makes the open release one epic, turns each unfinished story, and each unfinished epic not yet cut into stories, into a backlog item, and archives finished work inside `.planning/agile/`.
+Each story is planned just before it's built, on the sprint's own branch, and it's done only when another agent has seen its acceptance lines pass. A story that fails twice is held for you, and the others carry on. An accepted sprint is merged into the release's branch. `/cadence:cad-release` merges that into main and tags it with notes made from the stories. Nothing is pushed until `/cadence:cad-land`, apart from the release branch's delete on the remote.
 
-`/cadence:cad-next` takes the next step once setup is answered. When refinement is next, it runs on the release branch, which the first run makes from the main branch, and cuts the top of the backlog into stories, each with its acceptance lines and size, asks you to approve the sizes, moves them to ready and commits. When sprint planning is next, it lists the ready stories from the top of the backlog with their sizes, marks the set it suggests and why, and your pick becomes a planned sprint. When a build is next, it builds the next wave of the sprint's stories on the sprint's branch, each planned just before it's built and done only when its acceptance lines pass, and one run builds one wave. A run that plans a story ends before building it, and the next run builds it. When the review is next, it shows what the sprint delivered and asks whether you accept it: an accepted sprint lands on the release branch, and when something isn't right you choose between sending it back and fixing it inside the sprint. When the retrospective is next, it runs on the release branch once the review has finished: it shows the sprint's evidence, drafts what went well, what could be better and what to change next for you to approve, puts each change in the backlog, makes a lesson a standing rule only once it has happened in two sprints and shows in a commit, and closes the sprint.
+Two commands work outside the sprint. `/cadence:cad-task` is for an urgent fix: it branches off main, merges into main and is pulled into the open release. It pushes nothing. `/cadence:cad-capture` puts anything that can wait at the bottom of the backlog.
 
-`/cadence:cad-backlog` shows the backlog in order. It moves one entry a call, to the top, to a position, or before or after another entry, drops an item, or changes an item's done-when lines, and only Cadence writes the backlog file.
-
-`/cadence:cad-release` cuts a release when you decide to. It ships everything accepted since the last release under the version its release branch was named for, and shows the stories by epic and which requirements ship and which are still open without stopping for the open ones. It writes the notes from the stories, commits them on the release branch, merges the release branch into main as one merge commit naming the version, and tags that commit with the notes as the tag's message. Then it deletes the release branch here and on its remote, so the next `/cadence:cad-next` asks for the next version and makes a new branch. Unfinished epics stay open and nothing is closed. The remote branch's delete is its only push, and `/cadence:cad-land` pushes main and the tag. A run stopped partway is finished by the next one.
-
-On an agile project `/cadence:cad-task` is the urgent-fix flow: it branches off main, merges into main, then pulls main into the release branch, and pushes nothing. When the two collide it lists the conflicted files and offers an agent or you to fix them. Work that isn't urgent goes to `/cadence:cad-capture`.
+If your project was planned in phases, or made by Cadence 4.5.0 to 4.7.0, `/cadence:cad-agile` brings it over. It shows what it will move and asks first, archives the old files, and turns the unfinished work into backlog items.
 
 ### Testing policy
 
@@ -80,13 +86,13 @@ Cadence is one of the Claude Code plugins in Foundation, the marketplace you ins
 | [How it works](https://crenshawdev.github.io/cadence/how-it-works/roles.html) · [Controls and limits](https://crenshawdev.github.io/cadence/how-it-works/controls.html) | What the roles do and how the controls work. |
 | [Cost](https://crenshawdev.github.io/cadence/how-it-works/cost.html) | How to see where the spend went on your own runs. |
 
-Cadence adds no telemetry. Its records stay in your repository and go wherever you push them. It also reads the host's run file for a workflow under the session directory, read-only, to price each agent and take the result for a review workflow or a `/cad-next` wave. For a review workflow, the findings and rulings come from the run's journal beside that file, also read-only. The journal holds what each reviewer and checker returned, and it stays on your machine. It runs inside Claude Code, so your session is still subject to the host's data handling. Optional external reviewers receive project material only when enabled.
+Cadence adds no telemetry. Its records stay in your repository and go wherever you push them. When a review runs as a workflow, Cadence also reads that run's file and journal from Claude Code's session folder to collect the findings, and changes neither. It runs inside Claude Code, so your session is still subject to the host's data handling. An outside reviewer is sent project material only when your own configuration turns it on. [Permissions and data](https://crenshawdev.github.io/cadence/reference/permissions.html) lists exactly what it's sent.
 
-## Help and attribution
+## Help
 
 Questions go in **#tools-help** on the [Foundation Discord](https://jcrenshaw.dev/discord), under the Cadence tag. Bugs go to [GitHub issues](https://github.com/crenshawdev/cadence/issues). See [Contributing](./.github/CONTRIBUTING.md) before proposing a change.
 
-Cadence is maintained by John Crenshaw and derives from [GSD](https://github.com/open-gsd/gsd-core) by Open GSD. It's distributed under the [MIT License](./LICENSE), with the original attribution retained in [NOTICE](./NOTICE.md). [Lineage](https://github.com/crenshawdev/cadence-docs/blob/main/LINEAGE.md) records where it came from.
+Cadence is maintained by John Crenshaw and distributed under the [MIT License](./LICENSE).
 
 ## Supporting Cadence
 

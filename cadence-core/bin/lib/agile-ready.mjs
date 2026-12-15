@@ -24,9 +24,23 @@ export function readyListing(agile) {
       if (got.ok === false) return got;
       if (got.record.status === 'ready' && got.record.held === '') ready.push(got.record);
     }
-    const listed = new Set(ready.map((r) => r.id));
+    const listed = new Map(ready.map((r) => [r.id, r]));
     const stories = ready.map((r) => {
-      const waiting = notDone(agile, r.builds_on.filter((/** @type {string} */ b) => !listed.has(b)));
+      const seen = new Set([r.id]);
+      /** @type {string[]} */
+      const waiting = [];
+      /** @param {string} id @param {string[]} chain */
+      function visit(id, chain) {
+        if (seen.has(id)) return;
+        seen.add(id);
+        const link = listed.get(id);
+        if (link) {
+          for (const dependency of link.builds_on) visit(dependency, [...chain, id]);
+        } else {
+          for (const missing of notDone(agile, [id])) waiting.push([...chain, missing].join(' -> '));
+        }
+      }
+      for (const id of r.builds_on) visit(id, []);
       return {
         id: r.id, delivers: r.delivers, size: r.size, epic: r.epic, builds_on: r.builds_on,
         problem: waiting.length ? `builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done or in this listing` : '',

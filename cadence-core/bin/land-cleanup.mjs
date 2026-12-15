@@ -2,7 +2,7 @@
 // @ts-check
 // the seam over lib/close-decision.mjs: advises cad-land whether to clean up after a land,
 // and whether an autonomous close halts before merge on an unfixed risk_surface finding
-// it only advises; checkout, pull and branch -D are cad-land prose's job
+// --sync checks out and fast-forwards the base before any tag or reap is offered
 // one JSON line, exit 0 for all advice; exit 1 only for a malformed call (empty or valueless --dir, bad subcommand)
 // gate reads {findings} on stdin; an explicit {"findings":[]} is the only way to say nothing survived
 // bad stdin is named, never collapsed to [], and halts under auto_close; unruled reviews halt too
@@ -14,11 +14,15 @@ import { join } from 'node:path';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { autoCloseLayers } from './lib/repo-auto-close.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
-import { answeredReleaseBranch } from './lib/agile-setup.mjs';
-import { agileDir, releasesDir, tagSafeVersion } from './lib/agile-paths.mjs';
+import { agileDir, releasesDir, storyRecordsDirs, tagSafeVersion } from './lib/agile-paths.mjs';
+import { isBranchName } from './lib/config-value.mjs';
+import { readCurrentBranch } from './lib/git-head.mjs';
+import { redactAndCap } from './lib/redact-url.mjs';
+import { insideRoot } from './lib/contained.mjs';
+import { readArtifact } from './lib/why-corpus.mjs';
 import { newerRelease } from './lib/release-decision.mjs';
 import { readRelease } from './lib/agile-release.mjs';
-import { convertingRefusal, onAgilePath } from './lib/project-homes.mjs';
+import { convertingRefusal, onAgilePath, tasksHome } from './lib/project-homes.mjs';
 import { decideCleanup, decideGateHalt } from './lib/close-decision.mjs';
 // the one statement of what an entry means to a settling fire; here because lib/close-decision.mjs has no deps or I/O
 import { unfixedFromEntries } from './lib/filing-decision.mjs';
@@ -86,9 +90,13 @@ function readFindings() {
   return { findings: [], unreadable: 'not-a-findings-payload', unruled: [] };
 }
 
-function cleanup(dir, branchArg, baseArg, mergedArg) {
+function runGit(dir, ...args) {
+  return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+function cleanup(dir, branchArg, baseArg, mergedArg, sync) {
   // warnings ride the envelope: a torn layer means this advice is the default cleanup, not the user's
-  const { config, layers, warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
+  const { config, tornLayers, warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
   const git = config.git || {};
   const onLandCleanup = git.on_land_cleanup !== false; // default true
   // one coercion for all readers, so protected_branches: "release" also makes release the base, like git-guard
@@ -109,18 +117,30 @@ function cleanup(dir, branchArg, baseArg, mergedArg) {
       baseRefused: false, branch: null,
       reason: `${converting.hint}: leave HEAD and the branch in place`, base, warnings });
   }
+  const remote = runGit(dir, 'remote').split('\n').includes('origin') ? 'origin' : null;
+  if (sync && onLandCleanup) {
+    const stop = (reason) => emit({ ok: false, action: 'halt', reason, base, remote, warnings, reap: false, pull: false,
+      returnToBase: false, hint: 'resolve the sync failure and retry before tagging or deleting the source branch' });
+    if (tornLayers.length) return stop(warnings.join(', '));
+    if (mergedArg !== 'true' || !isBranchName(base)) return stop('sync requires --merged true and a valid base branch');
+    if (!remote) return stop('no origin remote to pull from');
+    try {
+      runGit(dir, 'checkout', '--no-overwrite-ignore', base);
+      if (readCurrentBranch(dir) !== base) return stop('checkout did not reach the base branch');
+      runGit(dir, 'pull', '--ff-only', '--no-tags', remote, base);
+    } catch (e) { return stop(redactAndCap(e.message)); }
+  }
   const mergedList = readMergedBranches(dir, base);
   const agile = onAgilePath(join(dir, '.planning')) ? agileDir(join(dir, '.planning')) : null;
   const closed = agile === null ? null : newestClosed(agile, warnings);
-  // the answered release branch or the `--branch` one, and only when git lists it merged: the value reaches `git branch -D`,
-  // so nothing is guessed
-  const named = branchArg !== undefined ? branchArg : answeredReleaseBranch({ layers });
-  const branch = named !== null && mergedList.includes(named) ? named : null;
+  // The source must be captured before switching branches and must still be merged into the base.
+  const branch = isBranchName(branchArg) && branchArg !== base && !protectedBranches.includes(branchArg)
+    && mergedList.includes(branchArg) ? branchArg : null;
   const mergedIntoBase = mergedArg !== undefined
     ? mergedArg === 'true'
     : (branch !== null && mergedList.includes(branch));
   const decision = decideCleanup({ onLandCleanup, mergedIntoBase, branch });
-  emit({ ok: true, ...decision, base, warnings, ...(agile !== null ? { release: closed } : {}) });
+  emit({ ok: true, ...decision, base, remote, synced: sync && onLandCleanup, warnings, ...(agile !== null ? { release: closed } : {}) });
 }
 
 /**
@@ -145,13 +165,69 @@ function newestClosed(agile, warnings) {
   return { version: newest.version, title: got.ok === true ? got.record.title : null };
 }
 
-function gate(dir) {
+function branchFindings(dir, base) {
+  const planning = join(dir, '.planning');
+  const findings = [], unruled = [];
+  const failed = (why) => ({ findings, unruled, unreadable: why });
+  const invalid = refuseBase(dir, base);
+  if (invalid) return failed(invalid);
+  try {
+    let target;
+    try { target = runGit(dir, 'rev-parse', '--verify', `${base}^{commit}`); }
+    catch { target = runGit(dir, 'rev-parse', '--verify', `refs/remotes/origin/${base}^{commit}`); }
+    const commits = runGit(dir, 'rev-list', 'HEAD', '--not', target, '--').split('\n').filter(Boolean);
+    const belongs = (sha) => typeof sha === 'string' && /^[a-f0-9]{7,64}$/.test(sha) && commits.some((id) => id.startsWith(sha));
+    const records = storyRecordsDirs(agileDir(planning));
+    if (records.failed.length) return failed(records.failed[0].path);
+    const tasks = tasksHome(planning).path;
+    if (insideRoot(planning, tasks)) {
+      for (const entry of readdirSync(tasks, { withFileTypes: true })) if (entry.isDirectory()) records.dirs.push(join(tasks, entry.name));
+    }
+    for (const folder of records.dirs) {
+      if (!insideRoot(planning, folder)) return failed(folder);
+      const names = readdirSync(folder);
+      const ruled = new Set();
+      for (const name of names.filter((n) => /^ADJUDICATION-risk_surface-.*\.json$/.test(n))) {
+        const file = join(folder, name);
+        const stem = name.slice('ADJUDICATION-'.length, -5);
+        const head = stem.replace(/-r\d+$/, '').split('-').at(-1);
+        if (/^[a-f0-9]{7,64}$/.test(head) && !belongs(head)) continue;
+        let record;
+        try { record = JSON.parse(readArtifact(file).text || 'null'); } catch { return failed(file); }
+        if (!record) return failed(file);
+        if (record.repo || !belongs(record.head_id || head)) continue;
+        ruled.add(stem);
+        if (record.gate === 'advisory') continue;
+        if (!Array.isArray(record.entries)) return failed(file);
+        findings.push(...record.entries);
+      }
+      for (const name of names.filter((n) => /^REVIEW-risk_surface-.*\.md$/.test(n))) {
+        const stem = name.slice('REVIEW-'.length, -3);
+        const round = (s) => Number(/-r(\d+)$/.exec(s)?.[1] || 1);
+        if ([...ruled].some((s) => s.replace(/-r\d+$/, '') === stem.replace(/-r\d+$/, '') && round(s) >= round(stem))) continue;
+        const file = join(folder, name);
+        const head = stem.replace(/-r\d+$/, '').split('-').at(-1);
+        if (/^[a-f0-9]{7,64}$/.test(head) && !belongs(head)) continue;
+        const text = readArtifact(file).text;
+        if (!text) return failed(file);
+        if (text.trimStart().startsWith('{')) {
+          try { if (Array.isArray(JSON.parse(text)?.findings)) continue; } catch { return failed(file); }
+        }
+        const end = /^Range: .*\.\.([0-9a-f]{7,64})$/m.exec(text)?.[1];
+        if (belongs(end || head)) unruled.push(file);
+      }
+    }
+    return { findings, unruled, unreadable: null };
+  } catch (e) { return failed(redactAndCap(e.message)); }
+}
+
+function gate(dir, base) {
   // the halt replaces the human who was switched off, and that happens only when both layers opt in
   // so it reads the same autoCloseLayers answer as git-publish authorized; two values once merged a blocker on GitLab
   // the merge runs for its warnings alone: a torn layer reads as not opted in, which isn't the same as no chain
   const { warnings } = mergeLayers(join(dir, '.planning', 'config.json'));
   const autoClose = autoCloseLayers(dir).authorized;
-  const { findings, unreadable, unruled } = readFindings();
+  const { findings, unreadable, unruled } = base ? branchFindings(dir, base) : readFindings();
   // classified here only: halting is what's genuinely unfixed, haltingSurvivors the same shape a person already cleared
   const { halting, haltingSurvivors } = unfixedFromEntries(findings);
   const decision = decideGateHalt({ autoClose, findings: halting, unreadable,
@@ -171,12 +247,12 @@ try {
   // --dir refuses when empty, valueless or flag-shaped, so gate refuses before reading stdin; the rest fall back
   if (cmd === 'cleanup') {
     cleanup(arg('cleanup', '--dir') || process.cwd(),
-      arg('cleanup', '--branch'), arg('cleanup', '--base'), arg('cleanup', '--merged'));
+      arg('cleanup', '--branch'), arg('cleanup', '--base'), arg('cleanup', '--merged'), arg('cleanup', '--sync'));
   } else if (cmd === 'gate') {
-    gate(arg('gate', '--dir') || process.cwd());
+    gate(arg('gate', '--dir') || process.cwd(), arg('gate', '--base'));
   } else {
     emit({ ok: false, reason: 'usage',
-      detail: 'subcommands: cleanup [--dir <path>] [--branch <name>] [--base <name>] [--merged <true|false>] | gate [--dir <path>]' });
+      detail: 'subcommands: cleanup [--dir <path>] [--branch <name>] [--base <name>] [--merged <true|false>] [--sync] | gate [--dir <path>] [--base <ref>]' });
   }
 } catch (e) {
   emitCaught(e);

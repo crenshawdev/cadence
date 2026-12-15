@@ -115,7 +115,7 @@ export function composeStoryInput(agile, id, sprint, role, mainRoot) {
       if (truths !== null) out.push(truths, '');
       out.push('## Commit ranges', '');
       if (story.range.length) {
-        out.push(...story.range.map((/** @type {{first: string, last: string}} */ r, /** @type {number} */ i) => `${i + 1}. first ${r.first}, last ${r.last === '' ? '(open)' : r.last}`));
+        out.push(...story.range.map((/** @type {{first: string, last: string, repo?: string}} */ r, /** @type {number} */ i) => `${i + 1}. ${r.repo ? `repository ${r.repo}, ` : ''}first ${r.first}, last ${r.last === '' ? '(open)' : r.last}`));
       } else out.push('No range is recorded.');
       return finish(out);
     }
@@ -138,7 +138,9 @@ export function composeStoryInput(agile, id, sprint, role, mainRoot) {
     } else out.push('No story.');
     out.push('');
     if (item !== null) {
-      out.push(`## Item ${item.id}: ${item.name}`, '', `Outcome: ${item.outcome}`, '', `Requirements: ${item.requirements.length ? item.requirements.join(', ') : 'none'}`, '');
+      out.push('## The item this story is part of', '',
+        "The item's stories meet its done-when lines together, so plan and check this story against its own acceptance lines and the decisions that apply to it.", '',
+        `${item.id}: ${item.name}`, '', `Outcome: ${item.outcome}`, '', `Requirements: ${item.requirements.length ? item.requirements.join(', ') : 'none'}`, '');
       out.push('### Spine decisions', '', ...(item.spine_decisions.length ? item.spine_decisions.map(decisionLine) : ['None.']), '');
       const lines = sprintRec.record.done_when.find((/** @type {{item: string}} */ e) => e.item === item?.id)?.lines;
       if (lines) out.push(`### Done when, as sprint ${sprintRec.record.number} holds it`, '', ...lines.map((/** @type {string} */ l) => `- ${l}`), '');

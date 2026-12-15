@@ -67,11 +67,8 @@ const COMMANDS = {
   // a finished review-panel run, read from its run file, becomes the record's payload and the review file's input
   'workflow-run': async (dir, _sub, opts) =>
     (await import('./planning/workflow-run.mjs')).cmdWorkflowRun(dir, opts),
-  deferred: async (dir, sub, opts) => {
-    if (sub === 'record') return (await import('./planning/deferred-record.mjs')).cmdDeferredRecord(dir, opts);
-    if (sub === 'list') return (await import('./planning/deferred-list.mjs')).cmdDeferredList(dir);
-    return fail('usage', 'deferred record|list');
-  },
+  'rearm-count': async (dir, _sub, opts) =>
+    (await import('./planning/trace.mjs')).cmdRearmCount(dir, opts),
   // Cadence's own queue, which sits beside the global config and not in a `.planning`
   capture: async (_dir, _sub, opts) => (await import('./planning/capture.mjs')).cmdCapture(opts),
 };
@@ -103,7 +100,7 @@ try {
       'a receipt that settles a review fire carries the counts the `adjudication` envelope'
       + ' returned, zeroes included, so the seam can recount them against the committed record'
       + ' - add them and re-run. A receipt that settles nothing takes no figures: send `--event'
-      + ' rearm` or `--event deferral` instead. Nothing was written');
+      + ' rearm` instead. Nothing was written');
   }
   else if (!handler) fail('usage', `subcommand: ${Object.keys(COMMANDS).join(' | ')} (got: ${cmd || 'none'})`);
   else {

@@ -31,6 +31,12 @@ export function isTaskSlug(raw) {
   return SLUG.test(raw);
 }
 
+export function fittedSlug(raw, n = 1) {
+  if (typeof raw !== 'string' || !SLUG.test(raw)) return null;
+  const suffix = n === 1 ? '' : `-${n}`;
+  return raw.slice(0, MAX_SLUG_LENGTH - suffix.length).replace(/-$/, '') + suffix;
+}
+
 /**
  * Every task's RECORD.md on disk, sorted by slug. `label` is its folder as it reads from the planning root.
  *

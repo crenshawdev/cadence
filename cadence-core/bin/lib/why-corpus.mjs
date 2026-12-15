@@ -14,7 +14,8 @@ import { insideRoot, within } from './contained.mjs';
 import { recordName } from './adjudication-record.mjs';
 import { parseArchiveRows } from './planning-files.mjs';
 import { archivePath, phaseRecordsDir } from './planning-store.mjs';
-import { TASKS_DIR } from './project-homes.mjs';
+import { TASKS_DIR, fromRoot } from './project-homes.mjs';
+import { agileDir, backlogFile, storiesDir, storyIdOfFile, storyRecordsDir } from './agile-paths.mjs';
 import { RECORD_FILE, taskRecordsIn } from './task-record.mjs';
 import { parseAdjudication, parseCommitRows, shaMatches } from './why-record.mjs';
 
@@ -216,6 +217,72 @@ export function resolveCommit(index, sha) {
   return { state: 'unresolved', row: null, matches: [] };
 }
 
+export function buildStoryIndex(planning, repoDir, repo) {
+  const agile = agileDir(planning);
+  const home = storiesDir(agile);
+  const rows = [], dirs = [], warnings = [];
+  const result = { rows, dirs, warnings };
+  if (!insideRoot(planning, home)) return result;
+  const read = (file) => {
+    if (!insideRoot(planning, file)) return null;
+    const got = readArtifact(file);
+    try { return JSON.parse(got.text ?? ''); }
+    catch { warnings.push(`${fromRoot(planning, file)} could not be read (${got.code || 'invalid JSON'})`); return null; }
+  };
+  const backlog = read(backlogFile(agile));
+  for (const name of entriesIn(home).sort()) {
+    const id = storyIdOfFile(name);
+    if (!id) continue;
+    const file = join(home, name);
+    const story = read(file);
+    if (!story || story.id !== id) continue;
+    const label = fromRoot(planning, file);
+    const path = storyRecordsDir(file);
+    const item = Array.isArray(backlog?.items) && backlog.items.find((it) => it?.id === story.item);
+    const plan = typeof story.plan === 'string' ? story.plan : '';
+    const decisions = Array.isArray(item?.spine_decisions) ? item.spine_decisions.filter((d) => d?.id) : [];
+    const dir = { label, story: id, path, plan, decisions, repo, safe: insideRoot(planning, path) };
+    dirs.push(dir);
+    const ranges = Array.isArray(story.range) ? [...story.range] : [story.range];
+    for (const old of Array.isArray(story.went_back) ? story.went_back : []) {
+      if (Array.isArray(old?.range)) ranges.push(...old.range);
+    }
+    for (const r of ranges) {
+      if (!r?.last || r.first === r.last || (r.repo || null) !== repo) continue;
+      const { first, last } = r;
+      if (![first, last].every((v) => typeof v === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(v))) {
+        warnings.push(`${label} has an invalid commit range`);
+        continue;
+      }
+      // A story owns non-merge commits on the first-parent line, excluding its starting point.
+      const read = git(repoDir, ['rev-list', '--first-parent', '--parents', `${first}..${last}`]);
+      const commits = read.stdout.trim().split('\n').map((line) => line.split(' '));
+      if (!read.ok || commits.at(-1)?.[1] !== first.toLowerCase()) {
+        warnings.push(`${label} range ${first}..${last} could not be resolved`);
+        continue;
+      }
+      for (const [commit, , second] of commits) if (!second) rows.push({ dir, commit,
+        plan: plan ? `${label}#plan` : '', task: '', description: story.delivers, range: r });
+    }
+  }
+  return result;
+}
+
+export function storyDetails(dir, adjudications) {
+  const cited = [...dir.plan.matchAll(/^\s*-?\s*\*\*Decisions:\*\*\s*(.+)$/gm)].map((m) => m[1]);
+  const decisions = dir.decisions.map((d) => `${d.id} ${d.title || ''} ${d.text || ''}`.trim());
+  const names = new Set(dir.safe ? entriesIn(dir.path) : []);
+  const files = [...names].filter((n) => {
+    if (!/^REVIEW-.*\.md$/.test(n)) return false;
+    const ruled = n.replace(/^REVIEW-/, 'ADJUDICATION-').replace(/\.md$/, '.json');
+    if (names.has(ruled)) return adjudications.includes(ruled);
+    const text = readArtifact(join(dir.path, n)).text;
+    if (!text?.trimStart().startsWith('{')) return true;
+    try { return (JSON.parse(text).repo || null) === dir.repo; } catch { return false; }
+  }).sort();
+  return { decision: { scope: 'story', lines: [...decisions, ...cited] }, files };
+}
+
 /**
  * One named artifact out of a phase directory, wherever it lives.
  * A disk directory opens the file; a recovered one (path null) reads the prune commit's parent tree.
@@ -305,7 +372,7 @@ export function readAdjudications(dir, repoDir) {
   const warnings = [];
   /** @type {any[]} */
   const records = [];
-  if (!dir) return { records, warnings };
+  if (!dir || (dir.story && !dir.safe)) return { records, warnings };
   const pull = artifactReader(dir, repoDir, warnings);
   const listed = listRecordNames(dir, repoDir);
   for (const name of listed.names) {
@@ -315,6 +382,7 @@ export function readAdjudications(dir, repoDir) {
     const text = pull(shown);
     if (warnings.length > before) continue;
     const parsed = parseAdjudication(text);
+    if (dir.story && parsed.ok && (JSON.parse(text).repo || null) !== dir.repo) continue;
     for (const issue of parsed.issues) warnings.push(`${dir.label}/${shown}: ${issue}`);
     records.push({ ...parsed, name });
   }
@@ -333,7 +401,7 @@ function listRecordNames(dir, repoDir) {
   /** @type {string[]} */
   let names = [];
   // a task keeps its fire files beside its PLAN.md, so only a phase has a records folder
-  let sub = dir.slug ? '' : PHASE_RECORDS_SUB;
+  let sub = dir.slug || dir.story ? '' : PHASE_RECORDS_SUB;
   if (dir.path === null) {
     const at = dir.recovered;
     if (!at || !repoDir) return { names: [], sub };

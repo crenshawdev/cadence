@@ -1,147 +1,72 @@
-<purpose>
-An on-demand refute-then-adjudicate pass over ONE load-bearing decision - an
-`S-NN` line, or a line under Key decisions or Decisions, in a decision doc such as
-`.planning/agile/project.md`. It reuses the review
-subsystem (references/review-triggers.md): `cad-reviewer` (and, when
-configured, a cross-model provider) refutes the decision, then the main model
-grounds and rules each objection.
-</purpose>
+# cad-decision-review workflow
 
-<process>
+Tries to prove one decision wrong, then checks each objection. It changes nothing: the
+user decides what to do about what stands.
 
-<step name="resolve_target">
-Parse `$ARGUMENTS` for a path to an existing decision doc. If the path or the
-decision is missing or unclear, ask (ask-user seam): "Which decision? (path to
-project.md under .planning/agile/, plus which S-NN or decision line)". Read the
-file and isolate the named `S-NN` line, or the named line under Key decisions or
-Decisions.
+## 1. The decision
 
-If the file exists but the named decision cannot be found in it, say so and
-stop - do not guess which line the user meant.
-</step>
+`$ARGUMENTS` is the path of a document that holds it, such as
+`.planning/agile/project.md`. A decision is an `S-NN` line, or a line under Key decisions
+or Decisions. When the path or the line isn't clear, ask
+(`references/seam-ask-user.md`): "Which decision? (the document, and its S-NN or the
+line)". When the line isn't in the file, say so and stop.
 
-<step name="refute">
-Assemble `{ instruction, artifact }`:
-- `artifact` = the decision's exact text (statement + rationale/evidence) plus
-  enough surrounding context (the section it sits in) for a reviewer to judge it without
-  re-deriving the whole document.
-- `instruction` = "Refute this decision. Find the case, constraint, or
-  alternative under which it is wrong, already contradicted by the codebase,
-  or costs more than it claims to save. Do not critique wording - attack the
-  decision itself."
+## 2. The reviewers
 
-The reviewer set is `review.reviewers[]`, filtered as the two arms below state:
-- **claude-subagent** (always available): dispatch the `agent_type` that
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.reviewers review.decision_review.tier review.decision_review.effort
+```
+
+Write the instruction to a file in a scratch folder
+(`D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")"`):
+
+> Refute the decision at <path>, line <n>: "<the decision, word for word>". Find the case,
+> the limit or the alternative under which it is wrong, is already contradicted by the
+> code, or costs more than it saves. Its wording is not the subject.
+
+Send them in one message:
+
+- **`claude-subagent`,** when the list holds it or is empty: the agent that
   `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" agent-type --stem cad-reviewer`
-  prints (on `{ok:false}`, the bare `cad-reviewer`) through the
-  spawn-agent seam with the payload above as its prompt, and parse the
-  returned `{findings:[...]}`. When the dispatch failed or its return can't be
-  parsed, say what failed.
-  This arm resolves no routing at all: it runs at the session's model and at
-  the effort its agent file pins, and `review.decision_review.tier` and
-  `.effort` reach the cross-model arm below only.
-- **cross-model** (any provider in `review.reviewers` - `openai`, `gemini`,
-  `deepseek`, `deepinfra`, ...), only when `review.reviewers` names it AND the user-global
-  config names it too - the `reviewers_global` list
-  `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-reviewer`
-  returns (relay its `warnings[]`, seam-spawn-agent.md), never a raw read of
-  the global file -
-  AND `review.providers.<name>.tiers[review.decision_review.tier]` is a
-  non-null model id, read with `config.mjs get` on that key (null for a stored
-  value that is not a model id): compose the payload file and check the run
-  token as references/review-cross-model.md does, the reviewer brief followed
-  by the `instruction` above, the `artifact` written to a file in that scratch
-  directory as its third argument, then run the call-review-provider seam
+  names, with the instruction as its prompt.
+- **Outside models,** when the list holds any. The script uses those the user's own config
+  turns on, at this command's tier and effort, and numbers the document's lines:
+
   ```
-  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/review-provider.mjs" review \
-    --provider <name> --model <resolved id> --effort <review.decision_review.effort> \
-    --payload "<the echoed scratch directory>/payload.json" \
-    [--key-file <review.key_file, only if set>]
+  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/outside-review.mjs" run --trigger plan --decision --phase 0 --path <the document> --instruction-file <file> --out <a file in the scratch folder>
   ```
-  Read the one JSON line; `ok:false`
-  drops that reviewer (name the reason, same degradation rule as
-  review-triggers.md step 4) and single-model continues. Relay the envelope's
-  `warnings[]` to the user.
 
-When the resolved set has more than one reviewer (claude-subagent plus a
-surviving cross-model provider, or several), dispatch them CONCURRENTLY in one
-message (seam-spawn-agent.md concurrent dispatch; references/review-inline.md's
-one-message batch).
-</step>
+  Give the Bash call a timeout of 600000. `--out` holds each one's findings, and any
+  `redactions` and `warnings`: say both when they are there. Name each entry of `dropped`
+  with its reason.
 
-<step name="adjudicate">
-For EACH finding returned by step `refute` (an "objection" to the decision),
-the main model grounds it before ruling:
+When no reviewer is left, send `claude-subagent`. When that fails too, say that no
+reviewer ran and stop. That is not the same as no objections.
 
-- **Library/API claims** - when an objection cites how a library, framework,
-  SDK, or API actually behaves, check it against documentation rather than
-  the objection's or your own training-data assumption. When the Context7
-  tools are available (`mcp__context7__resolve-library-id` then
-  `mcp__context7__query-docs`), verify it live through them. When they are
-  not, ground it against what the repo carries: the installed package
-  source, the lockfile's resolved version, or vendored docs. A claim no
-  documentation could check is never ruled from training data.
-- **Factual/codebase claims** - when an objection cites what the code
-  currently does or does not do, verify it with Read/Grep/Bash against the
-  real repo, not the objection's paraphrase.
-- Every run grounds at least one library/API claim by whichever of those
-  routes is available, and at least one factual claim against the codebase;
-  if the claim set has none of one kind, say so explicitly rather than
-  skipping the requirement silently.
+## 3. Check each objection
 
-**Zero objections (a clean pass).** The requirement above retargets: ground
-the DECISION'S OWN load-bearing claims - the assertions in its statement and
-`Evidence:` clause which, if false, would invalidate it - by the same two rules. Report each `confirmed`
-or `contradicted` with its citation. A `contradicted` claim is a finding the
-refutation missed: rule it `survives` and amend it like any objection. If the
-decision rests on no claim of one kind, name which and why.
+- **A claim about a library or a service** is checked in its documentation: with Context7
+  when a tool ending in `resolve-library-id` is there, whatever its prefix, and otherwise
+  in the installed package's source, the lockfile's version or the docs in the repository.
+- **A claim about the code** is checked in the code.
+- What neither can settle is never ruled from memory.
 
-Rule each objection exactly one of:
-- `survives` - grounded and correct; the decision has a real, uncorrected gap.
-- `partial` - grounded but overstated, narrower than claimed, or already
-  partly mitigated; the decision needs adjustment, not reversal.
-- `refuted` - the grounding kills it (the cited library/API behavior or
-  codebase fact does not hold, or the objection misreads the decision).
+Then rule each one:
 
-For every `survives` or `partial` ruling, write a concrete amendment: the
-exact change to the decision (or its implementation) that would close the
-gap. `refuted` objections need no amendment - state why the grounding kills
-them.
-</step>
+- `survives`: it is right, and the decision has a gap.
+- `partial`: it is right about less than it says, or something already covers part of it.
+- `refuted`: the code or the documentation contradicts it.
+- `unchecked`: nothing here could settle it. Say what would.
 
-<step name="report_cost">
-Report, qualitatively, with no token or dollar figure:
-- which reviewers ran (`claude-subagent` always; the cross-model provider(s)
-  and model id(s), when any ran)
-- the `review.decision_review.tier` and `.effort` the cross-model call used,
-  and that `cad-reviewer` ran at the session's model and its agent file's
-  effort with neither key applied - say the second half even when no
-  cross-model reviewer ran
-- the call count (one `cad-reviewer` dispatch, plus one
-  `review-provider.mjs` call per surviving cross-model reviewer)
-- any reviewer that was offered but dropped (no-key, no tier assigned, not
-  named by the user-global config), and why
-</step>
+For `survives` and `partial`, write the change to the decision that would close the gap.
 
-<step name="present">
-Present, per objection: the ruling, the grounding that produced it with its
-citation, and the amendment (when ruled `survives`/`partial`). List every
-library/API claim no documentation could check as unchecked.
+**With no objection,** check what the decision itself rests on: each statement in it
+that would sink it if false. Call each one `confirmed` or `contradicted`, with where you
+looked. A contradicted one is treated as an objection that survives.
 
-On a clean pass, present the grounded load-bearing claims instead, each
-`confirmed`/`contradicted` with its citation, and say no reviewer objected.
-Never report it as a bare "no findings".
+## 4. Report
 
-Close with the qualitative cost line from `report_cost`. Do NOT edit the
-decision doc or any other file - this is a review, not an auto-apply; the user
-decides what to amend and does it themselves (or via a follow-up
-`/cad-task`).
-</step>
-
-</process>
-
-<guardrails>
-- Never auto-fires: it runs only when the user invokes `/cad-decision-review`
-  on a decision they chose. It has no entry in references/review-triggers.md's
-  wiring table.
-</guardrails>
+For each objection: the ruling, what settled it with its file and line or its source,
+and the change you suggest. Then one line saying which reviewers ran, with the outside
+models' tier and effort, and which didn't and why. When nobody objected, say that and
+list what you confirmed.

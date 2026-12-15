@@ -30,7 +30,6 @@ const SEPARATOR_KEPT = /(&&|\|\||[;|&\n])/;
  * That's why `echo "git push"` and `grep git commit` are silent.
  *
  * What it can't see: a wrapper, a substitution or a prefix (`bash -c "git push"`, `$(git push)`, `sudo git push`).
- * references/git-publish.md rail 3 lists them.
  *
  * @param {unknown} text the raw command string from the hook payload
  * @returns {string[]} the verbs, in the order they appear

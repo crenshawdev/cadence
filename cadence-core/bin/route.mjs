@@ -8,7 +8,7 @@
 // never a model or rung. An unreadable scope raises.
 
 import { readFileSync, lstatSync, realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, isAbsolute } from 'node:path';
 import { within } from './lib/contained.mjs';
 import { GLOBAL_CONFIG, layerIdentity, mergeLayers } from './lib/config-merge.mjs';
@@ -119,6 +119,8 @@ function readConfig(file) {
     triggerWaivers: triggerFieldIn(c, 'waive_routing_floor'),
     // null when no layer named a usable set; DEFAULTS backstops it below.
     reviewers: reviewersIn(c),
+    decision: c.review?.decision_review,
+    keyFile: typeof c.review?.key_file === 'string' ? c.review.key_file : undefined,
     // Cross-model names the user-global layer itself lists. `layers.global` is null when that file is absent, torn, not
     // an object or the same file as the repo config, so none of those proves an opt-in.
     reviewersGlobal: (reviewersIn(layers.global) || []).filter((n) => n !== 'claude-subagent'),
@@ -523,6 +525,7 @@ function resolveGates(cfg, reason, warnings) {
   const review = {};
   /** @type {Record<string, boolean>} */
   const gateWon = {};
+  const retired = [];
   for (const trigger of gateTriggers(schemaKeys())) {
     const key = `review.triggers.${trigger}.gate`;
     const gateNames = schemaValues(key);
@@ -530,6 +533,12 @@ function resolveGates(cfg, reason, warnings) {
     const configured = cfg.triggerGates[trigger];
     gateWon[trigger] = false;
     if (configured !== undefined && configured !== dflt) {
+      if (configured === 'deferred') {
+        review[trigger] = 'blocking';
+        gateWon[trigger] = true;
+        retired.push(key);
+        continue;
+      }
       if (!gateNames.includes(configured)) {
         // Same as an unknown model alias: name it, let the resolved value stand, never block the spawn.
         review[trigger] = dflt;
@@ -547,6 +556,7 @@ function resolveGates(cfg, reason, warnings) {
       if (configured === undefined) reason.push(`${key}: schema default ${JSON.stringify(dflt)}`);
     }
   }
+  if (retired.length) warnings.push(`${retired.join(', ')} use the retired deferred gate. Treating it as blocking.`);
   return { review, gateWon };
 }
 
@@ -594,13 +604,15 @@ function resolveReviewers(cfg, review, warnings) {
   // A repo layer arrives with a clone, so an out-of-vocabulary string or an object would reach the fire site unwarned.
   // Name it, schema default stands.
   for (const trigger of Object.keys(review)) {
-    const tierKey = `review.triggers.${trigger}.tier`;
-    const effortKeyName = `review.triggers.${trigger}.effort`;
+    const decision = trigger === 'decision_review';
+    const prefix = decision ? 'review.decision_review' : `review.triggers.${trigger}`;
+    const tierKey = `${prefix}.tier`;
+    const effortKeyName = `${prefix}.effort`;
     const tierNames = schemaValues(tierKey);
     const effortNames = schemaValues(effortKeyName);
     const tierDefault = schemaRow(tierKey).default;
     const effortDefault = schemaRow(effortKeyName).default;
-    let setTier = cfg.triggerTiers[trigger];
+    let setTier = decision ? cfg.decision?.tier : cfg.triggerTiers[trigger];
     if (setTier !== undefined && !tierNames.includes(setTier)) {
       warnings.push(`${tierKey}=${JSON.stringify(setTier)} is not one of `
         + `[${tierNames.join(', ')}]; the schema default `
@@ -609,7 +621,7 @@ function resolveReviewers(cfg, review, warnings) {
     }
     const tier = setTier !== undefined ? setTier : tierDefault;
     const tierFrom = setTier !== undefined ? tierKey : `${tierKey}'s schema default`;
-    let setEffort = cfg.triggerEfforts[trigger];
+    let setEffort = decision ? cfg.decision?.effort : cfg.triggerEfforts[trigger];
     if (setEffort !== undefined && !effortNames.includes(setEffort)) {
       warnings.push(`${effortKeyName}=${JSON.stringify(setEffort)} is not one of `
         + `[${effortNames.join(', ')}]; the schema default `
@@ -862,7 +874,28 @@ function agentType(a) {
   out({ ok: true, agent: parsed.value, agent_type: prefixed, reason: reason ? [reason] : [] });
 }
 
-try {
+// Resolve the same tier, model and global consent as the local dispatch.
+export function outsideReviewers(trigger, decision, only) {
+  SCHEMA ??= JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));
+  if (!decision && !gateTriggers(schemaKeys()).includes(trigger)) return null;
+  const cfg = readConfig('.planning/config.json');
+  const key = decision ? 'decision_review' : trigger;
+  const { reviewers, reviewerTiers, reviewerEfforts } = resolveReviewers(cfg, { [key]: true }, cfg._warnings);
+  const names = only ? [only] : [...new Set(cfg.reviewers ?? [])].filter((v) => v !== 'claude-subagent');
+  return names.map((voice) => ({
+    voice, model: providerModel(cfg.providers, voice, reviewerTiers[key]), effort: reviewerEfforts[key],
+    keyFile: cfg.keyFile, warnings: cfg._warnings,
+    reason: reviewers[key].includes(voice) ? '' : !cfg.reviewersGlobal.includes(voice) ? 'not-enabled-globally'
+      : !cfg.reviewers?.includes(voice) ? 'not-selected' : 'no-model',
+  }));
+}
+
+function isMain() {
+  try { return Boolean(process.argv[1]) && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url; }
+  catch { return false; }
+}
+
+if (isMain()) try {
   // Fatal: every gate, tier, effort and start rung is a schema default, and a hand-kept copy would be a second opinion.
   try {
     SCHEMA = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));

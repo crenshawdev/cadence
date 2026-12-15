@@ -6,4 +6,4 @@ Report it privately through GitHub: open the repository's Security tab and choos
 
 ## What runs on every pull request and every push to main
 
-The `test` workflow runs on every pull request and every push to main: the test suite, the prose-to-code drift check, the typecheck and plugin validation.
+The `test` workflow runs on every pull request and every push to main: the test suite on two Node versions, the coverage gate, the prose-to-code drift check, the typecheck and plugin validation. A release tag runs the suite and the drift check again on the tagged commit before anything is published.

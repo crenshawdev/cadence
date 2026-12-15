@@ -25,7 +25,7 @@ const ABBREV_LEN = 8;
  *   label: string, milestone: string, phase: string,
  *   plan: string, task: string, description: string,
  *   recovered?: {prune: string, parent: string, tree: string},
- *   slug?: string,
+ *   slug?: string, story?: string,
  * }} JoinMatch
  * @typedef {{
  *   state: 'resolved'|'ambiguous'|'unresolved',
@@ -127,6 +127,7 @@ function fieldPhase(j) {
   }
   if (j.state === 'unresolved') return /** @type {any} */ (j).gap ? gapLines(/** @type {any} */ (j).gap) : undefined;
   if (j.state !== 'resolved') return undefined;
+  if (j.story) return `${j.story} (${j.label})`;
   // the slug marker, never a label prefix; phase and milestone are null on this tier anyway
   if (j.slug) return `off-roadmap task ${j.slug} - a /cad-task run, not a roadmap phase (${j.label})`;
   // a recovered resolution says where it came from, since the directory no longer exists
@@ -144,6 +145,7 @@ function fieldPhase(j) {
 function fieldTask(j) {
   if (!j || j.state !== 'resolved') return undefined;
   const plan = j.plan ? `plan ${j.plan}, ` : '';
+  if (j.story) return plan + j.description;
   const task = j.task ? `task ${j.task}` : 'task unnamed';
   const description = j.description ? ` - ${j.description}` : '';
   return `${plan}${task}${description}`;
@@ -160,6 +162,7 @@ function quoted(label, lines) {
 
 /** How each decision scope announces itself. `phase` must not pass itself off as a task-level fact. */
 const DECISION_SCOPE = Object.freeze({
+  story: () => 'Item decisions and plan citations',
   task: (/** @type {string[]} */ ids) => `cited by this task (${ids.join(', ')})`,
   plan: (/** @type {string[]} */ ids) => `PHASE-SCOPED - cited by the plan's ## Context, not by this task (${ids.join(', ')})`,
   phase: () => 'PHASE-SCOPED - neither the task nor the plan cites a decision, so every decision this phase recorded is listed',
@@ -220,6 +223,10 @@ function findingLines(f) {
 function fieldReview(j) {
   const r = j && /** @type {any} */ (j).review;
   if (!r) return undefined;
+  if (j.story) {
+    const lines = [...r.files, ...r.adjudications, ...r.findings.flatMap(findingLines)];
+    return lines.length ? quoted(`${j.label}.records/`, lines) : 'No story reviews recorded';
+  }
   if (!r.records) return "no adjudication record in this phase's directory";
 
   const lines = [];
@@ -295,7 +302,7 @@ function renderEntry(raw) {
     `commit ${e.sha} (${abbrev})`,
     `date: ${e.date}`,
     `subject: ${e.subject}`,
-    `phase: ${e.phase ?? NOT_JOINED}`,
+    `${e.join?.story ? 'story' : 'phase'}: ${e.phase ?? NOT_JOINED}`,
     `plan task: ${e.task ?? NOT_JOINED}`,
     `decision: ${e.decision ?? NOT_JOINED}`,
     `deviation: ${e.deviation ?? NOT_JOINED}`,

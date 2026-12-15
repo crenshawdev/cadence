@@ -1,7 +1,7 @@
 // @ts-check
 // dispatch-phrasing.mjs - the pure rule behind self-verify's `unbatched-dispatch` check (#88): a block that claims
 // concurrency for a set of dispatches must say "in one message", and every sentence issuing the set must hold to it.
-// review-triggers.md step 4 once said "in parallel where the host allows", a hedge that makes the serial behaviour
+// review-triggers.md once said "in parallel where the host allows", a hedge that makes the serial behaviour
 // it forbids. Sentences split at a period or semicolon, never a colon, which would sever a batch from its list.
 // A heuristic: on a false positive, narrow the pattern here and never bend a correct surface around it.
 'use strict';
@@ -150,7 +150,7 @@ const CLOSERS = ')]}';
 
 /**
  * Mark every character inside a closed bracket span: a period or semicolon there is citation punctuation, and cutting
- * `(conventions.md Parallel work; seams.md concurrent dispatch)` strands the mandated phrasing in the half before the
+ * `(conventions.md Parallel work; dispatch-shape.md)` strands the mandated phrasing in the half before the
  * cut. Only a bracket that closes counts, or one stray `(` would glue the rest of the block into one sentence where a
  * compliant clause whitewashes every offender after it.
  * @param {string} t

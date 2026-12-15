@@ -1,117 +1,73 @@
 <purpose>
-Sprint planning, the agile path's step when a story is ready and no sprint is
-open: the ready stories are listed with their sizes, a set is suggested and
-the user picks the sprint. The run ends at a planned sprint. A script makes
-every write.
+Picks the stories of the next sprint with the user. A script makes every write.
 </purpose>
 
 <process>
 
 <step name="list">
-Step 1. One call, which writes nothing:
-
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint ready
 ```
 
-On `ok:false`, print `detail` and `hint`, one line each, and end, having asked
-and written nothing. With an empty `stories` list, say no story is ready and
-end. The model reads no story record itself: this listing is all it has.
-</step>
+On `ok:false`, print `detail` and `hint` and end. With no story, say none is ready and end.
 
-<step name="show">
-Step 2. Show every ready story in backlog order, one line each: its ID, what it
-delivers, its size, its epic or that it is standalone, the stories it builds
-on, and its dependency problem when it has one.
+Show each one in backlog order: its ID, what it delivers, its size, its epic or that it has
+none, what it builds on, and its `problem` when it has one. A story with a problem waits on
+something that isn't done, sometimes several steps away, and can't be picked without it.
 </step>
 
 <step name="suggest">
-Step 3. Choose the set to suggest from the listing alone, and word the reason
-yourself. Work to two rules: the stories that name an epic all name the same
-one, and no story builds on one that is neither done nor in the set. Leave out
-any story with a dependency problem. No limit applies to how many stories the
-set holds. Check the set:
+Suggest a set from this list alone. All of its stories with an epic are from the same one,
+and none builds on a story that is neither done nor in the set. Test it:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint ready --set <story IDs, comma separated>
 ```
 
-On `ok:false`, change the set to meet what `detail` names and check again.
-Nothing is shown as suggested until a set passes the check. When no set
-passes, say why and end with nothing written. Then mark the suggested stories
-in the listing and give the reason.
-</step>
-
-<step name="size">
-Step 4. A set's size is its count of S and M stories: how many S stories and
-how many M stories it holds, with no total and no score. State it for the
-suggested set.
+On `ok:false`, change it as `detail` says and test again. When no set passes, say what every
+story is waiting for. When that is a held story, say that `/cad-next` won't get past it, and
+that `agile.mjs story unhold --id <story>` lifts the hold once its reason is settled. End
+with nothing written.
 </step>
 
 <step name="ask">
-Step 5. Ask once, after the listing and the suggestion:
-
 - header: "Sprint"
-- question: "Plan the sprint with the suggested set ({N} stories: {s} S, {m} M)? Nothing is written until you answer."
+- question: "Plan the sprint with {the IDs} ({s} S, {m} M)? {Why these}. Nothing is written until you answer."
 - options:
-  - "Suggested set (recommended) - plan the sprint with {the IDs}"
+  - "Suggested set (recommended) - plan the sprint with these"
   - "Free pick - I'll say which stories, by their IDs"
 
-A pick of zero stories ends the run with nothing written. Step 6's check
-refuses any picked ID the listing doesn't hold, a held story included.
+Test a free pick with the same call. On `ok:false`, say why and ask again. When the user
+picks none, end with nothing written.
 </step>
 
 <step name="write">
-Step 6. Check the pick first, whichever option the user took:
+Write this with the Write tool, with the `epic` the test answered, empty when there is none,
+and the stories in backlog order:
 
+```json
+{"epic": "E-02", "stories": ["ST-4", "ST-5"]}
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint ready --set <the pick's story IDs, comma separated>
-```
-
-On `ok:false`, print `detail` and `hint`, one line each, and end with nothing
-written. On `ok:true`, the epic is the one this answer names, empty when every
-picked story is standalone, and never the suggestion's epic. Write the pick to
-a scratch file with the Write tool, holding that epic and the pick's stories in
-backlog order and nothing else:
-
-```
-{"epic": "<the answer's epic>", "stories": ["<story ID>", "<story ID>"]}
-```
-
-Then make the sprint:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint add --payload <file>
 ```
 
-On `ok:false`, print `detail` and `hint`, one line each, and end: that call
-wrote nothing. The answer's `record.number` is the new sprint's number, N.
-</step>
-
-<step name="commit">
-Step 7. Read `planning.commit_docs`:
+On `ok:false`, print `detail` and `hint` and end. `record.number` is the sprint, N. Then,
+unless `planning.commit_docs` is false, commit under the protected-branch guard
+(`references/git-guard.md`, rail 1):
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
-```
-
-Unless `planning.commit_docs` is false, stage and commit
-`.planning/agile/backlog.json` and `.planning/agile/sprints/`, by path, which
-also takes a closed sprint record an earlier stopped run left uncommitted. The message is
-`docs: plan sprint N`, and the protected-branch guard applies
-(`references/git-guard.md` rail 1):
-
-```
 git add -- .planning/agile/backlog.json .planning/agile/sprints/
-git commit -m "docs: plan sprint N" -- .planning/agile/backlog.json .planning/agile/sprints/
+git commit -m "docs: plan sprint <N>" -- .planning/agile/backlog.json .planning/agile/sprints/
 ```
-</step>
 
-<step name="report">
-Step 8. The sprint's number, its stories with their sizes, the count of S and M
-stories, and that the build is the next step. Then the commit.
+When git refuses, print what it said, and say the sprint is saved but not committed and that
+those two commands commit it.
 
-The run ends here and starts no other step.
+Report the sprint's number, its stories with their sizes, the commit, and that `/cad-next`
+builds it. The run ends.
 </step>
 
 </process>

@@ -4,7 +4,7 @@
 // the plan's sections go in word for word, because a paraphrase is a second statement of what "done" means
 'use strict';
 
-import { frontmatterBounds, normalize, sectionSpan } from './planning-files.mjs';
+import { frontmatterBounds, normalize, readFrontmatterList, sectionSpan } from './planning-files.mjs';
 
 // the plan sections an executor builds from, in the order the plan template writes them; `## Notes` stays out
 const SECTIONS = ['## Goal', '## Must be true when done', '## Context', '## Tasks'];
@@ -48,27 +48,36 @@ const CEILING = 32 * 1024;
  */
 
 /**
- * The entries of every task's `**Decisions:**` field, with the task they sit under. The value may wrap onto following
+ * The entries of a task field, with the task they sit under. The value may wrap onto following
  * indented lines, since the template wraps fields; the next column-0 field or a blank line ends it.
  * @param {string[]} tasks the `## Tasks` section's lines
+ * @param {'Files' | 'Decisions'} field
  * @returns {{task: string, entry: string}[]}
  */
-function namedDecisions(tasks) {
+function taskEntries(tasks, field) {
   /** @type {{task: string, entry: string}[]} */
   const out = [];
   let task = '';
   for (let i = 0; i < tasks.length; i += 1) {
     const heading = /^### Task\s+([\d.]+)/.exec(tasks[i]);
     if (heading) { task = heading[1]; continue; }
-    const hit = /^(?:- )?\*\*Decisions:\*\*(.*)$/.exec(tasks[i]);
-    if (!hit || task === '') continue;
-    let value = hit[1];
+    const hit = /^(?:- )?\*\*(Files|Decisions):\*\*(.*)$/.exec(tasks[i]);
+    if (!hit || hit[1] !== field || task === '') continue;
+    let value = hit[2];
     while (i + 1 < tasks.length && /^\s+\S/.test(tasks[i + 1])) { i += 1; value += ` ${tasks[i].trim()}`; }
     for (const piece of value.split(',')) {
       if (piece.trim() !== '') out.push({ task, entry: piece.trim() });
     }
   }
   return out;
+}
+
+/** @param {string} text */
+export function planPaths(text) {
+  const lines = afterFrontmatter(normalize(text)).split('\n');
+  const tasks = taskEntries(sectionSpanLines(lines, '## Tasks'), 'Files');
+  return [...new Set([...readFrontmatterList(text, 'files').items,
+    ...tasks.map(({ entry }) => entry.replace(/^`([^`]+)`$/, '$1'))])];
 }
 
 /**
@@ -79,7 +88,7 @@ function namedDecisions(tasks) {
  * @returns {{ok: true, lines: string[]} | {ok: false, detail: string, hint: string}}
  */
 function citedDecisions(taskLines, decisions, planFile, source) {
-  const named = namedDecisions(taskLines);
+  const named = taskEntries(taskLines, 'Decisions');
   const bad = named.filter((n) => !decisions.has(n.entry));
   if (bad.length) {
     return { ok: false,
@@ -123,7 +132,7 @@ export function composeBrief({ planFile, planRel, planText, mainRoot = null, sto
   const bytes = Buffer.byteLength(text);
   if (bytes > CEILING) {
     return { ok: false, detail: `${planFile}'s brief is ${bytes} bytes, over the ${CEILING}-byte ceiling, and nothing in it can be cut`,
-      hint: `split ${planFile} into smaller plans, then re-run` };
+      hint: `shorten ${planFile} so its brief fits, then re-run` };
   }
   return { ok: true, text, bytes };
 }

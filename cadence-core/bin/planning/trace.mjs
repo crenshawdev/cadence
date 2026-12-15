@@ -4,7 +4,7 @@
 
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { ARGV, RECORD_TOKEN, argRefusal, fail, intFlag, ok, realChain, taskPhase } from './core.mjs';
+import { ARGV, PLAN_REVIEW, RECORD_TOKEN, argRefusal, fail, intFlag, judgeRepo, ok, realChain, taskPhase } from './core.mjs';
 import { deriveCounts, recordName } from '../lib/adjudication-record.mjs';
 import { CONTRACTS, evaluateFlag } from '../lib/arg-contract.mjs';
 import { unfixedFromEntries } from '../lib/filing-decision.mjs';
@@ -122,6 +122,15 @@ function cmdTrace(dir, sub, opts) {
     }
     const trimmed = (flag) => (flags[flag] === undefined ? undefined : String(flags[flag]).trim());
     const trigger = trimmed('--trigger');
+    const clone = judgeRepo('trace append', dir, opts);
+    if (!clone.ok) return;
+    if (round > 2 || (round === 2 && (trigger !== 'plan' || !sameCommit(commitSpelling(flags['--base']), commitSpelling(flags['--sha']))))) {
+      return fail('bad-args', 'only a plan review takes --round 2', 'omit --round for a commit range');
+    }
+    if (event === 'rearm' && (!trigger || !commitSpelling(flags['--base']) || !commitSpelling(flags['--sha']) || Object.keys(settled).length)) {
+      return fail('bad-args', 'rearm needs the trigger and both commits of the first review, without settled figures',
+        'pass --trigger <name> --base <commit> --sha <commit> and --repo for a nested repository');
+    }
 
     // An explicit anchor SHA lets a receipt settle an earlier window for the same trace key.
     const anchor = trimmed('--anchor');
@@ -147,6 +156,7 @@ function cmdTrace(dir, sub, opts) {
       phase: parsedPhase.raw,
       family,
       event,
+      ...(clone.repo === null ? {} : { repo: clone.repo }),
       ...(corr === undefined ? {} : { corr }),
       ...(plan === undefined ? {} : { plan }),
       ...(flags['--sha'] === undefined ? {} : { sha: flags['--sha'] }),
@@ -186,8 +196,6 @@ function cmdTrace(dir, sub, opts) {
       phase = parsedPhase.raw;
     }
     const r = renderTrace(dir, phase);
-    // every outcome event, not a tail-N: a truncated payload makes triage-gate miss a prior rearm
-    // and the one-re-arm cap on the only blocking trigger would fail open
     // --events is a presence flag: "hand me the raw array", no value to get wrong
     const full = 'events' in opts;
     return ok({
@@ -290,6 +298,14 @@ function recordForFire(dir, trigger, plan, sha, round, base, recordsFile) {
     if (hits.length === 1) return regular(hits[0].home, hits[0].name);
   }
 
+  if (trigger === 'plan' && head && baseEnd && sameCommit(head, baseEnd)) {
+    const hits = listed().filter(({ discriminator }) => {
+      const name = round === 2 && discriminator.endsWith('-r2') ? discriminator.slice(0, -3) : discriminator;
+      const m = PLAN_REVIEW.exec(name);
+      return m && sameCommit(m[1], head) && (round === 1 || name !== discriminator);
+    });
+    if (hits.length) return hits.length === 1 ? regular(hits[0].home, hits[0].name) : '';
+  }
   const planKey = recordsFile !== undefined || plan === undefined || plan === null ? '' : String(plan).trim();
   if (planKey) {
     const discriminator = `plan-${planKey}`;
@@ -427,6 +443,42 @@ function overrideAccounted(loadRecord, fire) {
       + 'other, so nothing was appended',
     hint: 'settle this range with the user\'s own words on --detail-file, naming why the halt was '
       + 'let stand; or fix the findings and re-write the record so no cleared halt is left in it' };
+}
+
+// Count starts against the first range even after a new run has opened.
+export function cmdRearmCount(dir, opts) {
+  const { trigger } = opts;
+  const base = commitSpelling(opts.base);
+  const head = commitSpelling(opts.sha);
+  if (!RECORD_TOKEN.test(trigger || '') || !base || !head) {
+    return fail('bad-args', 'rearm-count needs --trigger <name> --base <commit> --sha <commit>',
+      'name both commit IDs of the first review');
+  }
+  const agile = opts.sprint !== undefined || opts.story !== undefined;
+  let phase;
+  let story;
+  if (agile) {
+    const scope = judgeSprintStory(dir, opts.sprint, opts.story);
+    if (scope.ok === false || opts.phase !== undefined) {
+      return fail('bad-args', scope.ok === false ? scope.reason : 'rearm-count takes a sprint or --phase 0, not both',
+        'give --sprint <file>, with --story <file> for a story\'s review, or --phase 0');
+    }
+    phase = scope.sprint;
+    story = scope.story;
+  } else {
+    if (!taskPhase('rearm-count', opts.phase)) return;
+    phase = '0';
+  }
+  const clone = judgeRepo('rearm-count', dir, opts);
+  if (!clone.ok) return;
+  const trace = renderTrace(dir, phase);
+  if (trace.unreadable || trace.capped || trace.malformed) {
+    return fail('unreadable-trace', 'the review count needs a complete trace', 'check the trace file and retry the count');
+  }
+  const spent = trace.events.filter((e) => e.family === 'outcome' && e.event === 'rearm'
+    && e.trigger === trigger && (e.repo ?? null) === clone.repo && (!agile || e.plan === story)
+    && sameCommit(commitSpelling(e.base), base) && sameCommit(commitSpelling(e.sha), head)).length;
+  return ok({ spent });
 }
 
 export { cmdTrace };

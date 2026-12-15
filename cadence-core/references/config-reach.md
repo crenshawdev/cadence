@@ -1,182 +1,120 @@
-# Config-key reach grammar
+# Where each setting reaches
 
-The stated grammar for `cadence-core/references/config-reach.md` - this file.
-It answers one question for every key in `cadence-core/config.schema.json`:
-**where does this value actually reach?** A key whose answer is narrower than
-its `purpose` admits is the defect this table exists to make impossible to add
-silently - a value the user sets, Cadence resolves, carries down the dispatch
-path, and then throws away with nothing said (CFG-01, the shape `#64` closed
-for per-trigger `effort`).
+One row for every key in `cadence-core/config.schema.json`, saying where its value is
+used. It is for people who change Cadence: `cadence-core/bin/self-verify.mjs` reads it
+with `cadence-core/bin/lib/config-reach.mjs`, and no command does. A setting that is
+saved and then ignored somewhere is hard to see, so a new key fails the check until
+somebody has answered for it here.
 
-The single implementation is `parseReachTable` / `reachIssues` in
-`cadence-core/bin/lib/config-reach.mjs`, called by check 9 of
-`cadence-core/bin/self-verify.mjs`. Row-by-row test cases live in
-`self-verify.test.mjs` (cadence-tests repository).
+The check compares this table with the schema: every key has a row, every row names a key,
+and a key that reaches less than it seems to says so in its own `purpose`. It can't tell
+whether either one matches the code. That is for whoever adds the key.
 
-## What the check proves, and what it does not
+## Adding a key
 
-It proves the reach table and the schema agree **with each other**:
+Ask two things:
 
-- every schema key has a row here,
-- every row here names a real schema key,
-- and a row whose reach is narrower than `universal` says so in that key's own
-  `purpose`, where a user setting the value will read it.
+1. Is there a case where the value is read and then not used, such as one reviewer that
+   honors it and another that drops it?
+2. Is it used by less than its `purpose` suggests, such as one command?
 
-It does **not** prove either document agrees with the code. A key whose real
-reader is narrower than both say so is invisible to this check - that judgment
-is the human test below, and it is the accepted cost of a table over a `reach`
-field on every key. What the pair buys is that a NEW key cannot arrive
-silently: adding one to the schema fails CI until someone answers the reach
-question for it in writing.
+When both are no, the reach is `universal`. Otherwise write the narrower reach as a short
+phrase, and put the same phrase in the key's `purpose`, word for word. Use a phrase from
+the rows below when one fits.
 
-## The test a human applies when adding a key
+## How the table is read
 
-Ask both halves:
+`Key` is the schema's key. `Reach` is `universal` or the phrase. `Used by` is for people
+and isn't checked. Backticks and extra spaces don't count, and `Universal.` reads as
+`universal`. The rows go under the heading below, which stays last in the file.
 
-1. Is there a configuration in which this value is resolved and then not
-   honoured - a backend, an arm, or a path that reads it for one caller and
-   drops it for another?
-2. Is the reader narrower than the plain reading of the `purpose` - one
-   workflow, one step, one command, rather than "whenever this applies"?
-
-If either is yes, the reach is that narrower thing, the row says so, and the
-key's `purpose` must carry the same phrase verbatim. If both are no, the reach
-is `universal`.
-
-The phrase is compared literally (backticks stripped, whitespace collapsed),
-so a reach and a `purpose` are kept in one vocabulary rather than two
-paraphrases. The phrases in use today:
-
-- `cross-model reviewers only`
-- `cross-model provider calls only`
-- `plan-size report only`
-- `the attack fires only when the plan gate is not off`
-- `repo config layer only`
-- `repo config layer only for the unattended publish`
-- `user-global config layer only`
-- `blocking and deferred gates only, never a blocking risk_surface fire on the workflow path`
-
-Nothing machine-checks this list against the rows, so it is a reading aid: the
-rows below are the declaration. Deliberately unenumerated - a stated count has
-now gone stale twice, each time in the same commit that added a
-phrase, and a wrong count reads as authority where a missing one reads as a
-list to check.
-
-## Row grammar
-
-Rows live under the `## Reach rows` heading below, bounded at the next `## `
-heading like every other section parser in this repo - so this heading is last
-in the file and nothing after it exists to be misread. A body row is a line
-starting with `|`; the header row (first cell exactly `Key`) and the delimiter
-row declare nothing. Cells are read backticks-stripped and whitespace-collapsed.
-First occurrence of a key wins.
-
-Columns are `Key | Reach | Honoured by`. `Key` is the schema key verbatim.
-`Reach` is either the literal `universal` or the narrower phrase. `Honoured by`
-is prose naming the consumer; it is **not** machine-checked, and is here so a
-reader can go straight to the reader rather than grep for it.
-
-The sentinel `universal` is read case-insensitively and with one optional
-trailing period, so `Universal` and `universal.` declare exactly what
-`universal` does. A NARROWER phrase is compared verbatim, in both directions -
-that literal comparison is what keeps a row and a `purpose` in one vocabulary
-instead of two paraphrases, so folding the narrow half would defeat the row.
-
-### The forms this grammar does not read
-
-| Code | Example | What the check does with it | Fix |
-|---|---|---|---|
-| `missing-reach-section` | the `## Reach rows` heading is absent or renamed | reported once, naming the heading; no rows are read and no key is reported missing | restore the heading |
-| `malformed-reach-row` | `\| memory.backend \|` (two cells), or a row with an empty Key or Reach cell | reported with the line number and the line, and declares no row | write all three cells |
-| `missing-reach-row` | a schema key no row names | reported, naming the key | add a row and answer the test above |
-| `unknown-reach-key` | `\| frobnicate.enabled \| universal \| ... \|` | reported, naming the key | delete the row, or fix the typo; a retired key keeps no row |
-| `unstated-reach` | a row reading `cross-model reviewers only` whose key's `purpose` never says so | reported, naming the key | put the phrase in the `purpose`, verbatim - that is the whole point of the row |
-| `duplicate-reach-row` | a second row for a key an earlier row already declared | reported, naming the key and BOTH lines; the first occurrence still wins and the later row declares nothing | edit the existing row rather than appending a new one, then delete the duplicate |
-
-Narrowing a key by appending a row rather than editing the old one is the
-authoring mistake that motivates the last code: the stale row wins, so the
-purpose test runs against the reach the author just replaced.
+| Problem | What it means | Fix |
+|---|---|---|
+| `missing-reach-section` | the `## Reach rows` heading is gone | put it back |
+| `malformed-reach-row` | a row lacks a cell | write all three |
+| `missing-reach-row` | a key has no row | add one |
+| `unknown-reach-key` | a row names no key | correct it, or delete the row of a retired key |
+| `unstated-reach` | the key's `purpose` doesn't hold the row's phrase | add it there, word for word |
+| `duplicate-reach-row` | a key has two rows, and the first one counts | keep one |
 
 ## Reach rows
 
-| Key | Reach | Honoured by |
+| Key | Reach | Used by |
 |---|---|---|
-| `model.escalate_on_failure` | universal | `bin/route.mjs` - whether a failed attempt climbs to the cell's retry rung |
-| `roles.cad-planner.model` | universal | `bin/route.mjs` - names this role's model outright; unset sends no model parameter, and a string the host does not accept warns, sends no model parameter |
-| `roles.cad-verifier.model` | universal | `bin/route.mjs` - names this role's model outright; unset sends no model parameter, and a string the host does not accept warns, sends no model parameter |
-| `roles.cad-reviewer.model` | universal | `bin/route.mjs` - names this role's model outright; unset sends no model parameter, and a string the host does not accept warns, sends no model parameter |
-| `roles.cad-executor.model` | universal | `bin/route.mjs` - names this role's model outright; unset sends no model parameter, and a string the host does not accept warns, sends no model parameter |
-| `roles.cad-plan-checker.model` | universal | `bin/route.mjs` - names this role's model outright; unset sends no model parameter, and a string the host does not accept warns, sends no model parameter |
-| `roles.cad-planner.effort` | universal | `bin/route.mjs` - names the rung this role starts at; unset takes this key's own schema default, and no floor reaches it (pre-plan role, dispatched before the PLAN the floor reads) |
-| `roles.cad-verifier.effort` | universal | `bin/route.mjs` - names the rung this role starts at; unset takes this key's own schema default, and no risk floor moves it |
-| `roles.cad-reviewer.effort` | universal | `bin/route.mjs` - names the rung this role starts at; unset takes this key's own schema default, and no risk floor moves it |
-| `roles.cad-executor.effort` | universal | `bin/route.mjs` - names the rung this role starts at; unset takes this key's own schema default, and no risk floor moves it |
-| `roles.cad-plan-checker.effort` | universal | `bin/route.mjs` - names the rung this role starts at; unset takes this key's own schema default, and no risk floor moves it |
-| `workflow.plan_check` | universal | `workflows/build-plan.md` step 8a, through `bin/lib/agile-plan-run.mjs` - whether the plan checker runs before code |
-| `workflow.max_plan_tasks` | universal | `bin/lib/agile-plan-run.mjs` - the ceiling handed to cad-planner, and `agile.mjs story size --max-tasks`, which counts the written plan against it; a story over it is held to be split. cad-plan-checker flags compound tasks under Proportionality - the half a count cannot see |
-| `workflow.max_plan_bytes` | plan-size report only | `bin/lib/agile-plan-run.mjs` names it to cad-planner beside the task ceiling and passes it to `agile.mjs story size --max-bytes`, which sums the on-disk sizes of the paths the story's `files` declares. `story size` itself reads no config, so the value compared is the one the caller already resolved; a story over it is reported and no writer refuses, so it is still planned and still built |
-| `workflow.test_command` | user-global config layer only | `workflows/task.md`, `bin/lib/agile-wave-run.mjs` (the suite after a wave's merges), `bin/agile.mjs` (the landing's suite call) and the executor contract's one suite site - one full-suite run per dispatch, immediately before the digest - but only ever with the user-global layer's value: `bin/lib/config-merge.mjs` strips this key out of the repo layer before the merge, whatever its value, and names a non-null one in `scopeWarnings` (CFG-02) |
-| `workflow.lint_command` | user-global config layer only | the executor contract's static-analysis step - the LINT command only; unset there means `bin/planning.mjs detect-commands` supplies both lint and typecheck from the project's own manifests. Same strip as the row above: `bin/lib/config-merge.mjs` removes it from the repo layer before the merge |
-| `parallelization.enabled` | universal | `bin/lib/agile-wave-run.mjs` - whether a wave builds side by side |
-| `parallelization.max_concurrent_agents` | universal | `bin/lib/agile-plan-run.mjs` and `bin/lib/agile-wave-run.mjs` - how many stories are planned or built at once |
-| `parallelization.use_worktrees` | universal | `bin/lib/agile-wave-run.mjs` - worktree isolation for parallel writes |
-| `git.protected_branches` | universal | `bin/git-guard.mjs`, `bin/git-publish.mjs`, `bin/lib/branch-advice.mjs`, `bin/land-cleanup.mjs` and `bin/issue-check.mjs` - all five through `bin/lib/protected-branches.mjs`, the one place the grammar lives, so a sixth reader finds it rather than a callsite to copy; the last two index `[0]` for a base ref, so what an out-of-grammar value resolves to moves a git query and not only a guard verdict |
-| `git.on_protected` | universal | `bin/git-guard.mjs` - ask / refuse / allow on a protected branch |
-| `git.auto_branch` | universal | `bin/lib/branch-advice.mjs` - how the release branch is created |
-| `git.release_branch_name` | universal | `bin/lib/agile-setup.mjs`, for the `bin/agile.mjs` branch calls: `release-branch` records `release/<version>` here when `--version` opens a release and makes the branch at the main branch, the sprint branches and their merges name it, the release calls ship under the version it carries, and `release close` removes it after deleting the branch; `fix-branch` and `pull-in` work with it unset. Also `bin/lib/branch-advice.mjs`, for `bin/git-branch.mjs` `decide` on an agile project, and `bin/land-cleanup.mjs`, which reaps it once merged. A value failing the `branch_name` grammar on read, naming a protected branch, starting `cadence/sprint-` or `cadence/fix-`, or being `cadence` itself counts as unset |
-| `git.base_branch` | universal | `bin/land-cleanup.mjs` - the base a land returns to |
-| `git.create_tag` | universal | `skills/cad-land/SKILL.md` - the release tag cut in its cleanup step, on the pulled base after the merge confirms (tag-after-merge); no other site reads it |
-| `git.on_land_cleanup` | universal | `bin/land-cleanup.mjs` - return, pull, reap after a merge |
-| `git.issue_check` | universal | `bin/issue-check.mjs` - the read-only tracker report `/cad-land` step 1 prints |
-| `git.forge_provider` | universal | `bin/forge.mjs` `detect` - the setup step reads it back to decide whether the forge question is already answered; `bin/issue-check.mjs` - the provider row the tracker report is made against, in place of classifying the origin URL |
-| `git.forge_repo` | universal | `bin/forge.mjs` `detect` - the persisted slug the setup step reads back; `bin/issue-check.mjs` - the `--repo` selector the tracker report addresses |
-| `git.forge_host` | universal | `bin/forge.mjs` `detect` - a `forgejo` record is not complete without it, so the setup step re-asks the instance host alone; `bin/forge.mjs` `create` - the instance whose PORT a `--remote-url` on that same host must name, refused before any spawn when it does not; `bin/issue-check.mjs` - turned into the `tea` login NAME the call is made under |
-| `git.guard_bypass` | only when both config layers set it | `bin/git-guard.mjs`'s push and commit rails, through `bin/lib/config-merge.mjs`'s `bothLayers` read of the project the rail is judging - either half alone leaves the hook as it is, and the request and merge rails never read it |
-| `git.auto_close` | only when both config layers set it | `bin/git-publish.mjs` `publish`, `open`, `merge` AND `authorized`, `bin/land-cleanup.mjs` gate, `skills/cad-land/SKILL.md` step 3 (it branches on `authorized`), all through `bin/lib/repo-auto-close.mjs`'s both-layer read - either half alone authorizes no push, no request opened and no merge, and the skipped ask and the gate's halt read that one answer |
-| `workflow.config_menu` | /cad-config menu opening only | `workflows/config.md` `## 1. Route`, the one reader, read with `get`, so a repo value counts: it gates the two arms that read `workflows/config-menu.md` (no arguments, and a sentence); the walk flag, `key=value` and the guided flags never read it |
-| `planning.commit_docs` | universal | `references/git-guard.md` and `workflows/task.md` - whether `.planning/` docs are committed |
-| `testing.scope` | universal | `bin/lib/config-merge.mjs` `mergeLayers` warns on a value outside the three scopes, and `readTestingPolicy` is the one read of whether a policy was accepted; `config.mjs set` refuses it at the user-global layer; `references/test-policy.md` has every role under a policy read it |
-| `testing.coverage.lines` | universal | `bin/lib/config-merge.mjs` `readTestingPolicy` - the one read of the merged `testing` section; `mergeLayers` strips a hand-edited user-global `testing` section before the merge, and `config.mjs set` refuses it at the user-global layer |
-| `testing.coverage.branches` | universal | `bin/lib/config-merge.mjs` `readTestingPolicy` - the one read of the merged `testing` section; `mergeLayers` strips a hand-edited user-global `testing` section before the merge, and `config.mjs set` refuses it at the user-global layer |
-| `testing.coverage.statements` | universal | `bin/lib/config-merge.mjs` `readTestingPolicy` - the one read of the merged `testing` section; `mergeLayers` strips a hand-edited user-global `testing` section before the merge, and `config.mjs set` refuses it at the user-global layer |
-| `testing.coverage.include` | universal | `bin/lib/config-merge.mjs` `readTestingPolicy` - the one read of the merged `testing` section; `mergeLayers` strips a hand-edited user-global `testing` section before the merge, and `config.mjs set` refuses it at the user-global layer |
-| `testing.coverage.exclude` | universal | `bin/lib/config-merge.mjs` `readTestingPolicy` - the one read of the merged `testing` section; `mergeLayers` strips a hand-edited user-global `testing` section before the merge, and `config.mjs set` refuses it at the user-global layer |
-| `testing.coverage.commands` | universal | `bin/lib/config-merge.mjs` `readTestingPolicy` - the one read of the merged `testing` section; `mergeLayers` strips a hand-edited user-global `testing` section before the merge, and `config.mjs set` refuses it at the user-global layer |
-| `testing.strong_areas` | universal | `bin/lib/config-merge.mjs` `readTestingPolicy` - the one read of the merged `testing` section; `mergeLayers` strips a hand-edited user-global `testing` section before the merge, and `config.mjs set` refuses it at the user-global layer; `references/test-policy.md` has every role under a policy read it |
-| `testing.required_jobs` | universal | `bin/lib/config-merge.mjs` `readTestingPolicy` - the one read of the merged `testing` section; `mergeLayers` strips a hand-edited user-global `testing` section before the merge, and `config.mjs set` refuses it at the user-global layer |
-| `memory.backend` | universal | `bin/planning.mjs recall` - `builtin` BM25 or `none` |
-| `review.mode` | `blocking` and `deferred` gates only, never a `blocking` `risk_surface` fire on the workflow path | `references/review-triggers.md` step 5, how multiple reviewers combine; an `advisory` review reports its findings as raised |
-| `review.reviewers` | universal | `bin/route.mjs resolve` - the backend set, filtered per trigger by availability AND by the user-global layer naming each cross-model provider into the `reviewers` map beside `review` (review-triggers.md step 3 TAKES it) |
-| `review.key_file` | user-global config layer only | `bin/review-provider.mjs` - the provider env-file path, reached through the `--key-file` flag the prose sites interpolate; `bin/lib/config-merge.mjs` strips the key out of the repo layer before the merge, so no future reader of the merged config can be pointed at a repo-chosen key file (CFG-02) |
-| `review.request_timeout_ms` | universal | `bin/review-provider.mjs` - ms before a provider request aborts |
-| `review.max_prompt_tokens` | cross-model provider calls only | `bin/review-provider.mjs` `review` and `consult` - both refuse an over-cap payload before any request; the claude-subagent reviewer never runs the script |
-| `review.providers.openai.tiers.flagship` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.providers.openai.tiers.balanced` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.providers.openai.tiers.cheap` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.providers.gemini.tiers.flagship` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.providers.gemini.tiers.balanced` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.providers.gemini.tiers.cheap` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.providers.deepseek.tiers.flagship` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.providers.deepseek.tiers.balanced` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.providers.deepseek.tiers.cheap` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.providers.deepinfra.tiers.flagship` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.providers.deepinfra.tiers.balanced` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.providers.deepinfra.tiers.cheap` | universal | `bin/review-provider.mjs` `--model`, resolved by indexing it with the tier `bin/route.mjs resolve` returned for the firing trigger |
-| `review.triggers.plan.gate` | universal | `bin/route.mjs resolve` - the plan review's gate, over the default |
-| `review.triggers.plan.tier` | cross-model reviewers only | `bin/route.mjs resolve` - the cross-model tier, resolved per trigger into the `reviewer_tiers` map beside `reviewers` (review-triggers.md step 4 TAKES it and indexes `review.providers.<name>.tiers` with it); a layer that sets it wins, this key's own schema default answers otherwise, and the claude-subagent reviewer's model is the one `cad-reviewer` resolves |
-| `review.triggers.plan.effort` | cross-model reviewers only | `bin/review-provider.mjs` `--effort`, resolved per trigger by `bin/route.mjs resolve` into the `reviewer_efforts` map beside `reviewers` (review-triggers.md step 4 TAKES it); a layer that sets it wins, this key's own schema default answers otherwise, and the claude-subagent reviewer's effort is frontmatter-frozen |
-| `review.triggers.diff.gate` | universal | `bin/route.mjs resolve` - the diff review's gate, over the default |
-| `review.triggers.diff.when` | universal | `workflows/build.md`, whose settings call reads it, `bin/lib/agile-wave-run.mjs` and `workflows/review.md`; `phase_end` moves the diff review to one fire over the sprint's branch at the sprint's review, any other value means `per_plan` |
-| `review.triggers.diff.tier` | cross-model reviewers only | `bin/route.mjs resolve` - the cross-model tier, resolved per trigger into the `reviewer_tiers` map beside `reviewers` (review-triggers.md step 4 TAKES it and indexes `review.providers.<name>.tiers` with it); a layer that sets it wins, this key's own schema default answers otherwise, and the claude-subagent reviewer's model is the one `cad-reviewer` resolves |
-| `review.triggers.diff.effort` | cross-model reviewers only | `bin/review-provider.mjs` `--effort`, resolved per trigger by `bin/route.mjs resolve` into the `reviewer_efforts` map beside `reviewers` (review-triggers.md step 4 TAKES it); a layer that sets it wins, this key's own schema default answers otherwise, and the claude-subagent reviewer's effort is frontmatter-frozen |
-| `review.triggers.risk_surface.gate` | universal | `bin/route.mjs resolve` - the risk-surface review's gate, over the default |
-| `review.triggers.risk_surface.tier` | cross-model reviewers only | `bin/route.mjs resolve` - the cross-model tier, resolved per trigger into the `reviewer_tiers` map beside `reviewers` (review-triggers.md step 4 TAKES it and indexes `review.providers.<name>.tiers` with it); a layer that sets it wins, this key's own schema default answers otherwise, and the claude-subagent reviewer's model is the one `cad-reviewer` resolves |
-| `review.triggers.risk_surface.effort` | cross-model reviewers only | `bin/review-provider.mjs` `--effort`, resolved per trigger by `bin/route.mjs resolve` into the `reviewer_efforts` map beside `reviewers` (review-triggers.md step 4 TAKES it); a layer that sets it wins, this key's own schema default answers otherwise, and the claude-subagent reviewer's effort is frontmatter-frozen |
-| `review.triggers.risk_surface.surfaces` | universal | `bin/route.mjs resolve` - the category set the risk-surface fire is scoped to, returned beside `review`; a heuristic match outside it does not fire, and unset resolves to all eight |
-| `review.triggers.risk_surface.waive_routing_floor` | universal | `bin/route.mjs resolve` - the surfaces whose plan-time RAISE is waived: a surface named here stops making the plan review blocking, which is the floor's only effect, and it moves no role's model or rung either way. Every waiver applied is named in `reason`, and it waives no review - the blocking commit-time `risk_surface` review still fires on the diff |
-| `review.consult.enabled` | universal | `references/consult.md` step 1 - the consult gate |
-| `review.consult.tier` | universal | `references/consult.md` - the consult model id (a consult is always a cross-model call, so nothing drops it) |
-| `review.consult.effort` | universal | `references/consult.md` - `--effort` on the consult call |
-| `review.consult.attempt_threshold` | universal | `references/consult.md` - failed attempts before cad-debug offers a consult |
-| `review.decision_review.tier` | cross-model reviewers only | `workflows/decision-review.md` refute step - the cross-model model id; its cad-reviewer arm resolves no model at all |
-| `review.decision_review.effort` | cross-model reviewers only | `workflows/decision-review.md` refute step - `--effort` on the cross-model call; cad-reviewer runs at the session's model and its agent file's effort |
+| `model.escalate_on_failure` | universal | `bin/route.mjs`: whether a failed attempt runs again one step higher |
+| `roles.cad-planner.model` | universal | `bin/route.mjs`: this role's model. Unset sends none, so the role runs on the session's model. A name the host doesn't take warns and sends none |
+| `roles.cad-verifier.model` | universal | `bin/route.mjs`: this role's model. Unset sends none, so the role runs on the session's model. A name the host doesn't take warns and sends none |
+| `roles.cad-reviewer.model` | universal | `bin/route.mjs`: this role's model. Unset sends none, so the role runs on the session's model. A name the host doesn't take warns and sends none |
+| `roles.cad-executor.model` | universal | `bin/route.mjs`: this role's model. Unset sends none, so the role runs on the session's model. A name the host doesn't take warns and sends none |
+| `roles.cad-plan-checker.model` | universal | `bin/route.mjs`: this role's model. Unset sends none, so the role runs on the session's model. A name the host doesn't take warns and sends none |
+| `roles.cad-planner.effort` | universal | `bin/route.mjs`: the effort this role starts at. Unset takes the default here, and no risk area moves it |
+| `roles.cad-verifier.effort` | universal | `bin/route.mjs`: the effort this role starts at. Unset takes the default here, and no risk area moves it |
+| `roles.cad-reviewer.effort` | universal | `bin/route.mjs`: the effort this role starts at. Unset takes the default here, and no risk area moves it |
+| `roles.cad-executor.effort` | universal | `bin/route.mjs`: the effort this role starts at. Unset takes the default here, and no risk area moves it |
+| `roles.cad-plan-checker.effort` | universal | `bin/route.mjs`: the effort this role starts at. Unset takes the default here, and no risk area moves it |
+| `workflow.plan_check` | universal | `bin/lib/agile-plan-run.mjs`: whether the plan checker reads a plan before code |
+| `workflow.max_plan_tasks` | universal | `bin/lib/agile-plan-run.mjs`: told to the planner, then counted against the written plan. A story over it is split |
+| `workflow.max_plan_bytes` | plan-size report only | `bin/lib/agile-plan-run.mjs`: told to the planner, then compared with the sizes of the story's files. A story over it is reported, and still planned and built |
+| `workflow.test_command` | user-global config layer only | `bin/agile.mjs` (a landing's suite), `bin/lib/agile-wave-run.mjs` (the suite after a wave merges), `workflows/task.md`, `workflows/debug.md` and the executor contract. `bin/lib/config-merge.mjs` drops a project's value, because the repository would be choosing a command to run, and names it in `scopeWarnings` |
+| `workflow.lint_command` | user-global config layer only | the executor contract's static checks. Unset, the project's own manifests supply them. A project's value is dropped as above |
+| `parallelization.enabled` | universal | `bin/lib/agile-wave-run.mjs`: whether a wave builds side by side |
+| `parallelization.max_concurrent_agents` | universal | `bin/lib/agile-plan-run.mjs` and `bin/lib/agile-wave-run.mjs`: how many stories are planned or built at once |
+| `parallelization.use_worktrees` | universal | `bin/lib/agile-wave-run.mjs`: a worktree for each story built side by side |
+| `git.protected_branches` | universal | `bin/lib/protected-branches.mjs`, for every script that guards, names or returns to a branch. The first one is the main branch when `git.base_branch` is unset |
+| `git.on_protected` | universal | `bin/git-guard.mjs` and `references/git-guard.md`: ask, refuse or allow on a protected branch |
+| `git.auto_branch` | universal | `bin/lib/branch-advice.mjs`: whether the release's branch is switched to without asking |
+| `git.base_branch` | universal | `bin/agile.mjs` (where a release starts and merges), `bin/land-cleanup.mjs`, `bin/git-publish.mjs`, `bin/issue-check.mjs` and `references/git-guard.md` |
+| `git.create_tag` | universal | `workflows/land-after.md`: the tag after a merge, outside the agile path. On it, `/cad-release` makes the tag |
+| `git.on_land_cleanup` | universal | `bin/land-cleanup.mjs` and `bin/git-publish.mjs`: return to the base, pull, and remove the branch after a merge |
+| `git.issue_check` | universal | `bin/issue-check.mjs`: the issues `/cad-land` lists |
+| `git.forge_provider` | universal | `bin/forge.mjs`, `bin/issue-check.mjs`, `bin/issue-filing.mjs` and `bin/planning/testing-policy.mjs`: which host, in place of reading it from the origin's address |
+| `git.forge_repo` | universal | the same four: the repository on that host |
+| `git.forge_host` | universal | `bin/forge.mjs`, `bin/issue-check.mjs` and `bin/issue-filing.mjs`: the Forgejo or Gitea server |
+| `git.guard_bypass` | only when both config layers set it | `bin/git-guard.mjs`, its push and commit checks, read from both files by `bin/lib/config-merge.mjs`. Opening and merging a request never read it |
+| `git.auto_close` | only when both config layers set it | `bin/git-publish.mjs` and `bin/land-cleanup.mjs`, through `bin/lib/repo-auto-close.mjs`, and `/cad-land` step 5, which asks them. Either file alone turns nothing on |
+| `workflow.config_menu` | /cad-config menu opening only | `workflows/config.md` section 2: with no argument, or with a sentence |
+| `planning.commit_docs` | universal | every command that commits records (`references/git-guard.md`, rail 2), and `bin/agile.mjs`, which reads a release's record from git when they are committed |
+| `testing.scope` | universal | `bin/planning/testing-policy.mjs`, `bin/lib/agile-wave-run.mjs`, and `references/test-policy.md` for every role. `config.mjs set --global` refuses it |
+| `testing.coverage.lines` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`. A value in the user's own file is dropped |
+| `testing.coverage.branches` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`. A value in the user's own file is dropped |
+| `testing.coverage.statements` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`. A value in the user's own file is dropped |
+| `testing.coverage.include` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`. A value in the user's own file is dropped |
+| `testing.coverage.exclude` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`. A value in the user's own file is dropped |
+| `testing.coverage.commands` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`. A value in the user's own file is dropped |
+| `testing.strong_areas` | universal | `references/test-policy.md` and `bin/lib/agile-wave-run.mjs`. A value in the user's own file is dropped |
+| `testing.required_jobs` | universal | `bin/planning/testing-policy.mjs`: the jobs `/cad-land` waits for. A value in the user's own file is dropped |
+| `memory.backend` | universal | `bin/planning/recall.mjs`: `builtin` searches the records, `none` turns it off |
+| `review.reviewers` | universal | `bin/route.mjs`: who reviews. An outside model counts only when the user's own file names it too |
+| `review.key_file` | user-global config layer only | `bin/review-provider.mjs`: where the API keys are. `bin/lib/config-merge.mjs` drops a project's value, so a repository can't point at a file of keys |
+| `review.request_timeout_ms` | universal | `bin/review-provider.mjs`: when a request is given up |
+| `review.max_prompt_tokens` | cross-model provider calls only | `bin/review-provider.mjs`: a request over it is refused before anything is sent |
+| `review.providers.openai.tiers.flagship` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.providers.openai.tiers.balanced` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.providers.openai.tiers.cheap` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.providers.gemini.tiers.flagship` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.providers.gemini.tiers.balanced` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.providers.gemini.tiers.cheap` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.providers.deepseek.tiers.flagship` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.providers.deepseek.tiers.balanced` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.providers.deepseek.tiers.cheap` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.providers.deepinfra.tiers.flagship` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.providers.deepinfra.tiers.balanced` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.providers.deepinfra.tiers.cheap` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
+| `review.triggers.plan.gate` | universal | `bin/route.mjs`: what a plan review's findings do |
+| `review.triggers.plan.tier` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's model is `roles.cad-reviewer.model` |
+| `review.triggers.plan.effort` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's effort is `roles.cad-reviewer.effort` |
+| `review.triggers.diff.gate` | universal | `bin/route.mjs`: what a diff review's findings do |
+| `review.triggers.diff.when` | universal | `bin/lib/agile-wave-run.mjs`, `workflows/build.md` and `workflows/review.md`: `phase_end` reviews the whole sprint once, anything else reviews each story |
+| `review.triggers.diff.tier` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's model is `roles.cad-reviewer.model` |
+| `review.triggers.diff.effort` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's effort is `roles.cad-reviewer.effort` |
+| `review.triggers.risk_surface.gate` | universal | `bin/route.mjs`. The review itself always blocks (`references/review-triggers.md`, section 1) |
+| `review.triggers.risk_surface.tier` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's model is `roles.cad-reviewer.model` |
+| `review.triggers.risk_surface.effort` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's effort is `roles.cad-reviewer.effort` |
+| `review.triggers.risk_surface.surfaces` | universal | `bin/route.mjs` and `bin/planning/risk-check.mjs`: which areas count. Unset means all eight |
+| `review.triggers.risk_surface.waive_routing_floor` | universal | `bin/route.mjs`: the areas that don't make a plan review blocking. It turns off no review |
+| `review.consult.enabled` | universal | `references/consult.md` section 1, for `/cad-debug` and a build |
+| `review.consult.tier` | universal | `references/consult.md`: which model is asked |
+| `review.consult.effort` | universal | `references/consult.md`: how hard it thinks |
+| `review.consult.attempt_threshold` | universal | `workflows/debug.md`: failed fixes before a second model is offered |
+| `review.decision_review.tier` | cross-model reviewers only | `bin/outside-review.mjs run --decision`, for `workflows/decision-review.md` |
+| `review.decision_review.effort` | cross-model reviewers only | the same call |

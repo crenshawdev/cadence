@@ -185,9 +185,18 @@ function rotationMarker(text) {
   return { lines, at, corr: anchorCorr, marker };
 }
 
+/** The newest whole lines that fit in half the bound. Without them a spent re-check or a receipt is forgotten. @param {string[]} lines */
+function newestHalf(lines) {
+  let room = MAX_TRACE_BYTES / 2;
+  let from = lines.length;
+  while (from > 0 && room >= 0) room -= Buffer.byteLength(lines[--from]) + 1;
+  const kept = lines.slice(room < 0 ? from + 1 : from).filter((l) => l.trim());
+  return kept.length ? `${kept.join('\n')}\n` : '';
+}
+
 /**
  * The body of a rotation's fresh record: the newest `phase_start` line and everything after it, then the
- * marker.
+ * marker. With no anchor, the newest half.
  * Carrying the anchor matters: without it the run in flight derives `<phase>` while its earlier events have
  * `<phase>-<sha>`, lookups miss, and the one-re-arm cap fails open.
  * Over the bound it drops post-anchor lines oldest-first, only ones under another `corr`; a line under the
@@ -200,7 +209,7 @@ function rotationMarker(text) {
  */
 function freshRecord(text, reserve) {
   const { lines, at, corr: anchorCorr, marker } = rotationMarker(text);
-  if (at < 0) return marker;
+  if (at < 0) return newestHalf(lines) + marker;
   const owed = reserve + Buffer.byteLength(marker);
 
   /** @type {{text: string, bytes: number, mine: boolean, dropped: boolean}[]} */
@@ -343,6 +352,7 @@ export function appendEvent(planningRoot, event) {
  * @property {boolean} capped true when the file is at or over MAX_TRACE_BYTES
  * @property {{file: string, ts: any}} [rotated] the latest rotation marker for the entire trace
  * @property {{lifecycle: number, outcome: number}} counts
+ * @property {boolean} [unreadable] a trace exists but could not be read
  * @property {number} malformed lines that did not parse as JSON
  * @property {Record<string, any>[]} events
  */
@@ -371,7 +381,11 @@ function readEvents(planningRoot, wanted, out) {
   } catch { /* absent or unreadable, the read below handles it */ }
 
   const lines = readLines(planningRoot);
-  if (lines === null) return false;
+  if (lines === null) {
+    try { lstatSync(out.file); out.unreadable = true; }
+    catch (e) { if (e.code !== 'ENOENT') out.unreadable = true; }
+    return false;
+  }
 
   /** @type {any} the newest rotation marker in the record, or null for never */
   let rotated = null;

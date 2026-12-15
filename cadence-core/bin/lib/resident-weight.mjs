@@ -116,7 +116,7 @@ function byString(a, b) {
 
 /**
  * Every core surface named by `text`, as root-relative paths that exist on disk. Trailing sentence punctuation is
- * stripped the way self-verify's plugin-root path check does, so `references/seams.md.` still resolves.
+ * stripped the way self-verify's plugin-root path check does, so `references/conventions.md.` still resolves.
  * @param {string} root
  * @param {string} text
  * @returns {string[]}

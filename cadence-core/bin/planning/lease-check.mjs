@@ -5,9 +5,11 @@
 'use strict';
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join, relative, resolve as resolvePath, sep } from 'node:path';
-import { RISK_DIFF_MAX_BUFFER, fail, ok } from './core.mjs';
+import { readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
+import { ARGV, RISK_DIFF_MAX_BUFFER, fail, ok } from './core.mjs';
+import { agileDir, sprintFile, sprintNumberOfDir, storyIdOfFile } from '../lib/agile-paths.mjs';
+import { extendLease } from '../lib/agile-records.mjs';
 import { CENSUSES } from '../lib/census-registry.mjs';
 import { covers } from '../lib/lease-grammar.mjs';
 import { nestedRepoOf } from '../lib/nested-repos.mjs';
@@ -122,6 +124,31 @@ function censusesApply(root) {
   }
 }
 
+/** @param {string} dir @param {string} sprint @param {string} story @param {string} top @param {string[]} paths */
+function addFiles(dir, sprint, story, top, paths) {
+  const agile = agileDir(dir);
+  const n = sprintNumberOfDir(basename(dirname(sprint)));
+  const id = storyIdOfFile(basename(story));
+  if (n === null || id === null || resolvePath(dir, sprint) !== resolvePath(sprintFile(agile, n))) {
+    return { ok: /** @type {const} */ (false), reason: 'bad-args', detail: 'lease-check --add needs the sprint and story records' };
+  }
+  const env = localGitEnv();
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const main = git(top, 'worktree', 'list', '--porcelain', '-z').split('\0')[0].slice('worktree '.length);
+  const linked = realpathSync(main) !== realpathSync(top);
+  return extendLease(agile, id, n, paths, (path) => {
+    const hit = nestedRepoOf(main, path);
+    if (hit.ok === false) return { ok: false, reason: 'no-staged-set', detail: hit.detail };
+    if (hit.repo && linked) return { ok: false, reason: 'needs-main-tree', detail: `${path} is in ${hit.repo}, which must be built in the main tree` };
+    return hit;
+  }, (repo) => {
+    const cwd = join(main, repo);
+    if (git(cwd, 'rev-parse', '--show-prefix')) return { ok: false, reason: 'bad-repo', detail: `${repo} is not a repository root` };
+    try { return { ok: true, sha: git(cwd, 'rev-parse', '--verify', 'HEAD^{commit}') }; }
+    catch (e) { return { ok: false, reason: 'clone-no-commit', detail: `${repo} has no readable HEAD to start a range: ${redactUrl(e && e.message ? e.message : String(e))}` }; }
+  });
+}
+
 function cmdLeaseCheck(dir, opts) {
   const judged = judgeSprintStory(dir, opts.sprint, opts.story);
   if (judged.ok === false || judged.sprint === undefined || judged.story === undefined) {
@@ -148,7 +175,9 @@ function cmdLeaseCheck(dir, opts) {
         + ' and a record that does not read is no lease - then re-run this check',
     });
   }
-  const declared = got.files;
+  let declared = got.files;
+  let additions = {};
+  const paths = ARGV.flatMap((word, i) => word === '--add' ? [ARGV[i + 1]] : []);
 
   let top;
   /** @type {Buffer} */
@@ -156,6 +185,12 @@ function cmdLeaseCheck(dir, opts) {
   try {
     top = execFileSync('git', ['rev-parse', '--show-toplevel'],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    if (paths.length) {
+      const extended = addFiles(dir, sprint, story, top, paths);
+      if (extended.ok === false) return emit(extended);
+      declared = extended.files;
+      additions = { added: extended.added, opened: extended.opened };
+    }
     // no `encoding` on this call, on purpose: paths are bytes, and decoding them here would undo -z
     stagedOut = execFileSync('git',
       ['-C', top, 'diff', '--cached', '--ignore-submodules=none', '--name-status', '-z', '-M'],
@@ -236,6 +271,7 @@ function cmdLeaseCheck(dir, opts) {
   const undeclared = staged.filter((p) => !declared.some((d) => covers(d, p)));
 
   const common = {
+    ...additions,
     phase: sprint,
     plan: story,
     plan_file: repoRel(top, planFile),

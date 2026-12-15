@@ -1,9 +1,13 @@
 // @ts-check
 // agile-setup.mjs - which of a project's setup questions are still open, in the order a first /cad-agile run asks them
-// pure: the merged layers and whether git names who commits come in, names go out; nothing is read or written here
 'use strict';
 
-import { tagSafeVersion } from './agile-paths.mjs';
+import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { dirname, join, relative, resolve } from 'node:path';
+import { agileDir, backlogFile, epicFile, requirementsFile, sprintFile, storyRecord, tagSafeVersion } from './agile-paths.mjs';
+import { atomicWrite, makeDir, recordsPath, statePath } from './planning-store.mjs';
+import { boundedRun } from './bounded-run.mjs';
 import { isBranchName } from './config-value.mjs';
 import { deepMerge, isAcceptedTestScope, isPlainObject } from './config-merge.mjs';
 import { forgeRecordComplete } from './forge-decision.mjs';
@@ -85,4 +89,48 @@ export function openQuestions(merged, identified, recordsIgnored = false) {
     ['testing', isAcceptedTestScope(at(merged.layers.repo, 'testing', 'scope'))],
   ];
   return questions.filter(([, answered]) => !answered).map(([name]) => name);
+}
+
+export function setupRecords(dir, config, paths = [], archive = []) {
+  const root = dirname(resolve(dir));
+  const agile = agileDir(dir);
+  const names = [statePath(dir), recordsPath(dir, '.gitignore'), backlogFile(agile), requirementsFile(agile),
+    epicFile(agile, 'E-01'), storyRecord(agile, 'ST-1'), sprintFile(agile, 1), ...paths];
+  // A tracked file can still sit under a rule that will hide the next record.
+  const records = new Set(names.map((p) => relative(root, resolve(p)).split('\\').join('/')));
+  const result = spawnSync('git', ['check-ignore', '--no-index', '-z', '--stdin'], {
+    cwd: root, timeout: 10000, encoding: 'utf8', input: [...records, ...archive].join('\0') + '\0',
+  });
+  const ignored = (result.stdout || '').split('\0').filter(Boolean);
+  const checked = result.status === 0 || result.status === 1;
+  return { ignored, commit: checked && config.planning?.commit_docs !== false && !ignored.some((p) => records.has(p)) };
+}
+
+export function setupFiles(dir, { config, layers, warnings }, save) {
+  const root = dirname(resolve(dir));
+  const git = (...args) => boundedRun('git', args, { cwd: root, timeout: 10000 }).stdout.trim();
+  const current = git('symbolic-ref', '--quiet', '--short', 'HEAD');
+  const candidates = git('for-each-ref', '--format=%(refname:strip=2)', 'refs/heads').split('\n');
+  const remote = git('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD').replace(/^origin\//, '');
+  const protectedNames = resolveProtectedBranches(config.git);
+  const base = [config.git?.base_branch, remote, ...protectedNames, current]
+    .find((name) => isBranchName(name) && (candidates.includes(name) || (name === current && !candidates[0]))) || null;
+  const paths = [];
+  const file = join(dir, 'config.json');
+  if (save && !base) throw new Error('no local base branch found, initialize git or check out the project base first');
+  if (save && base && layers.repo?.git?.base_branch !== base) {
+    if (warnings.length || (layers.repo?.git != null && !isPlainObject(layers.repo.git))) {
+      throw new Error(`repair the config before saving the base branch: ${warnings.join(', ') || file}`);
+    }
+    const next = { ...layers.repo, git: { ...layers.repo?.git, base_branch: base } };
+    if (config.git?.protected_branches === undefined && base !== protectedNames[0]) {
+      next.git.protected_branches = [base, ...protectedNames.filter((name) => name !== base)];
+    }
+    makeDir(dir);
+    atomicWrite(file, JSON.stringify(next, null, 2) + '\n');
+    paths.push(relative(root, resolve(file)));
+  }
+  const policy_missing = isAcceptedTestScope(layers.repo?.testing?.scope)
+    && !existsSync(join(root, '.github', 'cadence', 'coverage-policy.json'));
+  return { base, paths, policy_missing };
 }

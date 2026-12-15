@@ -41,25 +41,9 @@ export const TEXT_TRANSPORT = Object.freeze([
   row({
     surface: 'cadence-core/references/review-record.md', flag: '--detail', value: '<trigger>: <n> survivors; voices <the reviewers that actually ran>', derived: true,
   }),
-
-  row({
-    surface: 'cadence-core/references/triage-gate-blocking.md', flag: '--detail', value: '<trigger>', derived: false,
-    reason: 'a trigger name, drawn from the closed set config.schema.json declares under review.triggers.<t> - the same class of value D-01 puts out of scope at an enum-validated flag',
-  }),
-
-  // The planner's `## STORY TOO BIG` reason travels by --why-file. Only the task count and ceiling go inline.
-  row({
-    surface: 'cadence-core/workflows/build-plan.md', flag: '--why', value: "<the plan's tasks against the ceiling>", derived: false,
-    reason: "the workflow composes this from two whole numbers the story size call answered, the plan's task count and the ceiling, so nothing the planner or the repository wrote reaches the shell word",
-  }),
-
-  row({
-    surface: 'skills/cad-capture/SKILL.md', flag: '--text', value: '<text>', derived: false,
-    reason: 'the skill shows <text> as a placeholder inside the capture file and passes its path with --text-file',
-  }),
-
-  // The tag message is the version from the manifest, passed to git tag by file.
-  row({ surface: 'skills/cad-land/SKILL.md', flag: '-m', value: '<version>', derived: true }),
+  // a release tag's message goes to git tag as a file
+  row({ surface: 'cadence-core/workflows/land-publish.md', flag: '-m', value: '<version>', derived: true }),
+  row({ surface: 'cadence-core/workflows/land-after.md', flag: '-m', value: '<version>', derived: true }),
 ]);
 
 /** A watched flag, followed by neither another flag character nor a letter. */
