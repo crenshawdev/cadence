@@ -230,8 +230,10 @@ blocker nobody halted on. Where it is written is in
 file, queue member and survivor write uses it. A fire over a
 COMMITTED range - `diff`, `phase_diff`, and `risk_surface` from `/cad-execute`
 or `/cad-task` - is named by it: `<short base sha>-<short head sha>`, each end
-as `git rev-parse --short <ref>` prints the refs it passes as `--base` and
-`--head` (`REVIEW-risk_surface-4f1c2ab-9d03e7f.md`). A whole-phase fire is its
+as `git rev-parse --short=16 <ref>` prints the refs it passes as `--base` and
+`--head` (`REVIEW-risk_surface-4f1c2ab07e3d5a91-9d03e7f2b6c84e10.md`). The length
+is fixed at 16, never git's default, which grows with the repository's object
+count: a resumed run looks for the record by the name the fire wrote. A whole-phase fire is its
 own range with its own receipt, and a receipt resolves only the record with the
 same base and head. The `plan` trigger and the staged fires of `/cad-verify` and
 `/cad-debug` cover no committed range and keep `<command>-<short HEAD sha>`
@@ -241,8 +243,9 @@ so the sha alone still collides, and two fires sharing a filename do not merge,
 they overwrite. Gate `deferred` keeps today's names, `plan-<k>` per plan and
 `<command>-<short HEAD sha>` otherwise, and `--round 2`: its queue's cap counts
 `-r<n>` suffixes on disk. An `advisory` fire writes no record, so it keeps
-`REVIEW-<trigger>.md`, `-plan-<k>` per plan and `-phase` for a phase-end `diff`;
-`risk_surface` and a story's `diff` take this grammar at every gate. Old `plan-<k>[-rN]` files are
+`REVIEW-<trigger>.md`, `-plan-<k>` per plan and `-phase` for a phase-end `diff`.
+`risk_surface`, a story's `diff` and a sprint's `diff` (`review.md` step 2a) are
+out of both rules and take this grammar at every gate, `deferred` and `advisory` included. Old `plan-<k>[-rN]` files are
 not renamed and still read.
 
 ### 6. Consequence (gate)

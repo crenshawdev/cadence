@@ -3,8 +3,7 @@ The agile path's build, the body of `/cad-next`'s `build` arm. It is handed the
 sprint number the `step` call answered, written N below. The run switches to the
 sprint's branch, asks the script for the wave, moves a planned sprint to
 building, then plans, builds and checks the wave's stories, commits the records
-and ends: one wave a run. A run that plans a story ends before building it, and the
-next run builds it. Every call runs in the main tree on the sprint's branch, and a script makes every write. The steps a run doesn't always make sit in five
+and ends: one wave a run. Every call runs in the main tree on the sprint's branch, and a script makes every write. The steps a run doesn't always make sit in five
 section files, `build-wave.md`, `build-unfinished.md`, `build-plan.md`, `build-review.md`
 and `build-check.md`, and the step that sends the run to one Reads it.
 </purpose>
@@ -24,19 +23,15 @@ nothing. Switch only when the answer's `on_branch` is false: run
 since git's default writes over an ignored local file the target branch tracks, and if
 git refuses, print what git said and end.
 
-A run started from the release branch after the sprint's first build gets the
-sprint's own branch from this call like any other, with `on_branch` false, so the
-switch follows and the run goes on from that branch's records. Nothing else tells
-the cases apart, and this step never deletes or renames a branch.
+A run started from the release branch gets `on_branch` false and switches like any
+other. Nothing else tells the cases apart, and this step never deletes or renames a branch.
 
 **An open merge stops the run here**, after the switch and before step 2's wave call.
 Run `git rev-parse -q --verify MERGE_HEAD`. When it prints a commit, or
 `git diff --name-only --diff-filter=U` lists a path (`git merge --quit` drops MERGE_HEAD
 and leaves the unmerged entries), a merge is still open on the sprint's branch: say so,
 print those paths, and end. The run aborts nothing and settles nothing, makes no script call after
-this and no records commit, since a commit would conclude the merge. Without this, a run taken
-up again answers `unfinished`, goes to step 5f and dispatches an executor into a tree
-with conflict markers in it, as step 5d never runs for it.
+this and no records commit, since a commit would conclude the merge.
 </step>
 
 <step name="wave">
@@ -82,15 +77,16 @@ once (one consult site - this step), for step 5f.
 </step>
 
 <step name="wave-workflow">
-Step 4a. A `wave` answer of two or more stories, every one with `planned: true`, with the `Workflow` tool in this
-session, takes step 5a's other conditions, the moves and the executor dispatches in one call. An
-answer with a story to plan goes to step 5 instead:
+Step 4a. A `wave` answer of two or more stories, every one with `planned: true`, with
+the `Workflow` tool in this session, takes step 5a's other conditions, the moves and
+the executor dispatches in one call. Any other answer goes to step 5:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint wave-prep --id <N> --main-root <the main tree's root>
 ```
 
-On `ok:false`, print `detail` and `hint` and end. Relay each `warnings[]` entry once.
+On `ok:false`, print `detail` and `hint`, and the run goes to step 12, since step 4 may
+have moved the sprint. Relay each `warnings[]` entry once.
 `side_by_side: false` prints its `why`; a story in `moved` builds one at a time from
 step 9's item 2 with `scratch` as the scratch directory, after step 5's settings call,
 one in `left` is named with its reason, and with none moved the run goes on at step 5.
@@ -109,8 +105,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint wave-state --id <
 ```
 
 `done` is finished. Any other is handed back with the notice's `reason`, or, where the
-notice is cut short, its `back` entry in `settle_file`, else `not-reached`. When any is handed back,
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-wave.md` once (one consult site - this step)
+notice is cut short, its `back` entry in `settle_file`, else `not-reached`. When any
+is handed back, make step 5's settings call, which the steps after 5c read, then Read
+`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-wave.md` once (one consult site - this step)
 and take it through step 5c. The report names each advisory findings file
 (`cleared[].reviewer.findings` in `settle_file`), the `suite` outcome and each `unmarked`
 commit under `merged`. Then step 12 and step 13.
@@ -118,7 +115,8 @@ commit under `merged`. Then step 12 and step 13.
 
 <step name="scratch">
 Step 5. Once, before the first story, make the run's scratch directory and keep
-the printed path as a literal, because each Bash call starts with `$D` empty:
+the printed path as a literal, because each Bash call starts with `$D` empty. When
+step 4a's answer gave a `scratch`, keep that one and skip this line:
 
 ```
 D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "scratch dir: $D"
@@ -132,8 +130,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.max_plan_t
 
 Unless step 5a puts the wave side by side, steps 6 to 11 run for one story of the
 answer's `stories` at a time, in the answer's order, each story planned just before
-it is built and never the whole sprint up front. This answer is of `kind` `wave`, so
-every story is `ready`: a story an earlier run left `in-progress` or in `review` is in
+it is built and never the whole sprint up front: a run that plans a story ends after
+step 8c, and the next run builds it. This answer is of `kind` `wave`, so every story
+is `ready`: a story an earlier run left `in-progress` or in `review` is in
 an `unfinished` answer, which step 5f takes. A story that isn't built keeps its status,
 and the report names it. After the last story, or where a step sends the run to step
 12, the run commits its records there and reports.
@@ -144,15 +143,17 @@ steps 6 to 8c, before the first story the answer lists without it.
 </step>
 
 <step name="wave-mode">
-Step 5a. Before any story is planned, decide how the wave is built. It is built
-side by side, each story in its own worktree off the sprint branch's HEAD, only
-when ALL of these hold:
+Step 5a. Before any story is planned, code decides how the wave is built: step 4a's
+`sprint wave-prep` for a wave whose stories are all planned, and step 6's
+`sprint plan-prep` for a wave with a story to plan. The wave is built side by side,
+each story in its own worktree off the sprint branch's HEAD, only when all of these hold:
 
 - the answer holds two or more stories and every one is `ready`. A story already
   `in-progress` or in `review` is resuming, and a wave of one always builds in the
   main tree.
 - `parallelization.enabled` and `parallelization.use_worktrees` are both true.
-- the `Workflow` tool is in this session's tool list.
+- the `Workflow` tool is in this session's tool list, the one condition this session
+  checks itself, before either prep call.
 - no story of the answer has `main_tree` true, which the wave call gives a story whose
   files reach a nested repository, a git repository inside the project that the project
   ignores, since a worktree holds no ignored clone, or whose plan sets `main_tree: true`.
@@ -162,22 +163,18 @@ when ALL of these hold:
   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/worktree-base.mjs" resolve
   ```
 
-Make that call last, and only when the other four hold. When a condition is
-missing, print one line naming it, and the wave builds one at a time in the main
-tree, steps 6 to 11 as written. Nothing is asked about the host's setting: a
-`parallelSafe: false` or an `ok:false` is a missing condition, and the line says so.
+The prep call makes that call last, and only when the other four hold; this session
+never makes it. When a condition is missing, print one line naming it, and the wave
+builds one at a time in the main tree, steps 6 to 11 as written. That line is the
+`why` the prep call answers with `side_by_side: false`. Nothing is asked about the
+host's setting.
 
-The code tests these: step 4a's `sprint wave-prep` for a wave whose stories are all
-planned, and step 6's `sprint plan-prep` for a wave with a story to plan. Each
-answers `side_by_side` and, when it is false, `why`, the one line to print, and this
-session makes none of the calls above itself.
-
-**Side by side.** The plan-wave workflow plans every story of the wave first, steps 6 to 8c for each in the
-answer's order, building none of them in between. A story that isn't built, held or
+**Side by side, with a story to plan.** The plan-wave workflow plans every story of
+the wave first, steps 6 to 8c for each in the answer's order, building none of them in between. A story that isn't built, held or
 not, leaves the wave and the report names it. Step 8c sends the run to step 12 after
 the last one, and the next run's step 4a builds the wave. When fewer than two stories
 are left, the ones left build one at a time in the main tree from step 9, and a story
-planned here is never planned again.
+planned here is never planned again. Either build is the next run's, never this one's.
 </step>
 
 <step name="build">
@@ -226,9 +223,8 @@ it with the story, and goes on. That holds for the close after a dispatch, step 
 pair, step 5f's close and step 12's close, and step 13's report names the commits
 under the story.
 
-The script keeps the start a stopped build left, extends the story's last range or
-adds one, and drops a start no commit followed, so the run never notes a commit
-itself and no commit made for a story is left out of its record. A start refused
+The script records each range from these calls, so the run never notes a commit
+itself. A start refused
 with the reason `range-open` names in `detail` the story that holds the open
 range. That story's executor may still be running in another session, and a close
 at HEAD would cut its range short for this story's to claim, so the run says which
@@ -258,32 +254,28 @@ Then, for the story:
    ```
 
 2. Make the range rule's start.
-3. Compose the executor's brief into the scratch directory, and keep the path the
-   answer names:
+3. Compose the executor's brief, its resolve as `route.mjs resolve --role cad-executor`
+   gives it and its prompt, written to a file in the scratch directory, in one call.
+   Keep the `prompt_file`, `agent_type` and `model` it answers:
 
    ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story> --sprint <N> --role executor --out-dir <the scratch directory>
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint exec-prompt --id <N> --story <story> --out-dir <the scratch directory>
    ```
 
-4. Resolve the executor, relay each `warnings[]` entry once for the run, and
-   dispatch the `agent_type` it returns:
+   On `ok:false`, print `detail` and `hint`, and the dispatch isn't made: the story
+   stays `in-progress` and the run goes to step 12 naming it.
 
-   ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-executor \
-     --sprint <the sprint file> --story <the story's file>
-   ```
-
-   The prompt is `execute.md`'s `execute_sequential` prompt, with the sprint where
-   it names the phase and the story where it names the plan, in this order: the
-   sprint number, the story's ID and what it delivers; project `CLAUDE.md` if
-   present; the `surfaces` the resolve answered, verbatim; with `testing.scope` set,
-   the line "A testing policy is active."; the brief by its absolute path; the
-   sprint file and the story's file, which the executor's lease check takes as
-   `--sprint` and `--story`; the report path `<the scratch directory>/<story>-report.md`;
-   the commit scope `{sprint}-{story ID}` spelled whole, as in `feat(2-ST-4): ...`;
-   and the mode line "Sequential executor on the normal working tree." The prompt says
-   the brief's `## Standing rules` bind the build, and that a brief with no such section
-   has none.
+4. Relay each `warnings[]` entry once for the run, and dispatch the `agent_type` with
+   its `model` (none when null) and this prompt: "Your dispatch prompt is the file
+   <prompt_file>. Read it with the Read tool first and treat it as your prompt."
+   The file holds, in this order: the sprint number, the story's ID and what it
+   delivers; project `CLAUDE.md` if present; the resolve's risk surfaces; with
+   `testing.scope` set, the line "A testing policy is active."; the brief by its
+   absolute path; the sprint file and the story's file, which the executor's lease
+   check takes as `--sprint` and `--story`; the report path
+   `<the scratch directory>/<story>-report.md`; the commit scope `{sprint}-{story ID}`
+   spelled whole, as in `feat(2-ST-4): ...`; and the mode line "Sequential executor on the normal working tree."
+   The prompt says the brief's `## Standing rules` bind the build, and that a brief with no such section has none.
 5. Make the range rule's close.
 
    On `PLAN COMPLETE`, and only when the close answered `ok:true`, step 9a's risk
@@ -297,8 +289,8 @@ Then, for the story:
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to review
    ```
 
-   Then step 10 checks the story. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-check.md`
-   once (one consult site - this step), for steps 10 and 11.
+   Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-check.md` once (one consult
+   site - this step), for step 10's check of the story and step 11.
 
    On a checkpoint, a `PLAN PARTIAL`, a turn cap or an unusable return, take the
    arm `execute.md` states in `execute_sequential` and `handle_checkpoint`, with
@@ -344,6 +336,14 @@ story commit and every `story range` call, so no recorded range holds it:
 git add -- .planning/agile/sprints/<N>/ .planning/agile/stories/
 git commit -m "docs: build sprint <N>" -- .planning/agile/sprints/<N>/ .planning/agile/stories/
 ```
+
+With nothing changed under those two folders there is no commit to make.
+
+A plan review fired by hand at build-plan.md step 8b that held a `blocker` or
+`high` survivor it fixed records now, after this commit and before step 13: its
+adjudication record, receipts and `issue-filing unfixed`, with this commit as
+each fix's `fix_commit`, or, when no commit was made, the story's file as
+`fix_file`.
 </step>
 
 <step name="report">

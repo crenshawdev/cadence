@@ -1074,7 +1074,15 @@ export const CONTRACTS = {
       '--stories': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // --round 2 is build-check.md step 11's check after the fix, whose result file is <story>-result-2.json
     'sprint wave-check': {
+      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--round': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    // build.md step 9's executor dispatch for one story built in the main tree: its brief, resolve and prompt file
+    'sprint exec-prompt': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
       '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

@@ -1,6 +1,6 @@
 # /cad-next build: the plan section
 
-A section of `build.md`, the agile path's build. It holds steps 6 to 8c, `plan`, `plan-write`, `plan-brief`, `plan-check`, `plan-review` and `plan-done`: planning, checking and reviewing a story before it is built. Step 6 preps the plan-wave workflow and launches it, and steps 7 to 8c are what the workflow runs for each story, which this session runs itself only for a story handed back. The step that sends the run here Reads it, and every call runs in the main tree on the sprint's branch.
+A section of `build.md`, the agile path's build. It holds steps 6 to 8c, `plan`, `plan-write`, `plan-brief`, `plan-check`, `plan-review` and `plan-done`: planning, checking and reviewing a story before it is built. The step that sends the run here Reads it, and every call runs in the main tree on the sprint's branch.
 
 <step name="plan">
 Step 6. A story the wave answer lists with `planned: true` was planned, checked and
@@ -89,8 +89,8 @@ wave's order as the table says. The report names each story's advisory findings 
 | `reason` | Where the story goes on |
 |---|---|
 | `planner-unusable` | An empty or unmarked return: the story isn't built and isn't held. Name it with what came back. |
-| `too-big` | `## PHASE TOO BIG`: hold the story with what the planner said as why, below. |
-| `files-to-add` | The files ask below. |
+| `too-big` | The hold below the table. |
+| `files-to-add` | The files add below. |
 | `over-ceiling` | Step 7's hold over the task ceiling, with the notice's `detail` as the numbers. |
 | `brief-refused` | Step 8's second refusal: the story isn't built. |
 | `checker-unusable` | Step 8a's empty or unmarked return. |
@@ -99,7 +99,15 @@ wave's order as the table says. The report names each story's advisory findings 
 | `edit-refused`, `size-refused`, `mark-refused`, `step-unusable` | The story isn't built, named with `detail`. |
 | `not-reached` | Not planned this run; the next `/cad-next` plans it. |
 
-**Back into the workflow.** A story whose hand-back the user settled so that its plan
+**The hold.** `## PHASE TOO BIG`: hold the story with what the planner said as why, and it
+isn't built. That reason is agent output, so it rides a file: write it with the
+Write tool to `<the scratch directory>/<story>-why.txt` and run
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story hold --id <story> --why-file <that file>
+```
+
+**Back into the workflow.** A story whose hand-back is settled so that its plan
 goes on takes the prep again, by itself, from the step that follows, and a new launch
 with that answer's `args`:
 
@@ -108,37 +116,26 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint plan-prep --id <N
 ```
 
 `--from write` puts the plan already in the story's plan file through steps 7 to 8c;
-`--from review` takes it from step 8b.
-
-- `## PHASE TOO BIG`: hold the story with what the planner said as why, and it
-  isn't built. That reason is agent output, so it rides a file: write it with the
-  Write tool to `<the scratch directory>/<story>-why.txt` and run
-
-  ```
-  node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story hold --id <story> --why-file <that file>
-  ```
-- An empty or unmarked return: the story isn't built and isn't held. Name it with
-  what came back.
+`--from review` takes it from step 8b. On `ok:false`, print `detail`, and the story
+isn't planned this run.
 
 **Files to add.** A return that lists `Files to add:` needs files the story's `files`
-doesn't hold. The story isn't sent to the sprint's review for that. Print each path with its why and ask
-once, through the ask-user seam (`references/seam-ask-user.md`), with no option
-recommended:
-
-- header: "Files"
-- question: "The plan for {story} needs these files added to the story. Add them, or hold the story? Nothing is written until you answer."
-- options:
-  - "Add them - the story takes these files and its plan goes on"
-  - "Hold the story - it isn't built, and the sprint's review is where its files are settled"
-
-On "Add them", write the story's whole `files` list with the new paths at its end, as
-the `files` field of one JSON object, to a scratch file with the Write tool, and run
+doesn't hold, and the build adds them without asking. The story isn't sent to the
+sprint's review for that. Print one line naming the story and each added path with
+its why. Write the story's whole `files` list, as `story show --id <story>` answers
+it, with the new paths at its end, as the `files` field of one JSON object, to a
+scratch file with the Write tool, and run
 `story edit --id <story> --payload <that file>` before the plan is written. Then the
-story goes back into the workflow `--from write`. On `ok:false`, print
-`detail` and `hint`, and the story isn't built. Side by side, when an added file is in
-the `files` of another story of this wave, this story leaves the wave once step 8c has
-marked its plan, and the next run's wave call places it. On "Hold the story", take the
-`## PHASE TOO BIG` arm above, with the files and that answer as why.
+story goes back into the workflow `--from write`.
+
+- **The edit answers `ok:false`.** The add is refused: print `detail` and `hint`, and
+  take the hold above, with the paths, their why and the refusal as why.
+- **The prep answers `not-in-wave`.** An added file is in the `files` of a story
+  earlier in the sprint's order that is still in the wave, so the wave leaves this
+  story out. It isn't planned this run and isn't held: name it with the added
+  paths, and the next `/cad-next` whose wave holds it plans it from step 6. When
+  this story is the earlier one, it stays in the wave and the other story leaves
+  it; that story's plan, if marked, is kept and built in a later wave.
 </step>
 
 <step name="plan-write">
@@ -181,10 +178,12 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story brief --id <story>
 On `ok:false`, the workflow has the plan fixed once: `--step revise` resolves the
 planner with `--attempt 2` and writes its prompt, and the workflow dispatches the
 planner once more as step 6 does, with `Mode: revision`, the same
-plan file, which it edits in place, and the refusal verbatim in a
+plan file, which it edits in place, changing only what the issues name, and the refusal verbatim in a
 `<checker_issues>` block. Write that plan as step 7 does, size it again and make
 this call again. A second refusal means the story isn't built: it is handed back as
-`brief-refused`.
+`brief-refused`. Every later write of the plan, after a warning's fold or a
+revision in step 8a, makes this call again with the same one fix and the same
+hand-back.
 </step>
 
 <step name="plan-check">
@@ -202,7 +201,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/route.mjs" resolve --role cad-plan-
 ```
 
 The workflow dispatches the `agent_type` it returns,
-the way `plan.md`'s `check_gate` does, with the sprint where it names the phase and
+the way `plan-checks.md`'s `check_gate` does, with the sprint where it names the phase and
 the story where it names the plan. The prompt:
 
 ```markdown
@@ -244,7 +243,13 @@ The workflow handles the return as `check_gate` does:
 **Every change to the plan** the checker causes, a warning's fold and a
 revision's fixes alike, is made in the plan file and written through step 7's
 `story edit` call, and followed by step 7's size call again with its hold for a
-plan over the task ceiling. A held story isn't built.
+plan over the task ceiling, then step 8's brief call: a refusal has the planner
+fix the plan once, and a second refusal hands the story back as `brief-refused`.
+A held story isn't built. After a BLOCKER's revision the brief's fix waits for the
+narrowed re-check, so the re-check reads the plan before and after that revision,
+and comes before any hand-back, since `--from review` writes nothing and checks no
+brief. No re-check follows the brief's fix, as none follows a fold; step 8b reviews
+the plan as it then stands.
 </step>
 
 <step name="plan-review">
@@ -259,22 +264,43 @@ the story back as `review-gate`, and this session fires the review by hand. Fire
 the `plan` trigger as `references/review-triggers.md` states, a story's fire, with
 the sprint and the story where it names the phase and the plan. Its artifact paths
 are the story's file, whose `plan` field is the plan under review, and the story
-input, and the payload names both and carries the step's `build` line, how the story builds.
+input, and the payload names both and says how the story builds, from `worktree`
+in `<the scratch directory>/<story>-build.json`: true is side by side in the story's
+own worktree, false is the main tree, one story at a time.
 
 The gate comes from the fire's own resolve, and a gate resolved `off` fires
-nothing: say so in one line and go on to step 8c. The others act as `plan.md`'s
-`review` step states them, with the story in place of the plan file:
+nothing: say so in one line and go on to step 8c. The others act as
+`references/triage-gate.md` and the gate file it names state them, with the story in
+place of the plan file:
 
 - **advisory:** fire, and the run goes on without waiting.
-- **blocking:** fire and wait. On FAIL the story isn't built until the findings
-  are fixed or the user overrides.
-- **adjudicated:** fire and wait, then triage the survivors as
-  `references/triage-gate.md` states, and apply only what the user picked.
+- **blocking:** fire and wait. On FAIL this session fixes the findings in the
+  plan file, or the user overrides, as `references/triage-gate-blocking.md` states;
+  the story isn't built before one of them.
+- **adjudicated:** fire and wait, then triage the survivors and apply only what
+  the user picked.
 
 What the user picks, and what a blocking FAIL has fixed, is made in the plan file
 and written through step 7's `story edit` call before the story is built, and
 followed by step 7's size call again with its hold for a plan over the task
-ceiling. A held story isn't built. Do not run the checker again afterward.
+ceiling, then step 8's brief call: a refusal there means the story isn't built,
+named with `detail`. Do not run the checker again afterward.
+
+**When the fire records.** A blocking or adjudicated fire that held a `blocker` or
+`high` survivor writes its adjudication record and receipts, and runs
+`issue-filing unfixed`, only once each one is settled
+(`references/review-triggers.md` step 5), and a fix made in the plan reaches git
+only in `build.md` step 12's records commit, `docs: build sprint <N>`, which
+stages the stories folder and with it the story's file. Step 8c sends the run
+there, so the fire records at step 12, right after that commit and before step
+13's report: each fixed survivor names that commit, `git rev-parse HEAD` read
+just after it, as `fix_commit`. When step 12 makes no commit, with
+`planning.commit_docs` false, each names the story's file, repo-relative, as
+`fix_file`, as `references/triage-gate-adjudicated.md` states for a record git
+doesn't track. A fire whose every such survivor was overridden, and a fire with
+none, records at its settle, before step 8c. The record lands in the story's
+records folder after step 12's commit, so the next run's records commit carries
+it.
 </step>
 
 <step name="plan-done">

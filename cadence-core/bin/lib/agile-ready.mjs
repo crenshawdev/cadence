@@ -4,7 +4,7 @@
 'use strict';
 
 import { validItemId, validStoryId } from './agile-paths.mjs';
-import { notDone, notReadyRefusal, readBacklogOrSeed, readStory, setBuildsOnRefusal, storiesRefusal, underAgileLock } from './agile-records.mjs';
+import { heldRefusal, notDone, notReadyRefusal, readBacklogOrSeed, readStory, setBuildsOnRefusal, storiesRefusal, underAgileLock } from './agile-records.mjs';
 
 /**
  * Every ready story in the backlog's order, a story below an uncut item included (D-18), a held one left out (D-12). `problem` names each story one builds on
@@ -50,7 +50,7 @@ export function parseSet(text) {
 }
 
 /**
- * The rules `makeSprint` runs before it writes, run on a set: the stories that name an epic name one epic, every story is ready, and none
+ * The rules `makeSprint` runs before it writes, run on a set: the stories that name an epic name one epic, every story is ready and unheld, and none
  * builds on a story that is neither done nor in the set (D-09). Answers the set's epic, empty when every story is standalone. It writes nothing.
  * @param {string} agile @param {string[]} ids
  */
@@ -61,7 +61,7 @@ export function checkSet(agile, ids) {
       const got = readStory(agile, id);
       if (got.ok && got.record.epic !== '') { epic = got.record.epic; break; }
     }
-    const refused = storiesRefusal(agile, epic, ids, null) ?? notReadyRefusal(agile, ids) ?? setBuildsOnRefusal(agile, ids);
+    const refused = storiesRefusal(agile, epic, ids, null) ?? notReadyRefusal(agile, ids) ?? heldRefusal(agile, ids) ?? setBuildsOnRefusal(agile, ids);
     return refused ?? { ok: /** @type {const} */ (true), epic, stories: ids };
   });
 }
