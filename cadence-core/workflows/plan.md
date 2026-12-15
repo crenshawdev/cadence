@@ -82,7 +82,11 @@ Then, before the launch, settle what the answer names, in this order:
 Reached from prep's `too_big` or a `too-big` hand-back (a `## PHASE TOO BIG`
 return).
 
-State the measurement first, in one line - the requirement count and the
+A hand-back whose reason opens with `Missing information` or `Needs` is not a
+size problem: print the planner's reason as it gave it, say what the user has
+to supply or build first, and stop without the question below.
+
+Otherwise, state the measurement first, in one line - the requirement count and the
 ceiling, or the planner's own reason - then ask (ask-user seam) with these
 three options, the first marked `(recommended)`:
 

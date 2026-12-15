@@ -21,9 +21,22 @@ position line `locate` states. Route by type:
 - **human-verify / decision / blocked** (the plan or a blocker forced a
   pause) -> relay to the user, collect the answer.
 - **suite-red** (the full suite is still red after the executor's one repair
-  round) -> no ask: dispatch the continuation, carrying the report file's path,
-  which names the failing output, with the regression as its first task. Do NOT
-  treat it as complete and do NOT run the suite yourself.
+  round) -> when its `Need:` lists no test the executor believes was already
+  failing before this plan, no ask: dispatch the continuation, carrying the
+  report file's path, which names the failing output, with the regression as
+  its first task. When it lists such tests, relay that list and ask (ask-user
+  seam):
+
+  - header: "Red before"
+  - question: "The executor thinks these tests were already failing before this plan. What do you want to do?"
+  - options:
+    - "Accept them as already red - they are recorded as open items and the plan finishes"
+    - "Fix them - the executor carries on with them as its first task"
+
+  On "Accept", dispatch the continuation with that outcome: it records those
+  tests as open items and writes `PLAN COMPLETE` if nothing else is red. On
+  "Fix", dispatch it as for a regression. Either way, do NOT treat the
+  checkpoint itself as complete and do NOT run the suite yourself.
 
 **A missing PLAN on the parallel path.** A `blocked` halt naming a MISSING PLAN
 file is routed after `execute-parallel.md`'s steps 3 and 4 have merged every

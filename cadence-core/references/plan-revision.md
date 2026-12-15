@@ -10,10 +10,9 @@ one BLOCKER. The plan-phase workflow runs steps 1 and 2 (`plan-step --step revis
    with `model.escalate_on_failure` on and holds it otherwise; dispatch the
    file the resolve returns.
 2. Re-dispatch the checker once, NARROWED, on its own resolve.
-   Its artifact is the revision's own diff
-   (`git diff -- .planning/phases/{N}/PLAN*.md`, or the before/after text when
-   the plans are uncommitted) plus the blocker list it is confirming, NOT the
-   whole plan set again. Ask one question: is each blocker actually closed, and
+   Its artifact is each plan file as it stood before the revision and as it
+   stands now, plus the earlier report holding the blocker list it is
+   confirming, not a fresh look at the whole plan set. Ask one question: is each blocker actually closed, and
    did the fix introduce anything new? `plan.md`'s `review` step, which fires
    after this on the revised plans, is the full-artifact second opinion.
    Pass `--attempt 2` (step 1's rung rule) and dispatch the file it returns.

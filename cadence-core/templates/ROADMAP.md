@@ -24,15 +24,15 @@ ordered this way.]
 ## Phase Details
 
 ### Phase 1: [Name]
-**Goal:** [What this phase delivers]
-**Depends on:** Nothing (first phase)
+**Goal:** [The outcome this phase ships]
+**Depends on:** Nothing (this is the first phase)
 **Requirements:** [CAT]-01, [CAT]-02
 **Success Criteria:**
 1. [Falsifiable, observable: "running X shows Y", "user can Z"]
 2. [Criterion]
 
 ### Phase 2: [Name]
-**Goal:** [What this phase delivers]
+**Goal:** [The outcome this phase ships]
 **Depends on:** Phase 1
 **Requirements:** [CAT]-03
 **Success Criteria:**

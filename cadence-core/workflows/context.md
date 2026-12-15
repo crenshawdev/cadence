@@ -188,8 +188,8 @@ Follow your output format exactly.
 
 Parse, by the contract's names:
 - `assumptions[]` - grouped by area, each with Decision, Certainty (Confident /
-  Likely / Unclear), Evidence, If wrong, and Alternatives (Likely and Unclear
-  items only)
+  Likely / Unclear), Evidence, Measured (only where a claim was measured), If
+  wrong, and Alternatives (Likely and Unclear items only)
 - `needs_research[]` - the topics under Needs external research (often empty)
 
 Drop an assumption that only restates a spine decision. One that goes beyond
