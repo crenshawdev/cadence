@@ -9,16 +9,15 @@
 
 import { lstatSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { dirFlag, fail, ok, readCapped } from './core.mjs';
+import { dirFlag, fail, ok, readCapped, taskPhase } from './core.mjs';
 import { atomicWrite } from '../lib/planning-store.mjs';
 import { judgeSprintStory } from '../lib/project-homes.mjs';
-import { requirePhaseArg } from '../lib/require-int.mjs';
 import {
   ANSWERS_FILE, JOURNAL_REFUSAL, MAX_ANSWERS_BYTES, MAX_JOURNAL_BYTES, MAX_RUN_BYTES, PAYLOAD_FILE, REVIEW_INPUT_FILE,
   isWaveRun, joinJournal, journalReturns, mapRun, mergeAnswers, parseAnswers, parsePlanList, parseRun, parseWave,
 } from '../lib/workflow-run.mjs';
 
-/** A provider's teed envelope is one JSON line, so this is generous. */
+/** A provider's saved reply is one JSON line, so this is generous. */
 const MAX_ENVELOPE_BYTES = 1024 * 1024;
 
 /**
@@ -56,43 +55,46 @@ function loadAnswers(outDir, answersFile) {
 }
 
 /**
- * Each provider voice's envelope as parsed from the file the wrapper teed it to, null where it can't be read as JSON.
+ * Each provider voice's envelope as parsed from the file outside-review wrote, null where it can't be read as JSON.
  * @param {any} run a run `parseRun` accepted
  * @returns {Map<string, any>}
  */
 function readEnvelopes(run) {
   const found = new Map();
   for (const v of run.result.voices) {
-    // a voice that did not run may still carry what its provider teed before the wrapper failed to answer
+    // a voice that did not run may still carry what its provider saved before the wrapper failed to answer
     if (typeof v.envelope !== 'string' || !v.envelope.trim()) continue;
     const r = readCapped(v.envelope, MAX_ENVELOPE_BYTES);
     /** @type {any} */
     let parsed = null;
     try { parsed = r.text === null ? null : JSON.parse(r.text); } catch { /* an unreadable envelope falls back to the agent's return */ }
+    if (Array.isArray(parsed?.voices)) {
+      const row = parsed.voices.find((entry) => entry?.voice === v.voice);
+      parsed = row?.returned ? { ...row, ok: true, findings: row.returned.findings }
+        : { ok: false, reason: row?.reason || 'missing provider reply' };
+    }
     found.set(v.voice, parsed);
   }
   return found;
 }
 
 function cmdWorkflowRun(dir, opts) {
-  // an agile run names its sprint by file where an old-path one names --phase; the file judge answers for it, as at every seam
+  // a run names its sprint by file, or --phase 0 for a task's; the file judge answers for it, as at every seam
   let phase;
   if (opts.sprint !== undefined) {
     if (opts.phase !== undefined) {
       return fail('bad-args', 'workflow-run --sprint takes the place of --phase, so --phase can\'t be given with it',
-        'name the run by its sprint file or by --phase, never both - nothing was written');
+        'name the run by its sprint file or by --phase 0, never both - nothing was written');
     }
     const judged = judgeSprintStory(dir, opts.sprint, undefined);
     if (judged.ok === false) {
       return fail('bad-args', `workflow-run ${judged.reason}`,
         'name a plain file inside the agile folder, with no space or comma in its path - nothing was written');
     }
-    phase = { ok: true, raw: judged.sprint };
+    phase = { raw: judged.sprint };
   } else {
-    phase = requirePhaseArg(opts.phase);
-    if (!phase.ok) {
-      return fail('bad-args', 'workflow-run needs --phase <N>', 'pass --phase <N> for the phase this fire belongs to, then re-run');
-    }
+    phase = taskPhase('workflow-run', opts.phase);
+    if (!phase) return;
   }
   for (const flag of ['run-file', 'out-dir']) {
     if (typeof opts[flag] !== 'string' || !opts[flag].trim()) {

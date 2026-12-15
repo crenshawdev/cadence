@@ -1,6 +1,6 @@
 // @ts-check
-// capture-writers.mjs - every prose site that writes .planning/CAPTURE.md, and self-verify's check 23 over them
-// the rule is in references/capture-grammar.md: CAPTURE holds the phase in flight, nothing that accumulates fits
+// capture-writers.mjs - every prose site that writes a CAPTURE.md, and self-verify's check 23 over them
+// a capture is something the user asked to keep, so nothing that piles up on its own fits
 // hand-maintained: one capture call is fine at a user's request and wrong in a close step, so a row has to say which
 // keyed on surface and subcommand; every matched row must be non-durable to stay silent
 // a shell redirect to CAPTURE.md bypasses lib/capture-file.mjs, so it takes no row and is reported outright
@@ -11,18 +11,17 @@
 export const CODES = Object.freeze({
   // a site issuing a write face that no register row settles
   unregistered: 'capture-writer-unregistered',
-  // a site whose row says its write outlives the phase in flight
+  // A durable writer adds items to the queue without a user request.
   durable: 'capture-writer-durable',
   // a site writing the file without going through lib/capture-file.mjs
   redirect: 'capture-writer-redirect',
 });
 
 /**
- * The planning.mjs subcommands that reach lib/capture-file.mjs, the one owner of CAPTURE.md's bytes: capture appends
- * one bullet under the heading its kind owns, debt-harvest rewrites the Debt markers section wholesale.
- * Other capture-prefixed subcommands only read the file and are left out.
+ * The planning.mjs subcommand that reaches lib/capture-file.mjs, the one owner of CAPTURE.md's bytes: it appends
+ * one bullet under the heading its kind owns.
  */
-export const WRITE_FACES = Object.freeze(['capture', 'debt-harvest']);
+export const WRITE_FACES = Object.freeze(['capture']);
 
 /** The path a redirect has to name for the redirect kind to fire. */
 export const CAPTURE_PATH = '.planning/CAPTURE.md';
@@ -30,9 +29,8 @@ export const CAPTURE_PATH = '.planning/CAPTURE.md';
 /**
  * The register: one row per prose site that issues a write. surface is a root-relative POSIX path, subcommand
  * the write face, writes the file that site writes in a clause, durable the classification, reason the
- * justification: why a non-durable write can't accumulate, or what makes a durable one survive the phase.
- * durable: false means the write can't accumulate. A user's one-bullet capture and a
- * wholesale section rewrite can't, a per-item append at a phase boundary can.
+ * justification: why a non-durable write can't accumulate, or what makes a durable one stay.
+ * durable: false means the write can't accumulate. A user's one-bullet capture can't, an append a step makes can.
  * @type {ReadonlyArray<{surface: string, subcommand: string, writes: string,
  *   durable: boolean, reason: string}>}
  */
@@ -40,30 +38,9 @@ export const CAPTURE_WRITERS = Object.freeze([
   Object.freeze({
     surface: 'skills/cad-capture/SKILL.md',
     subcommand: 'capture',
-    writes: "this project's .planning/CAPTURE.md",
-    durable: false,
-    reason: "the user's own explicit capture - one bullet per deliberate act, made because the user asked for it, so the queue grows only as fast as the user chooses to fill it",
-  }),
-  Object.freeze({
-    surface: 'skills/cad-capture/SKILL.md',
-    subcommand: 'capture',
     writes: "Cadence's own queue beside the global config layer (--file <resolved dir>/CAPTURE.md)",
     durable: false,
-    reason: 'the --cadence sibling writes a different file entirely, in the global config directory rather than this project, and is the same one-bullet-per-deliberate-act write as its sibling above',
-  }),
-  Object.freeze({
-    surface: 'cadence-core/workflows/execute-close.md',
-    subcommand: 'debt-harvest',
-    writes: "the .planning/CAPTURE.md `## Debt markers` section",
-    durable: false,
-    reason: 'a wholesale rewrite of one section from the markers in the tracked tree, so it cannot accumulate - deleting a marker from source removes its bullet on the next run - and that section sits outside the recall walk by design (D-03, references/capture-grammar.md)',
-  }),
-  Object.freeze({
-    surface: 'cadence-core/references/conventions.md',
-    subcommand: 'debt-harvest',
-    writes: "the .planning/CAPTURE.md `## Debt markers` section",
-    durable: false,
-    reason: 'the same wholesale section rewrite, stated here where the CADENCE-DEBT marker grammar is defined rather than invoked by a step',
+    reason: 'one bullet per deliberate act, made because the user asked for it, so the queue grows only as fast as the user fills it',
   }),
 ]);
 
@@ -122,7 +99,7 @@ export function captureWriterIssues(surface, text, rows = CAPTURE_WRITERS) {
         issues.push({
           kind: CODES.unregistered,
           file: surface,
-          detail: `\`planning.mjs ${sub}\` writes ${CAPTURE_PATH} from this surface and no row in lib/capture-writers.mjs settles it - register the site with the reason its write cannot accumulate, or route the item to \`phases/<N>/SUMMARY.md\`'s \`## Open items\``,
+          detail: `\`planning.mjs ${sub}\` writes to the Cadence queue without a matching entry in lib/capture-writers.mjs. Register the site and explain why its writes cannot accumulate, or use \`agile.mjs backlog add\` to put the project item in \`.planning/agile/backlog.json\`.`,
         });
         continue;
       }
@@ -131,7 +108,7 @@ export function captureWriterIssues(surface, text, rows = CAPTURE_WRITERS) {
         issues.push({
           kind: CODES.durable,
           file: surface,
-          detail: `\`planning.mjs ${sub}\` is registered here as a write that OUTLIVES the phase in flight (${durable.reason}) - ${CAPTURE_PATH} holds only the phase in flight, so the item belongs in \`phases/<N>/SUMMARY.md\`'s \`## Open items\`, which parseSummarySnippets already indexes into the recall corpus`,
+          detail: `\`planning.mjs ${sub}\` can add items automatically (${durable.reason}). The Cadence queue is for feedback the user asks to save. Use \`agile.mjs backlog add\` to put the project item in \`.planning/agile/backlog.json\`.`,
         });
       }
     }

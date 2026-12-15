@@ -11,6 +11,7 @@ import { readFileSync, existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { FRONTMATTER_RE, parseSkillsField } from './frontmatter.mjs';
 import { dirents, walk } from './surface-weight.mjs';
+import { byCodeUnit } from './text-util.mjs';
 
 /** The three branches a reachable citation may name. */
 const BRANCHES = ['references', 'templates', 'workflows'];
@@ -111,12 +112,12 @@ function bySurface(a, b) {
 
 /** @param {string} a @param {string} b @returns {number} */
 function byString(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
+  return byCodeUnit(a, b);
 }
 
 /**
  * Every core surface named by `text`, as root-relative paths that exist on disk. Trailing sentence punctuation is
- * stripped the way self-verify's plugin-root path check does, so `references/seams.md.` still resolves.
+ * stripped the way self-verify's plugin-root path check does, so `references/conventions.md.` still resolves.
  * @param {string} root
  * @param {string} text
  * @returns {string[]}

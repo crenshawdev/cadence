@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // @ts-check
-// route.mjs - resolves a role and attempt into {model, effort, review, verify}: config layers (repo > global), then
+// route.mjs - resolves a role and attempt into {model, effort, review}: config layers (repo > global), then
 // config.schema.json's defaults. Move that precedence and a key someone set stops doing anything.
 // Never blocks the spine: on any problem it returns ok:false and the caller dispatches the base agent at session
 // model. Subcommands: `resolve` and `agent-type --stem <name>`; resolve's flags are in SYNOPSIS below.
-// The plan-time risk floor is the only thing that moves an answer after the read: plan review goes blocking and
-// deep-verify turns on, never a model or rung. An unreadable scope raises.
+// The plan-time risk floor is the only thing that moves an answer after the read: plan review goes blocking,
+// never a model or rung. An unreadable scope raises.
 
 import { readFileSync, lstatSync, realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, isAbsolute } from 'node:path';
 import { within } from './lib/contained.mjs';
 import { GLOBAL_CONFIG, layerIdentity, mergeLayers } from './lib/config-merge.mjs';
@@ -18,7 +18,7 @@ import { retiredKeysIn } from './lib/retired-keys.mjs';
 import { isModelId } from './lib/model-id.mjs';
 import { emit as out, DONE } from './lib/seam-io.mjs';
 import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
-import { cursorPhase, declaredPhaseFiles, declaredPlanFiles, declaredStoryFiles } from './lib/phase-plans.mjs';
+import { declaredStoryFiles } from './lib/story-files.mjs';
 import { judgeSprintStory } from './lib/project-homes.mjs';
 import { scanDeclared } from './lib/risk-diff.mjs';
 import { manifestPath, schemaPath } from './lib/test-seam.mjs';
@@ -93,15 +93,11 @@ const riskCategories = () => schemaValues('review.triggers.risk_surface.surfaces
 // retired registry at once.
 const WAIVER_KEY = 'review.triggers.risk_surface.waive_routing_floor';
 
-// Roles dispatched before a plan exists get no floor; one off another phase's file list would be silently wrong.
-// A mapper reader works from no plan at all, so the cursor's phase would hand it a floor from files it never reads.
-const PRE_PLAN_ROLES = Object.freeze(['cad-planner', 'cad-assumptions-analyzer', 'cad-mapper']);
+// The planner runs before a plan exists, so it gets no floor.
+const PRE_PLAN_ROLES = Object.freeze(['cad-planner']);
 
 // Per-file read cap, since a cloned `files:` list could point a resolve at a device node or a huge file.
 const MAX_BODY_BYTES = 512 * 1024;
-
-// `--phase` is judged by `requirePhaseArg` via the flag's row in lib/arg-contract.mjs, not a regex per script (three
-// copies disagreed).
 
 // Repo over global over DEFAULTS. `_warnings` carries parse failures and retired keys without blocking.
 function readConfig(file) {
@@ -123,6 +119,8 @@ function readConfig(file) {
     triggerWaivers: triggerFieldIn(c, 'waive_routing_floor'),
     // null when no layer named a usable set; DEFAULTS backstops it below.
     reviewers: reviewersIn(c),
+    decision: c.review?.decision_review,
+    keyFile: typeof c.review?.key_file === 'string' ? c.review.key_file : undefined,
     // Cross-model names the user-global layer itself lists. `layers.global` is null when that file is absent, torn, not
     // an object or the same file as the repo config, so none of those proves an opt-in.
     reviewersGlobal: (reviewersIn(layers.global) || []).filter((n) => n !== 'claude-subagent'),
@@ -249,7 +247,7 @@ function declaredBodies(repoRoot, files) {
 }
 
 /**
- * The categories this project waives the raise of (`WAIVER_KEY`), validated once per command, not once per phase.
+ * The categories this project waives the raise of (`WAIVER_KEY`), validated once per command.
  * A value outside the vocabulary is named and waives nothing, which fails toward raising. Not the fail-safe-whole-list
  * rule its `surfaces` sibling uses: a bad entry there widens the blocking gate, and dropping one here already widens.
  * @param {any} cfg @param {string[]} warnings @returns {string[]}
@@ -274,27 +272,24 @@ function waivedSurfaces(cfg, warnings) {
 }
 
 /**
- * The plan-time risk floor: it makes the plan review blocking and turns deep-verify on, and names no level. It returns
+ * The plan-time risk floor: it makes the plan review blocking, and names no level. It returns
  * whether it raised and why, appending to `reason` and `warnings`, so a gate change can't pass for config.
- * Never `ok:false`, never a model or effort change. No plan or no phase in hand computes nothing and says so; a sprint
- * with no story names no plan, so it computes nothing either, and a story's floor is its own file's `files:`.
- * An unread scope raises (fail closed, as lib/phase-plans.mjs states), and `reason` tells it from a surface hit.
- * `planKey` names one plan, so a risky sibling can't raise a clean one; no key means the phase's union, and a key
- * naming no plan file fails closed, not to the union.
- * @param {{role: string, planningRoot: string, phase: any, planKey: any, sprint?: string, story?: string,
+ * Never `ok:false`, never a model or effort change. A call with no story names no plan, so it computes nothing and says so;
+ * a story's floor is its own record's files list. An unread scope raises (fail closed, as lib/story-files.mjs states), and
+ * `reason` tells it from a surface hit.
+ * @param {{role: string, planningRoot: string, story?: string,
  *   surfaces: string[], waived: string[], reason: string[], warnings: string[]}} ctx
  * @returns {{raised: boolean, surface: string|null, signal: string|null,
  *   file: string|null, bytes: number}}
  */
 function riskFloor(ctx) {
-  const { role, planningRoot, phase, planKey, sprint, story, surfaces, waived, reason, warnings } = ctx;
+  const { role, planningRoot, story, surfaces, waived, reason, warnings } = ctx;
   /**
    * Nothing was computed, so no `risk floor: ` prefix: "nothing raised it" and "nothing looked" must not share one
    * spelling.
    */
   const notComputed = (why) => {
-    reason.push(`no risk-floor computation: ${why}; the plan review and the `
-      + 'deep-verify pass stand where the config leaves them');
+    reason.push(`no risk-floor computation: ${why}; the plan review stands where the config leaves it`);
     return { raised: false, surface: null, signal: null, file: null, bytes: 0 };
   };
 
@@ -302,30 +297,10 @@ function riskFloor(ctx) {
   if (PRE_PLAN_ROLES.includes(role)) {
     return notComputed(`${role} is dispatched before a plan exists and reads none`);
   }
-  if (sprint !== undefined) {
-    if (story === undefined) return notComputed('a sprint with no story names no plan');
-    return floorFor({
-      scope: declaredStoryFiles(planningRoot, story),
-      scoped: true,
-      scopeName: `story ${story}`,
-      repoRoot: dirname(planningRoot),
-      surfaces,
-      waived,
-      reason,
-      warnings,
-    });
-  }
-  if (phase === null || phase === undefined) {
-    return notComputed('no --phase and no readable cursor, so no plan was named');
-  }
-
-  const scoped = planKey !== undefined;
+  if (story === undefined) return notComputed('no story was named, so there is no plan to read');
   return floorFor({
-    scope: scoped
-      ? declaredPlanFiles(planningRoot, phase, planKey)
-      : declaredPhaseFiles(planningRoot, phase),
-    scoped,
-    scopeName: scoped ? `phase ${phase} plan ${planKey}` : `phase ${phase}`,
+    scope: declaredStoryFiles(planningRoot, story),
+    scopeName: `story ${story}`,
     // Repo root is the planning root's parent, which keeps a `--file` at another tree from reading this one's files.
     repoRoot: dirname(planningRoot),
     surfaces,
@@ -338,16 +313,15 @@ function riskFloor(ctx) {
 /**
  * The scope-to-answer half of the floor, and the only implementation of the rule: given a scope already read off
  * disk, decide whether it's raised and what evidenced it.
- * `scoped` is a rendering fact: one plan or a set, "this plan declared no files" versus "1 of 3 plans declared none".
  * `raised` is true on a non-waived match and on a scope that couldn't be read whole, which carries no surface.
  * `bytes` is the on-disk size of the declared bodies opened, on every arm, so a scope that read 4 MB shows it.
- * @param {{scope: any, scoped: boolean, scopeName: string, repoRoot: string,
+ * @param {{scope: any, scopeName: string, repoRoot: string,
  *   surfaces: string[], waived: string[], reason: string[], warnings: string[]}} ctx
  * @returns {{raised: boolean, surface: string|null, signal: string|null,
  *   file: string|null, bytes: number}}
  */
 function floorFor(ctx) {
-  const { scope, scoped, scopeName, repoRoot, surfaces, waived, reason, warnings } = ctx;
+  const { scope, scopeName, repoRoot, surfaces, waived, reason, warnings } = ctx;
   /** Set below from the entries this scope opened; declared here so every return arm carries it. */
   let bytes = 0;
   /** Nothing raised the floor - the shape every non-raise arm returns. */
@@ -366,7 +340,7 @@ function floorFor(ctx) {
       + 'only on an import or a constant declaration, which no longer counts');
   }
 
-  // Waived per match, not per scan: waiving `secrets` on a phase that also touches `destructive` still raises.
+  // Waived per match, not per scan: waiving `secrets` on a story that also touches `destructive` still raises.
   const waivedHits = matches.filter((m) => waived.includes(m.category));
   const hit = matches.find((m) => !waived.includes(m.category));
 
@@ -379,11 +353,8 @@ function floorFor(ctx) {
     return null;
   };
 
-  // A scope proves itself clean only when it held a conforming plan, every plan read clean and declared a path, and
-  // every declared body that exists was opened. Each half was learned separately: `clean === found` so one unreadable
-  // plan raises the whole mixed phase, `found > 0` because no plan read is not a clean phase, `undeclared` because a
-  // plan copied from the template scanned zero files and passed, `unread` because a plan naming an oversized or
-  // symlinked source passed on evidence nobody opened.
+  // A story proves itself clean only when its record read, it declared a path, and every declared body that exists was
+  // opened: one naming no files scans nothing, and one naming an oversized or symlinked source rests on evidence nobody opened.
   const undeclared = Array.isArray(scope.undeclared) ? scope.undeclared : [];
   for (const f of undeclared) {
     warnings.push(`risk floor: ${scopeName}: ${f} declares no files at all, `
@@ -405,14 +376,11 @@ function floorFor(ctx) {
       + `(${m.signal}); the raise is waived by ${WAIVER_KEY}`);
   }
 
-  const plans = (n) => `${n} plan${n === 1 ? '' : 's'}`;
-
   if (hit) {
     const at = evidencedBy(hit.category, hit.signal);
     const where = at ? `${at} touches` : 'a declared file touches';
     reason.push(`risk floor: ${scopeName}: ${where} ${hit.category} `
-      + `(${hit.signal}); the plan review is raised to blocking and the `
-      + 'deep-verify pass is turned on');
+      + `(${hit.signal}); the plan review is raised to blocking`);
     return { raised: true, surface: hit.category, signal: hit.signal, file: at, bytes };
   }
 
@@ -423,51 +391,24 @@ function floorFor(ctx) {
         + `${WAIVER_KEY}, so nothing is raised`);
       return none();
     }
-    reason.push('risk floor: '
-      + (scoped
-        ? `${scopeName} read clean, declaring `
-        : `${scopeName}: ${plans(scope.found)} read clean, declaring `)
-      + `nothing that touches [${surfaces.join(', ')}], so nothing is raised`);
+    reason.push(`risk floor: ${scopeName} read clean, declaring nothing that touches [${surfaces.join(', ')}], so nothing is raised`);
     return none();
   }
 
   // No surface and no evidence are different sentences: a scope read whole that matched nothing proved itself clean,
-  // and one with nothing readable proved nothing. Calling that clean is how a phase whose risky plan is the unreadable
-  // one drops the blocking review.
-  const why = scope.found === 0
-    ? (scoped
-      ? `${scopeName} names no plan file this could read`
-      : `${scopeName} holds no plan file this could read`)
-    : scope.clean !== scope.found
-      ? `${scope.found - scope.clean} of ${plans(scope.found)} in ${scopeName} `
-        + 'could not be read'
-      // The plans read clean but named nothing to scan; "declaring nothing that touches [...]" would call that clean.
-      : undeclared.length
-        ? (scoped
-          ? `${scopeName} declared no files at all`
-          : `${undeclared.length} of ${plans(scope.found)} in ${scopeName} `
-            + 'declared no files at all')
-        // The plans read clean but a declared body didn't, so "could not be read" about the plans would be false.
-        : `${unread.length} declared file${unread.length === 1 ? '' : 's'} in `
-          + `${scopeName} went unread`;
+  // and one with nothing readable proved nothing.
+  const why = scope.clean !== scope.found
+    ? `${scopeName} could not be read`
+    // The record read clean but named nothing to scan; "declaring nothing that touches [...]" would call that clean.
+    : undeclared.length
+      ? `${scopeName} declared no files at all`
+      // The record read clean but a declared body didn't.
+      : `${unread.length} declared file${unread.length === 1 ? '' : 's'} in ${scopeName} went unread`;
   reason.push(`risk floor: ${why}, so no surface could be computed; the plan `
-    + 'review is raised to blocking and the deep-verify pass is turned on rather '
+    + 'review is raised to blocking rather '
     + 'than resting on a scope nobody read');
   // No surface on purpose: nothing was proved, and naming one would cite evidence it never had.
   return { raised: true, surface: null, signal: null, file: null, bytes };
-}
-
-// The floor's phase is `--phase` when it parses, else the cursor; an agile project has no cursor and names its sprint.
-// No argument diagnostics here: `--phase` once fell silently through to the cursor, so a typo answered ok:true about
-// a phase nobody named.
-// The floor is why `parseArgs` refuses it now: a typo would compute the floor off the cursor's phase.
-function floorPhaseFor(opts, planningRoot) {
-  let floorPhase = null;
-  try {
-    // Only set when it parsed clean: `parseArgs` already refused a malformed spelling.
-    floorPhase = opts.phase !== undefined ? opts.phase : cursorPhase(planningRoot);
-  } catch { /* an unreadable cursor leaves the floor phase-less */ }
-  return floorPhase;
 }
 
 function refuseUnknownRole(opts, roles, cfg) {
@@ -584,6 +525,7 @@ function resolveGates(cfg, reason, warnings) {
   const review = {};
   /** @type {Record<string, boolean>} */
   const gateWon = {};
+  const retired = [];
   for (const trigger of gateTriggers(schemaKeys())) {
     const key = `review.triggers.${trigger}.gate`;
     const gateNames = schemaValues(key);
@@ -591,6 +533,12 @@ function resolveGates(cfg, reason, warnings) {
     const configured = cfg.triggerGates[trigger];
     gateWon[trigger] = false;
     if (configured !== undefined && configured !== dflt) {
+      if (configured === 'deferred') {
+        review[trigger] = 'blocking';
+        gateWon[trigger] = true;
+        retired.push(key);
+        continue;
+      }
       if (!gateNames.includes(configured)) {
         // Same as an unknown model alias: name it, let the resolved value stand, never block the spawn.
         review[trigger] = dflt;
@@ -608,14 +556,12 @@ function resolveGates(cfg, reason, warnings) {
       if (configured === undefined) reason.push(`${key}: schema default ${JSON.stringify(dflt)}`);
     }
   }
+  if (retired.length) warnings.push(`${retired.join(', ')} use the retired deferred gate. Treating it as blocking.`);
   return { review, gateWon };
 }
 
-// The floor's two effects, and only two. `verify` has no config key: it's `on` when the floor raised and `off`
-// otherwise.
-// `workflow.verifier` stays the off switch workflows/verify.md reads, and `--deep` the manual on switch.
+// The floor's one effect: the plan review goes blocking.
 function applyFloor(floor, cfg, review, gateWon, reason) {
-  let verify = floor.raised ? 'on' : 'off';
   if (floor.raised) {
     const planKey = 'review.triggers.plan.gate';
     const gates = schemaValues(planKey);
@@ -638,7 +584,6 @@ function applyFloor(floor, cfg, review, gateWon, reason) {
         + `at or above "${FLOOR_GATE}"`);
     }
   }
-  return verify;
 }
 
 // The other half of a fire: the gate map says whether a trigger fires, this says who it fires to. Resolved here
@@ -659,13 +604,15 @@ function resolveReviewers(cfg, review, warnings) {
   // A repo layer arrives with a clone, so an out-of-vocabulary string or an object would reach the fire site unwarned.
   // Name it, schema default stands.
   for (const trigger of Object.keys(review)) {
-    const tierKey = `review.triggers.${trigger}.tier`;
-    const effortKeyName = `review.triggers.${trigger}.effort`;
+    const decision = trigger === 'decision_review';
+    const prefix = decision ? 'review.decision_review' : `review.triggers.${trigger}`;
+    const tierKey = `${prefix}.tier`;
+    const effortKeyName = `${prefix}.effort`;
     const tierNames = schemaValues(tierKey);
     const effortNames = schemaValues(effortKeyName);
     const tierDefault = schemaRow(tierKey).default;
     const effortDefault = schemaRow(effortKeyName).default;
-    let setTier = cfg.triggerTiers[trigger];
+    let setTier = decision ? cfg.decision?.tier : cfg.triggerTiers[trigger];
     if (setTier !== undefined && !tierNames.includes(setTier)) {
       warnings.push(`${tierKey}=${JSON.stringify(setTier)} is not one of `
         + `[${tierNames.join(', ')}]; the schema default `
@@ -674,7 +621,7 @@ function resolveReviewers(cfg, review, warnings) {
     }
     const tier = setTier !== undefined ? setTier : tierDefault;
     const tierFrom = setTier !== undefined ? tierKey : `${tierKey}'s schema default`;
-    let setEffort = cfg.triggerEfforts[trigger];
+    let setEffort = decision ? cfg.decision?.effort : cfg.triggerEfforts[trigger];
     if (setEffort !== undefined && !effortNames.includes(setEffort)) {
       warnings.push(`${effortKeyName}=${JSON.stringify(setEffort)} is not one of `
         + `[${effortNames.join(', ')}]; the schema default `
@@ -784,22 +731,21 @@ function resolveModel(opts, roleEntry, reason, warnings) {
 }
 
 // `review` is the whole trigger -> gate map, `reviewers` the trigger -> reviewer-set map, `surfaces` and
-// `surfaces_answered` the risk_surface scope, `verify` the deep-verify switch the floor turns on.
+// `surfaces_answered` the risk_surface scope.
 // `model_source` is always present, so `model: null` unset reads differently from `model: null` rejected.
 // `agent_type` is plugin.json's name, `:`, then the final `agent`: a bare stem could be a user's own `cad-reviewer`.
 // `agent` stays the bare stem because the rung files name it that way.
 function emitEnvelope(opts, cfg, p, reason, warnings) {
-  const { agent, model, modelSource, effort, review, reviewers, reviewerTiers, reviewerEfforts, surfaces, surfacesAnswered, verify, escalated, pinned } = p;
+  const { agent, model, modelSource, effort, review, reviewers, reviewerTiers, reviewerEfforts, surfaces, surfacesAnswered, escalated, pinned } = p;
   const prefixed = prefixedAgentType(agent);
   if (prefixed.reason) reason.push(prefixed.reason);
-  out({ ok: true, role: opts.role, agent, agent_type: prefixed.agentType, model, model_source: modelSource, effort, review, reviewers, reviewers_global: cfg.reviewersGlobal, reviewer_tiers: reviewerTiers, reviewer_efforts: reviewerEfforts, surfaces, surfaces_answered: surfacesAnswered, verify, escalated, pinned, attempt: opts.attempt || 1, reason, ...(warnings.length ? { warnings } : {}) });
+  out({ ok: true, role: opts.role, agent, agent_type: prefixed.agentType, model, model_source: modelSource, effort, review, reviewers, reviewers_global: cfg.reviewersGlobal, reviewer_tiers: reviewerTiers, reviewer_efforts: reviewerEfforts, surfaces, surfaces_answered: surfacesAnswered, escalated, pinned, attempt: opts.attempt || 1, reason, ...(warnings.length ? { warnings } : {}) });
 }
 
 function resolve(opts) {
-  // `--planning-root` moves where the phase, the plans and the risk floor are read from, apart from `--file`, which
+  // `--planning-root` moves where the story and the risk floor are read from, apart from `--file`, which
   // still says which config is read. A scratch config copy would otherwise move the floor's tree with it.
   const planningRoot = opts.planningRoot || dirname(opts.file);
-  const floorPhase = floorPhaseFor(opts, planningRoot);
 
   // Read before the role check so a mistyped role still reports a retired key that is redirecting every other dispatch.
   const cfg = readConfig(opts.file);
@@ -823,9 +769,9 @@ function resolve(opts) {
   const surfaces = decided.surfaces;
   const surfacesAnswered = decided.answered;
 
-  // The risk floor for this dispatch: it moves no level or rung, only the plan gate and the deep-verify switch below.
+  // The risk floor for this dispatch: it moves no level or rung, only the plan gate.
   const floor = riskFloor({
-    role: opts.role, planningRoot, phase: floorPhase, planKey: opts.plan, sprint: opts.sprintRel, story: opts.storyRel,
+    role: opts.role, planningRoot, story: opts.storyRel,
     surfaces, waived: waivedSurfaces(cfg, warnings), reason, warnings,
   });
 
@@ -838,7 +784,7 @@ function resolve(opts) {
   const { effort, agent, escalated } = escalateRung(opts, cfg, start, agentFor(opts.role, start, reason), reason);
 
   const { review, gateWon } = resolveGates(cfg, reason, warnings);
-  const verify = applyFloor(floor, cfg, review, gateWon, reason);
+  applyFloor(floor, cfg, review, gateWon, reason);
   const { reviewers, reviewerTiers, reviewerEfforts } = resolveReviewers(cfg, review, warnings);
   warnSurfaces(wroteSurfaces, decided, tableCategories, warnings);
 
@@ -846,7 +792,7 @@ function resolve(opts) {
   // `pinned` is always false now and stays in the envelope, because seam JSON is additive only.
   const pinned = false;
 
-  const picked = { agent, model, modelSource, effort, review, reviewers, reviewerTiers, reviewerEfforts, surfaces, surfacesAnswered, verify, escalated, pinned };
+  const picked = { agent, model, modelSource, effort, review, reviewers, reviewerTiers, reviewerEfforts, surfaces, surfacesAnswered, escalated, pinned };
   emitEnvelope(opts, cfg, picked, reason, warnings);
 }
 
@@ -855,12 +801,11 @@ function resolve(opts) {
 // The whole synopsis, printed when `--role` is absent rather than valueless: with no role there's no call to describe,
 // so the refusal is the help.
 // A role with nothing usable after it gets the specific sentence in the table below.
-const SYNOPSIS = 'resolve --role <name> [--attempt N] [--file <config>] [--phase N]'
-  + ' [--plan <key>] [--sprint <file> [--story <file>]] [--planning-root <dir>]';
+const SYNOPSIS = 'resolve --role <name> [--attempt N] [--file <config>]'
+  + ' [--sprint <file> [--story <file>]] [--planning-root <dir>]';
 
 // The rows in lib/arg-contract.mjs own each flag's rule and this table owns only the sentence, since route.mjs mints
 // no reason code of its own: every refusal is `usage`. Order is load-bearing, the first failing flag names the refusal.
-// `--phase` refuses instead of warning, because a warning would compute a floor off the cursor's phase unnoticed.
 const RESOLVE_FLAGS = {
   '--role': ['role', 'resolve --role needs a role name after it: --role <name>'],
   '--attempt': ['attempt', 'resolve --attempt must be an integer'],
@@ -868,25 +813,18 @@ const RESOLVE_FLAGS = {
   // both spellings, like config.mjs: unquoted `$VAR` drops the token, quoted `"$VAR"` passes an empty one, and
   // defaulting either would answer about a file nobody named.
   '--file': ['file', 'resolve --file needs a path after it: --file <config file>'],
-  // The floor's scope. Refused when valueless: it would silently widen to the whole phase.
-  '--plan': ['plan', 'resolve --plan needs a plan key after it: --plan <k>'],
-  // Last, so the older flags still name the refusal first on a call malformed in two places.
-  '--phase': ['phase', 'resolve --phase must be a phase number: --phase <N|N.M>'],
   // A valueless `--planning-root` refuses: it would read plans off the wrong tree unnoticed.
   '--planning-root': ['planningRoot', 'resolve --planning-root needs a directory after it: --planning-root <.planning dir>'],
-  // The agile path's phase and plan: a file in the agile folder each, which the judge below checks once the root is known.
+  // A file in the agile folder each, which the judge below checks once the root is known.
   '--sprint': ['sprint', 'resolve --sprint needs a sprint file after it: --sprint <file>'],
   '--story': ['story', 'resolve --story needs a story file after it: --story <file>'],
 };
 
-// What the sprint and story flags may be given with, and whether the files qualify; the first refusal is the answer.
+// Whether the sprint and story files qualify; the first refusal is the answer.
 // The judge needs the planning root, so this runs after the flags parse and before anything is recorded.
 function sprintStoryUsage(o) {
   if (o.sprint === undefined && o.story === undefined) return null;
   if (o.story !== undefined && o.sprint === undefined) return 'resolve --story needs --sprint, the sprint the story belongs to';
-  for (const flag of ['phase', 'plan']) {
-    if (o[flag] !== undefined) return `resolve --sprint and --story take the place of --phase and --plan, so --${flag} can't be given with them`;
-  }
   const judged = judgeSprintStory(o.planningRoot || dirname(o.file), o.sprint, o.story);
   if (judged.ok === false) return `resolve ${judged.reason}`;
   o.sprintRel = judged.sprint;
@@ -906,8 +844,6 @@ function parseArgs(a) {
     // A `fallback` or absent flag reads undefined and leaves this object's default; no row here declares `warn`.
     if (parsed.value !== undefined) o[key] = parsed.value;
   }
-  // An absent `--phase` still falls to the STATE cursor: the loop above is a value door, and a flag nobody passed
-  // reaches no row.
   const usage = sprintStoryUsage(o);
   if (usage !== null) o.usage = usage;
   return o;
@@ -938,7 +874,28 @@ function agentType(a) {
   out({ ok: true, agent: parsed.value, agent_type: prefixed, reason: reason ? [reason] : [] });
 }
 
-try {
+// Resolve the same tier, model and global consent as the local dispatch.
+export function outsideReviewers(trigger, decision, only) {
+  SCHEMA ??= JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));
+  if (!decision && !gateTriggers(schemaKeys()).includes(trigger)) return null;
+  const cfg = readConfig('.planning/config.json');
+  const key = decision ? 'decision_review' : trigger;
+  const { reviewers, reviewerTiers, reviewerEfforts } = resolveReviewers(cfg, { [key]: true }, cfg._warnings);
+  const names = only ? [only] : [...new Set(cfg.reviewers ?? [])].filter((v) => v !== 'claude-subagent');
+  return names.map((voice) => ({
+    voice, model: providerModel(cfg.providers, voice, reviewerTiers[key]), effort: reviewerEfforts[key],
+    keyFile: cfg.keyFile, warnings: cfg._warnings,
+    reason: reviewers[key].includes(voice) ? '' : !cfg.reviewersGlobal.includes(voice) ? 'not-enabled-globally'
+      : !cfg.reviewers?.includes(voice) ? 'not-selected' : 'no-model',
+  }));
+}
+
+function isMain() {
+  try { return Boolean(process.argv[1]) && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url; }
+  catch { return false; }
+}
+
+if (isMain()) try {
   // Fatal: every gate, tier, effort and start rung is a schema default, and a hand-kept copy would be a second opinion.
   try {
     SCHEMA = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));

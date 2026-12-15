@@ -2,15 +2,16 @@
 // agile-review.mjs - what a sprint's review shows (D-16): the sprint's "done when" lines as its file holds them, and each story with what it delivers, its acceptance lines with
 // what each check showed, and its held and no-commit marks; it writes nothing
 // every record is read through agile-records.mjs under the agile lock, as the wave's read is, so a half-finished write is finished first
-// the findings (D-17) come from each story's records folder and the sprint's own: what a review raised, and each finding marked fixed, survived, refuted or deferred
-// nothing is imported from planning/core.mjs, which reads its own argv when loaded, so the folder is read here the way its `readQueue` reads one
 'use strict';
 
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { RULINGS, deriveCounts, fixFileIssue, recordName } from './adjudication-record.mjs';
 import { usableFixCommit } from './filing-decision.mjs';
-import { isQueueName, queueIdentity } from './deferred-queue.mjs';
+import { openReview } from './review-file.mjs';
+import { readBranch, mergeBaseOf, releaseLayers } from './agile-git.mjs';
+import { answeredReleaseBranch } from './agile-setup.mjs';
+import { mergeLayers } from './config-merge.mjs';
 import { sprintFile, storyRecord, storyRecordsDir } from './agile-paths.mjs';
 import { readSprint, readStory, underAgileLock } from './agile-records.mjs';
 import { isPlainObject } from './text-util.mjs';
@@ -49,7 +50,7 @@ export function checks(acceptance, result) {
 /** @typedef {{path: string, detail: string}} Unreadable */
 
 /**
- * One finding as a review shows it, marked `refuted`, `fixed`, `survived` or `deferred`. A downgraded ruling and an override ride beside `survived`, and a finding
+ * One finding as a review shows it, marked `refuted`, `fixed` or `survived`. A downgraded ruling and an override ride beside `survived`, and a finding
  * the user overrode is never `fixed`, whatever else its entry carries.
  * @param {Record<string, any>} e an adjudication record's entry
  */
@@ -64,10 +65,7 @@ function ruledFinding(e) {
     fix_commit: fixed && commit ? e.fix_commit : '', fix_file: fixed && file ? e.fix_file : '' };
 }
 
-/** A finding a gate deferred: raised, with no ruling yet. @param {Record<string, any>} f */
-const queuedFinding = (f) => ({ file: f.file, line: f.line, severity: f.severity, claim: f.claim, mark: 'deferred', downgraded: false, overridden: false, fix_commit: '', fix_file: '' });
-
-/** A finding an advisory reviewer raised: no ruling exists, so its mark is none of the four a ruled or queued finding takes. @param {Record<string, any>} f */
+/** @param {Record<string, any>} f */
 const raisedFinding = (f) => ({ file: f.file, line: f.line, severity: f.severity, claim: f.claim, mark: 'raised', downgraded: false, overridden: false, fix_commit: '', fix_file: '' });
 
 /** The trigger, discriminator and round a findings file's name spells, as `reviewFileName` builds it; a name with no discriminator (`REVIEW-plan.md`) has ''. @param {string} stem the name without `REVIEW-` and `.md` */
@@ -79,7 +77,7 @@ function reviewIdentity(stem) {
 }
 
 /** What a Markdown review with no record beside it is: `review-file` writes it before triage, so a fire that stopped there left no outcome. */
-const NO_OUTCOME = 'a review that ran and has no recorded outcome: no ADJUDICATION or DEFERRED record sits beside it';
+const NO_OUTCOME = 'a review that ran and has no recorded outcome: no ADJUDICATION record sits beside it';
 
 /** The range a fire covered, by the commit ids it resolved to and else the spellings it was called with. @param {Record<string, any>} r */
 const rangeOf = (r) => ({ base: String(r.base_id ?? r.base ?? ''), head: String(r.head_id ?? r.head ?? '') });
@@ -88,24 +86,19 @@ const rangeOf = (r) => ({ base: String(r.base_id ?? r.base ?? ''), head: String(
 const sprintOf = (phase) => (typeof phase === 'string' ? phase : '');
 
 /**
- * Every fire one records folder holds, each with its phase (the sprint it names), its trigger, discriminator, round, range, the count raised and its findings. A fire with an adjudication record is
- * listed from the record, and a queue member with no record beside it as deferred. A folder that is a link or doesn't read, a file that isn't a plain one, one that
- * doesn't parse and one whose own fields don't spell its name are listed as unreadable, never as no findings. A folder that isn't there holds no fire.
- * An advisory fire writes no record, so it is listed from the findings file its reviewer left, a `REVIEW-` file with neither a record nor a queue member of its name beside it: its findings
- * are marked `raised` and carry no ruling, and one that doesn't hold the reviewer's object is unreadable. In a story's folder only a record or member of the sprint under review
- * pairs with it: another sprint's of the same name leaves the file listed as raised, unless it isn't JSON, which is that other sprint's adjudicated Markdown review.
- * A Markdown review with nothing beside it is a fire that stopped before its outcome was recorded, and it is listed as unreadable with a detail that says so.
+ * A story folder is shared by all its sprints, so only the same sprint’s record supersedes an advisory review.
  * @param {string} agile @param {string} home a story's or the sprint's records folder @param {boolean} storyHome whether `home` is a story's, shared by every sprint it passes through
  * @param {string} sprintKey the sprint under review, spelled as a record's `phase` spells it
  * @returns {{fires: Record<string, any>[], unreadable: Unreadable[]}}
  */
-function readFires(agile, home, storyHome, sprintKey) {
+function readFires(agile, home, storyHome, sprintKey, branch = '', ranges = new Map()) {
   const at = (/** @type {string} */ file) => relative(dirname(agile), file);
   /** @type {Record<string, any>[]} */
   const fires = [];
   /** @type {Unreadable[]} */
   const unreadable = [];
   const why = (/** @type {unknown} */ e) => (e instanceof Error ? e.message : String(e));
+  const times = new Map();
   let stat;
   try { stat = lstatSync(home); } catch (e) {
     if (e instanceof Error && /** @type {any} */ (e).code === 'ENOENT') return { fires, unreadable };
@@ -130,6 +123,7 @@ function readFires(agile, home, storyHome, sprintKey) {
       // dev and ino tie the open to the name checked above, so a swap in between is refused where O_NOFOLLOW is no help
       const opened = fstatSync(fd);
       if (!opened.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) throw new Error(notPlain);
+      times.set(name, opened.mtimeMs);
       return readFileSync(fd, 'utf8');
     } catch (e) {
       unreadable.push({ path: at(file), detail: e instanceof Error && /** @type {any} */ (e).code === 'ELOOP' ? notPlain : why(e) });
@@ -147,12 +141,9 @@ function readFires(agile, home, storyHome, sprintKey) {
       return null;
     }
   };
-  // the record names that were read as a fire, each with the phase it names: only a regular file that reads supersedes a queue member, as `readQueue` has it
   const filed = new Map();
-  // the same for each queue member that read, a superseded one included, so its phase still tells whose it was
-  const queued = new Map();
   for (const name of names) {
-    if (!name.endsWith('.json') || isQueueName(name)) continue;
+    if (!name.endsWith('.json') || name.startsWith('DEFERRED-')) continue;
     const got = parse(name);
     if (!got) continue;
     const r = got.value;
@@ -162,44 +153,72 @@ function readFires(agile, home, storyHome, sprintKey) {
       continue;
     }
     filed.set(name, r.phase);
-    fires.push({ phase: sprintOf(r.phase), trigger: r.trigger, discriminator: r.discriminator, round: r.round, range: rangeOf(r), raised: deriveCounts(r.entries).raised, source: 'record', findings: r.entries.map(ruledFinding) });
+    fires.push({ ...(r.repo ? { repo: r.repo } : {}), phase: sprintOf(r.phase), trigger: r.trigger, discriminator: r.discriminator, round: r.round, range: rangeOf(r), raised: deriveCounts(r.entries).raised, source: 'record', findings: r.entries.map(ruledFinding) });
   }
-  for (const name of names) {
-    if (!isQueueName(name)) continue;
-    const got = parse(name);
-    if (!got) continue;
-    const id = queueIdentity(name, got.value);
-    if (!id.ok) { unreadable.push({ path: at(join(home, name)), detail: id.detail }); continue; }
-    const record = recordName(id.trigger, id.discriminator, id.round);
-    queued.set(name, id.phase);
-    // a story's folder is shared by every sprint it passes through, so only its own sprint's ruling clears the member
-    if (filed.has(record) && (!storyHome || filed.get(record) === id.phase)) continue;
-    fires.push({ phase: sprintOf(id.phase), trigger: id.trigger, discriminator: id.discriminator, round: id.round, range: rangeOf(got.value), raised: deriveCounts(got.value.findings).raised, source: 'queue', findings: got.value.findings.map(queuedFinding) });
-  }
-  // an advisory reviewer's findings file: a fire of its own only when no record or member of its name sits beside it
   for (const name of names) {
     if (!name.startsWith('REVIEW-') || !name.endsWith('.md') || name.length <= 'REVIEW-.md'.length) continue;
     const stem = name.slice('REVIEW-'.length, -'.md'.length);
-    const beside = [`ADJUDICATION-${stem}.json`, `DEFERRED-${stem}.json`].filter((n) => names.includes(n));
-    // a file that didn't read names no sprint and still pairs, as before; one that read pairs only when it is this sprint's
-    const phaseOf = (/** @type {string} */ n) => (filed.has(n) ? filed.get(n) : queued.get(n));
-    if (beside.some((n) => !storyHome || phaseOf(n) === undefined || phaseOf(n) === sprintKey)) continue;
+    const beside = `ADJUDICATION-${stem}.json`;
+    if (names.includes(beside) && (!storyHome || !filed.has(beside) || filed.get(beside) === sprintKey)) continue;
     const text = read(name);
     if (text === null) continue;
     /** @type {any} */
     let r;
+    const id = reviewIdentity(stem);
+    const ends = !storyHome && id.trigger === 'diff' && /^([a-f0-9]{7,40})-([a-f0-9]{7,40})$/i.exec(id.discriminator);
     try { r = JSON.parse(text); } catch (e) {
-      // another sprint's record of the stem: a Markdown review that read cleanly is that sprint's adjudicated one, and only a findings object is this sprint's advisory file
-      if (beside.length === 0) unreadable.push({ path: at(join(home, name)), detail: text.startsWith('# Review ') ? NO_OUTCOME : why(e) });
-      continue;
+      if (names.includes(beside)) continue;
+      r = ends && openReview(text, stem);
+      if (!r) {
+        unreadable.push({ path: at(join(home, name)), detail: text.startsWith('# Review ') ? NO_OUTCOME : why(e) });
+        continue;
+      }
     }
     if (!isPlainObject(r) || !Array.isArray(r.findings) || !r.findings.every(isPlainObject)) {
       unreadable.push({ path: at(join(home, name)), detail: 'not the findings object a reviewer returns' });
       continue;
     }
-    fires.push({ phase: '', ...reviewIdentity(stem), range: { base: '', head: '' }, raised: r.findings.length, source: 'advisory', findings: r.findings.map(raisedFinding) });
+    const open = ends && r.gate !== 'advisory' && r.open !== false;
+    const range = ends ? rangeOf({ base: ends[1], head: ends[2], ...r }) : rangeOf(r);
+    const findings = r.findings.map((f) => ({ ...raisedFinding(f), mark: open ? (f.refuted ? 'refuted' : 'open') : 'raised' }));
+    fires.push({ phase: ends ? sprintKey : '', ...id, ...(r.repo ? { repo: r.repo } : {}), range,
+      raised: r.raised ?? findings.length, source: open ? 'open' : 'advisory', findings });
   }
+  if (!storyHome) markReplaced(agile, branch, ranges, fires, times);
   return { fires, unreadable };
+}
+
+// A branch tip outranks file timestamps, which a fresh checkout can change.
+function markReplaced(agile, branch, ranges, fires, times) {
+  const diffs = fires.filter((f) => f.trigger === 'diff' && f.range.base && f.range.head);
+  if (branch && diffs.some((f) => !f.repo)) {
+    const root = dirname(dirname(agile));
+    const tip = readBranch(root, branch);
+    if (tip.ok && tip.sha) {
+      const { layers, warnings } = mergeLayers(join(dirname(agile), 'config.json'));
+      const name = answeredReleaseBranch({ layers: releaseLayers(root, warnings.length ? {} : layers) });
+      const release = name && readBranch(root, name);
+      const base = release && release.ok && release.sha && mergeBaseOf(root, release.sha, tip.sha);
+      ranges.set('', { head: tip.sha, base: base && base.ok ? base.sha : '' });
+    }
+  }
+  const newest = new Map();
+  for (const fire of diffs) {
+    const repo = fire.repo || '';
+    const range = ranges.get(repo);
+    const current = range && range.head.startsWith(fire.range.head) && (!range.base || range.base.startsWith(fire.range.base));
+    const stem = `${fire.trigger}-${fire.discriminator}`;
+    const modified = times.get(fire.source === 'record' ? `ADJUDICATION-${stem}.json` : `REVIEW-${stem}.md`);
+    const prev = newest.get(repo);
+    if (!prev || (current && !prev.current) || (current === prev.current && modified > prev.modified)) {
+      newest.set(repo, { current, fire, modified });
+    }
+  }
+  for (const fire of diffs) {
+    if (newest.get(fire.repo || '').fire === fire) continue;
+    fire.replaced = true;
+    for (const finding of fire.findings) finding.mark = 'replaced';
+  }
 }
 
 /**
@@ -216,16 +235,20 @@ export function readSprintReview(agile, sprint) {
   /** @type {(Unreadable & {story: string})[]} */
   const unreadable = [];
   const stories = [];
+  const ranges = new Map();
   const sprintKey = relative(dirname(agile), sprintFile(agile, number));
   for (const id of ids) {
     const got = readStory(agile, id);
     if (got.ok === false) return got;
     const r = got.record;
+    for (const range of r.range) {
+      if (range.repo && range.last) ranges.set(range.repo, { head: range.last, base: '' });
+    }
     const found = readFires(agile, storyRecordsDir(storyRecord(agile, id)), true, sprintKey);
     unreadable.push(...found.unreadable.map((u) => ({ story: id, ...u })));
     stories.push({ id, delivers: r.delivers, status: r.status, held: r.held, no_commit: r.no_commit, acceptance: checks(r.acceptance, r.result), fires: found.fires });
   }
-  const own = readFires(agile, storyRecordsDir(sprintFile(agile, number)), false, sprintKey);
+  const own = readFires(agile, storyRecordsDir(sprintFile(agile, number)), false, sprintKey, had.record.branch, ranges);
   unreadable.push(...own.unreadable.map((u) => ({ story: '', ...u })));
   return { ok: /** @type {const} */ (true), sprint: number, status, review, done_when, stories, not_done: stories.filter((s) => s.status !== 'done').map((s) => s.id), sprint_fires: own.fires, unreadable };
 }

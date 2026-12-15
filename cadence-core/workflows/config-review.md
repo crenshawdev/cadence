@@ -1,90 +1,56 @@
-# cad-config review provider setup (cold branch)
+# /cad-config: outside reviewers
 
-Loaded from config.md when `--review` was passed or the user opts into
-provider assignment from the interactive menu. Rejoin config.md at
-**Wrap-up** when done.
+Part of `config.md`. Gives each outside provider the models it reviews with, and turns it
+on. Model names come from the provider, never from memory.
 
-Goal: fill `review.providers.<name>.tiers.{flagship,balanced,cheap}` with real
-detected model ids (live list -> classify known ids -> assign per position).
-Model ids are never hardcoded; they come from the provider.
+## 1. What each one offers
 
-### 1. Detect all providers (one concurrent batch)
-
-Fire `detect-models` for every provider under `review.providers` (openai,
-gemini, deepseek, deepinfra) in ONE message, before any step runs per provider. This is
-the only place a provider call happens:
+In one message, for `openai`, `gemini`, `deepseek` and `deepinfra`:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/review-provider.mjs" detect-models \
-  --provider <name> [--key-file <review.key_file, only if set>]
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/review-provider.mjs" detect-models --provider <name> [--key-file <review.key_file, when set>]
 ```
 
-Parse each provider's single JSON line. Steps 2-4 below then run per provider,
-one at a time, over these already-gathered results.
+- **`ok:true`:** `models` holds an `id`, a `tier` (`flagship`, `balanced`, `cheap`, or null
+  for one Cadence doesn't know) and `high_effort`. Show its `warnings`.
+- **`no-key`:** say where the key goes, from `detail`, and go on with the others.
+- **Any other failure:** show `detail`, and ask whether to try again, type the model names,
+  or skip this provider. `over-response` means the answer was too big, not that the
+  network failed.
 
-### 2. Handle the result
+When none answered, Claude goes on reviewing alone. Say so and end.
 
-- `ok:false, reason:"no-key"`: report where to set the key (the `detail` field
-  names `env $OPENAI_API_KEY` / `$GEMINI_API_KEY` / `$DEEPSEEK_API_KEY` / `$DEEPINFRA_API_KEY` or the providers.env path).
-  Mark this provider unconfigured and move to the next - never block.
-- `ok:false, reason:"transport"|"http"|"over-response"`: report `detail`. Offer
-  (ask-user seam) `[Retry detection | Enter model ids manually | Skip this
-  provider]`. Degrade, do not block setup on a network failure.
-  `over-response` means the provider's reply passed the seam's 4 MiB response
-  ceiling and the request was destroyed - name that rather than a network
-  failure.
-- `ok:true`: continue with `models[]` - each entry is `{id, tier, high_effort}`
-  where `tier` is `flagship|balanced|cheap` for known ids or `null` for unknown
-  ones (unknowns are still selectable; the user places them). Relay the
-  envelope's `warnings[]` to the user.
+## 2. Which model for which tier
 
-### 3. Assign
+For each provider that answered, fill the three tiers from the models marked with them,
+taking one with `high_effort: true` for `flagship` when there is one. A tier with nothing
+marked for it is empty. Show all three beside what is set now and ask:
 
-Ask the user (ask-user seam) which mode:
+- header: "{provider}"
+- question: "Use these models for {provider}? flagship: {id}, balanced: {id}, cheap: {id}."
+- options:
+  - "Use them (recommended)"
+  - "Change one - pick another model for a tier, or type its name"
+  - "Skip {provider} - nothing changes for it"
 
-- **"You decide"** (default, low friction): auto-map each position to the best
-  classified candidate -
-  - `flagship` <- a `tier:"flagship"` id, preferring `high_effort:true`
-  - `balanced` <- a `tier:"balanced"` id
-  - `cheap` <- a `tier:"cheap"` id
+Save the three as **Saving** in `config.md` says, as
+`review.providers.<name>.tiers.flagship`, `.balanced` and `.cheap`. Save an empty one as
+`null`, or its old model stays. A review whose tier is empty goes to Claude.
 
-  If a position has no classified candidate, leave it `null` and flag it. Show
-  the proposed three-line mapping and offer `[Accept all | Adjust a position]`.
-  On adjust, drill into that one position using the manual picker below.
+## 3. Turn it on
 
-- **"Manual"**: for each of the three positions, present the detected
-  candidates (`id` + tier hint, most-relevant first) as choices, plus an
-  `Other` option for a free-typed id. Unknown-tier ids may be assigned to any
-  position.
+An outside model reviews a project only when both files list it under `review.reviewers`.
+Add the name to the project's list, keeping the others.
 
-### 4. Write
+Then look at the user's own list, `config.mjs get --global review.reviewers`. When it has
+the name already, say that it reviews here from now on, and in every other project that
+lists it. Otherwise ask, with none recommended:
 
-Write the chosen ids through the **Validation seam**, one `set` per provider:
+- header: "Your file"
+- question: "{provider} reviews here only when your own config lists it too. That lets it review, on your key, in every project that lists it, and in every project with no list of its own. Add it?"
+- options:
+  - "Add it - {provider} reviews this project"
+  - "Not now - it stays off everywhere, and /cad-config --review asks again"
 
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set \
-  'review.providers.<name>.tiers.flagship=<id>' \
-  'review.providers.<name>.tiers.balanced=<id>' \
-  'review.providers.<name>.tiers.cheap=<id>'
-```
-
-A position with no suitable model stays `null` (omit that pair) - triggers that
-map to that tier fall back to `claude-subagent` until it is assigned. Once a
-provider has assigned tiers, add its name to this repository's
-`review.reviewers` (e.g. `set 'review.reviewers=["claude-subagent","openai"]'`)
-- assignment alone does not enroll a reviewer. Nor does that `set` alone: a
-cross-model provider runs only when the user-global config names it too.
-
-So ask SEPARATELY (ask-user seam, no preselected default) whether to name it
-there, and say plainly what that does: it authorizes this provider, on your own
-key, for EVERY repository whose own `review.reviewers` names it; and in a
-repository with no `review.reviewers` of its own the user-global list becomes
-the list, because arrays replace across layers rather than merge. Only on yes,
-take the current user-global list (`config.mjs get --global review.reviewers`,
-else `["claude-subagent"]`), add the name, and write it back:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set --global 'review.reviewers=[<that list>]'
-```
-
-Declining leaves the enrollment repo-only and inert, and the Wrap-up flags it.
+On a yes, add the name to that list, or to `["claude-subagent"]` when there is none, and
+save it with `--global`. Then go to **Before ending** in `config.md`.

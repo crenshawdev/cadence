@@ -1,6 +1,6 @@
 ---
 name: cad-reviewer-xhigh
-description: The `xhigh` rung of `cad-reviewer` (adversarial artifact review); `bin/route.mjs` picks it, not the user.
+description: The `xhigh` rung of `cad-reviewer` (adversarial artifact review). `cadence-core/bin/route.mjs` picks it.
 tools: Read, Bash, Grep, Glob, LSP, REPL
 disallowedTools: Write, Edit, MultiEdit
 color: red

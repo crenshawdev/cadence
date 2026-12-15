@@ -2,10 +2,10 @@
 // @ts-check
 // clear-point.mjs - tells a host that clears on its own (Headroom's auto-clear) that this is a safe point to clear,
 // and which command picks up after it. One JSON line.
-//   clear-point.mjs '<next command>'   the old path: the done-report's one suggestion, as "/cadence:cad-execute 3"
-//   clear-point.mjs --agile            the agile path: marks /cadence:cad-next while agile.mjs step names a step
+//   clear-point.mjs '<next command>'   the done-report's one suggestion, as "/cadence:cad-land"
+//   clear-point.mjs --agile            marks /cadence:cad-next while agile.mjs step names a step
 // It writes only where the session asked, through HEADROOM_CLEAR_POINT; unset, it's a no-op that says so.
-// It won't mark again with nothing moved since the last mark: on the old path the working tree, on the agile path
+// It won't mark again with nothing moved since the last mark: with a command named, the working tree; with --agile,
 // HEAD, the step and the story records. So a step that keeps stopping gets one retry at most, never a clear-and-retry loop.
 'use strict';
 
@@ -146,7 +146,7 @@ function mark(next, step) {
   }
   if (!isCommand(next)) {
     return emit({ ok: false, marked: false, reason: 'usage', detail: `not one slash command: ${JSON.stringify(next)}`,
-      hint: "pass the done-report's one suggestion, as '/cadence:cad-plan 2'; nothing was written" });
+      hint: "pass the done-report's one suggestion, as '/cadence:cad-land'; nothing was written" });
   }
 
   let last;

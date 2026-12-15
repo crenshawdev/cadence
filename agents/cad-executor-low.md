@@ -1,6 +1,6 @@
 ---
 name: cad-executor-low
-description: The `low` rung of `cad-executor` (plan task execution); `bin/route.mjs` picks it, not the user.
+description: The `low` rung of `cad-executor` (plan task execution). `cadence-core/bin/route.mjs` picks it.
 tools: Read, Write, Edit, Bash, Grep, Glob, LSP, REPL
 color: yellow
 effort: low

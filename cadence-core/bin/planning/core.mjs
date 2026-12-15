@@ -5,27 +5,17 @@
 'use strict';
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, existsSync, lstatSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
+import { readFileSync, lstatSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { recordName } from '../lib/adjudication-record.mjs';
 import { CONTRACTS } from '../lib/arg-contract.mjs';
-import { readFacts } from '../lib/codemap-facts.mjs';
-import { entryFile, moduleState, partition } from '../lib/codemap-partition.mjs';
 import { mergeLayers } from '../lib/config-merge.mjs';
 import { nestedRepoOf } from '../lib/nested-repos.mjs';
-import { isQueueName, queueIdentity } from '../lib/deferred-queue.mjs';
-import { PLAN_FILE, planFilesIn, planFilesOf, planNumber } from '../lib/phase-plans.mjs';
-import { classifyPhaseList, parseRequirements, parseUat, uatComplete } from '../lib/planning-files.mjs';
-import { codemapDir, deferredDir, phaseRecordsDir, phaseReportsDir, recordsPath } from '../lib/planning-store.mjs';
-import { agileDir, storyRecordsDir, storyRecordsDirs } from '../lib/agile-paths.mjs';
-import { agileFileJudge, fromRoot, judgeSprintStory, onAgilePath, tasksHome } from '../lib/project-homes.mjs';
+import { storyRecordsDir } from '../lib/agile-paths.mjs';
+import { fromRoot, judgeSprintStory, tasksHome } from '../lib/project-homes.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
-import { requirePhaseArg, requireInt } from '../lib/require-int.mjs';
-import { parseCursor } from '../lib/state-cursor.mjs';
+import { requireInt } from '../lib/require-int.mjs';
 import { emit } from '../lib/seam-io.mjs';
-import { manifestPath } from '../lib/test-seam.mjs';
-import { isPlainObject } from '../lib/text-util.mjs';
 
 // raw argument list: arg-contract flags need the spelling, and parseArgs collapses bare, empty and flag-shaped into one
 const ARGV = process.argv.slice(2);
@@ -36,7 +26,7 @@ const fail = (reason, detail, hint) =>
   emit({ ok: false, reason, ...(detail ? { detail } : {}), ...(hint ? { hint } : {}) });
 
 /**
- * The detail for a carry or prune path that exists and is not a real directory, the symlink note included.
+ * Explain why a path cannot serve as a records directory.
  * It builds the text only: each refusal keeps its own literal reason and hint at its own `fail`.
  * `call` names the fs call that would follow the link, so the note says what would have gone wrong.
  * @param {string} label the path as the refusal names it
@@ -69,110 +59,21 @@ function read(file) {
 }
 
 /**
- * Refusal detail for a `--phase` spelling the two write faces can't honour, or null.
- * `cursor set` and `seed-reqs` write the numeric half, so with both `phases/1.1/` and `phases/1.10/`, 1.10 hit 1.1.
- * The rule is the round trip `String(value) === raw`: `1.10`, `1.0` and `01` are refused, `2`, `2.1` and `10` pass.
- * Neither face can name `phases/1.10/` any more, and that's the price.
- * @param {{raw: string, value: number}} parsed a `requirePhaseArg` success
- * @returns {string|null}
- */
-function phaseSpellingRefusal(parsed) {
-  const canonical = String(parsed.value);
-  if (canonical === parsed.raw) return null;
-  return `--phase "${parsed.raw}" is written here as phase ${canonical}, a different phase`
-    + ` - send --phase "${canonical}", or rename phases/${parsed.raw}/ to phases/${canonical}/`;
-}
-
-
-// the phase-directory grammar: a bare integer or an `N.M` sub-phase, neither part zero-padded, no slug suffix
-// checked and reported here, never resolved, so the seams don't have to learn `08-meteogram-legend`
-// the fraction gets the same `[1-9]` lead: `1.01` is a padded `1.1` and `2.0` isn't a fraction at all
-// not the `String(Number(x)) === x` round trip, which passes `1.01` and fails `1.10`, legalizing the wrong one
-// lives in core because status and recall use it too; their looser `/^\d+(\.\d+)?$/` let `phases/08/` land under 8
-const PHASE_DIR_NAME = /^[1-9]\d*(?:\.[1-9]\d*)?$/;
-
-/**
- * Refusal detail for a `--phase` spelling a path-resolving face can't honour on this tree, or null.
- * The harm is the mixed callsite: asking for 1.10 reads `phases/1.10/` but the envelope says `phase: 1.1`.
- * Unlike `phaseSpellingRefusal` it's tree-aware: it refuses only when the canonical spelling already exists on disk.
- * A symlink at the canonical path counts as present, since a reader would find something there.
- * @param {string} dir the planning directory (`--dir`)
- * @param {{raw: string, value: number}} parsed a `requirePhaseArg` success
- * @returns {string|null}
- */
-function phaseSpellingCollision(dir, parsed) {
-  const canonical = String(parsed.value);
-  if (canonical === parsed.raw) return null;
-  let stat = null;
-  try { stat = lstatSync(join(dir, 'phases', canonical)); }
-  catch { /* absent is the answer, never a throw */ }
-  if (!stat || !(stat.isDirectory() || stat.isSymbolicLink())) return null;
-  return `--phase "${parsed.raw}" is written here as phase ${canonical}, and phases/${canonical}/`
-    + ` already exists on this tree - two different phases - send --phase "${canonical}" for that`
-    + ` one, or rename phases/${parsed.raw}/ to a spelling that does not normalize onto ${canonical}`;
-}
-/**
- * The one `--phase` check every path-resolving face runs first: parse it, then refuse a spelling that collides on this tree.
+ * The one number --phase takes: 0, which names a task's work. Everything else is named by its sprint and story files.
  * It emits its own refusal and answers null, like fireIdentity, so the caller's arm is `if (!parsed) return;`.
- * Each face keeps its own wording, passed in; the reason stays a literal here because the reason census reads it.
- * @param {string} face the subcommand's spelling, which opens the collision detail
- * @param {string} dir the planning directory (`--dir`)
- * @param {unknown} phase `opts.phase`, as the caller sent it
- * @param {string} needs the refusal detail for a missing or malformed phase
- * @param {string} needsHint the hint that goes with it
- * @param {string} collisionHint the hint for a spelling that collides
- * @returns {{ok: true, raw: string, value: number} | null}
+ * @param {string} face the subcommand's spelling, which opens the detail @param {unknown} phase `opts.phase`, as the caller sent it
+ * @returns {{raw: string, value: number} | null}
  */
-function phaseGuard(face, dir, phase, needs, needsHint, collisionHint) {
-  const parsed = requirePhaseArg(phase);
-  if (!parsed.ok) {
-    fail('bad-args', needs, needsHint);
-    return null;
-  }
-  const collision = phaseSpellingCollision(dir, parsed);
-  if (collision) {
-    fail('bad-args', `${face} ${collision}`, collisionHint);
-    return null;
-  }
-  return parsed;
+function taskPhase(face, phase) {
+  if (phase === '0') return { raw: '0', value: 0 };
+  fail('bad-args', `${face} needs --sprint <file>, or --phase 0 for a task's work`,
+    'name the work by its sprint file, with --story for a story, or pass --phase 0 for a task, then re-run - nothing was written');
+  return null;
 }
 // `cadence-core/bin`, not this directory: its consumers swallow read failures, so a wrong level answers ok:true
 // resolve and not join, so it stays the same normalized absolute path planning.mjs computed
 const HERE = resolvePath(dirname(fileURLToPath(import.meta.url)), '..');
 
-// the one path read outside --dir, resolved from the script and not the cwd, so it names the plugin that's running
-// CADENCE_PLUGIN_MANIFEST overrides it only under the test seam, silently: this resolves before a warning can go out
-const MANIFEST_PATH = manifestPath(join(HERE, '..', '..', '.claude-plugin', 'plugin.json'));
-
-/**
- * The running plugin's version, or null when the manifest is unreadable, malformed or has none.
- * Never throws: it's provenance, and a statement about the run mustn't be able to sink the run.
- * @returns {string|null}
- */
-function pluginVersion() {
-  try {
-    const v = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')).version;
-    return typeof v === 'string' ? v : null;
-  } catch { return null; }
-}
-
-// status from artifacts: no PLAN unplanned, PLAN planned, SUMMARY without a fully passed UAT executed, else complete
-function derivePhases(dir, roadmapPhases) {
-  return roadmapPhases.map((p) => {
-    const pdir = join(dir, 'phases', String(p.n));
-    // no dir -> unplanned
-    const plans = planFilesIn(pdir) ?? [];
-    const summary = existsSync(join(pdir, 'SUMMARY.md'));
-    const uatText = read(join(pdir, 'UAT.md'));
-    const uat = uatText ? parseUat(uatText) : null;
-    let status = 'unplanned';
-    if (plans.length) status = 'planned';
-    if (summary) status = (uat && uatComplete(uat)) ? 'complete' : 'executed';
-    return { ...p, plans, status, uat };
-  });
-}
-
-// uat persistence: the script owns the invariants, the model owns the wording
 /**
  * Reads a JSON payload from `--payload <file>`, else stdin, and returns a discriminated result.
  * A parse failure and a real `null` payload used to look alike, so `merge` exited 0 having printed nothing.
@@ -226,83 +127,12 @@ function readJsonPayload(file) {
 
 /**
  * `memory.backend` effective across the config layers (repo over global), plus the layer warnings.
- * One reader so `cmdRecall` and `cmdCiteCount` can't disagree on the off switch; unset means on (`builtin`).
+ * Recall defaults to the builtin backend.
  * Warnings are returned, not surfaced: a torn layer reads as absent and flips a deliberate `none` back to `builtin`.
  */
 function memoryBackend(dir) {
   const { config, warnings } = mergeLayers(join(dir, 'config.json'));
   return { backend: config?.memory?.backend ?? 'builtin', warnings };
-}
-
-// one phase dir's plan files, conforming (`PLAN.md`, `PLAN-N.md`) apart from other `PLAN*.md`, which once went unseen
-// `missing: true` flags an unreadable dir, or plan-overlap would read it as a clean pass and execute would run parallel
-function listPlanFiles(pdir) {
-  let entries;
-  try { entries = readdirSync(pdir); }
-  catch { return { plans: [], nonconforming: [], missing: true }; }
-  const nonconforming = entries.filter((f) => !PLAN_FILE.test(f) && f.startsWith('PLAN') && f.endsWith('.md'));
-  return { plans: planFilesOf(entries), nonconforming: nonconforming.sort() };
-}
-
-// one definition of "this plan's report says it is complete", since replay-check and status both decide from it
-// `report` is relative to pdir, and the caller owns the `phases/<spelling>/` prefix: replay-check and status differ
-/** Only the first line, trimmed: a `PLAN COMPLETE` quoted in a Note is prose about a status, not a claim of one. */
-const firstLine = (body) => (body == null ? null
-  : body.slice(0, body.indexOf('\n') === -1 ? undefined : body.indexOf('\n')).trim());
-
-/**
- * @param {string} pdir the phase directory
- * @param {string[]} plans that directory's conforming plan filenames
- * @returns {{plan: string, k: number, report: string, exists: boolean,
- *   status: string|null, complete: boolean}[]}
- */
-function readPlanReports(pdir, plans) {
-  return plans.map((plan) => {
-    const k = planNumber(plan);
-    // the exact filename, never a plan-*.md glob: report-rotation mints plan-<k>.<n>.md siblings an old one would win
-    const report = relative(pdir, join(phaseReportsDir(pdir), `plan-${k}.md`));
-    const status = firstLine(read(join(pdir, report)));
-    return { plan, k, report, exists: status !== null, status,
-      complete: status === 'PLAN COMPLETE' };
-  });
-}
-
-/**
- * What the Markdown and the phase folders say about a planning directory, read once: the roadmap classified, the phases
- * derived from their artifacts, each phase's plan reports, the requirement rows and the cursor. The state importer is the
- * one caller now: `status` reads the state file, and this is the derivation that builds it. It decides nothing about the directory itself; the caller owns
- * `no-planning-dir`, and a missing ROADMAP.md comes back as `{missing: true}` for each caller to answer its own way.
- * A roadmap that can't be parsed is `{refusal}` carrying the reason, detail, hint and (out of grammar) the issues.
- * `reqRows` is null when there is no REQUIREMENTS.md and `cursor` null when STATE.md is missing or off-grammar.
- * @param {string} dir the planning directory
- */
-function readProject(dir) {
-  const roadmapText = read(join(dir, 'ROADMAP.md'));
-  if (roadmapText === null) return { missing: true };
-  // an empty section is a derived closed milestone, not a parse failure
-  const classified = classifyPhaseList(roadmapText);
-  if (classified.state === 'no-section') {
-    return { refusal: { reason: 'unparseable-roadmap', detail: 'no `## Phases` section in ROADMAP.md',
-      hint: 'add a `## Phases` heading to ROADMAP.md, outside any code fence - a closed milestone'
-        + ' is that heading with nothing under it, never a missing heading' } };
-  }
-  if (classified.state === 'out-of-grammar') {
-    const first = classified.issues[0];
-    return { refusal: { reason: 'unparseable-roadmap', detail: `line ${first.line}: ${first.text}`,
-      issues: classified.issues,
-      hint: 'rewrite each line listed in `issues` as `- [ ] **Phase <n>: <name>** - <description>`'
-        + ' under `## Phases`, or move it out of that section' } };
-  }
-  const derived = derivePhases(dir, classified.phases);
-  // each phase's reports are read once; the dir resolves through String(p.n) as derivePhases does
-  const reportsOf = derived.map((p) => readPlanReports(join(dir, 'phases', String(p.n)), p.plans));
-  const reqText = read(join(dir, 'REQUIREMENTS.md'));
-  const cursorText = read(join(dir, 'STATE.md'));
-  return {
-    closed: classified.state === 'closed', derived, reportsOf,
-    reqRows: reqText !== null ? parseRequirements(reqText) : null,
-    cursor: cursorText !== null ? parseCursor(cursorText) : null,
-  };
 }
 
 // the schema row whose `values` array is each named ladder
@@ -369,40 +199,16 @@ function gitLine(args) {
 
 /**
  * One end of a range: the repository, and the commit id one caller ref names.
- * Separate because `risk-check`'s staged arms call it for a lone `--base`, and resolveRange must stay rev-only.
  * `error` opens with `base` or `head`, then the spelling, then git's message, so a refusal says which half to fix.
  * `^{commit}` makes a tag resolve to its commit and a ref naming no commit an error; a leading `-` is already refused.
- * `top` is probed here unless the caller resolved it; an unreadable toplevel fails with git's message, no end name.
- * @param {string} end @param {string} ref @param {string} [top]
+ * @param {string} end @param {string} ref @param {string} where
  * @returns {{ok: boolean, top: string, id: string, error: string}}
  */
-function resolveRef(end, ref, top) {
-  let where = top;
-  if (where === undefined) {
-    const probe = gitLine(['rev-parse', '--show-toplevel']);
-    if (!probe.ok) return { ok: false, top: '', id: '', error: probe.error };
-    where = probe.out;
-  }
+function resolveRef(end, ref, where) {
   const r = gitLine(['-C', where, 'rev-parse', '--verify', `${ref}^{commit}`]);
   return r.ok
     ? { ok: true, top: where, id: r.out, error: '' }
     : { ok: false, top: where, id: '', error: `${end} ${ref}: ${r.error}` };
-}
-
-/**
- * The other end of a staged scope: the index's content identity.
- * The index is mutable, so keying on the base alone let `status` match a record over contents nothing ever scanned.
- * `git write-tree` names the contents and writes only a tree object, no ref or index change, so reporting can use it.
- * An index git can't name (unmerged entries) is a refusal whose error opens with `index`, since it has no identity.
- * `top` is the caller's resolved toplevel, so identity and diff come from one repository and one index file.
- * @param {string} top
- * @returns {{ok: boolean, id: string, error: string}}
- */
-function resolveIndex(top) {
-  const r = gitLine(['-C', top, 'write-tree']);
-  return r.ok
-    ? { ok: true, id: r.out, error: '' }
-    : { ok: false, id: '', error: `index: ${r.error}` };
 }
 
 /**
@@ -419,7 +225,8 @@ function resolveRange(base, head, top) {
   const probe = top === undefined ? gitLine(['rev-parse', '--show-toplevel']) : { ok: true, out: top, error: '' };
   if (!probe.ok) return { ok: false, top: '', base: '', head: '', error: probe.error };
   const b = resolveRef('base', base, probe.out);
-  const h = resolveRef('head', head, probe.out);
+  // The two ends of a plan review must stay equal even if HEAD moves during the read.
+  const h = b.ok && base === head ? b : resolveRef('head', head, probe.out);
   return {
     ok: b.ok && h.ok,
     top: probe.out,
@@ -461,9 +268,10 @@ function judgeRepo(face, dir, opts) {
  */
 const planKey = (v) => (v === undefined || v === null ? '' : String(v));
 
+export const PLAN_REVIEW = /^(?:build|plan-review)-([a-f0-9]{16})-[a-f0-9]{8}$/;
+
 /**
  * The spelling `--trigger` and `--discriminator` may carry: the character set the on-disk REVIEW names already use.
- * Refused, never sanitized, because both reach a filename: a merely trimmed `--label` once escaped the tree.
  * No separator, no `.` (the `.json` suffix stays ours) and no leading `-`, so nothing later reads it as an option.
  */
 const RECORD_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -481,7 +289,7 @@ function fireStory(face, dir, opts) {
   for (const flag of ['phase', 'task']) {
     if (opts[flag] !== undefined) {
       fail('bad-args', `${face} --sprint and --story take the place of --phase and --task, so --${flag} can't be given with them`,
-        'name the fire by its sprint and story files or by --phase (and --task for a task), never both - nothing was written');
+        'name the fire by its sprint and story files, or by --phase 0 and --task for a task, never both - nothing was written');
       return { refused: true, sprint: '', story: '' };
     }
   }
@@ -497,7 +305,6 @@ function fireStory(face, dir, opts) {
 
 /**
  * The identity a fire's artifact is filed under, validated once: phase as spelled, two tokens, re-arm round, two refs.
- * Shared because `adjudication` and `deferred record` write into one directory and could disagree on the fire.
  * It emits its own refusal and answers null, like readJsonPayload, so the caller's arm is `if (!id) return;`.
  * @param {string} face the subcommand's spelling, for every refusal's wording
  * @param {string} dir the planning directory, for the tree-aware spelling check
@@ -508,15 +315,11 @@ function fireStory(face, dir, opts) {
  *   when it is a story's: a sprint's fire has none, and `fireHome` reads `n` as the sprint's file.
  */
 function fireIdentity(face, dir, opts) {
-  // an agile fire names a sprint and a story, each a file, where a phase fire names --phase and a task fire --task
+  // a fire names a sprint and a story, each a file, or --phase 0 and --task for a task's
   const agile = fireStory(face, dir, opts);
   if (agile && agile.refused) return null;
-  // before the token rails and fireHome, whose `no-phase-dir` names the right directory but neither fix
-  const parsedPhase = agile ? { raw: agile.sprint } : phaseGuard(face, dir, opts.phase, `${face} needs --phase <N>`,
-    `pass --phase <N> for the phase this fire belongs to, then re-run the ${face}`,
-    `re-run the ${face} with one of those two spellings - nothing was written`);
+  const parsedPhase = agile ? { raw: agile.sprint } : taskPhase(face, opts.phase);
   if (!parsedPhase) return null;
-  // the caller's own spelling, as uatFile addresses a phase: only ever a path or a label, never arithmetic
   const n = parsedPhase.raw;
 
   const trigger = opts.trigger;
@@ -544,6 +347,11 @@ function fireIdentity(face, dir, opts) {
       + ' auditor reads');
     if (!parsedRound.ok) return null;
     round = parsedRound.value;
+    if (round > 2 || (round === 2 && (trigger !== 'plan' || !PLAN_REVIEW.test(discriminator)))) {
+      fail('bad-args', `${face} only accepts --round 2 for a plan review named by a command`,
+        'name a commit review by the new range and omit --round');
+      return null;
+    }
   }
 
   // both required, neither defaulted, like `risk-check run`: a defaulted head is a range the caller never stated
@@ -556,7 +364,7 @@ function fireIdentity(face, dir, opts) {
     return null;
   }
 
-  // the task's home gets the same rail because it reaches a path; absent is an ordinary phase fire
+  // the task's home gets the same rail because it reaches a path
   let task;
   if ('task' in opts) {
     if (typeof opts.task !== 'string' || !RECORD_TOKEN.test(opts.task)) {
@@ -571,26 +379,10 @@ function fireIdentity(face, dir, opts) {
     task = opts.task;
   }
 
-  // 0 is the task number, not a phase: `/cad-task` fires with it because no roadmap phase carries it
-  // without this guard a task fire that forgot --task fell into the phase branch and a `phases/0/` took the record
-  if (n === '0' && task === undefined) {
+  if (!agile && task === undefined) {
     fail('bad-args',
-      `${face} --phase 0 is a TASK's number and resolves no phase home - a task keeps its `
-      + `record beside the sibling REVIEW file under .planning/${tasksHome(dir).rel}/<slug>/`,
+      `${face} --phase 0 is a task's number, and a task keeps its record beside the sibling REVIEW file under .planning/${tasksHome(dir).rel}/<slug>/`,
       'pass --task <slug> naming the task directory');
-    return null;
-  }
-
-  // the converse: --task with a phase other than 0 filed under the slug and left the phase's REVIEW file unsettled
-  // fireHome can't catch it: task is taken as the chosen home, and `0.1` is a phase since it's compared as spelled
-  if (n !== '0' && task !== undefined) {
-    fail('bad-args',
-      `${face} --task is a TASK's home and --phase ${n} is a roadmap phase's - one fire cannot `
-      + 'be both, and the record would land under the slug while the sibling REVIEW file under '
-      + `phases/${n}/ stayed unsettled`,
-      'a task fire passes --phase 0 with --task <slug>, because 0 is the one number no roadmap '
-      + `phase carries; a phase fire passes --phase ${n} and no --task at all. Drop whichever of `
-      + 'the two names the fire this is not');
     return null;
   }
 
@@ -599,20 +391,19 @@ function fireIdentity(face, dir, opts) {
 
 /**
  * The directory a fire's artifact is written into, or null once the refusal is out.
- * It sits beside the sibling REVIEW file, never in `<plandir>/records/reports/`, where lease-check exempts only one path.
- * A task names its own home (`tasksHome`'s), the only one tried; else `phases/<N>/records/`, then the carried queue's `<N>/`.
- * The phase must exist; its records folder need not, and nothing is created here: the writer makes it on its first write.
- * @param {string} dir @param {string} n the phase as the caller spelled it
+ * It sits beside the sibling REVIEW file. A task names its own home, which must exist; a sprint's or a story's records
+ * folder need not, and nothing is created here: the writer makes it on its first write.
+ * @param {string} dir @param {string} n the sprint's file, or 0 for a task's fire
  * @param {string} what the artifact, for the refusal's wording
  * @param {string} [task] the task slug, when this fire is a task's
  * @param {string} [story] the story's file as the planning root names it, when this fire is a story's: its own records folder
  * @returns {string|null}
  */
 function fireHome(dir, n, what, task, story) {
-  // a sprint's own fire names no story or task, and `n` is its sprint's file, which no phase spelling can be on this path
-  const file = story || (!task && onAgilePath(dir) && agileFileJudge(dir, join(dir, String(n))).ok ? String(n) : '');
-  if (file) {
-    // like a phase's records folder: the writer makes it on its first write, and one already there must be real
+  // a sprint's own fire names no story or task, and `n` is its sprint's file
+  if (task === undefined) {
+    const file = story || n;
+    // one already there must be real, since a link would carry the file out of the tree
     const sdir = storyRecordsDir(join(dir, file));
     const rel = fromRoot(dir, sdir);
     let sstat = null;
@@ -630,49 +421,20 @@ function fireHome(dir, n, what, task, story) {
     }
     return sdir;
   }
-  if (task) {
-    const { path, rel } = tasksHome(dir);
-    const tdir = join(path, task);
-    let tstat = null;
-    if (realChain(dir, rel)) {
-      try { tstat = lstatSync(tdir); } catch { /* absent is the answer, never a throw */ }
-    }
-    if (tstat && tstat.isDirectory()) return tdir;
-    fail('no-task-dir',
-      `${rel}/${task}/ is not a directory under ${dir} - the ${what} is written BESIDE the `
-      + 'sibling REVIEW file, and a task keeps both under its own slug, so that directory has '
-      + 'to exist already',
-      `check the --task spelling first - it addresses ${rel}/${task}/ verbatim. A task that `
-      + 'never wrote a PLAN.md has no directory: the inline path writes no plan, so a blocking '
-      + 'gate there is settled by the user rather than recorded here');
-    return null;
+  const { path, rel } = tasksHome(dir);
+  const tdir = join(path, task);
+  let tstat = null;
+  if (realChain(dir, rel)) {
+    try { tstat = lstatSync(tdir); } catch { /* absent is the answer, never a throw */ }
   }
-  for (const home of queueHomes(dir)) {
-    if (!realChain(dir, home.rel)) continue;
-    const hdir = join(home.path, String(n));
-    let hstat = null;
-    try { hstat = lstatSync(hdir); } catch { /* absent is the answer, never a throw */ }
-    if (!hstat || !hstat.isDirectory()) continue;
-    if (!home.inner) return hdir;
-    // the phase's records folder is made by the writer on its first write; one that is already there must be real,
-    // since a link would carry the file out of the tree
-    const rdir = phaseRecordsDir(hdir);
-    let rstat = null;
-    try { rstat = lstatSync(rdir); } catch { /* not made yet */ }
-    if (rstat && !rstat.isDirectory()) {
-      fail('records-unusable', notRealDirDetail(`${home.rel}/${n}/${home.inner}/`, rstat, 'a write'),
-        'clear that path and re-run - nothing was written');
-      return null;
-    }
-    return rdir;
-  }
-  fail('no-phase-dir',
-    `neither phases/${n}/ nor ${DEFERRED_REL}/${n}/ is a directory under ${dir} - the ${what} is `
-    + 'written BESIDE the sibling REVIEW file, or beside the queue member a milestone close '
-    + 'carried out of that phase, so one of the two has to exist already',
-    `check the --phase spelling first - it addresses phases/${n}/ verbatim. If the milestone close `
-    + `already carried this phase's queue out, run \`deferred carry --phase ${n}\`, which is what `
-    + 'creates the second home');
+  if (tstat && tstat.isDirectory()) return tdir;
+  fail('no-task-dir',
+    `${rel}/${task}/ is not a directory under ${dir} - the ${what} is written BESIDE the `
+    + 'sibling REVIEW file, and a task keeps both under its own slug, so that directory has '
+    + 'to exist already',
+    `check the --task spelling first - it addresses ${rel}/${task}/ verbatim. A task that `
+    + 'never wrote a PLAN.md has no directory: the inline path writes no plan, so a blocking '
+    + 'gate there is settled by the user rather than recorded here');
   return null;
 }
 
@@ -732,7 +494,6 @@ function fireRange(n, base, head, top) {
 /** What each fire's artifact holds and is called in its refusal: [held, noun]. */
 const FIRE_TARGETS = {
   record: ['rulings', 'a record'],
-  queue: ['deferred findings', 'a queue member'],
   review: ['survivors', 'a review file'],
 };
 
@@ -740,7 +501,7 @@ const FIRE_TARGETS = {
  * Refuses, and answers true, when the fire's target already exists: forgetting --round on a re-arm would silently
  * lose the first round. lstat, since a symlink at the target is already something there.
  * @param {string} dir the planning directory @param {string} file @param {number} round
- * @param {'record'|'queue'|'review'} kind
+ * @param {'record'|'review'} kind
  * @returns {boolean}
  */
 function fireTargetTaken(dir, file, round, kind) {
@@ -750,48 +511,13 @@ function fireTargetTaken(dir, file, round, kind) {
   const [held, noun] = FIRE_TARGETS[kind];
   const detail = `${relative(dir, file)} already exists and holds round ${round}'s ${held} - this seam never overwrites ${noun}`;
   // a range-named target ends in its two shas: --round there would mint a `-r2` name the resolver never reads
-  const rangeNamed = /-[0-9a-f]{7,40}-[0-9a-f]{7,40}\.[a-z]+$/.test(basename(file));
-  const hint = rangeNamed
-    ? 'this range was already fired, and a range-named fire is identified by its two ends, so do '
-      + 'not pass --round: a re-arm fires over its own range, named by the --base and --head it '
-      + 'passes'
-    : 'a re-arm is a SECOND fire of the same trigger on the same plan: pass --round '
-      + `${round + 1} so it lands beside round ${round} instead of replacing it`;
+  const plan = /^(?:ADJUDICATION|REVIEW)-plan-(.+?)\.(?:json|md)$/.exec(basename(file));
+  const hint = round > 1 ? 'the one plan re-check is already recorded'
+    : plan && PLAN_REVIEW.test(plan[1]) ? 'pass --round 2 for the one re-check of this plan'
+    : 'do not pass --round for this name. Re-check commits under their new range or name a plan by its command, commit and plan hash';
   if (kind === 'review') fail('review-exists', detail, hint);
   else fail('record-exists', detail, hint);
   return true;
-}
-
-/** A planning-relative path with forward slashes, the way an answer names a directory. */
-const posixRel = (/** @type {string} */ p) => relative('.', p).split(sep).join('/');
-
-/** Where the carried queue lives, relative to the planning directory (the write module decides). */
-const DEFERRED_REL = posixRel(deferredDir('.'));
-
-/** Where a phase keeps its records, relative to the phase directory (the write module decides). */
-const PHASE_RECORDS_REL = posixRel(phaseRecordsDir('.'));
-
-/**
- * The directories a queue member may live in: `rel` is how an answer names it, `path` where it is on disk.
- * Each holds one directory per phase; `inner` is the folder inside a phase's directory that holds its members, empty
- * for the carried queue, whose phase directory holds them directly. On the agile path the tasks folder is one home, one
- * directory per task, and `task` says so; each story's records folder is one more, holding its members directly, and
- * `story` says so, with `fault` set where the agile folder couldn't be listed for them.
- * @param {string} dir the planning directory
- * @returns {{rel: string, path: string, inner: string, task?: boolean, story?: boolean, fault?: string}[]}
- */
-function queueHomes(dir) {
-  // the agile path has no phases: a task's fire leaves its member in its task's folder, a story's in its records folder
-  if (onAgilePath(dir)) {
-    const home = tasksHome(dir);
-    const stories = storyRecordsDirs(agileDir(dir));
-    return [{ rel: home.rel, path: home.path, inner: '', task: true },
-      ...stories.dirs.map((path) => ({ rel: fromRoot(dir, path), path, inner: '', story: true })),
-      // a folder that couldn't be listed may hold members, so it rides as a home that says why it can't be read
-      ...stories.failed.map((f) => ({ rel: fromRoot(dir, f.path), path: f.path, inner: '', story: true, fault: f.error }))];
-  }
-  return [{ rel: 'phases', path: join(dir, 'phases'), inner: PHASE_RECORDS_REL },
-    { rel: DEFERRED_REL, path: deferredDir(dir), inner: '' }];
 }
 
 /** Is every component of `rel` under `dir` a real directory? lstat follows all but the last, so each is asked. */
@@ -804,162 +530,6 @@ function realChain(/** @type {string} */ dir, /** @type {string} */ rel) {
     if (!stat.isDirectory()) return false;
   }
   return true;
-}
-
-/**
- * Every unadjudicated queue member under dir, and everything in the two homes that couldn't be proven to hold none.
- * One derivation for `deferred list` and `status`, so `/cad-land` and `/cad-progress` can't disagree on what's queued.
- * @param {string} dir the planning directory
- * @param {string|null} wantPhase a phase as the caller spelled it, or null for
- *   the whole tree
- * @returns {{members: {phase: string, trigger: string, discriminator: string,
- *            round: number, path: string, findings: number}[],
- *            findings: number, unreadable: {path: string, detail: string}[]}}
- */
-function readQueue(dir, wantPhase) {
-  /** @type {{phase: string, trigger: string, discriminator: string, round: number, path: string, findings: number}[]} */
-  const members = [];
-  /** @type {{path: string, detail: string}[]} */
-  const unreadable = [];
-  // redactUrl on every message: a land refusal prints these, and they can carry a path nobody wants published
-  const why = (/** @type {any} */ e) => redactUrl(e && e.message ? e.message : String(e));
-
-  // one folder's members. `check` answers whether to keep one: true, false to leave it out, or the detail that lists it unreadable
-  const readMembers = (/** @type {string} */ pdir, /** @type {string} */ where, /** @type {boolean} */ absentOk,
-    /** @type {(id: {phase: string}) => boolean|string} */ check, /** @type {boolean} */ storyHome = false) => {
-    /** @type {string[]} */
-    let names;
-    try { names = readdirSync(pdir); } catch (e) {
-      // a phase that wrote no record has no records folder, which is absence and not a fault
-      if (absentOk && e && /** @type {any} */ (e).code === 'ENOENT') return;
-      unreadable.push({ path: where, detail: why(e) });
-      return;
-    }
-    const present = new Set(names);
-    for (const name of names) {
-      if (!isQueueName(name)) continue;
-      const path = `${where}/${name}`;
-      const file = join(pdir, name);
-      let stat = null;
-      try { stat = lstatSync(file); } catch (e) {
-        unreadable.push({ path, detail: why(e) });
-        continue;
-      }
-      if (!stat.isFile()) {
-        unreadable.push({ path, detail: 'not a regular file - a symlink wearing a queue member\'s name is not a queue member' });
-        continue;
-      }
-      let parsed;
-      try { parsed = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
-        unreadable.push({ path, detail: why(e) });
-        continue;
-      }
-      const id = queueIdentity(name, parsed);
-      if (!id.ok) {
-        unreadable.push({ path, detail: id.detail });
-        continue;
-      }
-      // supersession is one filename comparison, regular files only, or a link to anything could clear a queue
-      const record = recordName(id.trigger, id.discriminator, id.round);
-      const superseded = () => {
-        if (!present.has(record)) return false;
-        let rstat = null;
-        try { rstat = lstatSync(join(pdir, record)); } catch { return false; /* unreadable is not superseded */ }
-        if (!rstat.isFile()) return false;
-        if (!storyHome) return true;
-        // a story's folder is shared by every sprint it passes through, so only its own sprint's ruling clears it
-        try { return JSON.parse(readFileSync(join(pdir, record), 'utf8'))?.phase === id.phase; } catch { return false; }
-      };
-      // a story's ruling clears its member before the sprint is judged, so a sprint file moved away unblocks no land
-      if (storyHome && superseded()) continue;
-      const kept = check(id);
-      if (typeof kept === 'string') {
-        unreadable.push({ path, detail: kept });
-        continue;
-      }
-      if (!kept) continue;
-      if (!storyHome && superseded()) continue;
-      members.push({
-        phase: id.phase,
-        trigger: id.trigger,
-        discriminator: id.discriminator,
-        round: id.round,
-        path,
-        findings: id.findings,
-      });
-    }
-  };
-
-  for (const home of queueHomes(dir)) {
-    if (home.fault !== undefined) {
-      unreadable.push({ path: `${home.rel}/`, detail: why(home.fault) });
-      continue;
-    }
-    if (home.story) {
-      // readdirSync follows a link, so the folder is asked first, as a records folder is: a link would list files from outside the tree
-      let sstat = null;
-      try { sstat = lstatSync(home.path); } catch (e) {
-        if (e && /** @type {any} */ (e).code === 'ENOENT') continue;
-        unreadable.push({ path: `${home.rel}/`, detail: why(e) });
-        continue;
-      }
-      if (!sstat.isDirectory()) {
-        unreadable.push({ path: `${home.rel}/`, detail: 'a symlink or file where the records folder should be - not followed' });
-        continue;
-      }
-      // the member's phase is the sprint its fire named, a file the agile folder holds as the planning root spells it
-      readMembers(home.path, home.rel, true, (id) => {
-        const sprint = agileFileJudge(dir, join(dir, id.phase));
-        if (sprint.ok === false || sprint.rel !== id.phase) {
-          return `queue member says phase ${id.phase} but that is not a sprint file the agile folder holds`;
-        }
-        return wantPhase === null || id.phase === wantPhase;
-      }, true);
-      continue;
-    }
-    let entries;
-    try { entries = readdirSync(home.path, { withFileTypes: true }); } catch (e) {
-      // ENOENT is absence (the carried queue only exists once a close carried something); anything else might hide one
-      if (e && /** @type {any} */ (e).code === 'ENOENT') continue;
-      unreadable.push({ path: `${home.rel}/`, detail: why(e) });
-      continue;
-    }
-    for (const ent of entries) {
-      if (wantPhase !== null && ent.name !== wantPhase) continue;
-      const rel = `${home.rel}/${ent.name}`;
-      // withFileTypes classifies the link, not its target: a symlink where a phase directory belongs is refused
-      if (ent.isSymbolicLink()) {
-        unreadable.push({ path: rel, detail: 'a symlink where a phase directory should be - not followed' });
-        continue;
-      }
-      // a regular file here holds no queue member, only a directory can
-      if (!ent.isDirectory()) continue;
-      const pdir = home.inner ? join(home.path, ent.name, home.inner) : join(home.path, ent.name);
-      const where = home.inner ? `${rel}/${home.inner}` : rel;
-      // readdirSync follows a link, so the records folder is asked first: one link there would list files from outside the tree
-      if (home.inner) {
-        let istat = null;
-        try { istat = lstatSync(pdir); } catch (e) {
-          // a phase that wrote no record has no records folder, which is absence and not a fault
-          if (e && /** @type {any} */ (e).code === 'ENOENT') continue;
-          unreadable.push({ path: where, detail: why(e) });
-          continue;
-        }
-        if (!istat.isDirectory()) {
-          unreadable.push({ path: where, detail: 'a symlink or file where the records folder should be - not followed' });
-          continue;
-        }
-      }
-      // a member's phase must match its directory, or a hand move makes --phase narrow to a phase it doesn't claim;
-      // a task's member is a phase 0 fire, in the folder of the task it was fired for
-      readMembers(pdir, where, !!home.inner, (id) => (home.task ? id.phase !== '0' : id.phase !== ent.name)
-        ? `queue member says phase ${id.phase} but sits in ${where}/` : true);
-    }
-  }
-  // sorted so a refusal prints the same list twice running and the two homes interleave by phase
-  members.sort((a, b) => a.path.localeCompare(b.path));
-  unreadable.sort((a, b) => a.path.localeCompare(b.path));
-  return { members, findings: members.reduce((n, m) => n + m.findings, 0), unreadable };
 }
 
 // refusal wording for the flags this script's rows declare: arg-contract names the flag and nothing else
@@ -982,23 +552,8 @@ function flagSentence(flag, spec) {
   const type = spec ? spec.type : 'string';
   if (FLAG_SENTENCES[flag]) return FLAG_SENTENCES[flag];
   if (flag.endsWith('-file')) return `needs a path after it: ${flag} <path>`;
-  if (type === 'int' || type === 'cursor') return 'needs a non-negative integer';
-  if (type === 'phase') return `needs a phase number: ${flag} <N>`;
+  if (type === 'int') return 'needs a non-negative integer';
   return `needs a value after it: ${flag} <value>`;
-}
-
-/**
- * The one refusal whose wording depends on the value, not the flag, so no declaration can state it.
- * `renumber` is integer arithmetic, so a well-formed decimal like 2.1 is a different repair from a bad value.
- * The decimal test is explicit: `requirePhaseArg` accepts `1` as readily as `2.1`, and `--at 1 --at` fired on it.
- * @param {string} key @param {string|undefined} raw @returns {string}
- */
-function decimalRefusal(key, raw) {
-  if (!key.startsWith('renumber ') || typeof raw !== 'string' || !raw.includes('.') || !requirePhaseArg(raw).ok) return '';
-  // no seam removes a decimal phase, so remove names no command - only that it wrote nothing
-  return key === 'renumber insert'
-    ? 'renumber operates on integer phases; a decimal phase goes in with phase-entry add --phase N.M'
-    : 'renumber operates on integer phases; refused, nothing was written';
 }
 
 /**
@@ -1011,55 +566,7 @@ function argRefusal(key, flag) {
   const table = CONTRACTS['planning.mjs'];
   const global = table['*'][flag];
   const spec = global || (table[key] || {})[flag];
-  // every occurrence goes to the domain wording: evaluateRow names only the flag, and the decimal may not be first
-  let domain = '';
-  for (let i = 0; i < ARGV.length && !domain; i++) {
-    if (ARGV[i] === flag) domain = decimalRefusal(key, ARGV[i + 1]);
-  }
-  if (domain) return domain;
   return `${global ? '' : `${key} `}${flag} ${flagSentence(flag, spec)}`;
-}
-
-/** The code map's folder name under the records directory, for the display paths an answer carries. */
-const MAP_REL = posixRel(codemapDir('.'));
-const INDEX_FILE = 'index.json';
-
-// the index holds a row per tracked path and its symbols, so a big repository writes a big one. Measured on a file of
-// `{},` repeated: 64 MiB parsed in 4.1 s at 2,049 MiB RSS, 128 MiB in 17.4 s at 4,044 MiB, and 256 MiB dumped core, an
-// abort no catch sees. A scan never writes a larger one: it sheds the edges, then the symbols, and refuses if that is
-// not enough. A larger file is a leftover or a clone's, a fresh cut for scan, and status and slice refuse it by name. An
-// entry file is one module's, so it keeps the smaller limit
-const MAX_INDEX = 128 * 1024 * 1024;
-const MAX_ENTRY = 64 * 1024 * 1024;
-
-/**
- * The stored index, or null. The map is derived, so an absent, oversized, torn or non-regular index means a fresh cut;
- * `tooLarge` says which of those it was, for status to name.
- * @param {string} map
- * @returns {{index: any, tooLarge: boolean}}
- */
-function storedIndex(map) {
-  const r = readCapped(join(map, INDEX_FILE), MAX_INDEX);
-  if (r.text === null) return { index: null, tooLarge: r.tooLarge === true };
-  try {
-    return { index: JSON.parse(r.text), tooLarge: false };
-  } catch {
-    return { index: null, tooLarge: false };
-  }
-}
-
-/**
- * One module's entry file, or null when it's absent, not a regular file, too big or won't parse: all of them read as unbuilt.
- * @param {string} map @param {string} entry
- */
-function readEntry(map, entry) {
-  const r = readCapped(join(map, entry), MAX_ENTRY);
-  if (r.text === null) return null;
-  try {
-    return JSON.parse(r.text);
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -1076,72 +583,12 @@ function readCapped(file, cap) {
   try { return { text: readFileSync(file, 'utf8'), why: '' }; } catch (e) { return cannot(e); }
 }
 
-/**
- * The stored map as `slice` reads it: the index with its checks, the current facts, each module's state and entry, and the
- * marks. A failure comes back as `error` instead of a refusal, so a seam that can do without a map reads it as no map.
- * @param {string} dir the planning directory
- * @returns {{error: {reason: string, message: string, hint: string}} | {index: any, states: Map<string, string>, entries: Map<string, any>, entryPath: (name: string) => string, current: Set<string>, marks: {edges_shed?: true, symbols_shed?: true}}}
- */
-function readStoredMap(dir) {
-  const root = dirname(resolvePath(dir));
-  const map = codemapDir(dir);
-  let real = false;
-  try { real = lstatSync(map).isDirectory(); } catch { /* no map yet */ }
-  const { index, tooLarge } = real ? storedIndex(map) : { index: null, tooLarge: false };
-  if (tooLarge) {
-    return { error: { reason: 'index-too-large', message: `the code map's index at ${join(map, INDEX_FILE)} is over ${MAX_INDEX / 1024 / 1024} MiB, so slice won't read it`,
-      hint: 'run `planning.mjs codemap scan` to rebuild the map' } };
-  }
-  // the index comes from a file a clone can supply: every row has a path, and its symbols are objects
-  const wellFormed = index && Array.isArray(index.rows) && Array.isArray(index.modules)
-    && index.modules.every((/** @type {any} */ m) => m && typeof m.name === 'string' && Array.isArray(m.paths))
-    && index.rows.every((/** @type {any} */ r) => isPlainObject(r) && typeof r.path === 'string'
-      && (r.symbols === undefined || (Array.isArray(r.symbols) && r.symbols.every(isPlainObject))));
-  if (!wellFormed) {
-    return { error: { reason: 'no-index', message: `there is no code map at ${map}`, hint: 'run `planning.mjs codemap scan` first to build the map' } };
-  }
-  let current;
-  try {
-    current = readFacts(root);
-  } catch {
-    return { error: { reason: 'no-git', message: `${root} is not inside a git repository, so there is nothing to compare`,
-      hint: 'run from the project\'s repository, or pass --dir naming its .planning directory' } };
-  }
-  // staleness is the way status takes it: the stored list placed against the files as they are now, each entry's built_from against current hashes
-  const { modules } = partition(current, index.modules);
-  const byPath = new Map(current.map((r) => [r.path, r]));
-  /** @type {Map<string, string>} */
-  const states = new Map();
-  /** @type {Map<string, any>} */
-  const entries = new Map();
-  for (const m of modules) {
-    const entry = readEntry(map, entryFile(m.name));
-    const state = moduleState(m, entry, byPath);
-    states.set(m.name, state);
-    if (entry && (state === 'built' || state === 'stale')) entries.set(m.name, entry);
-  }
-  const base = `${basename(resolvePath(dir))}/${MAP_REL}`;
-  /** @type {{edges_shed?: true, symbols_shed?: true}} */
-  const marks = { ...(index.edges_shed === true ? { edges_shed: true } : {}), ...(index.symbols_shed === true ? { symbols_shed: true } : {}) };
-  return { index, states, entries, entryPath: (name) => `${base}/${entryFile(name)}`, current: new Set(current.map((r) => r.path)), marks };
-}
-
 // one export list, so every body above stays byte-identical to what planning.mjs shipped
 export {
   ARGV,
-  FLAG_SENTENCES,
-  HERE,
-  INDEX_FILE,
-  MANIFEST_PATH,
-  MAP_REL,
-  MAX_ENTRY,
-  MAX_INDEX,
-  PHASE_DIR_NAME,
   RECORD_TOKEN,
   RISK_DIFF_MAX_BUFFER,
   argRefusal,
-  decimalRefusal,
-  derivePhases,
   dirFlag,
   fail,
   fireHome,
@@ -1149,31 +596,16 @@ export {
   firePayload,
   fireRange,
   fireTargetTaken,
-  flagSentence,
   intFlag,
   judgeRepo,
-  listPlanFiles,
   memoryBackend,
-  notRealDirDetail,
   ok,
-  phaseGuard,
-  phaseSpellingCollision,
-  phaseSpellingRefusal,
   planKey,
-  pluginVersion,
   read,
   readCapped,
-  readEntry,
-  readJsonPayload,
-  readPlanReports,
-  readProject,
-  readQueue,
   realChain,
-  readStoredMap,
-  resolveIndex,
   resolveRange,
-  resolveRef,
   riskRef,
   routeLadder,
-  storedIndex,
+  taskPhase,
 };

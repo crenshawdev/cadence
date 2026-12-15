@@ -9,6 +9,8 @@
 'use strict';
 
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,13 +18,12 @@ import { boundedRun } from '../lib/bounded-run.mjs';
 import { readTestingPolicy } from '../lib/config-merge.mjs';
 import { isForgeSlug } from '../lib/forge-decision.mjs';
 import { onPath } from '../lib/on-path.mjs';
-import { parseUat, renderUat } from '../lib/planning-files.mjs';
-import { atomicWrite, makeDir } from '../lib/planning-store.mjs';
-import { localGitEnv, publishAuthorized } from '../lib/publish-authorization.mjs';
+import { atomicWrite, makeDir, removeTree, writeFileNew } from '../lib/planning-store.mjs';
+import { localGitEnv } from '../lib/publish-authorization.mjs';
 import { emit } from '../lib/seam-io.mjs';
 import { schemaPath } from '../lib/test-seam.mjs';
 import { sleep } from '../lib/text-util.mjs';
-import { fail, intFlag, ok, phaseGuard, read } from './core.mjs';
+import { fail, intFlag, ok, read } from './core.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // the same file and the same CADENCE_CONFIG_SCHEMA override as config.mjs, resolved by the one schemaPath
@@ -81,9 +82,38 @@ const UNUSABLE_HINT = 'repair the config file the detail names, or run /cad-conf
  * none - the forge the project names, and why the config is unusable, if it is.
  * @param {string} root
  */
-function effectivePolicy(root) {
-  const config = readTestingPolicy(join(root, '.planning', 'config.json'));
+function effectivePolicy(root, snapshot = null) {
+  const config = snapshot?.config || readTestingPolicy(join(root, '.planning', 'config.json'));
   return { policy: config.accepted ? fill(config.testing) : null, forgeProvider: config.forgeProvider, unusable: unusableConfig(config) };
+}
+
+// Keep git's glob rules while reading only the index and file contents of the selected commit.
+export function withPolicyCommit(root, ref, inspect) {
+  const temp = join(tmpdir(), `cad-policy-${randomUUID()}`);
+  const env = { ...localGitEnv(), GIT_INDEX_FILE: join(temp, 'index') };
+  const git = (...args) => execFileSync('git', ['-C', root, ...args],
+    { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const commit = git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim();
+  makeDir(temp);
+  try {
+    git('read-tree', commit);
+    const names = git('ls-files', '-z', '--', '.planning/config.json', POLICY_FILE, '.github/workflows').split('\0');
+    const readAt = (path) => names.includes(path) ? git('show', `${commit}:${path}`) : null;
+    const policy = readAt(POLICY_FILE);
+    const file = join(temp, 'config.json');
+    const stored = readAt('.planning/config.json');
+    if (stored !== null) writeFileNew(file, stored);
+    else if (policy !== null) {
+      // Projects with ignored planning records commit their accepted policy separately.
+      const local = readTestingPolicy(join(root, '.planning', 'config.json'));
+      writeFileNew(file, JSON.stringify({ testing: JSON.parse(policy),
+        git: { forge_provider: local.forgeProvider, forge_repo: local.forgeRepo } }));
+    }
+    const config = readTestingPolicy(file);
+    const workflows = () => names.filter((name) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(name))
+      .map((name) => normalize(readAt(name)));
+    return inspect({ commit, config, env, policy, workflows });
+  } finally { removeTree(temp); }
 }
 
 const SET_FORGE = 'run /cad-config --testing, or name the forge with config.mjs set git.forge_provider=<provider>';
@@ -135,11 +165,11 @@ function workflowTexts(root) {
 }
 
 /** Whether git tracks a file matching `glob`, asked of git so no glob parser is written here. */
-function tracksMatch(root, glob) {
+function tracksMatch(root, glob, env = localGitEnv()) {
   // the exit status answers, stdout is dropped: a listing past the 1 MiB read buffer threw and read as "no match"
   try {
     execFileSync('git', ['-C', root, 'ls-files', '--error-unmatch', '--', `:(glob)${glob}`],
-      { env: localGitEnv(), stdio: 'ignore' });
+      { env, stdio: 'ignore' });
     return true;
   } catch { return false; }
 }
@@ -183,17 +213,24 @@ function againstRef(root, ref, now) {
 
 /**
  * @param {string} root
- * @param {unknown} base
+ * @param {unknown} base @param {any} [snapshot]
  */
-function cmdCheck(root, base) {
-  const { policy, forgeProvider, unusable } = effectivePolicy(root);
-  const publish_authorized = publishAuthorized(root);
+function cmdCheck(root, base, snapshot) {
+  const { policy, forgeProvider, unusable } = effectivePolicy(root, snapshot);
   if (unusable) {
     return emit({ ok: false, ...unusable, hint: UNUSABLE_HINT, accepted: null, enforcement: 'unavailable', gate_found: null,
-      problems: [unusable.detail], publish_authorized, note: unusable.detail });
+      problems: [unusable.detail], note: unusable.detail });
   }
   if (!policy) {
-    return ok({ accepted: false, publish_authorized,
+    if (snapshot && typeof base === 'string') {
+      const previous = againstRef(root, base, fill({}));
+      if (!previous) return fail('bad-ref', `${base} does not resolve to a commit`, 'supply an existing branch or commit as --base');
+      if (previous.found) return emit({ ok: false, accepted: false, reason: 'policy-disagrees',
+        detail: 'the commit removes the testing policy accepted on the base branch',
+        hint: 'restore the committed policy and run the check again',
+        base: { ...previous, changes: [{ kind: 'disabled', name: 'testing.scope' }] } });
+    }
+    return ok({ accepted: false,
       detail: 'testing.scope is unset, so no policy was accepted and there is nothing to check', hint: NO_POLICY_HINT });
   }
   const problems = [];
@@ -205,7 +242,7 @@ function cmdCheck(root, base) {
 
   // The config against the file on disk. Whether it's really committed is git's answer, below.
   let committed = null;
-  try { committed = JSON.parse(readFileSync(join(root, POLICY_FILE), 'utf8')); } catch { /* named below */ }
+  try { committed = JSON.parse(snapshot ? snapshot.policy : readFileSync(join(root, POLICY_FILE), 'utf8')); } catch { /* named below */ }
   if (!committed || typeof committed !== 'object') {
     problems.push(`${POLICY_FILE} is missing or unreadable`);
   } else {
@@ -220,7 +257,7 @@ function cmdCheck(root, base) {
 
   const { coverage } = policy;
   for (const glob of coverage.include) {
-    if (!tracksMatch(root, glob)) problems.push(`coverage.include "${glob}" matches no tracked file`);
+    if (!tracksMatch(root, glob, snapshot?.env)) problems.push(`coverage.include "${glob}" matches no tracked file`);
   }
 
   // The config against the workflow files - GitHub Actions only.
@@ -231,9 +268,9 @@ function cmdCheck(root, base) {
   /** @type {boolean|null} */
   let gate_found = null;
   if (enforcement === 'available') {
-    const tracked = Boolean(committed) && tracksMatch(root, POLICY_FILE);
+    const tracked = Boolean(committed) && tracksMatch(root, POLICY_FILE, snapshot?.env);
     if (committed && !tracked) problems.push(`${POLICY_FILE} is not tracked by git, so CI and check --base cannot read it; commit it`);
-    const texts = workflowTexts(root);
+    const texts = snapshot ? snapshot.workflows() : workflowTexts(root);
     const named = (/** @type {string} */ s) => texts.some((t) => t.includes(normalize(s)));
     const missing = coverage.commands.filter((/** @type {string} */ c) => !named(
       c.split('{lines}').join(String(coverage.lines)).split('{branches}').join(String(coverage.branches))
@@ -249,7 +286,7 @@ function cmdCheck(root, base) {
       && policy.required_jobs.length > 0 && absent.length === 0;
   }
 
-  const answer = { accepted: true, enforcement, gate_found, problems, publish_authorized,
+  const answer = { accepted: true, enforcement, gate_found, problems, ...(snapshot ? { commit: snapshot.commit } : {}),
     ...(against ? { base: against } : {}),
     ...(enforcement === 'unavailable'
       ? { note: forgeProvider === null ? unsetForge : `git.forge_provider is ${JSON.stringify(forgeProvider)}: enforcement is GitHub Actions only, so the workflow files were not compared` }
@@ -300,11 +337,10 @@ function judgeJob(job, runs) {
 }
 
 /**
- * @param {string} dir the planning directory
  * @param {string} root
  * @param {Record<string, any>} opts
  */
-function cmdCiStatus(dir, root, opts) {
+function cmdCiStatus(root, opts) {
   const sha = typeof opts.commit === 'string' ? opts.commit : '';
   if (!/^[0-9a-fA-F]{7,40}$/.test(sha)) {
     return fail('bad-args', '--commit must be 7 to 40 hexadecimal characters',
@@ -317,17 +353,14 @@ function cmdCiStatus(dir, root, opts) {
     if (!w.ok) return;
     wait = Math.min(w.value, MAX_WAIT_S);
   }
-  /** @type {{raw: string}|null} */
-  let phase = null;
-  if (opts.phase !== undefined) {
-    const parsed = phaseGuard('ci-status', dir, opts.phase, 'ci-status --phase needs a phase number',
-      'pass --phase <N> naming the phase whose UAT.md should record the commit, or drop it',
-      're-run with one of the two spellings the detail names - nothing was read');
-    if (!parsed) return;
-    phase = parsed;
+  const local = boundedRun('git', ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], { cwd: root, timeout: 10000 });
+  let config;
+  try {
+    config = local.ok ? withPolicyCommit(root, sha, (snapshot) => snapshot.config)
+      : readTestingPolicy(join(root, '.planning', 'config.json'));
+  } catch {
+    return fail('config-unreadable', `cannot read the testing policy at ${sha}`, UNUSABLE_HINT);
   }
-
-  const config = readTestingPolicy(join(root, '.planning', 'config.json'));
   const { testing, accepted, forgeProvider, forgeRepo } = config;
   const unusable = unusableConfig(config);
   if (unusable) return fail(unusable.reason, unusable.detail, UNUSABLE_HINT);
@@ -364,31 +397,25 @@ function cmdCiStatus(dir, root, opts) {
     if (overall !== 'pending' || left <= 0) {
       const result = answer(overall, { jobs: judged || [],
         ...(judged === null ? { reason: 'gh api failed or timed out, so no check run could be read' } : {}) });
-      if (overall !== 'pass' || phase === null) return ok(result);
-      const file = join(dir, 'phases', phase.raw, 'UAT.md');
-      const text = read(file);
-      if (text === null) {
-        return emit({ ok: false, reason: 'no-uat', detail: `${file} not found, so the passing commit was not recorded`,
-          hint: 'create the phase checklist with `uat init --phase <N>` first, then re-run ci-status', ...result });
-      }
-      const uat = parseUat(text);
-      uat.fm.ci = sha.toLowerCase();
-      atomicWrite(file, renderUat(uat));
-      return ok({ ...result, recorded: true });
+      return ok(result);
     }
     sleep(Math.min(POLL_MS, left));
   }
 }
 
 /**
- * @param {string} dir the planning directory
+ * @param {string} _dir the planning directory
  * @param {string|undefined} sub
  * @param {Record<string, any>} opts
  */
-export function cmdTestPolicy(dir, sub, opts) {
+export function cmdTestPolicy(_dir, sub, opts) {
   const root = typeof opts.root === 'string' ? opts.root : process.cwd();
   if (sub === 'render') return cmdRender(root);
+  if (sub === 'check' && opts.commit !== undefined) {
+    try { return withPolicyCommit(root, opts.commit, (snapshot) => cmdCheck(root, opts.base, snapshot)); }
+    catch { return fail('bad-ref', `could not read the policy at ${opts.commit}`, 'check the commit and its policy files'); }
+  }
   if (sub === 'check') return cmdCheck(root, opts.base);
-  if (sub === 'ci-status') return cmdCiStatus(dir, root, opts);
+  if (sub === 'ci-status') return cmdCiStatus(root, opts);
   return fail('usage', 'test-policy render | check | ci-status');
 }

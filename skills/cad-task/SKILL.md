@@ -1,6 +1,6 @@
 ---
 name: cad-task
-description: "Execute a small off-roadmap task with atomic commits - inline by default, --plan for multi-step work"
+description: "Execute a small task with atomic commits - inline by default, --plan for multi-step work"
 argument-hint: "[task description] [--plan]"
 allowed-tools:
   - Read
@@ -16,9 +16,8 @@ allowed-tools:
 ---
 
 <objective>
-Do a small task now, outside the roadmap, with the protected-branch guard and
-atomic conventional commits. Inline by default; `--plan` writes a short PLAN.md
-first. Feature-sized work stops with the commands that fit the repository.
+Do a small task now, outside the sprint, in small commits. `--plan` writes a short plan
+first. Work the size of a feature isn't done here.
 </objective>
 
 <execution_context>
@@ -28,8 +27,7 @@ first. Feature-sized work stops with the commands that fit the repository.
 <process>
 Execute end-to-end.
 
-Before any question to the user, send one `PushNotification` naming the
-command, the phase or position line and what is needed, in one line under 200
-characters, and skip it when the host has no such tool
-(`references/seam-ask-user.md` has the full rule).
+Before you ask the user anything, send one `PushNotification` naming the command
+and what is needed, in one line under 200 characters. Skip it when the host has
+no such tool (`references/seam-ask-user.md`).
 </process>

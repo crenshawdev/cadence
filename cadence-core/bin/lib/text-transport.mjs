@@ -1,7 +1,7 @@
 // @ts-check
 // text-transport.mjs - every prose site that hands a seam free text, and self-verify's check 19 over them
 // the rule is in references/conventions.md: agent or repo text reaches a seam as a path, since "$(...)" runs first
-// hand-maintained: caller-derived isn't visible in the prose, "/cad-execute {N}" and "<resume pointer>" read alike
+// Each row records where the text comes from.
 // keyed on surface, flag and value because line numbers rot; an unclassified site is reported, never passed
 // only a quoted value right after the flag prescribes anything; what the scan can't delimit needs a row
 // pure: no disk or emit; the caller owns the walk and the envelope
@@ -17,17 +17,8 @@ export const CODES = Object.freeze({
   unclear: 'text-transport-unclear',
 });
 
-/**
- * The seam flags whose value is free text, each with a `--<field>-file` sibling (or the one shared `--fields-file`
- * for `uat record`'s five).
- * Flags validated against a closed enum or an integer can't carry repo prose, so a transport protects nothing there.
- * Path flags (--payload) take paths the workflow builds, which already are the file transport.
- * The test is where the value comes from, never the flag's shape.
- */
-export const TEXT_FLAGS = Object.freeze([
-  'detail', 'text', 'label', 'next',
-  'reason', 'reported', 'cause', 'fix', 'evidence', 'why',
-]);
+/** Free-text flags with a matching --<field>-file flag. */
+export const TEXT_FLAGS = Object.freeze(['detail', 'text', 'why']);
 
 /**
  * One register row. The named fields are the keys, written in the order the register has always carried them, and
@@ -47,109 +38,12 @@ const row = ({ surface, flag, value, derived, reason }) => Object.freeze(
  *   derived: boolean, reason?: string}>}
  */
 export const TEXT_TRANSPORT = Object.freeze([
-  // a trigger name and a count joined to a voice list the model composes from which reviewers ran
-  // cold-split out of review-triggers.md, and the row moved with its prescription
   row({
     surface: 'cadence-core/references/review-record.md', flag: '--detail', value: '<trigger>: <n> survivors; voices <the reviewers that actually ran>', derived: true,
   }),
-
-  // --- uat record: the free-text half of a failing item ----------------------
-  row({
-    surface: 'cadence-core/workflows/verify-walk.md', flag: '--evidence', value: '<the command and the output that settles it>', derived: true,
-  }),
-  row({ surface: 'cadence-core/workflows/verify-walk.md', flag: '--reported', value: '<verbatim reply>', derived: true }),
-  row({ surface: 'cadence-core/workflows/verify-walk.md', flag: '--reason', value: '<why>', derived: true }),
-  row({ surface: 'cadence-core/workflows/verify-failures.md', flag: '--cause', value: '<root cause>', derived: true }),
-  row({
-    surface: 'cadence-core/workflows/verify-failures.md', flag: '--fix', value: '{hash}, retest', derived: false,
-    reason: 'the workflow authors this string; its one interpolation is the hash of the commit it just made, which is hex from git and carries no shell metacharacter',
-  }),
-  row({
-    surface: 'cadence-core/workflows/verify-failures.md', flag: '--fix', value: 'routed to /cad-plan', derived: false,
-    reason: 'a literal the workflow authors, with nothing interpolated into it at all',
-  }),
-
-  // --- outcome details the workflow authors ---------------------------------
-  row({
-    surface: 'cadence-core/workflows/verify-complete.md', flag: '--detail', value: '<complete or partial>', derived: false,
-    reason: "the seam's own `uat status` result word, one of two literals this workflow reads back off an ok:true envelope",
-  }),
-  row({
-    surface: 'cadence-core/references/triage-gate-blocking.md', flag: '--detail', value: '<trigger>', derived: false,
-    reason: 'a trigger name, drawn from the closed set config.schema.json declares under review.triggers.<t> - the same class of value D-01 puts out of scope at an enum-validated flag',
-  }),
-
-  // --- cursor pointers ------------------------------------------------------
-  // The one-line "where I was", from `$ARGUMENTS` or the user's own answer.
-  row({ surface: 'skills/cad-pause/SKILL.md', flag: '--next', value: '<resume pointer>', derived: true }),
-  // the route table's first row resumes at the cursor's next action, which is the user's pause note copied forward
-  row({ surface: 'cadence-core/workflows/progress.md', flag: '--next', value: '<routed action from below>', derived: true }),
-  row({
-    surface: 'cadence-core/workflows/progress.md', flag: '--next', value: '/cad-phase add', derived: false,
-    reason: 'a literal slash command this workflow authors (D-02: the literal --next sites stay inline)',
-  }),
-  row({
-    surface: 'cadence-core/workflows/adopt.md', flag: '--next', value: '/cad-context 1', derived: false,
-    reason: 'a literal slash command this workflow authors (D-02)',
-  }),
-  row({
-    surface: 'cadence-core/workflows/new-project.md', flag: '--next', value: '/cad-context 1', derived: false,
-    reason: 'a literal slash command this workflow authors (D-02)',
-  }),
-  row({
-    surface: 'cadence-core/workflows/milestone.md', flag: '--next', value: '/cad-phase add', derived: false,
-    reason: 'a literal slash command this workflow authors (D-02)',
-  }),
-  row({
-    surface: 'cadence-core/workflows/plan.md', flag: '--next', value: '/cad-execute {N}', derived: false,
-    reason: 'a literal slash command this workflow authors, interpolating only the phase number (D-02)',
-  }),
-  row({
-    surface: 'cadence-core/workflows/context.md', flag: '--next', value: '/cad-plan {N}', derived: false,
-    reason: 'a literal slash command this workflow authors, interpolating only the phase number (D-02)',
-  }),
-  row({
-    surface: 'cadence-core/workflows/execute-close.md', flag: '--next', value: '/cad-verify <N>', derived: false,
-    reason: 'a literal slash command this workflow authors, interpolating only the phase number (D-02)',
-  }),
-  row({
-    surface: 'cadence-core/workflows/execute.md', flag: '--next', value: '/cad-execute <N>', derived: false,
-    reason: 'a literal slash command this workflow authors, interpolating only the phase number (D-02)',
-  }),
-  row({
-    surface: 'cadence-core/workflows/undo.md', flag: '--next', value: '<the redo step>', derived: false,
-    reason: 'the slash command that re-runs the phase from the status this same call sets - /cad-plan <N> after a full revert, /cad-execute <N> after a partial one - so it is the same workflow-authored routing pointer as the literal sites, written as a placeholder because the status picks which one',
-  }),
-  // the scan can't delimit this one, the value opens on one line and closes on the next, so this row settles it
-  row({
-    surface: 'cadence-core/workflows/verify-complete.md', flag: '--next', value: "<next phase's /cad-context, or /cad-milestone if this was the last - the audit gate precedes any ship>", derived: false,
-    reason: 'a literal slash command this workflow authors, chosen by whether a next phase exists (D-02)',
-  }),
-
-  // --- a story's hold: the reason is the workflow's figures or the planner's words ------
-  // build-plan.md's PHASE TOO BIG arm passes the planner's reason as --why-file, which no row is needed for; this one inline site is the over-ceiling hold
-  row({
-    surface: 'cadence-core/workflows/build-plan.md', flag: '--why', value: "<the plan's tasks against the ceiling>", derived: false,
-    reason: "the workflow composes this from two whole numbers the story size call answered, the plan's task count and the ceiling, so nothing the planner or the repository wrote reaches the shell word",
-  }),
-
-  // --- the two sites that name `--text` in order to FORBID it ---------------
-  // both already prescribe --text-file and name the inline form only to say
-  // why it isn't used; registered so the enumeration stays complete
-  row({
-    surface: 'cadence-core/workflows/execute.md', flag: '--text', value: '<item>', derived: false,
-    reason: 'the site already prescribes --text-file and names the inline form only to state what it would do to a `$(...)` in a captured item',
-  }),
-  row({
-    surface: 'skills/cad-capture/SKILL.md', flag: '--text', value: '<text>', derived: false,
-    reason: 'the site already prescribes --text-file and names the inline form only to state what it would do to a `$(...)` in a captured sentence',
-  }),
-
-  // --- the milestone label, one value at two sites --------------------------
-  // unquoted at the site, so the scan can't delimit it; this row settles it, as the value the check exists for
-  row({ surface: 'cadence-core/workflows/milestone.md', flag: '--label', value: '<label>', derived: true }),
-  // a milestone name read out of PROJECT.md, quoted into a shell word
-  row({ surface: 'skills/cad-land/SKILL.md', flag: '-m', value: '<milestone label>', derived: true }),
+  // a release tag's message goes to git tag as a file
+  row({ surface: 'cadence-core/workflows/land-publish.md', flag: '-m', value: '<version>', derived: true }),
+  row({ surface: 'cadence-core/workflows/land-after.md', flag: '-m', value: '<version>', derived: true }),
 ]);
 
 /** A watched flag, followed by neither another flag character nor a letter. */

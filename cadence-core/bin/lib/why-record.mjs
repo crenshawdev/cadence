@@ -45,12 +45,7 @@ const SEPARATOR_ROW = /^\s*\|[\s|:-]*$/;
 /** A cell boundary: a `|` the author did not escape. */
 const UNESCAPED_PIPE = /(?<!\\)\|/;
 
-/**
- * One table row's cells, trimmed, with the outer empties dropped.
- * Split on unescaped pipes, then unescape: a description with a literal `\|` (milestone-prune writes it) is one cell,
- * or a split row gets attributed to the wrong commit.
- * @param {string} line @returns {string[]}
- */
+/** Split cells before unescaping pipes so a literal pipe stays in its cell. @param {string} line @returns {string[]} */
 function cells(line) {
   const parts = line.trim().split(UNESCAPED_PIPE);
   if (parts.length && parts[0].trim() === '') parts.shift();
@@ -106,7 +101,6 @@ export function parseCommitRows(text) {
 //   task   the commit's task body names a D-NN, the narrowest true answer
 //   plan   the plan's `## Context` names one but that task's body doesn't: true of the plan, labelled that way
 //   phase  neither does, so the phase's whole decision set prints under a phase-scoped label, never an empty result
-// parseContextDecisions skips the phase-local `## Decisions` once a durable section exists: right for recall, not here
 
 /** A decision id as a context file and the plans that cite it spell it. */
 const DECISION_TOKEN = /\bD-\d+(?:\.\d+)?\b/g;
@@ -226,11 +220,7 @@ function quote(ids, decisions) {
   });
 }
 
-// the deviation edge, and the gap it has to name.
-// not parseSummarySnippets, which merges deviations with open items: an open item must never read as a deviation
-// nothing marks a deviation that refuted a decision, though the execute workflow prescribes a `corrected by` marker, so
-// entries print the phase's deviations unjoined and phase-scoped, plus `MARKER_GAP` saying the marker is absent
-// never report this edge as "none": "no deviation corrected a decision" and "nothing here can say so" differ
+// /cad-why reports deviations at phase scope when the record lacks a decision link.
 
 /** The section whose bullets are deviations and nothing else. */
 const DEVIATIONS_HEADING = '## Deviations';
@@ -241,7 +231,7 @@ export const MARKER_GAP = 'the `corrected by plan-<k> deviation:` marker '
   + 'is absent from the whole record, so no deviation below is joined to a '
   + 'decision - the edge is missing on the WRITE side, not empty here';
 
-/** Template prose, not phase content: the same two shapes parseSummarySnippets skips. */
+/** Skip template placeholders in the archived summary. */
 const PLACEHOLDER = /^(?:None\b|<)/;
 
 /**
@@ -334,11 +324,7 @@ export function parseAdjudication(text) {
   return { ok: true, baseId, headId, survivors, issues };
 }
 
-// the task-attributed declared-files edge.
-// beside parsePlanFiles, not instead: its flat union answers "do plans collide", not "which task declared this"
-// its Files arm is single-line but over a third of Files lines wrap, so this reader consumes the continuation lines
-// same normalization as that arm on purpose: a second cleaning rule is two readers disagreeing about one declaration
-// containment is `covers` alone, the predicate the overlap gate and commit-time enforcement already read
+// Keep each file declaration with its task, including wrapped lines.
 
 /** A task's declared-files line. */
 const FILES_LINE = /^\s*-\s*\*\*Files:\*\*\s*(.*)$/;
@@ -367,7 +353,7 @@ export function taskDeclaredFiles(text) {
       }
       for (const part of raw.split(',')) {
         const f = normalizeTaskItem(part);
-        // `{...}` is a template placeholder, the skip `parsePlanFiles` takes.
+        // Skip template placeholders.
         if (f && !f.startsWith('{') && !files.includes(f)) files.push(f);
       }
     }

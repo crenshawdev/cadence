@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // @ts-check
-// worktree-base.mjs - preflight for parallel /cad-execute (#68): reads the host's `worktree.baseRef` and judges it.
+// worktree-base.mjs - preflight for a side-by-side build (#68): reads the host's `worktree.baseRef` and judges it.
 // The default `fresh` forks from the remote branch, so unpushed plan files are missing and executors halt `blocked`.
 // Read-only, always: the setting is the user's, and silently editing it would be worse than what this guards.
 // Cascade, highest first: managed policy, project settings.local.json, project settings.json, then the user's.
@@ -83,12 +83,12 @@ function resolveBaseRef(dir) {
     if (found === null) continue;
     if (found === SAFE_BASE_REF) {
       emit({ ok: true, baseRef: found, source: file, parallelSafe: true,
-        reason: 'head: worktrees fork from the local HEAD, so this phase\'s unpushed CONTEXT and PLAN files are in them' });
+        reason: 'head: worktrees fork from the local HEAD, so they include local sprint commits' });
       return;
     }
     if (found === DEFAULT_BASE_REF) {
       emit({ ok: true, baseRef: found, source: file, parallelSafe: false,
-        reason: 'fresh: worktrees fork from the remote default branch, so unpushed CONTEXT and PLAN files are missing from them - set worktree.baseRef to "head" (/cad-config offers it) or run sequentially' });
+        reason: 'fresh: worktrees fork from the remote default branch, so they can lack local sprint commits - set worktree.baseRef to "head" (/cad-config offers it) or run sequentially' });
       return;
     }
     emit({ ok: true, baseRef: found, source: file, parallelSafe: false,
@@ -97,7 +97,7 @@ function resolveBaseRef(dir) {
   }
 
   emit({ ok: true, baseRef: DEFAULT_BASE_REF, source: 'default', parallelSafe: false,
-    reason: 'unset everywhere in the settings cascade, so the "fresh" default applies: worktrees fork from the remote default branch and lack this phase\'s unpushed CONTEXT and PLAN files - set worktree.baseRef to "head" (/cad-config offers it) or run sequentially' });
+    reason: 'unset everywhere in the settings cascade, so the "fresh" default applies: worktrees fork from the remote default branch and can lack local sprint commits - set worktree.baseRef to "head" (/cad-config offers it) or run sequentially' });
 }
 
 // --- dispatch ----------------------------------------------------------------

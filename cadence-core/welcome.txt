@@ -1,0 +1,9 @@
+New to Cadence? Run /cadence:cad-agile in your project to start.
+After that, /cadence:cad-next takes the next step each time you run it.
+
+In this release, the agent contracts and the /cad-next workflows match
+the scripts they call. A plan that needs a file outside its story's
+lease now gets it, instead of stopping to ask you.
+
+Full changelog:
+https://github.com/crenshawdev/cadence/blob/main/CHANGELOG.md

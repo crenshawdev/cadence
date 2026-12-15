@@ -20,13 +20,17 @@ import { isPlainObject } from './text-util.mjs';
  * @typedef {{planning: string, repo: () => string | null, count: (range: {first: string, last: string}) => {count: number} | {unread: string}}} Reads
  */
 
-const MARKS = /** @type {const} */ (['refuted', 'fixed', 'survived', 'deferred']);
+const MARKS = ['refuted', 'fixed', 'survived', 'open', 'advisory'];
 
-/** @param {Record<string, any>[]} fires the findings of these fires, counted by mark; a finding with no ruling (an advisory review's) is none of the four and is left out */
 function tally(fires) {
-  /** @type {Record<string, number>} */
-  const counts = { refuted: 0, fixed: 0, survived: 0, deferred: 0 };
-  for (const f of fires) for (const x of f.findings) if (MARKS.includes(x.mark)) counts[x.mark]++;
+  const counts = { refuted: 0, fixed: 0, survived: 0, open: 0, advisory: 0 };
+  for (const fire of fires) {
+    if (fire.replaced) continue;
+    for (const x of fire.findings) {
+      const mark = x.mark === 'raised' ? 'advisory' : x.mark;
+      if (MARKS.includes(mark)) counts[mark]++;
+    }
+  }
   return counts;
 }
 
@@ -61,7 +65,7 @@ export function retroEvidence(agile, id, reads) {
   for (const s of review.stories) {
     const got = readStory(agile, s.id);
     if (got.ok === false) return got;
-    const mine = s.fires.filter((f) => f.phase === sprintKey);
+    const mine = s.fires.filter((f) => f.phase === sprintKey || (!f.phase && f.source === 'advisory'));
     // a send-back cleared the live build off the record and kept it in `went_back`: the Evidence shows what this sprint built and checked
     const gone = got.record.went_back.find((w) => w.sprint === review.sprint);
     const [no_commit, acceptance, range] = gone === undefined ? [s.no_commit, s.acceptance, got.record.range] : [gone.no_commit, checks(got.record.acceptance, gone.result), gone.range];
@@ -82,7 +86,8 @@ const no = (detail, reason) => ({ ok: false, reason, detail });
 const texts = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
 
 /** @param {unknown} c */
-const isTally = (c) => isPlainObject(c) && MARKS.every((m) => Number.isInteger(c[m]));
+const isTally = (c) => isPlainObject(c) && (MARKS.every((m) => Number.isInteger(c[m]))
+  || ['refuted', 'fixed', 'survived', 'deferred'].every((m) => Number.isInteger(c[m])));
 
 /**
  * Whether a Change next entry's `repeats` is shaped as a link to an earlier lesson (D-14): exactly a sprint number and a position counted from 1. Whether it names a lesson that exists is the promotion's test.
@@ -96,14 +101,15 @@ export function validLink(v) {
 
 const RULE_KEYS = ['text', 'sprint', 'lesson', 'repeats', 'commit'];
 
-/** What a rules file holds wrong, or null: `{rules: [...]}`, each rule exactly its five fields and none twice for one lesson. Kept in step with the check `sprint promote` makes before it writes. @param {unknown} rec */
+/** Each lesson can have only one rule. */
 function rulesProblem(rec) {
   if (!isPlainObject(rec) || Object.keys(rec).length !== 1 || !Array.isArray(rec.rules)) return 'is not {rules: [...]}';
   /** @type {Set<string>} */
   const seen = new Set();
   for (const [i, r] of rec.rules.entries()) {
     const at = `rule ${i + 1}`;
-    if (!isPlainObject(r) || Object.keys(r).length !== RULE_KEYS.length || !RULE_KEYS.every((k) => k in r)) return `${at} is not an object of exactly ${RULE_KEYS.join(', ')}`;
+    if (!isPlainObject(r) || !RULE_KEYS.every((k) => k in r) || Object.keys(r).some((k) => !RULE_KEYS.includes(k) && k !== 'repo')) return `${at} has invalid fields`;
+    if ('repo' in r && (typeof r.repo !== 'string' || r.repo.split('/').some((s) => !s || s === '.' || s === '..'))) return `${at} has an invalid repository`;
     if (typeof r.text !== 'string' || r.text.trim() === '') return `${at} holds no text`;
     if (typeof r.sprint !== 'number' || !validSprintNumber(r.sprint) || !Number.isSafeInteger(r.lesson) || r.lesson < 1) return `${at} names no sprint and position`;
     if (!validLink(r.repeats)) return `${at} holds no link to the lesson it repeats`;
@@ -189,7 +195,7 @@ export function readStored(agile, n) {
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /** @param {Record<string, number>} c */
-const countsLine = (c) => MARKS.map((m) => `${c[m]} ${m}`).join(', ');
+const countsLine = (c) => [...MARKS, 'deferred'].filter((m) => m in c).map((m) => `${c[m]} ${m}`).join(', ');
 
 /** The Evidence as lines for people. @param {Record<string, any>} e @returns {string[]} */
 function evidenceLines(e) {

@@ -1,59 +1,35 @@
-# cad-config risk surfaces (cold branch)
+# /cad-config: risk surfaces
 
-Loaded from config.md's **Risk surfaces** arm.
+Part of `config.md`. Changes which kinds of change get a review before they count as
+done. The answer in force is never lost by looking.
 
-## Risk surfaces (`--surfaces`)
-
-The first fire asks once which of the eight risk surfaces the blocking
-`risk_surface` trigger fires on; this arm is the way back to that question, and
-re-entering it must never cost the user the answer they already gave.
-
-1. Read the effective answer through `workflows/config.md`'s **Validation seam**:
+1. Read it. Null means nobody has answered, and all eight count:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.triggers.risk_surface.surfaces
    ```
 
-   Never a raw read of `.planning/config.json` for a workflow value: this read is
-   none of the three exceptions `workflows/config.md`'s **Validation seam**
-   lists. A `null` value means nobody has answered and all eight stand.
-
-2. Scan the structure for what it evidences NOW:
+2. Look at the project, passing what is answered, and leaving `--answered` out when that is
+   null or empty:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" detect-surfaces --root . --answered <a,b,c>
    ```
 
-   `--answered` carries step 1's answered set, comma-separated. DROP the flag
-   entirely when step 1 returned `null` or an empty list.
+3. Show both. Call out every evidenced category the answered set does not contain, with the
+   `signal` that shows it. `inconclusive: true` means the project's layout says nothing
+   either way, which is not the same as no risk.
 
-3. Show the two SIDE BY SIDE before asking anything - the answered set, and each
-   category the envelope's `evidenced` names with its `signal` string - and call
-   out every evidenced category the answered set does not contain. When the scan
-   reports `inconclusive: true`, say plainly that the structure evidences nothing
-   either way rather than reporting it as a clean bill, and the recommendation
-   stays all eight.
+4. Ask, with the eight meanings from
+   `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/risk-surface.md` beside the question
+   (`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/seam-ask-user.md`). The call's `options`
+   are the choices, at most four options per question, in the order they come, each with
+   its `reason`. The first is labelled `(recommended)`. The label is never a pre-selection,
+   and the seam still blocks.
 
-4. Ask through the ask-user seam
-   (`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/seam-ask-user.md`),
-   rendering the envelope's `options` array in the order it arrives: at most
-   four options per
-   question, the first labelled `(recommended)`, and that label is a display
-   convention and never a pre-selection - the user still chooses and the seam
-   still blocks. Each option's own `reason` is what it states beside it, and
-   this step composes no options of its own. Carry the LEGEND with the question:
-   read the eight one-line category definitions from
-   `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/risk-surface.md` and present
-   them verbatim as the question's context. Say plainly that keeping the current
-   answer and declining are both valid answers.
+   - header: "Risky areas"
+   - question: "Which kinds of change should get an extra review?"
 
-5. Write ONLY on an explicit pick, through `workflows/config.md`'s **Validation seam**,
-   at the repo layer:
-
-   ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set 'review.triggers.risk_surface.surfaces=["secrets","destructive"]'
-   ```
-
-   A decline calls no `set` and edits no file, so `.planning/config.json` stays
-   byte-identical and the existing answer survives. Nothing on this arm writes a
-   default and nothing re-asks on its own.
+5. When the pick is the answer already in force, or the user declines, write nothing and say
+   that it stays. Otherwise save the picked option's `surfaces` as **Saving** in `config.md`
+   says, under `review.triggers.risk_surface.surfaces`.

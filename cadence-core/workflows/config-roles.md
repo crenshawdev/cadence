@@ -1,198 +1,108 @@
-# cad-config roles interview and stakes migration (cold branch)
+# /cad-config: models and effort
 
-Loaded from config.md's **Roles interview** and **Stakes migration** arms, by
-`/cad-new-project` and `/cad-adopt` at setup, and by the spawn-agent seam on a
-retired-key warning.
+Part of `config.md`. Each of Cadence's five roles has a model and an effort it starts at.
+Every question carries what is in force, so the user can keep it.
 
 ## Roles interview (`--roles`)
 
-Thirteen questions: a model and a start rung for each of the six roles, then
-one about the risk floor. `roles.<role>.model` and `roles.<role>.effort` are the
-whole answer, so the questions are the documentation.
+### 1. Which file
 
-### 1. Which layer this run writes
+Look whether the user's own file has any roles set, since that decides what this run writes:
 
-Read the user-global file (`~/.claude/cadence/config.json`, or wherever
-`CADENCE_GLOBAL_CONFIG` points) raw, for the PRESENCE of a `roles` key only -
-one of the three raw-read exceptions `workflows/config.md`'s **Validation seam**
-lists, since `config.mjs get` merges the layers and cannot say which one HOLDS a
-key.
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" layers --group "Models and effort"
+```
 
-- **First run** - that file has no `roles` key, or does not exist. Ask all
-  thirteen. Write all twelve values plus the floor answer in ONE
-  `config.mjs set --global`, whatever the user picked.
-- **Any later run** - `/cad-config --roles` in a repository, or the confirmation
-  the two init workflows run once the global layer is populated. Show the twelve
-  values in force with their layer labels (the two-label rule of `workflows/config.md`'s walk) and write
-  ONLY the diffs, through a plain `config.mjs set`, into `.planning/config.json`.
-  A pick equal to the value in force writes nothing here.
-- **`--roles --global`** - the full thirteen again, against the user-global
-  layer, with `config.mjs set --global`.
+- **No role has a value in the user's file,** or `--global` was given: the answers go to the
+  user's file, all ten, whatever was picked.
+- **Otherwise** they go to this project's file, and only the ones that changed.
 
-Name the file the write landed in, by path, before the run ends.
+Say which file it is before asking.
 
-### 2. The four calls
+### 2. The questions
 
-Ask through the ask-user seam
-(`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/seam-ask-user.md`), whose caps
-make this four calls, in rung-map order:
+Three calls (`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/seam-ask-user.md`): model and
+effort for `cad-planner` and `cad-verifier`, then for `cad-reviewer` and `cad-executor`, then
+for `cad-plan-checker`, with the risk question below.
 
-1. `cad-planner` model, `cad-planner` effort, `cad-assumptions-analyzer` model,
-   `cad-assumptions-analyzer` effort.
-2. `cad-verifier` model, `cad-verifier` effort, `cad-reviewer` model,
-   `cad-reviewer` effort.
-3. `cad-executor` model, `cad-executor` effort, `cad-plan-checker` model,
-   `cad-plan-checker` effort.
-4. The risk floor.
-
-Every question carries a default: the value in force, listed FIRST and labelled
-by the two-label rule of `workflows/config.md`'s walk - `(current)` when the
-layer being written already holds it, `(in force)` when it is inherited, and an
-inherited option's `description` opens by saying so.
-
-### 3. The model question, per role
-
-Ask the role's question, word for word:
+**Model,** word for word:
 
 - `cad-planner`: "Which model writes your plans? Everything built later follows them, so a stronger model costs more here and saves rework later."
-- `cad-assumptions-analyzer`: "Which model lists what a phase assumes, before any plan exists? It runs only when you choose to have the code read, at most once a phase, and a stronger one catches a wrong premise early."
-- `cad-verifier`: "Which model checks whether a phase met its goal, not just whether its tasks ran? It runs only when the deeper check is on, and a stronger one misses less."
+- `cad-verifier`: "Which model checks each built story against its acceptance lines? A stronger one misses less."
 - `cad-reviewer`: "Which model runs the Claude reviewer? If you use it, it runs on every review, so a cheaper model saves the most and a stronger one catches more."
-- `cad-executor`: "Which model writes the code, one run per plan? It is the largest cost in a phase, so a cheaper model saves the most and a stronger one makes fewer mistakes."
+- `cad-executor`: "Which model writes the code, one run per story? It is the largest cost in a sprint, so a cheaper model saves the most and a stronger one makes fewer mistakes."
 - `cad-plan-checker`: "Which model checks each plan before any code is written? It runs only when plan checking is on, and the work is short, so a cheaper model often does."
 
-Options, in this order, up to the cap of four:
+The choices are the session's model ("use whatever model you are running", saved as
+`null`), `opus` ("strongest, costs the most"), `sonnet` ("in the middle, and most work fits
+here") and `haiku` ("cheapest, least capable"). Put the one in force first, labelled
+`(current)` when this file holds it and `(in force)` when it comes from elsewhere. When it is
+another name, it takes the place of the one least like it, and the last description names
+what was left out, as "reachable via `Other`". Name `fable` there too, with its conditions: it
+needs 30-day data retention and refuses some security review work.
 
-1. **The value in force**, labelled `(current)` or `(in force)`. When no layer
-   sets it, that value is `null` and its description is "use your session's
-   model".
-2. `opus` - "strongest, costs the most".
-3. `sonnet` - "in the middle; most work fits here".
-4. `haiku` - "cheapest, least capable".
+A typed name is saved as it is. One this session can't use still runs, on the session's
+model, with a warning, so read the saved name back to the user.
 
-Never list the value in force twice; the remaining options fill the slots. Do
-not offer `fable` outright: name it in the last option's `description` as
-reachable via `Other`, with the reason that choosing it asserts something about
-your own organisation (it needs 30-day data retention, and it refuses some
-security review work).
+**Effort,** for each role in turn: "How hard should the {planner | verifier | Claude reviewer
+| executor | plan checker} work when it starts? If the setting Retry a failure at higher
+effort is on, a failed try retries one step harder."
 
-`Other` goes into config exactly as typed; the key is a string, so nothing
-rejects an unknown name. Pass it through step 6's file, never inline, and echo
-`config.mjs set`'s `changed` array back so the exact string is on screen as it
-lands. A model the host does not accept still resolves `ok:true` and dispatches
-with NO model parameter, naming the string in the resolve's `warnings[]`.
+The choices are `low` ("light thinking, fastest"), `medium` ("moderate thinking"), `high`
+("deep thinking"), `xhigh` ("very deep thinking, slower"), `max` ("the deepest thinking,
+slowest and costliest") and the role's default, saved as `null`. Offer the one in force first
+and the three likeliest, and name the rest as "reachable via `Other`".
 
-### 4. The effort question, per role
+**The plan review.** A story whose files touch a risky area has its plan review made
+blocking. Ask:
 
-Ask the role's question, word for word:
+- header: "Risky plans"
+- question: "Which risky areas should not make a story's plan review blocking? The review of the actual changes still runs."
+- options:
+  - "Leave it as it is (recommended) - areas already skipped stay skipped"
+  - "Choose areas to skip - you pick them next"
 
-- `cad-planner`: "How hard should the planner work when it starts? If the setting Retry a failure at higher effort is on, a failed try retries one step harder."
-- `cad-assumptions-analyzer`: "How hard should the assumptions analyzer work when it starts? If the setting Retry a failure at higher effort is on, a failed try retries one step harder."
-- `cad-verifier`: "How hard should the verifier work when it starts? If the setting Retry a failure at higher effort is on, a failed try retries one step harder."
-- `cad-reviewer`: "How hard should the Claude reviewer work when it starts? If the setting Retry a failure at higher effort is on, a failed try retries one step harder."
-- `cad-executor`: "How hard should the executor work when it starts? If the setting Retry a failure at higher effort is on, a failed try retries one step harder."
-- `cad-plan-checker`: "How hard should the plan checker work when it starts? If the setting Retry a failure at higher effort is on, a failed try retries one step harder."
+After "Choose areas to skip", ask which, as multi-selects over two questions of four, with
+what each one means from `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/risk-surface.md`, and
+the ones skipped now named in the question. The picked list replaces the old one.
 
-The rung is where the role STARTS; `model.escalate_on_failure` re-dispatches a
-failed attempt one rung higher, holding at the top.
+### 3. Save
 
-The six values - `low`, `medium`, `high`, `xhigh`, `max` and `null` - take the
-rule `workflows/config.md`'s walk states for `review.triggers.<t>.gate`: show
-the rung in force plus the three the user is most likely to want, and name every
-omitted rung in the last option's `description` with the words "reachable via
-`Other`". The descriptions are: `low` "light thinking, fastest", `medium`
-"moderate thinking", `high` "deep thinking", `xhigh` "very deep thinking,
-slower", `max` "the deepest thinking, slowest and costliest", and `null` "use
-the default for this role".
+Do **Saving** in `config.md`. The risk answer is a setting of its own,
+`review.triggers.risk_surface.waive_routing_floor`: save it in this project's file, in a call
+of its own, and only when areas were picked. Name each file that was written. With no change,
+write nothing.
 
-`null` means the key does not pin the rung and the schema default decides; it
-is how a repo layer un-pins a global one.
+## Stakes migration
 
-### 5. The floor question
+`stakes` was one level that set every role's model and effort. Nothing reads it any more, and
+its value has to be turned into the ten settings before it is removed.
 
-One question, not per role. Ask it word for word:
+1. Read both files for a top-level `stakes`, each by itself. This is the one time they are
+   read directly, because the question is which file holds it.
+2. Turn the value of each file that has one into ten settings for that same file:
 
-"Which risky areas should not make a phase's plan review blocking or turn on the deeper check? The review of the actual changes still runs."
-
-A plan Cadence could not read raises the bar too. No role's model or rung
-moves; what you just set is what dispatches.
-
-Carry the eight category definitions from
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/risk-surface.md` as the
-question's context, exactly as `workflows/config-surfaces.md` does.
-
-Options:
-
-1. **Leave it as it is** `(recommended)` - "Changes nothing. Areas already
-   skipped in your config stay skipped, and with none skipped every risky area
-   keeps the blocking plan review and the deeper check." Writes nothing, and
-   leaves any waiver already on disk in place.
-2. **Choose areas to skip** - "The areas you pick no longer make the plan review
-   blocking or turn on the deeper check. The review of the actual changes still
-   runs." Writes `review.triggers.risk_surface.waive_routing_floor` with the
-   picked categories. It does NOT turn off the `risk_surface` review of the
-   diff.
-
-The answer never affects `cad-planner` or `cad-assumptions-analyzer`, which
-dispatch before a plan exists.
-
-### 6. Writing
-
-Collect every diff and apply it in ONE `config.mjs set` (or `set --global`)
-through `workflows/config.md`'s **Validation seam**. Each value typed through
-`Other` goes as JSON to its own file in a directory this run made, passed as
-`<key>="$(cat <path>)"` (`references/conventions.md`, Caller-derived text):
-
-```
-D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "$D"
-```
-
-Then show the seam's `changed` array back and name the file it wrote to.
-
-## Stakes migration (a retired routing key is still on disk)
-
-The single `stakes` level is retired, nothing routes from it, and
-`config.mjs validate` refuses a file that still carries it. The only trigger is
-a `config.mjs get` or `route.mjs resolve` envelope carrying the retired-key
-warning that names it. Do not relay the warning and carry on: run the
-migration, then re-issue the command that produced it.
-
-1. Read `.planning/config.json` and the user-global file RAW, each on its own,
-   for a top-level `stakes` key - the third raw-read exception
-   `workflows/config.md`'s **Validation seam** lists.
-
-2. Expand EACH layer that holds the key against its OWN value: the global
-   file's level becomes the global roles block, the repository file's level the
-   repository roles block. Never write one expansion to both layers, and never
-   write a layer that does not hold the key.
-
-   | Was | Model, per role | Start rung, per role |
+   | Was | Models | Effort |
    |---|---|---|
-   | `solo` | `sonnet` for all six | planner `high`, analyzer `high`, verifier `high`, reviewer `medium`, executor `high`, plan checker `low` |
-   | `shipped` | `opus` for all six except the plan checker, which is `sonnet` | planner `high`, analyzer `high`, verifier `medium`, reviewer `high`, executor `high`, plan checker `medium` |
-   | `critical` | `opus` for all six | `xhigh` for all six |
+   | `solo` | `sonnet` for all five | planner, verifier and executor `high`, reviewer `medium`, plan checker `low` |
+   | `shipped` | `opus`, and `sonnet` for the plan checker | planner, reviewer and executor `high`, verifier and plan checker `medium` |
+   | `critical` | `opus` for all five | `xhigh` for all five |
 
-3. Show the twelve values PER LAYER before writing anything - "your machine-wide
-   `solo` becomes these twelve; this repository's `critical` becomes these
-   twelve" - then run the **Roles interview**'s thirteen questions so the user
-   confirms or adjusts each one, with the value in force starting at the
-   expanded row.
+3. Show the ten for each file and ask:
 
-4. Write each layer's own answers as the **Roles interview**'s step 6 does -
-   `config.mjs set --global …` for the user file, plain `config.mjs set …` for
-   the repository file - then remove the key from each layer step 1 found it in,
-   running only that layer's line:
+   - header: "Roles"
+   - question: "Your old setting `stakes` is retired. These ten settings do what it did. Save them in {file}?"
+   - options:
+     - "Save them as shown (recommended)"
+     - "Change some - you go through the questions, starting from these"
+
+4. Save all ten in that file, the ones the user kept as shown included, as **Saving** in
+   `config.md` says. Only when that answered `ok:true`, remove the old key from the same file:
 
    ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset stakes
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset stakes --global
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset [--global] stakes
    ```
 
-   Report the files actually edited.
-
-5. Say in ONE line what did NOT come across: the review gates, the cross-model
-   reviewer tiers and efforts, and whether the deep verify pass ran. They now
-   come from `cadence-core/config.schema.json`'s defaults; a project that wants
-   other values sets `review.triggers.<t>.gate`, `review.triggers.<t>.tier` and
-   `review.triggers.<t>.effort` in the walk. The deep pass now runs when the
-   risk floor raises, with `workflow.verifier` still its off switch.
+5. Say which files changed, and that the review settings didn't come across: the gates, and
+   the outside reviewers' tiers and efforts, are at their defaults unless set by name. Then
+   run the command that brought you here again.

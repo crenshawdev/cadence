@@ -1,27 +1,24 @@
 // @ts-check
-// planning/lease-check.mjs - `lease-check`: the file lease a plan declares, enforced at the commit step
+// planning/lease-check.mjs - `lease-check`: the file lease a story declares, enforced at the commit step
 // repoRel, splitNul and parseStagedNameStatus live here because this handler is their only caller
 // prose-agreement.test.mjs reads this file's bytes for the `undeclared-files` reason at its emitting site
 'use strict';
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join, relative, resolve as resolvePath, sep } from 'node:path';
-import { RISK_DIFF_MAX_BUFFER, fail, intFlag, phaseGuard, ok, read } from './core.mjs';
-import { CENSUSES, censusesAtRisk } from '../lib/census-registry.mjs';
-import { quotePath } from '../lib/codemap-facts.mjs';
+import { readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
+import { ARGV, RISK_DIFF_MAX_BUFFER, fail, ok } from './core.mjs';
+import { agileDir, sprintFile, sprintNumberOfDir, storyIdOfFile } from '../lib/agile-paths.mjs';
+import { extendLease } from '../lib/agile-records.mjs';
+import { CENSUSES } from '../lib/census-registry.mjs';
 import { covers } from '../lib/lease-grammar.mjs';
 import { nestedRepoOf } from '../lib/nested-repos.mjs';
 import { localGitEnv } from '../lib/publish-authorization.mjs';
-import { parsePlanFiles } from '../lib/planning-files.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
-import { phaseReportsDir } from '../lib/planning-store.mjs';
-import { storyRecordFiles } from '../lib/phase-plans.mjs';
-import { judgeSprintStory, onAgilePath } from '../lib/project-homes.mjs';
-import { isReportName } from '../lib/report-rotation.mjs';
+import { storyRecordFiles } from '../lib/story-files.mjs';
+import { judgeSprintStory } from '../lib/project-homes.mjs';
 import { appendEvent } from '../lib/trace.mjs';
 import { emit } from '../lib/seam-io.mjs';
-import { invalidHint } from './state-import.mjs';
 
 // the `files:` list is what the parallel gate proves independence from; an unnamed staged path voids it
 // a seam, not a Write/Edit hook: a hook can't tell which plan is writing, and a misfiring rail gets deleted
@@ -53,11 +50,22 @@ function splitNul(buf) {
   return fields;
 }
 
+/** @param {Buffer} raw */
+function quotePath(raw) {
+  let s = '';
+  for (const b of raw) {
+    if (b === 0x22 || b === 0x5c) s += `\\${String.fromCharCode(b)}`;
+    else if (b >= 0x20 && b < 0x7f) s += String.fromCharCode(b);
+    else s += `\\${b.toString(8).padStart(3, '0')}`;
+  }
+  return `"${s}"`;
+}
+
 /**
  * Parse a `git diff --cached --name-status -z -M` stream into staged entries.
  * Records are NUL-separated fields, not lines: `R` (rename) and `C` (copy) take two paths, every other status one.
  * Takes a buffer split on 0x00, since decoding first folds invalid UTF-8 onto U+FFFD and merges two paths into one.
- * Paths that don't round-trip come back under `unrepresentable`, in git's `core.quotePath` spelling, as lib/codemap-facts.mjs writes it, for the caller to refuse.
+ * Paths that don't round-trip are listed under `unrepresentable` in Git's `core.quotePath` spelling.
  * Returns null on a truncated or unparseable stream, which the caller turns into `no-staged-set`.
  *
  * @param {Buffer} out
@@ -116,135 +124,60 @@ function censusesApply(root) {
   }
 }
 
-/**
- * The agile path's lease: a sprint and a story, a file each, standing where --phase and --plan do. Null when neither flag came;
- * a refusal is emitted here and comes back `refused`. The one home of these three sentences.
- * @param {string} dir @param {any} opts
- * @returns {{refused: boolean, sprint: string, story: string} | null}
- */
-function storyScope(dir, opts) {
-  if (opts.sprint === undefined && opts.story === undefined) return null;
-  for (const flag of ['phase', 'plan']) {
-    if (opts[flag] !== undefined) {
-      fail('bad-args', `lease-check --sprint and --story take the place of --phase and --plan, so --${flag} can't be given with them`,
-        'name the lease by its sprint and story files or by --phase and --plan, never both - nothing was read');
-      return { refused: true, sprint: '', story: '' };
-    }
+/** @param {string} dir @param {string} sprint @param {string} story @param {string} top @param {string[]} paths */
+function addFiles(dir, sprint, story, top, paths) {
+  const agile = agileDir(dir);
+  const n = sprintNumberOfDir(basename(dirname(sprint)));
+  const id = storyIdOfFile(basename(story));
+  if (n === null || id === null || resolvePath(dir, sprint) !== resolvePath(sprintFile(agile, n))) {
+    return { ok: /** @type {const} */ (false), reason: 'bad-args', detail: 'lease-check --add needs the sprint and story records' };
   }
-  const judged = judgeSprintStory(dir, opts.sprint, opts.story);
-  if (judged.ok === false || judged.story === undefined) {
-    fail('bad-args', `lease-check ${judged.ok === false ? judged.reason : '--sprint needs --story, the story whose lease is checked'}`,
-      'name a plain file inside the agile folder for each, with no space or comma in its path, and give --story with'
-      + ' --sprint - nothing was read');
-    return { refused: true, sprint: '', story: '' };
-  }
-  return { refused: false, sprint: judged.sprint ?? '', story: judged.story };
+  const env = localGitEnv();
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const main = git(top, 'worktree', 'list', '--porcelain', '-z').split('\0')[0].slice('worktree '.length);
+  const linked = realpathSync(main) !== realpathSync(top);
+  return extendLease(agile, id, n, paths, (path) => {
+    const hit = nestedRepoOf(main, path);
+    if (hit.ok === false) return { ok: false, reason: 'no-staged-set', detail: hit.detail };
+    if (hit.repo && linked) return { ok: false, reason: 'needs-main-tree', detail: `${path} is in ${hit.repo}, which must be built in the main tree` };
+    return hit;
+  }, (repo) => {
+    const cwd = join(main, repo);
+    if (git(cwd, 'rev-parse', '--show-prefix')) return { ok: false, reason: 'bad-repo', detail: `${repo} is not a repository root` };
+    try { return { ok: true, sha: git(cwd, 'rev-parse', '--verify', 'HEAD^{commit}') }; }
+    catch (e) { return { ok: false, reason: 'clone-no-commit', detail: `${repo} has no readable HEAD to start a range: ${redactUrl(e && e.message ? e.message : String(e))}` }; }
+  });
 }
 
 function cmdLeaseCheck(dir, opts) {
-  const agile = storyScope(dir, opts);
-  if (agile && agile.refused) return;
-  // the dispatch door lets this call through on an agile project for the story form, so the old path's form is refused here
-  if (!agile && onAgilePath(dir)) {
-    return fail('agile-path', 'lease-check --phase is the old path\'s form, and this project is on the agile path', invalidHint('agile-path'));
+  const judged = judgeSprintStory(dir, opts.sprint, opts.story);
+  if (judged.ok === false || judged.sprint === undefined || judged.story === undefined) {
+    return fail('bad-args', `lease-check ${judged.ok === false ? judged.reason : 'needs --sprint <file> and --story <file>, the story whose lease is checked'}`,
+      'name a plain file inside the agile folder for each, with no space or comma in its path, and give --story with'
+      + ' --sprint - nothing was read');
   }
-  // the tree-aware collision check runs before any phase-directory read; `phases/1.10/` stays addressable
-  const parsedPhase = agile ? { raw: agile.sprint, value: agile.sprint } : phaseGuard('lease-check', dir, opts.phase, 'lease-check needs --phase <N>',
-    'pass --phase <N> for the phase the plan being committed belongs to, then re-run',
-    're-run with one of the two spellings the detail names - nothing was read');
-  if (!parsedPhase) return;
-  const parsedPlan = agile ? { ok: true, value: agile.story } : intFlag(opts.plan, null, 'lease-check needs --plan <k>',
-    'pass --plan <k>, the number in PLAN-<k>.md - 1 for a bare PLAN.md - then re-run');
-  if (!parsedPlan.ok) return;
-  const n = parsedPhase.value;
-  const k = parsedPlan.value;
-  // the root is the planning dir's parent on both arms, so plan-time spawns no git; the census table is Cadence's own
+  const { sprint, story } = judged;
+  // the census table is Cadence's own, so it applies only where the project is Cadence
   const applyCensuses = censusesApply(resolvePath(dir, '..'));
-
-  // `k` is the number in PLAN-<k>.md, and 1 for a bare PLAN.md, same as the executor's report path
-  // the phase dir is the caller's own spelling: 1.10 once leased against `phases/1.1/PLAN.md`
-  // a story's lease is its own JSON record, so it has no phase directory and no bare-file fallback
-  const pdir = join(dir, 'phases', parsedPhase.raw);
-  let planFile = agile ? join(dir, agile.story) : join(pdir, `PLAN-${k}.md`);
-  let declared;
-  let issues = [];
-  if (agile) {
-    // D-10: the story's record is read through the library, never parsed here; a record that doesn't read has no lease to measure
-    const got = storyRecordFiles(dir, agile.story);
-    if (got.ok === false) {
-      const planPath = planFile.split(sep).join('/');
-      return emit({
-        ok: false,
-        reason: 'unparsed-lease',
-        phase: n,
-        plan: k,
-        plan_file: planPath,
-        detail: got.detail,
-        hint: `make ${planPath} read as a valid story record - this gate measures the files list in it,`
-          + ' and a record that does not read is no lease - then re-run this check',
-      });
-    }
-    declared = got.files;
-  } else {
-    let text = read(planFile);
-    if (text === null && k === 1) {
-      planFile = join(pdir, 'PLAN.md');
-      text = read(planFile);
-    }
-    if (text === null) return fail('no-plan', `no PLAN-${k}.md or PLAN.md under ${pdir}`, `/cad-plan ${parsedPhase.raw}`);
-    ({ files: declared, issues } = parsePlanFiles(text));
-  }
-  const frontmatter = issues.length ? { frontmatter_issues: issues } : {};
-
-  // plan-time asks before an executor runs whether the declared work moves a count whose holder the plan never named
-  // no git and no staged set on this arm, so it carries no `no-staged-set` rule: that's about the staged side
-  // fails closed on a lease it couldn't read: an empty file list looks like nothing at risk, so two signals cover it
-  // two reason tokens, not one with a field: execute.md's choose_path reads `frontmatter_issues` and an empty set apart
-  // an empty declared set refuses only where a lease exists: `/cad-task` plans have no frontmatter
-  if (opts['plan-time']) {
+  const planFile = join(dir, story);
+  // D-10: the story's record is read through the library, never parsed here; a record that doesn't read has no lease to measure
+  const got = storyRecordFiles(dir, story);
+  if (got.ok === false) {
     const planPath = planFile.split(sep).join('/');
-    const base = {
-      phase: n,
-      plan: k,
-      plan_file: planPath,
-      declared: declared.length,
-      ...frontmatter,
-    };
-    if (issues.length) {
-      return emit({
-        ok: false,
-        reason: 'unparsed-lease',
-        ...base,
-        hint: `repair ${planPath}'s frontmatter - each entry in frontmatter_issues`
-          + ' names a line that could not be read, and the files: list this gate'
-          + ' measures is whatever survived it - then re-run this check',
-      });
-    }
-    if (declared.length === 0) {
-      return emit({
-        ok: false,
-        reason: 'empty-lease',
-        ...base,
-        hint: `declare this plan's files in ${planPath}'s files: list - a missing`
-          + ' or misspelled key reads as a lease of nothing, and no census can be'
-          + ' measured against nothing - then re-run this check',
-      });
-    }
-    // the census table is Cadence's own: elsewhere it applies to nothing and a readable lease answers ok:true
-    const atRisk = applyCensuses ? censusesAtRisk(declared) : [];
-    // a clean lease is a pass, not a silence: the caller can tell "ran and found nothing" from "never ran"
-    if (!atRisk.length) return ok(base);
-    // emitted directly, as with `undeclared-files` below: fail has no channel for the offending list
     return emit({
       ok: false,
-      reason: 'census-at-risk',
-      ...base,
-      censuses_at_risk: atRisk,
-      hint: `add these paths to ${planPath}'s files: list and re-run this check`
-        + ' - each one holds a count the declared work would move, and declaring'
-        + ' it is what lets the executor re-pin the count in the same commit',
+      reason: 'unparsed-lease',
+      phase: sprint,
+      plan: story,
+      plan_file: planPath,
+      detail: got.detail,
+      hint: `make ${planPath} read as a valid story record - this gate measures the files list in it,`
+        + ' and a record that does not read is no lease - then re-run this check',
     });
   }
+  let declared = got.files;
+  let additions = {};
+  const paths = ARGV.flatMap((word, i) => word === '--add' ? [ARGV[i + 1]] : []);
 
   let top;
   /** @type {Buffer} */
@@ -252,6 +185,12 @@ function cmdLeaseCheck(dir, opts) {
   try {
     top = execFileSync('git', ['rev-parse', '--show-toplevel'],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    if (paths.length) {
+      const extended = addFiles(dir, sprint, story, top, paths);
+      if (extended.ok === false) return emit(extended);
+      declared = extended.files;
+      additions = { added: extended.added, opened: extended.opened };
+    }
     // no `encoding` on this call, on purpose: paths are bytes, and decoding them here would undo -z
     stagedOut = execFileSync('git',
       ['-C', top, 'diff', '--cached', '--ignore-submodules=none', '--name-status', '-z', '-M'],
@@ -315,8 +254,8 @@ function cmdLeaseCheck(dir, opts) {
     return emit({
       ok: false,
       reason: 'unrepresentable-paths',
-      phase: n,
-      plan: k,
+      phase: sprint,
+      plan: story,
       plan_file: repoRel(top, planFile),
       unrepresentable: parsed.unrepresentable,
       hint: 'these staged paths are not valid UTF-8 and no plan file can name them'
@@ -327,30 +266,17 @@ function cmdLeaseCheck(dir, opts) {
   const staged = [...new Set(parsed.entries.flatMap(
     (e) => (e.source === null ? [e.path] : [e.source, e.path])))];
 
-  // exactly one exemption: the plan's own reports, which the contract has the executor write and no plan declares
-  // not a directory lease: the risk diffs sit in the plan dir, and a gate's evidence mustn't ride a task commit
-  // two halves: directly in this plan's `records/reports/` (nested ones stay refused), and a name for this `k`
-  // rotation keeps `plan-<k>.md` and `plan-<k>.<n>.md` at once, so a byte-equal match refused the rotated sibling
-  // a story has no reports folder to exempt: its plan is a file and the records are set with the story
-  const reportsDir = agile ? '' : repoRel(top, phaseReportsDir(pdir));
-  const isOwnReport = (/** @type {string} */ p) => {
-    if (agile || !p.startsWith(`${reportsDir}/`)) return false;
-    const name = p.slice(reportsDir.length + 1);
-    return !name.includes('/') && isReportName(k, name);
-  };
-
   // what a declaration covers is lib/lease-grammar.mjs's answer: a trailing slash is a directory, the rest exact
   // the staged side isn't re-normalized: it arrives canonical through repoRel, and another pass re-breaks non-ASCII
-  const undeclared = staged.filter((p) => !isOwnReport(p)
-    && !declared.some((d) => covers(d, p)));
+  const undeclared = staged.filter((p) => !declared.some((d) => covers(d, p)));
 
   const common = {
-    phase: n,
-    plan: k,
+    ...additions,
+    phase: sprint,
+    plan: story,
     plan_file: repoRel(top, planFile),
     staged: staged.length,
     declared: declared.length,
-    ...frontmatter,
   };
   // which undeclared paths hold a hand-maintained count, joined by equality and not `covers`: each side is one file
   // two refusals: a path rode a commit, versus a census about to go red, where the remedy is amend and re-pin
@@ -363,10 +289,9 @@ function cmdLeaseCheck(dir, opts) {
     if (censusFiles.length) {
       // appended before the envelope, as risk-check does: appendEvent never throws, its `{written, reason}` rides along
       // this arm alone: the append is the distinguishing signal, and the record carries the census identity to join on
-      // `phase` is the caller's own spelling, as `trace append --phase` stores it, so the records join
       const res = appendEvent(dir, {
-        phase: parsedPhase.raw,
-        plan: k,
+        phase: sprint,
+        plan: story,
         family: 'outcome',
         event: 'census_undeclared',
         censuses: censusFiles.map((f) => holders.get(f).id),

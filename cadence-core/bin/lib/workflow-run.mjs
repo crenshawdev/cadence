@@ -12,7 +12,7 @@
 // the journal is a refusal, never an empty review (D-04)
 // NO RULING IS ADDED and no record key: the checker's three words map onto the record's three (D-04), and a finding the
 // record could not store is listed for the main session to rule, never stored as something it isn't (D-16)
-// A PROVIDER VOICE carries `envelope`, the path the wrapper agent teed the provider's own output to. The agent retypes that
+// A PROVIDER VOICE carries `envelope`, the path the provider wrote its own output to. The agent retypes that
 // envelope, which can change a byte, so the seam takes `returned` from the file and the file wins. A ruling only counts for
 // the text its checker read: an envelope finding with no identical retyped copy keeps no ruling and lands with the nulls,
 // and a retyped finding the file does not hold is dropped and named. No readable envelope means the agent's own return,
@@ -41,7 +41,7 @@ export const PAYLOAD_FILE = 'payload.json';
 export const REVIEW_INPUT_FILE = 'survivors.json';
 export const ANSWERS_FILE = 'answers.json';
 /** How many entries one envelope list carries before it says how many more there are. */
-export const LIST_CAP = 25;
+const LIST_CAP = 25;
 
 const SIX = HEADINGS.map(([key]) => key);
 const HEADING_OF = Object.fromEntries(HEADINGS);
@@ -179,7 +179,7 @@ function providerFindings(voice, env) {
  * @param {string} text
  * @returns {{ok: boolean, reason?: string, detail?: string, run?: any}}
  */
-export function parseCompleted(text) {
+function parseCompleted(text) {
   /** @type {any} */
   let run;
   try { run = JSON.parse(text); } catch { return refuse('run-not-json', 'the run file is not JSON'); }
@@ -384,7 +384,7 @@ export function mapRun(run, answers, envelopes = new Map()) {
   const counts = { raised: 0, survived: 0, downgraded: 0, refuted: 0, unruled: 0 };
 
   for (const row of run.result.voices) {
-    // a voice that did not run but teed a readable ok:true envelope is judged on it; no checker saw it, so every finding lands unruled
+    // a voice that did not run but saved a readable ok:true envelope is judged on it; no checker saw it, so every finding lands unruled
     const teed = !row.ran && isText(row.envelope) ? envelopes.get(row.voice) : null;
     const salvaged = isPlainObject(teed) && teed.ok === true && Array.isArray(teed.findings) && !findingsProblem(teed.findings);
     if (!row.ran && !salvaged) {
@@ -393,7 +393,8 @@ export function mapRun(run, answers, envelopes = new Map()) {
     }
     const v = row.ran ? row : { ...row, ran: true, salvaged: true, result: { findings: [] }, rulings: [] };
     if (salvaged) notes.push(`${v.voice}: the wrapper did not answer (${isText(row.reason) ? row.reason : 'it did not run'}), so the envelope at ${v.envelope} was read and its findings carry no checker ruling`);
-    const model = isText(v.model) ? v.model : modelOf(v.voice);
+    const saved = isText(v.envelope) && envelopes.get(v.voice);
+    const model = isText(saved?.model) ? saved.model : isText(v.model) ? v.model : modelOf(v.voice);
     if (!model) return refuse('run-no-model', `the run file records no model for ${v.voice}, and the record owes one`);
     const verdicts = new Map();
     for (const r of v.rulings) if (!verdicts.has(r.index)) verdicts.set(r.index, r.ruling);

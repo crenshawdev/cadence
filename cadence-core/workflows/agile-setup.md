@@ -1,174 +1,160 @@
 <purpose>
-Read on demand by agile.md: /cad-agile's setup, the one place it is asked. The
-ask step puts every question the project hasn't answered, once, before anything
-is written, and the write step writes the answers. A later step that finds a
-question open refuses and points to /cad-agile.
+Part of agile.md: the setup questions, asked once for a project. The ask step asks, and
+writes nothing. The write step saves the answers after the project has started. What an
+earlier run saved is never asked again.
 </purpose>
 
 <process>
 
 <step name="ask">
-Ask only the questions `agile.mjs setup` listed, in the order it listed them.
-Write nothing in this step: each answer is held until the write step. A value
-that goes on a command line is single-quoted there, and one holding a single
-quote is asked again. Every question goes through the ask-user seam
-(`references/seam-ask-user.md`) and holds no backtick, dotted key or internal
-term.
+Ask only what `setup` listed in `open`, in its order (`references/seam-ask-user.md`). Put
+independent questions in one call. Keep each answer for the write step. A value that goes on
+a command line is written in single quotes there, so ask again for one that holds a single
+quote.
 
-When `forge` is listed, run this first, so a refusal comes before any question:
+**reviewers.** See which outside models could review, in one message for `openai`, `gemini`,
+`deepseek` and `deepinfra`:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.key_file
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/review-provider.mjs" detect-models --provider <name> [--key-file '<review.key_file, when set>']
+```
+
+When none answers, don't ask: say that Claude reviews alone, and that
+`/cad-config --review` adds others later. Otherwise ask, as a multi-select, and ask again
+when Claude alone was picked together with another:
+
+- header: "Reviewers"
+- question: "Which outside models should review your work beside Claude? A model you pick reviews here only while your user-wide settings name it too, and /cad-config --review does that."
+- options:
+  - "{provider}" - one for each that answered
+  - "Claude alone - no outside model reviews"
+
+For each one picked, take its models from its answer: the first marked `flagship`, with
+`high_effort: true` when there is one, the first `balanced` and the first `cheap`.
+
+**forge.** Where the repository is hosted:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/forge.mjs" detect --dir .
 ```
 
-On `refuse`, print its `reason` and `hint`, one line each, and stop with
-nothing written.
+- `configured`: it is answered. Ask nothing.
+- `refuse`: print `reason` and `hint` and end, with nothing written. Cadence needs one
+  host's command line tool.
+- `ask`: don't ask what it already knows. When `installed` holds one provider, it is the one
+  in `defaults.provider`, and `defaults.repo` is there, say "This project is
+  {repo} on {provider}" and keep both. Otherwise ask what is missing:
+  - header: "Code host"
+  - question: "Which service hosts this project's repository?"
+  - options:
+    - "{provider} - uses the {binary} command" - one for each in `installed`, with `defaults.provider` first and labelled (recommended)
+    - "None of these - setup stops here"
+  - header: "Repository"
+  - question: "Which repository is this project on {provider}? Write it as owner/name."
+  - header: "Instance", only for Forgejo when `host` is null
+  - question: "What address do you use in a browser to reach your Forgejo instance? Type just the host name, with no https:// and no path, and add the port as host:port only if it isn't the default one. This is the address you browse to, not the one git uses over SSH."
 
-**reviewers.** Read `review.key_file`, then in ONE message detect openai,
-gemini and deepseek:
+  On "None of these", say which tools were found and that
+  `config.mjs set git.forge_provider=<provider>` sets one later, and end with nothing
+  written.
 
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.key_file
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/review-provider.mjs" detect-models --provider <name> [--key-file '<review.key_file, only when it is set>']
-```
+**The repository itself.** Whenever a host is known, also when it was saved by an earlier
+run, and `git remote get-url origin` prints nothing, ask, with none recommended:
 
-Offer each provider that answered `ok:true`, multi-select, and last "Claude
-alone". Claude alone chosen with a provider is asked again.
-
-- header: "Reviewers"
-- question: "Which outside models should review your work beside Claude? A model you pick reviews here only while your user-wide settings name it too, and /cad-config --review does that."
+- header: "Create repo"
+- question: "Create {owner}/{name} on {provider} now? It will be created as a private repository."
 - options:
-  - "{provider}" - one option for each provider that answered
-  - "Claude alone" - no outside model reviews
+  - "Create it - the repository is made on {provider} and set as this project's origin"
+  - "Not now - setup carries on and nothing is created"
 
-When none answered, ask only this:
-
-- header: "Reviewers"
-- question: "No outside review provider answered, so Claude alone reviews. You can add outside reviewers later with /cad-config --review."
-- options:
-  - "Claude alone" - no outside model reviews
-
-Hold the answer as the list `["claude-subagent", ...the providers chosen]`.
-There is no way to leave it unanswered, so a later run never asks it again.
-
-**forge.** Read
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/new-project-setup.md` (one
-consult site - this step) and follow its item 6, Pick a forge, from the detect
-line above: questions a, b and c, and its Create repo question when `origin`
-names nothing. "None of these" stops the run with nothing written. Hold the
-provider, the repository, the host when asked, and whether to create it. Run
-none of that item's persist or create lines here.
-
-**surfaces.** Run
-`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" detect-surfaces --root .`
-and ask as `references/risk-surface.md` states under "The set is chosen ONCE":
-its eight definitions as the question's context, the envelope's `options` in
-the order they came, the first marked (recommended).
+**surfaces.** Ask as `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/risk-surface.md` says
+under "Asking which surfaces count", and keep the picked `surfaces`:
 
 - header: "Risky areas"
 - question: "Which kinds of change should get an extra review?"
 
-Hold the chosen option's `surfaces` list.
-
-**git identity.** Ask both, with no options:
+**git_identity.** Both, as open questions:
 
 - header: "Git name"
 - question: "What name should your commits in this project carry?"
 - header: "Git email"
 - question: "What email should your commits in this project carry?"
 
-Hold both. They are written to this repository's git config and nowhere else.
-
-**records.** Listed only when git ignores the planning folder while records are
-set to be committed:
+**records.** Git ignores the folder Cadence keeps its records in:
 
 - header: "Records"
 - question: "Git ignores your planning folder, so Cadence can't commit its records there. What should Cadence do?"
 - options:
-  - "Keep them local" - the records stay in the folder and Cadence commits none of them
-  - "Stop" - nothing is written, so you can change what git ignores and run /cad-agile again
+  - "Keep them local - the records stay in the folder and Cadence commits none of them"
+  - "Stop - nothing is written, so you can change what git ignores and run /cad-agile again"
 
-"Stop" ends the run with nothing written. Hold "Keep them local".
+**testing.** Last. When the project has no code yet, ask first what it will be built with,
+unless the design given with `--brief` says it in its `spine.md`:
 
-**testing.** Last. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-testing.md`'s
-Testing policy arm once and follow its items 1 to 3. The forge is already
-answered, so skip item 2's forge step. With `--brief`, the stack the user
-states is the design's `spine.md` stack decisions. Hold the accepted values.
-Item 4 waits for the write step, and item 5 is never asked.
+- header: "Stack"
+- question: "What will this project be built with? Name the language and the test tool, if you know them."
+
+Then Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-testing.md` and do its parts 1
+to 3, without its question about the host. Part 4 waits.
 </step>
 
 <step name="write">
-Run after `agile.mjs start` and agile.md's own `git init` line, so the
-repository exists, and before the switch commit, so that commit is made as the
-identity written here. Make no `git init` here. Stop at the first failure with
-its `detail` and `hint`.
+The project has started and the repository exists. Stop at the first failure, with its
+`detail` and `hint`: what was written stays, and the next run asks only what is missing.
 
-1. The identity, only when it was asked. Make a scratch folder, write the name
-   and the email into it with the Write tool as `name.txt` and `email.txt`,
-   then run the two lines with that folder's path. Never `--global`
-   (`references/conventions.md`, Caller-derived text):
-
-   ```
-   D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "$D"
-   ```
+1. **Who commits,** when asked. Write the two answers to `name.txt` and `email.txt` with the
+   Write tool, in a folder made with
+   `D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]*) echo "scratch-unsafe: $D" >&2; exit 1;; esac && echo "$D"`,
+   and save them in this repository only, never with `--global`:
 
    ```
    git config --local user.name "$(cat <D>/name.txt)"
    git config --local user.email "$(cat <D>/email.txt)"
-   ```
-
-2. Judge signing again, now in the repository with the identity it will commit
-   as. On `ok:false`, stop:
-
-   ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" check
    ```
 
-3. A new project has no config file, and `config.mjs set` refuses without one.
-   Write an empty one when it's missing, and never a copy of the template, which
-   answers the reviewers question for a run stopped after it:
+   The check says whether a commit can be signed as that person.
+
+2. **The answers,** in one call, each key only when it was asked:
 
    ```
    [ -e .planning/config.json ] || printf '{}\n' > .planning/config.json
-   ```
-
-4. One `config.mjs set` holding every held answer except testing, each key only
-   when its question was asked: `review.reviewers`, `git.forge_provider`,
-   `git.forge_repo` and, for forgejo, `git.forge_host`,
-   `review.triggers.risk_surface.surfaces` and `planning.commit_docs=false`:
-
-   ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set \
-     'review.reviewers=["claude-subagent","<provider>"]' git.forge_provider='<provider>' git.forge_repo='<owner/name>' \
+     'review.reviewers=["claude-subagent","<provider>"]' \
+     'review.providers.<provider>.tiers.flagship=<id>' 'review.providers.<provider>.tiers.balanced=<id>' 'review.providers.<provider>.tiers.cheap=<id>' \
+     git.forge_provider='<provider>' git.forge_repo='<owner/name>' git.forge_host='<host>' \
      'review.triggers.risk_surface.surfaces=["<surface>"]' planning.commit_docs=false
    ```
 
-   For each outside provider chosen, read
-   `config.mjs get --global review.reviewers`. When it doesn't name the
-   provider, say in one line that it reviews here only once the user-wide
-   settings name it, and that /cad-config --review does that. Setup never writes
-   the user-wide settings.
+   `review.reviewers` is `["claude-subagent"]` when Claude reviews alone. Leave out a tier
+   with no model. `git.forge_host` is for Forgejo, and `planning.commit_docs=false` is "Keep
+   them local".
 
-5. When the user said to create the repository:
+   Setup never writes the user's own file. For each outside model picked, look at
+   `config.mjs get --global review.reviewers`, and when it isn't listed there, say that it
+   reviews here only after `/cad-config --review`.
+
+3. **The repository,** only after "Create it", which is what `--confirmed` says:
 
    ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/forge.mjs" create \
-     --provider <provider> --repo <owner/name> --confirmed \
-     --remote-url <url> --dir .
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/forge.mjs" create --provider <provider> --repo <owner/name> --confirmed --remote-url <url> --dir .
    ```
 
-   `--remote-url` is passed on forgejo and github and left off on gitlab, as
-   item 6 of `new-project-setup.md` states. On `ok:false`, stop.
+   The URL is `https://github.com/<owner>/<name>.git` on GitHub, and
+   `https://<git.forge_host, with its port>/<owner>/<name>.git` on Forgejo. Leave
+   `--remote-url` out on GitLab, whose tool sets the remote itself. On `ok:false`, print
+   `reason` and `hint` and stop. When it also says `created: true`, the repository is there
+   and only the remote is missing, so don't create it again.
 
-6. Item 4 of the testing arm, only when testing was asked: its `config.mjs set`,
-   then:
+4. **The testing policy,** when it was accepted: part 4 of
+   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-testing.md`. When it wasn't asked
+   and `policy_missing` is true, an earlier run saved the policy and stopped before its
+   file:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" test-policy render --root .
    ```
-
-A run stopped partway leaves what it wrote, and the next one asks only what is
-still open.
 </step>
 
 </process>

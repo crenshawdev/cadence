@@ -28,10 +28,9 @@ the sprint's review or the retrospective when one is next. No other step starts.
 <process>
 Execute end-to-end.
 
-Before any question to the user, send one `PushNotification` naming the
-command, the phase or position line and what is needed, in one line under 200
-characters, and skip it when the host has no such tool
-(`references/seam-ask-user.md` has the full rule).
+Before you ask the user anything, send one `PushNotification` naming the command
+and what is needed, in one line under 200 characters. Skip it when the host has
+no such tool (`references/seam-ask-user.md`).
 
 After a report that finished its step, not a stop's, mark the safe point, a no-op unless the session asked:
 

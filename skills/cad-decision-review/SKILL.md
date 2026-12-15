@@ -1,6 +1,6 @@
 ---
 name: cad-decision-review
-description: "Adversarial refute-then-adjudicate pass over one load-bearing decision - a CONTEXT D-NN line or a PROJECT Key Decisions row - with per-objection rulings"
+description: "Adversarial refute-then-adjudicate pass over one load-bearing decision - an S-NN line or a Key decisions line - with per-objection rulings"
 argument-hint: "[path/to/decision doc]"
 allowed-tools:
   - Read
@@ -11,11 +11,13 @@ allowed-tools:
   - PushNotification
   - mcp__context7__resolve-library-id
   - mcp__context7__query-docs
+  - mcp__plugin_context7_context7__resolve-library-id
+  - mcp__plugin_context7_context7__query-docs
 ---
 
 <objective>
 Stress-test ONE decision the user names: reviewers try to refute it, then the
-main model checks each objection, rules on it and proposes amendments.
+session checks each objection, rules on it and suggests what to change.
 </objective>
 
 <execution_context>
@@ -25,8 +27,7 @@ main model checks each objection, rules on it and proposes amendments.
 <process>
 Run decision-review.md end to end with `$ARGUMENTS`.
 
-Before any question to the user, send one `PushNotification` naming the
-command, the phase or position line and what is needed, in one line under 200
-characters, and skip it when the host has no such tool
-(`references/seam-ask-user.md` has the full rule).
+Before you ask the user anything, send one `PushNotification` naming the command
+and what is needed, in one line under 200 characters. Skip it when the host has
+no such tool (`references/seam-ask-user.md`).
 </process>

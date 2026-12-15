@@ -1,7 +1,6 @@
 // @ts-check
 // agile-wave.mjs - the stories a sprint builds now (D-19, D-20), from its records alone; it writes nothing
-// the story form of plan-overlap and D-20's wave call in one: a wave of ready stories that build on nothing unfinished and share no file, or the unfinished
-// stories a stopped run left, and never both. A held story (D-31) never joins a wave, and a story that builds on it says so
+// Resume unfinished stories first. Otherwise select ready, unheld stories with satisfied dependencies and disjoint files.
 // either answer names each held story and each other story left out, so a workflow reports them without reading a record
 // it reads under the agile lock as `story show` does, so a half-finished write is finished first
 'use strict';
@@ -20,7 +19,7 @@ import { sprintFile, storyRecord } from './agile-paths.mjs';
 const member = (agile, rec) => ({ id: rec.id, status: rec.status, files: rec.files, file: storyRecord(agile, rec.id), planned: rec.planned });
 
 /**
- * The wave of one sprint. `kind` is `unfinished` when a story of the sprint is in-progress or in review: those stories, in the sprint's order, and no
+ * The wave of one sprint. `kind` is `unfinished` when a story is in progress without a hold or is in review. It lists those stories, in the sprint's order, and no
  * ready one (D-20). Otherwise it is `wave`: the ready stories, in the sprint's order, that build on nothing unfinished, are not held and share no file with
  * a story already in the wave. Each story left out says why; in an unfinished answer that is each held story with its reason and each other ready story
  * waiting for the unfinished ones. A wave with no story and nothing left out means every story is done.
@@ -43,11 +42,11 @@ export function sprintWave(agile, sprint) {
       records.push(got.record);
     }
     const base = { ok: /** @type {const} */ (true), sprint: number, sprint_status: status, sprint_file: sprintFile(agile, number) };
-    const unfinished = records.filter((r) => r.status === 'in-progress' || r.status === 'review');
+    const unfinished = records.filter((r) => (r.status === 'in-progress' && !r.held) || r.status === 'review');
     /** A story that can't build whatever else is going on: not ready, or held (D-31). */
     const setAside = (/** @type {Record<string, any>} */ r) => {
-      if (r.status !== 'ready') return { id: r.id, held: false, reason: `${r.id} is ${r.status}, not ready`, waits_on: [], held_on: [], shares: [] };
       if (r.held !== '') return { id: r.id, held: true, reason: `${r.id} is held for the sprint's review: ${r.held}`, waits_on: [], held_on: [], shares: [] };
+      if (r.status !== 'ready') return { id: r.id, held: false, reason: `${r.id} is ${r.status}, not ready`, waits_on: [], held_on: [], shares: [] };
       return null;
     };
     if (unfinished.length) {

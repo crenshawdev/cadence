@@ -3,16 +3,16 @@
 'use strict';
 
 import { execFileSync } from 'node:child_process';
-import { statSync } from 'node:fs';
-import { join } from 'node:path';
+import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { RISK_DIFF_MAX_BUFFER, fail, ok, resolveRange, riskRef } from './core.mjs';
 import { insideRoot } from '../lib/contained.mjs';
-import { atomicWrite, makeDir } from '../lib/planning-store.mjs';
+import { makeDir, withPlanningFileLock, writeFileNew } from '../lib/planning-store.mjs';
 import { redactUrl } from '../lib/redact-url.mjs';
 import { emit } from '../lib/seam-io.mjs';
 import { missingRelease, tasksHome } from '../lib/project-homes.mjs';
 import {
-  MAX_SLUG_LENGTH, RECORD_FILE, isTaskSlug, renderTaskRecord,
+  MAX_SLUG_LENGTH, RECORD_FILE, fittedSlug, isTaskSlug, renderTaskRecord,
 } from '../lib/task-record.mjs';
 import { resolveTextFlag } from '../lib/text-flag-file.mjs';
 import { appendEvent } from '../lib/trace.mjs';
@@ -22,8 +22,45 @@ import { appendEvent } from '../lib/trace.mjs';
 // every figure comes from the range, none retyped onto a flag, so a re-run over an unchanged range is byte-identical
 // where it lands and what it looks like is lib/task-record.mjs's, so the writer, recall walk and /cad-why read one fact
 
+function startRecord(dir, opts) {
+  const kind = opts.start;
+  if (!['debug', 'spike', 'task'].includes(kind) || !fittedSlug(opts.slug)
+      || ['base', 'head', 'text', 'text-file'].some((k) => k in opts)) {
+    return fail('bad-args', 'invalid record kind, slug or extra flags',
+      'use task-record --start task|debug|spike --slug <kebab-name> before writing the record');
+  }
+  const tasks = tasksHome(dir).path;
+  const home = kind === 'task' ? tasks : join(dirname(tasks), kind === 'debug' ? 'debug' : 'spikes');
+  const missing = missingRelease(dir);
+  if (missing) return fail('no-record', missing, 'open a release before reserving the record');
+  if (!lstatSync(dir, { throwIfNoEntry: false }) && kind === 'task') {
+    return ok({ kind, slug: fittedSlug(opts.slug), path: null, collisions: [] });
+  }
+  makeDir(home);
+  if (!insideRoot(dir, home)) return fail('no-record', `${home} resolves outside the planning folder`,
+    'use a directory inside the planning folder for the records');
+  const result = withPlanningFileLock(join(home, '.start'), () => {
+    const collisions = [];
+    for (let n = 1; ; n++) {
+      const slug = fittedSlug(opts.slug, n);
+      const path = join(home, kind === 'debug' ? `${slug}.md` : slug);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (stat) {
+        collisions.push({ path, files: stat.isDirectory() ? readdirSync(path).sort() : [path] });
+        continue;
+      }
+      if (kind === 'debug') writeFileNew(path, '');
+      else makeDir(path);
+      return { kind, slug, path, collisions };
+    }
+  }, 'record-locked');
+  if (result.ok === false) return fail(result.reason, result.detail, 'retry once the other record writer finishes');
+  return ok(result.value);
+}
+
 function cmdTaskRecord(dir, opts) {
-  // the slug is a path segment, refused never sanitised: a merely trimmed milestone-prune --label escaped the tree
+  if (opts.start !== undefined) return startRecord(dir, opts);
+  // Validate the slug before joining it to the task directory.
   if (!isTaskSlug(opts.slug)) {
     return fail('bad-args',
       'task-record --slug must be ONE path segment of lowercase letters, digits and '
@@ -112,15 +149,21 @@ function cmdTaskRecord(dir, opts) {
       if (!insideRoot(dir, recordDir)) {
         throw new Error(`task-record refused: ${recordDir} resolves outside ${dir}`);
       }
-      // overwriting is right, unlike cmdAdjudication: a re-run rewrites the same bytes and a wider range is the fix
-      atomicWrite(recordPath, renderTaskRecord({
+      const textToSave = renderTaskRecord({
         slug,
         // the title is the slug and not a flag, since a typed title would be a second name for the record
         title: slug,
         body: text,
         commits,
         files,
-      }));
+      });
+      const existing = lstatSync(recordPath, { throwIfNoEntry: false });
+      if (!existing) writeFileNew(recordPath, textToSave);
+      else if (!existing.isFile() || readFileSync(recordPath, 'utf8') !== textToSave) {
+        return emit({ ok: false, reason: 'collision', slug, record: recordPath, written: false,
+          files: readdirSync(recordDir).sort(), detail: `${recordPath} already holds a different record`,
+          hint: 'inspect the existing record and use task-record --start task to reserve a new name' });
+      }
       written = true;
     } catch (e) {
       // not through redactUrl: an fs error over a path the caller just named can only echo what they already hold
@@ -132,7 +175,7 @@ function cmdTaskRecord(dir, opts) {
 
   // appended before the envelope and on every path past argument validation, so even a refusal records the attempt
   // that's why this writes the trace itself, not a reader plus a separate trace append that retypes every figure
-  // phase is 0 because the fast path carries no roadmap phase, and a --phase would be one more thing to misstate
+  // A task uses 0 in the trace phase field.
   // appendEvent never throws, so it can't change the verdict, and its {written, reason} rides the envelope as trace
   const res = appendEvent(dir, {
     phase: 0,

@@ -244,6 +244,7 @@ function expand(token, triggers, providers, roles) {
   let out = [token];
   const subst = (list, re, values) =>
     list.flatMap((t) => re.test(t) ? values.map((v) => t.replace(re, v)) : [t]);
+  out = subst(out, /<tier>?/g, ['flagship', 'balanced', 'cheap']);
   out = subst(out, /<t(?:rigger)?>?/g, triggers);
   out = subst(out, /<(?:name|provider)>?/g, providers);
   out = subst(out, /<role>?/g, Array.isArray(roles) ? roles : []);
@@ -396,7 +397,7 @@ function makeLintProse(root, problems, v) {
     const joined = text.replace(/(\\+)(\r?\n)[ \t]*/g, (_m, slashes, nl) => (slashes.length % 2
       ? `${slashes.slice(0, -1)} `
       : `${slashes}${nl}`));
-    for (const m of joined.matchAll(/([a-z-]+\.mjs)"?\s+([a-z-]+)(?:\s+([a-z-]+))?([^\n]*)/g)) {
+    for (const m of joined.matchAll(/([a-z-]+\.mjs)"?\s+([a-z-]+)(?:[ \t]+([a-z-]+))?([^\n]*)/g)) {
       const [, script, w1, w2, restRaw] = m;
       const contract = CONTRACTS[script];
       // prose names third-party scripts too, and a deleted row looks the same, which is why check 14 exists
@@ -763,10 +764,7 @@ function checkRungBodies(agentBodies, problems) {
   }
 }
 
-// 8. the rung ladder both ways, RUNG_FILES against the agents/ listing. It iterates the map, so it can't live in that
-// walk. Map -> disk: every file the map names must exist, and route.mjs never checks the agent it returns exists, so
-// a missing rung would fail at dispatch instead of in CI. Gated on isFullTree: RUNG_FILES lives in code, so a fixture
-// can't supply its own and a minimal one would report thirty absent files for a ladder it never claimed.
+// 8. Check every rung against the agent files in a full tree and flag undeclared rung files in any tree.
 function checkRungLadder(root, isFullTree, agentFiles, problems) {
   if (isFullTree) {
     for (const role of Object.keys(RUNG_FILES)) {

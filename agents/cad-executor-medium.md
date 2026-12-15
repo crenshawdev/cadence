@@ -1,6 +1,6 @@
 ---
 name: cad-executor-medium
-description: The `medium` rung of `cad-executor` (plan task execution); `bin/route.mjs` picks it, not the user.
+description: The `medium` rung of `cad-executor` (plan task execution). `cadence-core/bin/route.mjs` picks it.
 tools: Read, Write, Edit, Bash, Grep, Glob, LSP, REPL
 color: yellow
 effort: medium

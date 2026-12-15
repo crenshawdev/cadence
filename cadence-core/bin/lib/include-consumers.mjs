@@ -3,7 +3,7 @@
 // a command pays an include's bytes every turn; if none of its eager prose names the surface, nothing says to use it
 // eager prose only: a cited reference doesn't count, and the fix for that false positive is a waiver row
 // the scan drops the surface's own text and every `@${CLAUDE_PLUGIN_ROOT}/` line; workflows/* includes are exempt
-// matched on the `<branch>/<file>` path, never the basename: verify.md's section files (verify-walk.md and the rest) say bare UAT.md for another file
+// A mention must match the path from the branch name through the filename.
 // pure, builtins only, every read guarded
 'use strict';
 
@@ -16,14 +16,9 @@ import { escapeRe } from './text-util.mjs';
 export const CODES = Object.freeze({
   neverNamed: 'include-never-named',
   staleWaiver: 'include-waiver-stale',
-  expiredWaiver: 'include-waiver-expired',
 });
 
-/**
- * The waiver register. Ships empty: its one row died in the commit that deleted the cad-verify UAT.md
- * include, and both bounds stay wired so a future row can't become a permanent exemption.
- * @type {ReadonlyArray<{skill: string, surface: string, removeInPhase: number}>}
- */
+/** @type {ReadonlyArray<{skill: string, surface: string}>} */
 export const WAIVED = Object.freeze([]);
 
 /** An `@`-include path this rule judges: `cadence-core/<branch>/<file>`. */
@@ -51,15 +46,7 @@ function withoutIncludeLines(text) {
   return text.split('\n').filter((l) => !INCLUDE_LINE_RE.test(l)).join('\n');
 }
 
-/**
- * Every include-consumer issue under root.
- *
- * waived is a parameter so both arms stay testable while the shipped register is empty: a test drives
- * suppression and both bounds from an explicit one-row list, and the reporting path from the default.
- * @param {string} root
- * @param {ReadonlyArray<{skill: string, surface: string, removeInPhase: number}>} [waived]
- * @returns {{kind: string, file: string, detail: string}[]}
- */
+/** @param {string} root @param {typeof WAIVED} [waived] @returns {{kind: string, file: string, detail: string}[]} */
 export function includeConsumerIssues(root, waived = WAIVED) {
   const issues = [];
   const isWaived = (skill, surface) =>
@@ -90,7 +77,6 @@ export function includeConsumerIssues(root, waived = WAIVED) {
     }
   }
 
-  const roadmap = readText(join(root, '.planning', 'ROADMAP.md'));
   for (const row of waived) {
     const rel = `skills/${row.skill}/SKILL.md`;
     const text = readText(join(root, 'skills', row.skill, 'SKILL.md'));
@@ -102,16 +88,6 @@ export function includeConsumerIssues(root, waived = WAIVED) {
         kind: CODES.staleWaiver,
         file: rel,
         detail: `the include-consumer waiver for ${row.surface} in ${row.skill} outlived its @-include line - delete the WAIVED row in lib/include-consumers.mjs, in this same commit`,
-      });
-      continue;
-    }
-    // The upward bound. An absent or unreadable ROADMAP reports nothing.
-    if (roadmap !== null
-      && new RegExp(`^- \\[[xX]\\] \\*\\*Phase ${row.removeInPhase}:`, 'm').test(roadmap)) {
-      issues.push({
-        kind: CODES.expiredWaiver,
-        file: rel,
-        detail: `the include-consumer waiver for ${row.surface} in ${row.skill} was due to be removed in phase ${row.removeInPhase}, and ROADMAP.md shows that phase complete while the @-include and the WAIVED row both still stand`,
       });
     }
   }

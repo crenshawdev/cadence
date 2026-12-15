@@ -38,34 +38,25 @@ function routes(router, pairs) {
  * @type {ReadonlyArray<{router: string, branch: string, cold: string}>}
  */
 export const ROUTERS = Object.freeze([
-  ...routes('cadence-core/references/seams.md', [
-    ['ask-user', 'cadence-core/references/seam-ask-user.md'],
-    ['spawn-agent', 'cadence-core/references/seam-spawn-agent.md'],
-    ['call-review-provider', 'cadence-core/references/seam-review-provider.md'],
-  ]),
   ...routes('cadence-core/references/review-triggers.md', [
-    ['record (step 5, a survivor list settled under a non-advisory gate)', 'cadence-core/references/review-record.md'],
-    ["cross-model (step 3's resolved set holds a non-claude-subagent provider)", 'cadence-core/references/review-cross-model.md'],
-    ['risk_surface (the trigger contract, and any site running detection)', 'cadence-core/references/risk-surface.md'],
-    ["workflow (step 4, an adjudicated gate or /cad-verify's fire, the setting on in both layers, the tool present)",
-      'cadence-core/references/review-workflow.md'],
-    ['inline (step 4, a fire that does not take the workflow path)', 'cadence-core/references/review-inline.md'],
-    // not a cut a router split made: registering it makes "every gate
-    // arm is one Read from the router" a checked property
-    // triage-gate.md is itself a router now, and the blocking re-arm's cap sits
-    // one Read below it: a deleted Read line is an uncapped re-arm with a green tree
-    ['triage-gate (step 6, ANY gate)', 'cadence-core/references/triage-gate.md'],
+    ['4. Run the reviewers (adjudicated or risk_surface, with the Workflow tool)', 'cadence-core/references/review-workflow.md'],
+    ['4. Run the reviewers (anything else)', 'cadence-core/references/review-inline.md'],
+    ['6. Write the review file', 'cadence-core/references/review-record.md'],
+    ['6. Go through the gate', 'cadence-core/references/triage-gate.md'],
+  ]),
+  ...routes('cadence-core/references/review-workflow.md', [
+    ['the workflow could not run', 'cadence-core/references/review-inline.md'],
   ]),
   ...routes('cadence-core/references/triage-gate.md', [
-    ['deferred (the gate, and the triage of a deferred queue at /cad-land)', 'cadence-core/references/triage-gate-deferred.md'],
-    // fire sites re-read the router for the one-round re-arm cap, and this row is what keeps it one Read away
-    ['blocking (the gate, and the one-round cap on its re-arm)', 'cadence-core/references/triage-gate-blocking.md'],
-    ["adjudicated (the gate, and /cad-verify's fire)", 'cadence-core/references/triage-gate-adjudicated.md'],
-    ['unfixed (a gate holding a finding it will not fix now)', 'cadence-core/references/triage-gate-unfixed.md'],
+    ['Recording it', 'cadence-core/references/review-record.md'],
+    ['Recording it (a finding is left unfixed)', 'cadence-core/references/triage-gate-unfixed.md'],
   ]),
-  // a workflow, not a reference: the rare retired-key arm skips config.md and lands on its own file
+  ...routes('cadence-core/references/test-policy.md', [
+    ['the CI job', 'cadence-core/references/test-policy-ci.md'],
+  ]),
+  // a workflow, not a reference: a config that still holds `stakes` goes to its migration
   ...routes('cadence-core/references/seam-spawn-agent.md', [
-    ['an entry saying a RETIRED routing key was ignored', 'cadence-core/workflows/config-roles.md'],
+    ['a warning that `stakes` was ignored', 'cadence-core/workflows/config-roles.md'],
   ]),
 ]);
 

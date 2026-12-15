@@ -10,7 +10,7 @@ import { agileDeclinedFile, agileDir, agileFiledFile, agileTasksDir } from './ag
 import { declinedPath, ensureRecordsDir, filedPath, makeDir } from './planning-store.mjs';
 import { readState } from './project-state.mjs';
 
-/** The old path's tasks folder: beside `phases/`, not in it, or the next milestone close archives it as a phase. */
+/** The tasks folder beside phases/ in an archived project. */
 export const TASKS_DIR = 'tasks';
 
 /**
@@ -23,6 +23,19 @@ export function projectPath(planningRoot) {
   if (state.kind !== 'invalid') return 'old';
   if (state.reason === 'agile-path') return 'agile';
   return state.reason === 'agile-needs-converting' ? 'needs-converting' : 'old';
+}
+
+/** A refusal's reason for a state file that is there but not valid: either agile marker's own, so each reads apart from damage. @param {string} [why] */
+export function invalidReason(why) {
+  return why === 'agile-path' || why === 'agile-needs-converting' ? why : 'invalid-state';
+}
+
+/** The next step for a state file that is there but not valid, by why it is not. @param {string} why */
+export function invalidHint(why) {
+  if (why === 'agile-needs-converting') return "the agile path of Cadence 4.5.0 to 4.7.0 made this project, so it needs converting before this Cadence can run it, and /cad-agile offers to convert it; nothing was changed";
+  if (why === 'newer-layout') return 'this project was written by a newer Cadence - update the plugin; the file was not touched';
+  if (why === 'unreadable') return 'make the state file readable and re-run - it was not touched, since a file that could not be read may still be valid';
+  return 'put the state file back from git or your backup, or remove it when the project is planned in phases, since /cad-agile reads those from their own files; nothing was changed';
 }
 
 /** @param {string} planningRoot */
@@ -48,11 +61,6 @@ export function convertingRefusal(planningRoot) {
 export function tasksHome(planningRoot) {
   const path = onAgilePath(planningRoot) ? agileTasksDir(agileDir(planningRoot)) : join(planningRoot, TASKS_DIR);
   return { path, rel: fromRoot(planningRoot, path) };
-}
-
-/** The old path's capture file. The agile path keeps no capture file: its captures are backlog items. @param {string} planningRoot */
-export function captureHome(planningRoot) {
-  return join(planningRoot, 'CAPTURE.md');
 }
 
 /** @param {string} planningRoot */

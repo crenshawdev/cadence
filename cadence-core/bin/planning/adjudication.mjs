@@ -14,7 +14,7 @@ import { redactUrl } from '../lib/redact-url.mjs';
 // one entry per finding per raising voice in the reviewer's own words: `git checkout <head_id>` then open file:line
 // lib/adjudication-record.mjs holds the grammar and what touches the world lives here, so it tests without a repo
 // the payload is a file: it's verbatim reviewer quoting, and one stray quote in a heredoc leaves it unparseable
-// the caller's id spelling isn't trusted (receipts carry 7 chars, execute-review.md passes `HEAD`): unresolvable refuses
+// the caller's id spelling isn't trusted (receipts carry 7 chars, a fire site passes `HEAD`): unresolvable refuses
 
 /**
  * Which entries cite a `file` that doesn't exist at `headId`, and whether the question could be asked at all.
@@ -107,7 +107,6 @@ function cmdAdjudication(dir, opts) {
   // one filename rule, shared with the receipt recount in cmdTrace: two spellings would make it read the wrong fire
   const name = recordName(trigger, discriminator, round);
   const file = join(pdir, name);
-  // derived from the home that was chosen, never a literal phases/<N>/: a carried fire is adjudicated in deferred/<N>/
   const rel = relative(dir, file);
   // refused, never overwritten: forgetting --round on a re-arm would silently lose the first round's rulings
   if (fireTargetTaken(dir, file, round, 'record')) return;
@@ -118,8 +117,7 @@ function cmdAdjudication(dir, opts) {
   // each entry carries the resolved pair too: an entry is what gets quoted, so it says which head it was judged at
   const record = {
     phase: n,
-    // the slug rides the record only on a task's fire: without it the directory path is all that says what was settled
-    // absent, not empty, on a phase fire, so a phase record keeps the key set it always had
+    // Only task records carry a task slug.
     ...(task === undefined ? {} : { task }),
     // a story's fire: `phase` is its sprint's file, and the record names the story's own
     ...(story === undefined ? {} : { story }),

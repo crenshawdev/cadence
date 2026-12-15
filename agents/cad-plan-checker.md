@@ -1,6 +1,6 @@
 ---
 name: cad-plan-checker
-description: The `low` rung of `cad-plan-checker` (goal-backward plan gate); `bin/route.mjs` picks it, not the user.
+description: The `low` rung of `cad-plan-checker` (story plan checking). `cadence-core/bin/route.mjs` picks it.
 tools: Read, Bash, Grep, Glob, LSP, REPL
 disallowedTools: Write, Edit, MultiEdit
 color: green

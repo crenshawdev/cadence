@@ -9,7 +9,7 @@ import { allStories, readBacklogOrSeed, readEpic, readSprint, readStory, sprintN
 import { reviewStanding } from './agile-step.mjs';
 import { releaseVersionOf } from './agile-setup.mjs';
 import { ACTIVE_BULLET, isRequirementId } from './planning-files.mjs';
-import { fenceScanner, isPlainObject } from './text-util.mjs';
+import { byCodeUnit, fenceScanner, isPlainObject } from './text-util.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
 /** @typedef {{id: string, delivers: string, requirements: string[]}} ReleaseStory */
@@ -17,9 +17,6 @@ import { fenceScanner, isPlainObject } from './text-util.mjs';
 
 /** @param {string} detail @param {string} [reason] @returns {Refused} */
 const no = (detail, reason = 'invalid') => ({ ok: false, reason, detail });
-
-/** @param {string} a @param {string} b */
-const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const RELEASE_KEYS = ['version', 'title', 'cut_at', 'epics'];
 const EPIC_KEYS = ['id', 'name', 'stories'];
@@ -129,15 +126,18 @@ function declaredIds(agile) {
 }
 
 /**
- * Which requirements ship and which are still open (D-10, D-15). Shipped: every ID on a story this gather lists or an earlier release's record lists. Open: every other ID on an epic, a backlog
- * item (cut or not), a story, or `REQUIREMENTS.md`. Each list holds an ID once, in code-unit order. It blocks nothing.
+ * A requirement ships once all its stories have landed across current and earlier releases. Every other declared ID stays open, listed once in code-unit order.
  * @param {string} agile @param {ReleaseEpic[]} epics what this gather ships @param {Record<string, any>[]} earlier
  * @returns {{ok: true, shipped: string[], open: string[]} | Refused}
  */
 function requirementsReport(agile, epics, earlier) {
   /** @type {Set<string>} */
   const shipped = new Set();
-  for (const e of [...epics, ...earlier.flatMap((r) => r.epics)]) for (const s of e.stories) for (const id of s.requirements) shipped.add(id);
+  const landed = new Set();
+  for (const e of [...epics, ...earlier.flatMap((r) => r.epics)]) for (const s of e.stories) {
+    landed.add(s.id);
+    for (const id of s.requirements) shipped.add(id);
+  }
 
   /** @type {Set<string>} */
   const named = new Set();
@@ -156,7 +156,10 @@ function requirementsReport(agile, epics, earlier) {
   for (const item of backlog.backlog.items) for (const r of item.requirements) named.add(r);
   const stories = allStories(agile);
   if (stories.bad.length) return no(`story ${stories.bad[0].id} doesn't read valid: ${stories.bad[0].detail}`, 'invalid-record');
-  for (const rec of stories.records.values()) for (const r of rec.requirements) named.add(r);
+  for (const rec of stories.records.values()) for (const r of rec.requirements) {
+    named.add(r);
+    if (!landed.has(rec.id)) shipped.delete(r);
+  }
   const declared = declaredIds(agile);
   if (declared.ok === false) return declared;
   for (const r of declared.ids) named.add(r);
@@ -170,7 +173,7 @@ function requirementsReport(agile, epics, earlier) {
  * `omit` is the version of a record a re-cut replaces: its stories count as shipped by no release.
  * @param {string} agile @param {() => any} gitFor the git reads `reviewStanding` makes @param {string} [omit]
  */
-export function gatherLocked(agile, gitFor, omit) {
+export function gatherLocked(agile, gitFor, omit, nested = undefined) {
   const found = earlierReleases(agile);
   if (found.ok === false) return found;
   const earlier = omit === undefined ? found : { ...found, records: found.records.filter((r) => r.version !== omit) };
@@ -189,6 +192,7 @@ export function gatherLocked(agile, gitFor, omit) {
 
   /** @type {Map<string, ReleaseEpic>} */
   const groups = new Map();
+  const shipping = [];
   for (const rec of sprints) {
     const mine = rec.stories.filter((/** @type {string} */ id) => last.get(id) === rec.number && !shipped.has(id));
     if (mine.length === 0) continue;
@@ -199,6 +203,7 @@ export function gatherLocked(agile, gitFor, omit) {
       const story = readStory(agile, id);
       if (story.ok === false) return story;
       if (story.record.status !== 'done') continue;
+      shipping.push(story.record);
       const epic = story.record.epic;
       let group = groups.get(epic);
       if (group === undefined) {
@@ -219,7 +224,9 @@ export function gatherLocked(agile, gitFor, omit) {
   if (requirements.ok === false) return requirements;
   const unfinished = findUnfinished(found.records, gitFor);
   if (unfinished.ok === false) return unfinished;
-  return { ok: /** @type {const} */ (true), epics, requirements: { shipped: requirements.shipped, open: requirements.open }, skipped: earlier.skipped, unfinished: unfinished.value };
+  const clones = nested ? nested(shipping) : { ok: true, not_moved: [] };
+  if (!clones.ok) return clones;
+  return { ok: /** @type {const} */ (true), epics, not_moved: clones.not_moved, requirements: { shipped: requirements.shipped, open: requirements.open }, skipped: earlier.skipped, unfinished: unfinished.value };
 }
 
 /**
@@ -256,8 +263,8 @@ function findUnfinished(records, gitFor) {
  * `release gather`: what a release cut now would ship, under the agile lock so a half-finished write is finished first. It writes nothing.
  * @param {string} agile @param {() => any} gitFor
  */
-export function releaseGather(agile, gitFor) {
-  return underAgileLock(agile, () => gatherLocked(agile, gitFor));
+export function releaseGather(agile, gitFor, nested = undefined) {
+  return underAgileLock(agile, () => gatherLocked(agile, gitFor, undefined, nested));
 }
 
 /** One story's line: its ID, what it delivers and the requirement IDs it covers. @param {ReleaseStory} s */

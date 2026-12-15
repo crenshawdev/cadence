@@ -39,62 +39,37 @@ function row(skill, reference, anchors, read_paragraphs, file) {
  *   anchors: readonly string[], read_paragraphs: number, file?: string}>}
  */
 export const DEFERRED_READS = Object.freeze([
-  // one consult site by seams.md's count, two anchors here: deleting either arm's Read loses that arm's rails
-  row('cad-land', 'references/git-publish.md', ['3(a)', '3(b)'], 2),
+  row('cad-land', 'workflows/land-release.md', ['2'], 1),
+  row('cad-land', 'workflows/land-unattended.md', ['5'], 1),
+  row('cad-land', 'workflows/land-publish.md', ['5'], 1),
+  row('cad-land', 'workflows/land-after.md', ['6'], 1),
   row('cad-plan-review', 'references/review-triggers.md', ['2'], 1),
-  row('cad-context', 'templates/CONTEXT.md', ['write_context'], 1, 'cadence-core/workflows/context.md'),
-  // two rows, one reference: seams.md's rule is per command and each of these reaches recall at one step,
-  // so they're two one-site deferrals and merging them loses a command's anchor
-  // spend_gate, not analyze: recall runs before the analyzer decision and the skip arm never enters analyze
-  row('cad-context', 'references/recall.md', ['spend_gate'], 1, 'cadence-core/workflows/context.md'),
-  row('cad-debug', 'references/recall.md', ['The method loop/1'], 1, 'cadence-core/workflows/debug.md'),
-  row('cad-execute', 'references/execute-parallel.md', ['execute_parallel'], 1, 'cadence-core/workflows/execute.md'),
-  row('cad-execute', 'references/execute-workflow.md', ['execute_workflow'], 1, 'cadence-core/workflows/execute.md'),
-  row('cad-execute', 'workflows/execute-checkpoint.md', ['handle_checkpoint'], 1, 'cadence-core/workflows/execute.md'),
-  row('cad-execute', 'workflows/execute-close.md', ['goal_check'], 1, 'cadence-core/workflows/execute.md'),
-  row('cad-execute', 'workflows/execute-review.md', ['execute_sequential'], 1, 'cadence-core/workflows/execute.md'),
-  row('cad-executor-contract', 'references/worktree-executor.md', ['worktree_mode'], 1),
-  row('cad-executor-contract', 'references/lean-build.md', ['1'], 1),
-  row('cad-plan', 'references/plan-revision.md', ['check_gate'], 1, 'cadence-core/workflows/plan-checks.md'),
-  row('cad-plan', 'workflows/plan-checks.md', ['check_size'], 1, 'cadence-core/workflows/plan.md'),
-  row('cad-plan', 'workflows/plan-review.md', ['review'], 1, 'cadence-core/workflows/plan.md'),
+  row('cad-debug', 'references/recall.md', ['Finding the cause/1'], 1, 'cadence-core/workflows/debug.md'),
+  row('cad-executor-contract', 'references/worktree-executor.md', ['before_you_start'], 1),
+  row('cad-executor-contract', 'references/lean-build.md', ['before_you_start'], 1),
   // one site: the route, the walk's pick and the menu are three doors into the one section
   row('cad-config', 'workflows/config-surfaces.md', ['Risk surfaces (`--surfaces`)'], 1, 'cadence-core/workflows/config.md'),
   row('cad-config', 'workflows/config-testing.md', ['Testing policy (`--testing`)'], 1, 'cadence-core/workflows/config.md'),
-  // the front doors Read the arm's own file, so setup never opens config.md for it
-  row('cad-new-project', 'workflows/config-testing.md', ['testing_policy'], 1, 'cadence-core/workflows/new-project.md'),
-  row('cad-adopt', 'workflows/config-testing.md', ['testing_policy'], 1, 'cadence-core/workflows/adopt.md'),
   // two arms, one file: each arm keeps its own Read so a deleted one fails on its own
   row('cad-config', 'workflows/config-roles.md',
-    ['Roles interview (`--roles`)', 'Stakes migration (a retired routing key is still on disk)'], 2, 'cadence-core/workflows/config.md'),
-  row('cad-new-project', 'workflows/config-roles.md', ['setup(4)'], 1, 'cadence-core/workflows/new-project.md'),
-  row('cad-adopt', 'workflows/config-roles.md', ['setup(3)'], 1, 'cadence-core/workflows/adopt.md'),
-  // new-project.md's section files: one row per reading file and section
-  row('cad-new-project', 'workflows/new-project-setup.md', ['setup(6)'], 1, 'cadence-core/workflows/new-project.md'),
-  row('cad-new-project', 'workflows/new-project-roadmap.md', ['roadmap'], 1, 'cadence-core/workflows/new-project.md'),
-  // /cad-agile reaches the forge pick without passing new-project.md's Read, so it has its own row
-  row('cad-agile', 'workflows/new-project-setup.md', ['ask'], 1, 'cadence-core/workflows/agile-setup.md'),
-  // build.md's section files: one row per reading file and section, so deleting one Read fails on its own
-  row('cad-next', 'workflows/build-wave.md', ['wave-workflow'], 1, 'cadence-core/workflows/build.md'),
-  row('cad-next', 'workflows/build-unfinished.md', ['first'], 1, 'cadence-core/workflows/build.md'),
-  row('cad-next', 'workflows/build-plan.md', ['scratch'], 1, 'cadence-core/workflows/build.md'),
-  row('cad-next', 'workflows/build-review.md', ['build(5)'], 1, 'cadence-core/workflows/build.md'),
-  row('cad-next', 'workflows/build-check.md', ['build(6)'], 1, 'cadence-core/workflows/build.md'),
+    ['Roles interview (`--roles`)', 'Stakes migration'], 2, 'cadence-core/workflows/config.md'),
+  row('cad-config', 'workflows/config-review.md', ['Review provider setup'], 1, 'cadence-core/workflows/config.md'),
+  // one row per reading file and section, so deleting one Read fails on its own
+  row('cad-next', 'workflows/build-unfinished.md', ['wave'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-plan.md', ['wave'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-wave.md', ['side-by-side'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-review.md', ['one-at-a-time(3)'], 1, 'cadence-core/workflows/build.md'),
+  row('cad-next', 'workflows/build-check.md', ['one-at-a-time(5)'], 1, 'cadence-core/workflows/build.md'),
   // a section that hands off to another section has its own row: a run reaches it without passing the core's Read
-  row('cad-next', 'workflows/build-wave.md', ['unfinished'], 1, 'cadence-core/workflows/build-unfinished.md'),
-  row('cad-next', 'workflows/build-review.md', ['unfinished'], 1, 'cadence-core/workflows/build-unfinished.md'),
-  row('cad-next', 'workflows/build-check.md', ['unfinished'], 1, 'cadence-core/workflows/build-unfinished.md'),
-  row('cad-next', 'workflows/build-review.md', ['after-merge'], 1, 'cadence-core/workflows/build-wave.md'),
-  row('cad-next', 'workflows/build-check.md', ['handed-back', 'after-merge(5)'], 2, 'cadence-core/workflows/build-wave.md'),
+  row('cad-next', 'workflows/build-wave.md', ['unmerged'], 1, 'cadence-core/workflows/build-unfinished.md'),
+  row('cad-next', 'workflows/build-review.md', ['reviews-owed'], 1, 'cadence-core/workflows/build-unfinished.md'),
+  row('cad-next', 'workflows/build-check.md', ['finish'], 1, 'cadence-core/workflows/build-unfinished.md'),
+  row('cad-next', 'workflows/build-review.md', ['handed-back', 'reviews'], 2, 'cadence-core/workflows/build-wave.md'),
+  row('cad-next', 'workflows/build-check.md', ['handed-back', 'reviews(4)'], 2, 'cadence-core/workflows/build-wave.md'),
   row('cad-next', 'workflows/build-review.md', ['fix'], 1, 'cadence-core/workflows/build-check.md'),
-  // check's and fix's done bullets each send the next story to step 6, and a story the wave answers planned: true skipped the core's Read of it
-  row('cad-next', 'workflows/build-plan.md', ['check', 'fix'], 2, 'cadence-core/workflows/build-check.md'),
-  // verify.md's section files: one row per reading file and section
-  row('cad-verify', 'workflows/verify-walk.md', ['walk'], 1, 'cadence-core/workflows/verify.md'),
-  // the deep pass needs the suite-command rule before the core's walk Read
-  row('cad-verify', 'workflows/verify-walk.md', ['dispatch'], 1, 'cadence-core/workflows/verify-deep.md'),
-  row('cad-verify', 'workflows/verify-failures.md', ['route_failures'], 1, 'cadence-core/workflows/verify.md'),
-  row('cad-verify', 'workflows/verify-complete.md', ['complete'], 1, 'cadence-core/workflows/verify.md'),
+  row('cad-next', 'workflows/review-landing.md', ['standing', 'not-right'], 2, 'cadence-core/workflows/review.md'),
+  row('cad-next', 'workflows/review-fix.md', ['not-right'], 1, 'cadence-core/workflows/review.md'),
+  row('cad-next', 'workflows/review-fix.md', ['Choosing again'], 1, 'cadence-core/workflows/review-landing.md'),
 ]);
 
 /** Sentences split on a terminator plus whitespace, a heuristic: one before markup (.** or .md) does not split. */

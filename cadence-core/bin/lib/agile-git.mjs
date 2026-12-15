@@ -7,6 +7,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
+import { releaseVersionOf } from './agile-setup.mjs';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
 import { readCurrentBranch } from './git-head.mjs';
@@ -27,6 +28,36 @@ const LOOK_PAUSE_MS = 20;
 
 /** @param {string} root @param {string[]} args */
 const git = (root, args) => boundedRun('git', args, { cwd: root, timeout: CHILD_TIMEOUT_MS });
+
+const RELEASE_KEY = 'cadence.releaseBranch';
+
+// Local Git config is shared by all worktrees of the same repository.
+export function releaseLayers(root, layers) {
+  const local = git(root, ['config', '--local', '--get', RELEASE_KEY]);
+  let name = local.stdout.trimEnd();
+  if (!isBranchName(name)) {
+    if (isBranchName(layers.repo?.git?.release_branch_name)) return layers;
+    const refs = git(root, ['for-each-ref', '--format=%(refname:strip=2)', 'refs/heads/release/v*']);
+    const open = refs.stdout.split('\n').filter((branch) => {
+      const version = releaseVersionOf(branch);
+      if (!version) return false;
+      const tag = readTag(root, version);
+      return tag.ok && !tag.exists;
+    });
+    if (open.length !== 1) return layers;
+    [name] = open;
+  }
+  return { ...layers, repo: { ...layers.repo, git: { ...layers.repo?.git, release_branch_name: name } } };
+}
+
+/** @returns {{ok: true} | GitRefusal} */
+export function setReleaseBranch(root, name) {
+  const previous = git(root, ['config', '--local', '--get', RELEASE_KEY]);
+  if (name === (previous.ok ? previous.stdout.trimEnd() : null)) return { ok: true };
+  const args = name === null ? ['--unset-all', RELEASE_KEY] : ['--replace-all', RELEASE_KEY, name];
+  const result = gitWrite(root, ['config', '--local', ...args]);
+  return result.ok ? { ok: true } : failed(`update ${RELEASE_KEY} in local Git config. ${result.stderr}`);
+}
 
 /** @typedef {{ok: false, reason: string, detail: string, hint: string}} GitRefusal */
 
@@ -126,7 +157,6 @@ export function ensureReleaseBranch(root, name, main, records) {
   const had = readBranch(root, name);
   if (had.ok === false) return had;
   if (had.sha !== null) {
-    // reused and never moved (phase 5 D-13), but a branch without the records HEAD tracks would take the agile path away at the switch
     const lacks = recordsLacking(root, had.sha, records);
     if (lacks.ok === false) return lacks;
     if (lacks.path !== null) {
@@ -148,7 +178,7 @@ export function ensureReleaseBranch(root, name, main, records) {
 }
 
 /**
- * The commit of main, the first protected branch: the one resolution the release branch, a fix's branch and the pull-in share.
+ * The configured base branch for a release, or the first protected branch by default.
  * @param {string} root @param {string | undefined} main the first protected branch, if any @param {string} use what the commit is wanted for, finishing "there is no main to ..."
  * @returns {{ok: true, sha: string} | GitRefusal}
  */
@@ -196,6 +226,11 @@ export function makeFixBranch(root, name, at) {
 
 /** @param {string} root @param {string[]} args @returns {{ok: boolean, stdout: string, timedOut: boolean}} */
 const merging = (root, args) => boundedRun('git', args, { cwd: root, timeout: MERGE_TIMEOUT_MS, maxBuffer: LIST_BYTES });
+
+function gitWrite(root, args) {
+  const got = spawnSync('git', args, { cwd: root, timeout: MERGE_TIMEOUT_MS, killSignal: 'SIGKILL', encoding: 'utf8', maxBuffer: LIST_BYTES, stdio: ['ignore', 'pipe', 'pipe'] });
+  return { ok: got.status === 0, stdout: got.stdout ?? '', timedOut: got.signal === 'SIGKILL', stderr: (got.stderr || got.error?.message || '').trim() };
+}
 
 /** A git failure of a merge, said as one: the run could not be completed, which is never a collision. @param {string} what @param {boolean} timedOut */
 const mergeFailed = (what, timedOut) => /** @type {GitRefusal} */ ({ ok: false, reason: 'git-failed',
@@ -450,8 +485,8 @@ function mergeLocked(root, { into, sha, name, settled, open, subject, intoAt }) 
   if (left.length) return { ok: true, merged: false, commit: null, open: true, files: left };
   const message = subject ?? `Merge ${name} into ${into}`;
   // a caller that judged the merge against `intoAt` gets a commit made onto that commit and nowhere else: the ref moves only from it, so a branch that moved since is no merge's
-  /** @type {{ok: boolean, stdout: string, timedOut: boolean, refused?: GitRefusal}} */
-  const made = intoAt === undefined ? merging(root, ['commit', '--no-edit', '-m', message]) : commitOnto(root, tip, sha, message);
+  /** @type {{ok: boolean, stdout: string, timedOut: boolean, stderr?: string, refused?: GitRefusal}} */
+  const made = intoAt === undefined ? gitWrite(root, ['commit', '--no-edit', '-m', message]) : commitOnto(root, tip, sha, message);
   // a commit killed after it moved the branch (a slow post-commit hook) still landed: HEAD's parents say so, whatever the child answered
   const commit = landed(root, tip, sha);
   if (commit !== null) return { ok: true, merged: true, commit };
@@ -466,7 +501,9 @@ function mergeLocked(root, { into, sha, name, settled, open, subject, intoAt }) 
     }
   }
   if (made.ok) return mergeFailed(`confirm the merge of ${name} landed on ${into}, which HEAD is no longer on`, false);
-  return abortMerge(root, sha) ? mergeFailed(`commit the merge of ${name}`, made.timedOut) : mergeFailed(`commit the merge of ${name}, or abort it`, made.timedOut);
+  const fault = abortMerge(root, sha) ? mergeFailed(`commit the merge of ${name}`, made.timedOut) : mergeFailed(`commit the merge of ${name}, or abort it`, made.timedOut);
+  if (made.stderr) fault.detail += `\n${made.stderr}`;
+  return fault;
 }
 
 /**
@@ -504,7 +541,7 @@ function runHook(top, gitDir, hook, args) {
  * The open trial merge's commit, made with `tip` and `sha` as its parents and the index's tree, and put on the branch HEAD is on only from `tip`: the ref moves from that value or not at all, so it can't
  * land on a commit the caller never saw. The index and the working tree are the commit's already, and the merge's own state is dropped, as `git commit` would. The hooks a merge commit runs run
  * around it (`hooksBefore`, then post-commit and post-merge once the ref has moved, whose failure changes nothing); one that refuses is answered in `refused`, with the ref where it was.
- * @param {string} root @param {string} tip @param {string} sha @param {string} message @returns {{ok: boolean, stdout: string, timedOut: boolean, refused?: GitRefusal}}
+ * @param {string} root @param {string} tip @param {string} sha @param {string} message @returns {{ok: boolean, stdout: string, timedOut: boolean, stderr?: string, refused?: GitRefusal}}
  */
 function commitOnto(root, tip, sha, message) {
   const hooked = hooksBefore(root, message);
@@ -512,7 +549,7 @@ function commitOnto(root, tip, sha, message) {
   const tree = merging(root, ['write-tree']);
   if (!tree.ok) return tree;
   const signs = git(root, ['config', '--type=bool', '--get', 'commit.gpgsign']);
-  const made = merging(root, ['commit-tree', ...(signs.ok && signs.stdout.trim() === 'true' ? ['-S'] : []), tree.stdout.trim(), '-p', tip, '-p', sha, '-F', hooked.file]);
+  const made = gitWrite(root, ['commit-tree', ...(signs.ok && signs.stdout.trim() === 'true' ? ['-S'] : []), tree.stdout.trim(), '-p', tip, '-p', sha, '-F', hooked.file]);
   if (!made.ok) return made;
   const moved = merging(root, ['update-ref', '-m', `commit (merge): ${message}`, 'HEAD', made.stdout.trim(), tip]);
   if (moved.ok) {
@@ -667,6 +704,26 @@ export function historyRanks(root, sha) {
   const got = merging(root, ['rev-list', '--topo-order', '--reverse', sha]);
   if (!got.ok) return mergeFailed('read the sprint branch\'s history', got.timedOut);
   return { ok: true, rank: new Map(lines(got.stdout).map((c, i) => [c, i])) };
+}
+
+// A resumed landing must also see reviews that the checked-out branch already shares.
+export function sprintReviewsAt(root, tip, dir) {
+  const tree = merging(root, ['--literal-pathspecs', 'ls-tree', '-z', tip, '--', `${dir}/`]);
+  if (!tree.ok) return mergeFailed('list the sprint reviews', tree.timedOut);
+  const files = [];
+  for (const line of tree.stdout.split('\0')) {
+    const [meta, full] = line.split('\t');
+    if (!full?.startsWith(`${dir}/`)) continue;
+    const path = full.slice(dir.length + 1);
+    if (!/^(REVIEW|ADJUDICATION)-diff-/.test(path)) continue;
+    if (!meta.startsWith('100')) return failed(`read ${full} as a regular file`);
+    const blob = merging(root, ['cat-file', 'blob', meta.split(' ')[2]]);
+    if (!blob.ok) return mergeFailed(`read ${full}`, blob.timedOut);
+    const change = newestChange(root, tip, full);
+    if (change.ok === false) return change;
+    files.push({ path, text: blob.stdout, change: change.sha });
+  }
+  return { ok: true, files };
 }
 
 /** A glob metacharacter in a path is the path's, so it is escaped; the `*` of the sprint folder is the one thing left to match. @param {string} p */
@@ -908,7 +965,8 @@ export function makeTag(root, name, commit, text) {
   try {
     atomicWrite(file, text);
     // verbatim: git's default would strip a line of the notes that starts with the comment character
-    return git(root, ['tag', '--annotate', '--cleanup=verbatim', '--file', file, name, commit]).ok ? { ok: true } : failed(`make the tag ${name}`);
+    const made = gitWrite(root, ['tag', '--annotate', '--cleanup=verbatim', '--file', file, name, commit]);
+    return made.ok ? { ok: true } : failed(`make the tag ${name}${made.stderr ? '\n' + made.stderr : ''}`);
   } finally {
     try { unlinkFile(file); } catch { /* the write never made it */ }
   }
@@ -1034,13 +1092,19 @@ export function deleteBranchAt(root, name, at) {
  * `remove` (the landing's working files) runs only once they have passed, then the branch goes last, at the commit this call read for it, so a ref that
  * moved since is kept. A call that stops between the two leaves a branch and no landing file, never a file naming a branch that is gone. Nothing is
  * checked out (D-14). `branch` is '' for a landing that had nothing to land. The answer's `deleted` says whether a branch went.
- * @param {string} root @param {{branch: string, release: string, picked: string, sprintBranch: string}} what @param {() => void} remove
+ * @param {string} root @param {{branch: string, release: string, picked: string, sprintBranch: string, sprintTip: string}} what @param {() => void} remove
  */
 export function dropLandingBranch(root, what, remove) {
   return underMergeLock(root, () => dropLocked(root, what, remove), 'dropped');
 }
 
-function dropLocked(root, { branch, release, picked, sprintBranch }, remove) {
+export function sprintChanges(root, before, tip) {
+  if (tip === null || before === tip) return { ok: true, commits: [] };
+  const log = merging(root, ['rev-list', '--reverse', `${before}..${tip}`, '--']);
+  return log.ok ? { ok: true, commits: lines(log.stdout) } : failed('list new commits on the sprint branch');
+}
+
+function dropLocked(root, { branch, release, picked, sprintBranch, sprintTip }, remove) {
   const stay = (reason, detail, hint) => ({ ok: /** @type {const} */ (false), reason, detail, hint: `${hint}; nothing was dropped` });
   const on = readCurrentBranch(root);
   if (branch !== '' && on === branch) {
@@ -1073,15 +1137,24 @@ function dropLocked(root, { branch, release, picked, sprintBranch }, remove) {
       }
     }
   }
+  const changes = sprintChanges(root, sprintTip, sprint.sha);
+  if (!changes.ok) return changes;
+  let saved_branch = null;
+  if (sprint.sha !== sprintTip) {
+    saved_branch = `${sprintBranch}-saved-${sprint.sha.slice(0, 12)}`;
+    const kept = makeBranch(root, saved_branch, sprint.sha);
+    if (!kept.ok) return kept;
+    if (kept.sha !== sprint.sha) return stay('branch-taken', `${saved_branch} is already at ${kept.sha}`, 'rename the existing branch and re-run');
+  }
   remove();
-  if (at === null) return { ok: true, deleted: false };
+  if (at === null) return { ...changes, saved_branch, deleted: false };
   const gone = git(root, ['update-ref', '-d', `refs/heads/${branch}`, at]);
   if (!gone.ok) {
     return { ok: false, reason: 'landing-branch-moved', detail: `${branch} moved off ${at.slice(0, 10)} while the landing was dropped, so it was kept`,
       hint: `the landing's files are gone: look at what ${branch} holds, delete it with git branch -D ${branch} if it can go, then start the landing again` };
   }
   git(root, ['config', '--remove-section', `branch.${branch}`]);
-  return { ok: true, deleted: true };
+  return { ...changes, saved_branch, deleted: true };
 }
 
 
@@ -1302,10 +1375,12 @@ function pickLocked(root, { branch, base, done, picks }) {
   }
   if (!picks.length) return { ok: true, picked: 0, tip: start };
 
-  const run = merging(root, ['-c', 'merge.directoryRenames=false', 'cherry-pick', ...picks]);
+  const run = gitWrite(root, ['-c', 'merge.directoryRenames=false', 'cherry-pick', '-x', '--keep-redundant-commits', ...picks]);
   if (run.ok) {
     const now = headCommit(root);
-    return now.ok === false ? now : { ok: true, picked: picks.length, tip: now.sha };
+    if (now.ok === false) return now;
+    const held = picksHeld(root, { branch, base, tip: now.sha, picks: picks.map((sha) => ({ sha, story: branch })) });
+    return held.ok === false ? held : { ok: true, picked: picks.length, tip: now.sha };
   }
   const mine = openPick(root) !== null;
   const listed = mine ? merging(root, ['diff', '--name-only', '--no-relative', '--diff-filter=U', '-z']) : null;
@@ -1317,7 +1392,9 @@ function pickLocked(root, { branch, base, done, picks }) {
     return { ok: false, reason: 'collision', files, detail: `the picks and ${branch} changed the same lines: ${files.join(', ')}`,
       hint: 'fix the collision on a branch of its own, or have an agent fix it and go through the diff review; nothing was picked' };
   }
-  return pickFailed(`cherry-pick onto ${branch}`, run.timedOut);
+  const fault = pickFailed(`cherry-pick onto ${branch}`, run.timedOut);
+  if (run.stderr) fault.detail += `\n${run.stderr}`;
+  return fault;
 }
 
 /**
@@ -1353,23 +1430,26 @@ function settledLocked(root, { branch, base, picks }) {
   }
   const held = picksHeld(root, { branch, base, tip: at.sha, picks });
   if (held.ok === false) return held;
-  const count = merging(root, ['rev-list', '--count', `${base}..${at.sha}`]);
-  if (!count.ok) return mergeFailed('count the commits settled on the landing branch', count.timedOut);
-  return { ok: true, picked: Number(count.stdout.trim()), tip: at.sha };
+  return { ok: true, picked: picks.length, tip: at.sha };
 }
 
 
 // D-36: every pick the landing recorded is named by a `(cherry picked from commit <id>)` line of a commit on the branch, in the landing's order. Patches and trees differ where a conflict was settled by hand, so neither is compared.
 function picksHeld(root, { branch, base, tip, picks }) {
-  if (!picks.length) return { ok: true };
-  const log = merging(root, ['log', '-z', '--reverse', '--format=%B', `${base}..${tip}`, '--']);
+  const log = merging(root, ['log', '-z', '--reverse', '--format=%H %P%n%B', `${base}..${tip}`, '--']);
   if (!log.ok) return mergeFailed('read the commits on the landing branch', log.timedOut);
-  const named = log.stdout.split('\0').map((m) => [...m.matchAll(/^\(cherry picked from commit ([0-9a-f]{40,64})\)$/gm)].map((x) => x[1]));
+  const commits = log.stdout.split('\0').filter(Boolean);
+  const named = commits.map((m) => [...m.matchAll(/^\(cherry picked from commit ([0-9a-f]{40,64})\)$/gm)].map((x) => x[1]));
   const at = picks.map((p) => named.findIndex((ids) => ids.includes(p.sha)));
   const missing = picks.filter((_, i) => at[i] < 0);
   const there = at.filter((i) => i >= 0);
   const inOrder = there.every((i, k) => k === 0 || i > there[k - 1]);
-  if (!missing.length && inOrder) return { ok: true };
+  if (!missing.length && inOrder) {
+    const extra = commits.filter((m, i) => !at.includes(i) || m.split('\n', 1)[0].split(' ').length !== 2);
+    if (!extra.length) return { ok: true };
+    return { ok: false, reason: 'extra-commit', detail: `${branch} holds commits outside the picks: ${extra.map((m) => m.split(' ', 1)[0]).join(', ')}`,
+      hint: 'save the extra work and replay only the recorded picks, one commit each, then re-run' };
+  }
   const id = (p) => `${p.sha.slice(0, 10)} (${p.story})`;
   const lack = missing.length ? `${branch} lacks ${missing.length === 1 ? 'a pick' : `${missing.length} picks`} the landing recorded: ${missing.map(id).join(', ')}` : '';
   const order = inOrder ? '' : `${lack ? '; and the picks it holds' : `${branch}'s picks`} are not in the landing's order`;
@@ -1380,7 +1460,7 @@ function picksHeld(root, { branch, base, tip, picks }) {
 
 /**
  * The commits a landing branch holds past `base` up to `tip`, on its first-parent line, each with the originals it is the copy of (D-15): a commit that names originals in `(cherry picked from commit <id>)` lines, as a pick settled by hand does,
- * when every one of the landing's `picks` is named so; else the one pick that sits at its position, which is what the script's own pick (`pickOnto`, one commit for each pick in the landing's order, no -x) leaves, when the counts agree. A branch that is neither gives no copy.
+ * when every one of the landing's `picks` is named so; else the one pick that sits at its position, for older automatic picks without a source line, when the counts agree. A branch that is neither gives no copy.
  * Nothing is written. @param {string} root @param {{base: string, tip: string, picks: string[]}} what
  */
 export function landedCopies(root, { base, tip, picks }) {

@@ -2,7 +2,7 @@
 // rung-agent.mjs - the one statement of which agent file carries which rung of which role. route.mjs resolves a rung
 // to an agent name from it, and self-verify proves every name exists. Spelling the map twice is the
 // resolved-then-silently-wrong class (#39, #43, #64).
-// RUNG_FILES is a stated table, not a naming convention, because no convention is true of all 35 files.
+// RUNG_FILES names each file because the unsuffixed rung varies by role.
 // Pure lib: no fs, no emit, no process, no Date, no randomness. It returns names and problem codes.
 'use strict';
 
@@ -46,16 +46,15 @@ function roleRow(rungs, { tools, disallowedTools = [], color, gloss, skills }) {
   });
 }
 
-/** The read-only grant four roles share: they read and run, and the host refuses them any file write. */
+/** Reviewers and plan checkers can read and run commands. */
 const READ_ONLY = Object.freeze({ tools: ['Read', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], disallowedTools: ['Write', 'Edit', 'MultiEdit'] });
 
 /**
  * The agent table: per role, the rung -> agent-file map, stated and not derived, beside the grant, color, gloss and
  * preloaded skills every one of that role's files renders. The unsuffixed `agents/<role>.md` is one rung among the
- * others and a rung's name doesn't say which file carries it: `cad-assumptions-analyzer` is the `xhigh` rung while its
- * `-high` sibling is the lower one.
- * Renaming five of six files to make a convention true would break every exact-fit weight budget. Rungs are listed in
- * RUNG_ORDER, and the table is frozen so a caller can't make route.mjs and self-verify disagree.
+ * others and a rung's name doesn't say which file carries it: `cad-plan-checker` is the `low` rung while the other
+ * roles' unsuffixed file is `high`.
+ * The frozen table lists each role's files in RUNG_ORDER.
  * `agents/*.md` for these stems are rendered from here by `agentFileText`; there is no second table.
  * @type {Readonly<Record<string, RoleRow>>}
  */
@@ -69,15 +68,7 @@ export const RUNG_FILES = Object.freeze({
   // Context7 under both names: a plugin install and a standalone one call the server differently.
   }, { tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL', 'mcp__plugin_context7_context7__*',
     'mcp__context7__*'], color: 'green',
-    gloss: 'phase plan authoring', skills: ['cad-planner-contract', 'cad-shared-rules'] }),
-  'cad-assumptions-analyzer': roleRow({
-    low: 'cad-assumptions-analyzer-low',
-    medium: 'cad-assumptions-analyzer-medium',
-    high: 'cad-assumptions-analyzer-high',
-    xhigh: 'cad-assumptions-analyzer',
-    max: 'cad-assumptions-analyzer-max',
-  }, { ...READ_ONLY, color: 'cyan', gloss: 'codebase assumption gathering',
-    skills: ['cad-assumptions-analyzer-contract', 'cad-shared-rules'] }),
+    gloss: 'plan authoring', skills: ['cad-planner-contract', 'cad-shared-rules'] }),
   // the one deliberate exception: Write for its findings file, Edit and MultiEdit denied (self-verify check 7c)
   'cad-verifier': roleRow({
     low: 'cad-verifier-low',
@@ -86,7 +77,7 @@ export const RUNG_FILES = Object.freeze({
     xhigh: 'cad-verifier-xhigh',
     max: 'cad-verifier-max',
   }, { tools: ['Read', 'Write', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], disallowedTools: ['Edit', 'MultiEdit'], color: 'green',
-    gloss: 'phase and story verification', skills: ['cad-verifier-contract', 'cad-shared-rules'] }),
+    gloss: 'story verification', skills: ['cad-verifier-contract', 'cad-shared-rules'] }),
   'cad-reviewer': roleRow({
     low: 'cad-reviewer-low',
     medium: 'cad-reviewer-medium',
@@ -108,14 +99,7 @@ export const RUNG_FILES = Object.freeze({
     high: 'cad-plan-checker-high',
     xhigh: 'cad-plan-checker-xhigh',
     max: 'cad-plan-checker-max',
-  }, { ...READ_ONLY, color: 'green', gloss: 'goal-backward plan gate', skills: ['cad-plan-checker-contract', 'cad-shared-rules'] }),
-  'cad-mapper': roleRow({
-    low: 'cad-mapper-low',
-    medium: 'cad-mapper-medium',
-    high: 'cad-mapper',
-    xhigh: 'cad-mapper-xhigh',
-    max: 'cad-mapper-max',
-  }, { ...READ_ONLY, color: 'cyan', gloss: 'code map reader', skills: ['cad-mapper-contract', 'cad-shared-rules'] }),
+  }, { ...READ_ONLY, color: 'green', gloss: 'story plan checking', skills: ['cad-plan-checker-contract', 'cad-shared-rules'] }),
 });
 
 /**
@@ -236,7 +220,7 @@ export function agentFileText(stem) {
   const lines = [
     '---',
     `name: ${stem}`,
-    `description: The \`${rung}\` rung of \`${role}\` (${row.gloss}); \`bin/route.mjs\` picks it, not the user.`,
+    `description: The \`${rung}\` rung of \`${role}\` (${row.gloss}). \`cadence-core/bin/route.mjs\` picks it.`,
     `tools: ${row.tools.join(', ')}`,
     ...(row.disallowedTools.length ? [`disallowedTools: ${row.disallowedTools.join(', ')}`] : []),
     `color: ${row.color}`,

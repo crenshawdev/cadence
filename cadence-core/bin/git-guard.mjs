@@ -173,7 +173,7 @@ function pushFor({ dirs, opts, args, at }, calls, cwd) {
   const root = planningRoot(target, hasForPush);
   if (!root || bypassed(root)) return null;
   const { config, warnings, tornLayers } = readLayers(root);
-  const publishing = 'Workflows never push - publishing is /cad-land\'s call (references/git-publish.md rail 3). '
+  const publishing = 'Publishing is /cad-land\'s job (references/git-guard.md, rail 3). '
     + 'Approve only if you are deliberately publishing.';
   // a lost protected list can't say which branch is safe, so a torn layer asks on every push
   if (tornLayers.length) {

@@ -4,10 +4,13 @@
 'use strict';
 
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { dirname, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { boundedRun } from './bounded-run.mjs';
 import { addItem, decisionsProblem, requirementsProblem } from './agile-backlog.mjs';
 import { highestIds, readHighest } from './agile-carry.mjs';
-import { backlogFile, epicFile, epicsDir, requirementsFile } from './agile-paths.mjs';
+import { backlogFile, epicFile, epicsDir, oldCaptureFile, requirementsFile } from './agile-paths.mjs';
 import { EPIC_FIELDS, moveOldCaptures, readBacklogOrSeed, readEpic, recordProblem, underAgileLock, writeTogether } from './agile-records.mjs';
 import { DESIGN_FILES } from './seldon-design.mjs';
 
@@ -100,7 +103,7 @@ function usedIds(agile, ids) {
  * A non-empty `source` is the design's hash: an epic already holding it refuses the call before anything is written (D-09). `design` are the
  * requirement IDs that design declares and names; any at or below a carried highest refuses it, under the same lock as the write (D-13).
  * @param {string} agile @param {unknown} input @param {string} [source] @param {string[]} [design] @param {'top' | 'bottom'} [at]
- * @returns {{ok: true, record: Record<string, any>, items: Record<string, any>[]} | Refused}
+ * @returns {{ok: true, record: Record<string, any>, items: Record<string, any>[], resumed: boolean, paths: string[]} | Refused}
  */
 export function addEpic(agile, input, source = '', design = [], at = 'bottom') {
   const bad = payloadProblem(input);
@@ -109,12 +112,33 @@ export function addEpic(agile, input, source = '', design = [], at = 'bottom') {
   return underAgileLock(agile, () => {
     const held = epicFolders(agile);
     if (held.ok === false) return held;
-    if (source !== '') {
+    const root = dirname(dirname(resolve(agile)));
+    const status = (file) => boundedRun('git', ['--no-optional-locks', '--literal-pathspecs', 'status', '--porcelain',
+      '--untracked-files=all', '--', relative(root, resolve(file))], { cwd: root, timeout: 10000 });
+    const uncommitted = (id) => /^(?:\?\?|A[ M]) /.test(status(epicFile(agile, id)).stdout);
+    const receipt = (record, items, resumed) => {
+      const paths = [epicFile(agile, record.id), backlogFile(agile)];
+      // the backlog names the epics of a run that stopped before its commit, so their records go with it
+      for (const id of held.ids) if (id !== record.id && uncommitted(id)) paths.push(epicFile(agile, id));
+      if (/^(?: D|D ) /.test(status(oldCaptureFile(agile)).stdout)) paths.push(oldCaptureFile(agile));
+      return { ok: /** @type {const} */ (true), record, items, resumed, paths: paths.map((p) => relative(root, resolve(p))) };
+    };
+    if (held.ids.length) {
       // an epic that doesn't read valid refuses too, since the check can't be made without it
       for (const id of held.ids.filter((name) => name === name.toUpperCase())) {
         const had = readEpic(agile, id);
         if (had.ok === false) return { ok: /** @type {const} */ (false), reason: 'invalid-record', detail: `${id} doesn't read valid, so whether this design is already added can't be told: ${had.detail}` };
-        if (had.record.source === source) return { ok: /** @type {const} */ (false), reason: 'already-added', detail: `this design is already added as ${id} (${had.record.name})`, hint: 'nothing to add; change the design and re-run if it has moved on; nothing was written' };
+        if (had.record.source !== source) continue;
+        if (had.record.name === given.name && had.record.outcome === given.outcome) {
+          const prior = readBacklogOrSeed(agile);
+          if (prior.ok === false) return prior;
+          const items = prior.backlog.items.filter((it) => it.epic === id);
+          const same = items.length === given.items.length && items.every((it, i) =>
+            isDeepStrictEqual(it, { id: it.id, epic: id, outcome: '', requirements: [], spine_decisions: [], ...given.items[i] }));
+          const pending = status(epicFile(agile, id));
+          if (same && (/^(?:\?\?|A ) /.test(pending.stdout) || (!source && !pending.ok))) return receipt(had.record, items, true);
+        }
+        if (source) return { ok: /** @type {const} */ (false), reason: 'already-added', detail: `this design is already added as ${id} (${had.record.name})`, hint: 'nothing to add; change the design and re-run if it has moved on; nothing was written' };
       }
     }
     if (design.length) {
@@ -155,7 +179,7 @@ export function addEpic(agile, input, source = '', design = [], at = 'bottom') {
       { path: epicFile(agile, made.id), text: `${JSON.stringify(epic, null, 2)}\n` },
       { path: backlogFile(agile), text: `${JSON.stringify(backlog, null, 2)}\n` },
     ]);
-    return written.ok === false ? written : { ok: /** @type {const} */ (true), record: epic, items };
+    return written.ok === false ? written : receipt(epic, items, false);
   });
 }
 
@@ -187,10 +211,15 @@ export function addEpicFromDesign(agile, folder, at = 'bottom') {
       hint: 'fix each issue in the design folder, by a Seldon rerun of that document or by hand, then re-run; nothing was written' };
   }
   const { design } = read;
+  const names = new Map(design.phases.map((p) => [p.epic, p.name]));
+  const scope = (p) => {
+    const dependencies = p.builds_on.map((id) => `${id} (${names.get(id)})`).join(', ') || 'None';
+    return `${p.epic} (${p.name})\nBoundaries: ${p.boundaries}\nDepends on: ${dependencies}`;
+  };
   return addEpic(agile, {
-    name: design.title, outcome: oneLine(design.brief.Solution ?? ''),
+    name: design.title, outcome: [oneLine(design.brief.Solution ?? ''), ...design.phases.map(scope)].join('\n\n'),
     items: design.phases.map((/** @type {any} */ p) => ({
-      name: p.name, done_when: p.success_criteria, outcome: p.description, requirements: p.requirements, spine_decisions: p.spine_decisions,
+      name: p.name, done_when: p.success_criteria, outcome: `${p.description}\n\n${scope(p)}`, requirements: p.requirements, spine_decisions: p.spine_decisions,
     })),
   }, designSource(texts), [...design.requirements.map((/** @type {any} */ q) => q.id), ...design.phases.flatMap((/** @type {any} */ p) => p.requirements)], at);
 }

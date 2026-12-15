@@ -181,8 +181,8 @@ export function mergeRelease(agile, version, g) {
     const out = g.outside(mainAt.sha, record.cut_at, /** @type {string} */ (pin), version);
     if (out.ok === false) return out;
     if (out.paths.length > 0) {
-      return no(`the release branch changed ${out.paths.join(', ')} since the record was cut at ${record.cut_at}, and the record doesn't list what that brought`,
-        `re-cut the record: run agile.mjs release write --version ${version} on ${g.branch}, commit it, then re-run; ${nothing}`, 'release-changed');
+      return { files: out.paths, ...no(`the release branch changed ${out.paths.join(', ')} since the record was cut at ${record.cut_at}, and the record doesn't list what that brought`,
+        `re-cut the record: run agile.mjs release write --version ${version} on ${g.branch}, commit it, then re-run; ${nothing}`, 'release-changed') };
     }
     const done = g.merge(/** @type {string} */ (pin), version, mainAt.sha);
     if (done.ok === false) return done;
@@ -238,7 +238,7 @@ export function tagRelease(agile, version, g) {
 
 /**
  * `release close`: the released version's branch deleted on its remote and here, since every release gets a branch of its own and none is reused. Only a branch the version's own tag
- * holds is deleted, so no commit goes with it, and one already gone is passed over, so a stopped close is finished by the next. agile.mjs clears git.release_branch_name after.
+ * holds is deleted, so no commit goes with it, and one already gone is passed over, so a stopped close is finished by the next. agile.mjs clears both release names after.
  * @param {string} agile @param {string} version @param {ReleaseGit} g
  */
 export function closeRelease(agile, version, g) {
@@ -262,8 +262,8 @@ export function closeRelease(agile, version, g) {
       const held = g.contains(tagged, at.sha);
       if (held.ok === false) return held;
       if (!held.held) {
-        return no(`${g.branch} holds a commit the tagged commit ${tagged} doesn't`,
-          `look at what ${g.branch} holds and carry it to a fix or the next release, delete the branch by hand once it can go, then re-run; ${nothing}`, 'release-diverged');
+        return no(`${g.branch} holds ${at.sha} which the tag ${version} doesn't hold`,
+          `save the extra commits on another branch first, then delete ${g.branch} once it can go and re-run. ${nothing}`, 'release-diverged');
       }
     } else {
       // the branch is gone, so there is no commit to pin the release from: its annotated tag is what says it was released
@@ -283,7 +283,7 @@ export function closeRelease(agile, version, g) {
         if (held.ok === false) return held;
         if (!held.held) {
           return no(`${g.branch} on ${r.remote} is at ${there.sha.slice(0, 10)}, which the tag ${version} doesn't hold`,
-            `fetch it and look at what it holds, delete it with git push ${r.remote} --delete ${g.branch} once it can go, then re-run; ${nothing}`, 'remote-diverged');
+            `fetch it and save its extra commits on another branch first, then delete it with git push ${r.remote} --delete ${g.branch} once it can go, then re-run; ${nothing}`, 'remote-diverged');
         }
         const gone = g.deleteRemote(r.remote, there.sha);
         if (gone.ok === false) return gone;

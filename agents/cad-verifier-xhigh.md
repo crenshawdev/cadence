@@ -1,6 +1,6 @@
 ---
 name: cad-verifier-xhigh
-description: The `xhigh` rung of `cad-verifier` (phase and story verification); `bin/route.mjs` picks it, not the user.
+description: The `xhigh` rung of `cad-verifier` (story verification). `cadence-core/bin/route.mjs` picks it.
 tools: Read, Write, Bash, Grep, Glob, LSP, REPL
 disallowedTools: Edit, MultiEdit
 color: green

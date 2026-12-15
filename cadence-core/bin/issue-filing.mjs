@@ -23,7 +23,7 @@ import { onPath } from './lib/on-path.mjs';
 import { teaLoginNameForHost } from './lib/issue-decision.mjs';
 import { PROVIDER_TABLE, missingForgeKeys } from './lib/forge-decision.mjs';
 import {
-  FILING_TABLE, LOOKUP_CHUNK, fingerprint, issueBody, issueTitle, normalizeLookup,
+  FILING_TABLE, LOOKUP_CHUNK, distinctProblems, fingerprint, issueBody, issueTitle, normalizeLookup,
   normalizeVisibility, unfixedFindings,
 } from './lib/filing-decision.mjs';
 
@@ -67,7 +67,7 @@ function resolveForge(dir) {
       detail: `this repository has no forge to file on: ${missing.join(', ')} `
         + `${missing.length === 1 ? 'is' : 'are'} unset`,
       hint: 'run the forge setup step this repository never answered - it is part of '
-        + '`/cad-new-project` and `/cad-adopt`, and it is what persists '
+        + '`/cad-agile`, and it is what persists '
         + 'git.forge_provider, git.forge_repo and git.forge_host - then re-run this step' };
   }
 
@@ -485,17 +485,7 @@ function readEntries(payloadFile) {
     return null;
   }
 
-  // one fingerprint, one entry, first occurrence wins, decided before anything else looks at the set
-  // the tracker path can't see it: the second identical entry's create would run before any lookup learned of the first
-  const entries = [];
-  const seenPrints = new Set();
-  for (const e of read.entries) {
-    const print = fingerprint(e.finding);
-    if (seenPrints.has(print)) continue;
-    seenPrints.add(print);
-    entries.push(e);
-  }
-  return entries;
+  return distinctProblems(read.entries);
 }
 
 /**
@@ -704,7 +694,7 @@ function cmdFile(dir, payloadFile) {
 
   const mirror = mirrorFiled(dir, forge.provider, forge.repo, filed);
   if (mirror.ok === false) {
-    // every issue exists but the recall pointer doesn't, which isn't success: /cad-plan's recall finds them through it
+    // every issue exists but the recall pointer doesn't, which isn't success: recall finds them through it
     emit({ ok: false, reason: mirror.reason, provider: forge.provider, repo: forge.repo,
       filed, warnings: forge.warnings,
       detail: `every issue was created on ${forge.repo}, but the recall pointer could `

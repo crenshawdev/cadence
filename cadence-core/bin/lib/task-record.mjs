@@ -17,12 +17,7 @@ export const RECORD_FILE = 'RECORD.md';
 /** Slug length ceiling: too long a name fails the write after the caller was told the argument was fine. */
 export const MAX_SLUG_LENGTH = 64;
 
-/**
- * One path segment: lowercase letters and digits in hyphen-separated groups, no leading, trailing or doubled hyphen.
- * Refused, never sanitised: `milestone-prune --label` was only trimmed before joining to a path and escaped the tree.
- * `.`, `..`, slashes, absolute forms, empty, NUL and newline are refused with nothing written, since a repaired slug
- * is a record the caller can't find again.
- */
+/** A task slug is one path segment of lowercase letters and digits separated by single hyphens. */
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
@@ -36,10 +31,16 @@ export function isTaskSlug(raw) {
   return SLUG.test(raw);
 }
 
+export function fittedSlug(raw, n = 1) {
+  if (typeof raw !== 'string' || !SLUG.test(raw)) return null;
+  const suffix = n === 1 ? '' : `-${n}`;
+  return raw.slice(0, MAX_SLUG_LENGTH - suffix.length).replace(/-$/, '') + suffix;
+}
+
 /**
  * Every task's RECORD.md on disk, sorted by slug. `label` is its folder as it reads from the planning root.
  *
- * Fails open like phaseDirsIn in phase-plans.mjs: a missing root or `tasks/` is an empty list, not an ENOENT that
+ * Fails open: a missing root or `tasks/` is an empty list, not an ENOENT that
  * becomes `fail('internal')` on a tree that hasn't run a task yet.
  * Contained one level further in: recall reads snippets straight out of this file, so a clone with `RECORD.md`
  * symlinked out of the tree would surface any readable file. It is resolved and must land inside the root.
@@ -68,7 +69,7 @@ export function taskRecordsIn(planningRoot) {
     if (!inside(path)) continue;
     try {
       // judge the resolved path, so a link inside the root is judged on its target. A FIFO or device named RECORD.md
-      // would hang recall's read, the hazard readOnePlan in phase-plans.mjs bounds its read against
+      // would hang recall's read
       if (!statSync(path).isFile()) continue;
     } catch {
       continue;

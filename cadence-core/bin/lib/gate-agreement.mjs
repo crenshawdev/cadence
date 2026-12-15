@@ -1,8 +1,7 @@
 // @ts-check
 // gate-agreement.mjs - what makes the twelve `review.triggers.<t>.{gate,tier,effort}` rows a usable answer.
 // self-verify.mjs files each issue as a CI problem; route.mjs imports `gateTriggers` alone.
-// The schema `default`, the `purpose` prose and route.mjs's resolution all describe these rows, and an "advisory"
-// default once survived a move of `phase_diff` to `off`. `null` isn't exempt, since the default is the answer.
+// Check that the schema default agrees with the purpose text and the value route.mjs resolves.
 // The prose half reads `defaults to <value>`; only a second one naming a different member of `values` disagrees.
 // Pure: no fs, no emit, no process, no Date, no randomness.
 'use strict';

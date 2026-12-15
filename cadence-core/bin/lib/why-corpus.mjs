@@ -1,6 +1,6 @@
 // @ts-check
 // disk half of /cad-why's join: guarded I/O that fails open with warnings. why-record.mjs is the pure half.
-// the index covers live `phases/<N>/` and archived trees; delete-mode closes leave neither, so git history fills in
+// Read phase folders and archives on disk, then fill gaps from git history.
 // phaseDirsIn and taskRecordsIn are the only walks: a second enumerator is the split-brain that lost five filed bullets
 // the phase comes from a resolved directory name, never the commit scope: `feat(1-1)` exists in seven cycles
 // warnings carry a label and an errno code, never raw error text, which is third-party bytes
@@ -9,15 +9,54 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
-import { within } from './contained.mjs';
+import { insideRoot, within } from './contained.mjs';
 
 import { recordName } from './adjudication-record.mjs';
-import { phaseDirsIn } from './phase-plans.mjs';
 import { parseArchiveRows } from './planning-files.mjs';
 import { archivePath, phaseRecordsDir } from './planning-store.mjs';
-import { TASKS_DIR } from './project-homes.mjs';
+import { TASKS_DIR, fromRoot } from './project-homes.mjs';
+import { agileDir, backlogFile, storiesDir, storyIdOfFile, storyRecordsDir } from './agile-paths.mjs';
 import { RECORD_FILE, taskRecordsIn } from './task-record.mjs';
 import { parseAdjudication, parseCommitRows, shaMatches } from './why-record.mjs';
+import { byCodeUnit } from './text-util.mjs';
+
+// numbered PLAN-<k>.md files in a split phase, PLAN.md in an unsplit one, and nothing else in the directory is a plan
+const PLAN_FILE = /^PLAN(-\d+)?\.md$/;
+
+// Milestone archives sit beside phases/ and carry their label after the prefix.
+const ARCHIVE_DIR = /^_archive-/;
+
+/** What a directory holds, or nothing when unreadable, so every walk below fails open. */
+function entriesIn(dir) {
+  try {
+    return readdirSync(dir, { encoding: 'utf8' });
+  } catch {
+    return [];
+  }
+}
+
+/** List plan directories under phases/ and milestone archives by label. @param {string} planningRoot @returns {Array<{label: string, path: string}>} */
+function phaseDirsIn(planningRoot) {
+  // contained, readdirSync follows a symlinked directory, so a link in an
+  // archive or phase entry would land this walk in another tree. Judged on where the path resolves, so a legitimately
+  // symlinked archive still works. Fails open: an unresolvable path adds nothing and throws nothing
+  const inside = (/** @type {string} */ dir) => insideRoot(planningRoot, dir);
+  const groups = ['phases', ...entriesIn(planningRoot).filter((e) => ARCHIVE_DIR.test(e))];
+  const found = [];
+  for (const group of groups) {
+    const dir = join(planningRoot, group);
+    if (!inside(dir)) continue;
+    for (const name of entriesIn(dir)) {
+      const path = join(dir, name);
+      if (!inside(path)) continue;
+      const names = entriesIn(path);
+      if (!names.some((f) => PLAN_FILE.test(f))) continue;
+      found.push({ label: `${group}/${name}`, path });
+    }
+  }
+  // label order, not directory order: readdirSync promises none and a reshuffling row list is unreadable as a diff
+  return found.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+}
 
 /**
  * Read one artifact under the planning root, refusing anything that isn't a regular file before opening it.
@@ -100,7 +139,6 @@ export function buildCommitIndex(planningRoot, under = '') {
   const warnings = [];
   for (const dir of dirs) {
     const { text, absent, code } = readArtifact(join(dir.path, 'SUMMARY.md'));
-    // absent is the ordinary mid-phase state, so it's silent
     if (absent) continue;
     if (text === null) {
       warnings.push(`${dir.label}/SUMMARY.md could not be read (${code}); its commits are not indexed`);
@@ -178,6 +216,72 @@ export function resolveCommit(index, sha) {
     return { state: 'resolved', row: matches[0], matches };
   }
   return { state: 'unresolved', row: null, matches: [] };
+}
+
+export function buildStoryIndex(planning, repoDir, repo) {
+  const agile = agileDir(planning);
+  const home = storiesDir(agile);
+  const rows = [], dirs = [], warnings = [];
+  const result = { rows, dirs, warnings };
+  if (!insideRoot(planning, home)) return result;
+  const read = (file) => {
+    if (!insideRoot(planning, file)) return null;
+    const got = readArtifact(file);
+    try { return JSON.parse(got.text ?? ''); }
+    catch { warnings.push(`${fromRoot(planning, file)} could not be read (${got.code || 'invalid JSON'})`); return null; }
+  };
+  const backlog = read(backlogFile(agile));
+  for (const name of entriesIn(home).sort()) {
+    const id = storyIdOfFile(name);
+    if (!id) continue;
+    const file = join(home, name);
+    const story = read(file);
+    if (!story || story.id !== id) continue;
+    const label = fromRoot(planning, file);
+    const path = storyRecordsDir(file);
+    const item = Array.isArray(backlog?.items) && backlog.items.find((it) => it?.id === story.item);
+    const plan = typeof story.plan === 'string' ? story.plan : '';
+    const decisions = Array.isArray(item?.spine_decisions) ? item.spine_decisions.filter((d) => d?.id) : [];
+    const dir = { label, story: id, path, plan, decisions, repo, safe: insideRoot(planning, path) };
+    dirs.push(dir);
+    const ranges = Array.isArray(story.range) ? [...story.range] : [story.range];
+    for (const old of Array.isArray(story.went_back) ? story.went_back : []) {
+      if (Array.isArray(old?.range)) ranges.push(...old.range);
+    }
+    for (const r of ranges) {
+      if (!r?.last || r.first === r.last || (r.repo || null) !== repo) continue;
+      const { first, last } = r;
+      if (![first, last].every((v) => typeof v === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(v))) {
+        warnings.push(`${label} has an invalid commit range`);
+        continue;
+      }
+      // A story owns non-merge commits on the first-parent line, excluding its starting point.
+      const read = git(repoDir, ['rev-list', '--first-parent', '--parents', `${first}..${last}`]);
+      const commits = read.stdout.trim().split('\n').map((line) => line.split(' '));
+      if (!read.ok || commits.at(-1)?.[1] !== first.toLowerCase()) {
+        warnings.push(`${label} range ${first}..${last} could not be resolved`);
+        continue;
+      }
+      for (const [commit, , second] of commits) if (!second) rows.push({ dir, commit,
+        plan: plan ? `${label}#plan` : '', task: '', description: story.delivers, range: r });
+    }
+  }
+  return result;
+}
+
+export function storyDetails(dir, adjudications) {
+  const cited = [...dir.plan.matchAll(/^\s*-?\s*\*\*Decisions:\*\*\s*(.+)$/gm)].map((m) => m[1]);
+  const decisions = dir.decisions.map((d) => `${d.id} ${d.title || ''} ${d.text || ''}`.trim());
+  const names = new Set(dir.safe ? entriesIn(dir.path) : []);
+  const files = [...names].filter((n) => {
+    if (!/^REVIEW-.*\.md$/.test(n)) return false;
+    const ruled = n.replace(/^REVIEW-/, 'ADJUDICATION-').replace(/\.md$/, '.json');
+    if (names.has(ruled)) return adjudications.includes(ruled);
+    const text = readArtifact(join(dir.path, n)).text;
+    if (!text?.trimStart().startsWith('{')) return true;
+    try { return (JSON.parse(text).repo || null) === dir.repo; } catch { return false; }
+  }).sort(byCodeUnit);
+  return { decision: { scope: 'story', lines: [...decisions, ...cited] }, files };
 }
 
 /**
@@ -269,7 +373,7 @@ export function readAdjudications(dir, repoDir) {
   const warnings = [];
   /** @type {any[]} */
   const records = [];
-  if (!dir) return { records, warnings };
+  if (!dir || (dir.story && !dir.safe)) return { records, warnings };
   const pull = artifactReader(dir, repoDir, warnings);
   const listed = listRecordNames(dir, repoDir);
   for (const name of listed.names) {
@@ -279,6 +383,7 @@ export function readAdjudications(dir, repoDir) {
     const text = pull(shown);
     if (warnings.length > before) continue;
     const parsed = parseAdjudication(text);
+    if (dir.story && parsed.ok && (JSON.parse(text).repo || null) !== dir.repo) continue;
     for (const issue of parsed.issues) warnings.push(`${dir.label}/${shown}: ${issue}`);
     records.push({ ...parsed, name });
   }
@@ -297,7 +402,7 @@ function listRecordNames(dir, repoDir) {
   /** @type {string[]} */
   let names = [];
   // a task keeps its fire files beside its PLAN.md, so only a phase has a records folder
-  let sub = dir.slug ? '' : PHASE_RECORDS_SUB;
+  let sub = dir.slug || dir.story ? '' : PHASE_RECORDS_SUB;
   if (dir.path === null) {
     const at = dir.recovered;
     if (!at || !repoDir) return { names: [], sub };
@@ -315,8 +420,6 @@ function listRecordNames(dir, repoDir) {
       return { names: [], sub };
     }
   }
-  // code-unit order, the default sort's, spelled out; never localeCompare, or the order follows the machine's locale
-  const byCodeUnit = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
   return { names: names.filter((n) => n.startsWith(ADJ_PREFIX) && n.endsWith(ADJ_SUFFIX)).sort(byCodeUnit), sub };
 }
 
@@ -331,14 +434,14 @@ export function rangeMembers(repoDir, base, head) {
   return r.ok ? new Set(r.stdout.split('\n').map((l) => l.trim()).filter(Boolean)) : null;
 }
 
-// git-history tier: a delete-mode close leaves no directory, so those closes live only in git history
+// Search git history for summaries missing from disk.
 // `--full-history` is load-bearing: without it git's simplification silently drops most closes
 // `-M` is pinned rather than inherited from the reading machine's diff.renames
 // the label is the `## <label>` heading the close added to ARCHIVE.md, not the subject; exactly one binds, else absent
 // a merge-shaped prune is reported, not resolved: `<prune>^` would pick a parent arbitrarily
 // PRUNE_ARGV can't produce one today; parsePruneRecords is exported to prove the guard
 
-/** The pathspec a milestone close deletes when it prunes a phase directory. */
+/** Search for phase summaries in earlier revisions. */
 const PRUNED_SUMMARY = '.planning/phases/*/SUMMARY.md';
 
 /** `\x01` separates records, so path lines can be told from the next header: no path or date contains it. */
@@ -356,7 +459,7 @@ export const PRUNE_ARGV = Object.freeze([
  */
 const ARCHIVE_PATHSPECS = Object.freeze([archivePath('.planning').split(sep).join('/'), '.planning/ARCHIVE.md']);
 
-/** The heading a close appends to ARCHIVE.md, as a diff line. */
+/** Match a milestone heading added to ARCHIVE.md in a historical diff. */
 const ADDED_SECTION = /^\+## (.+?)\s*$/;
 
 /** `.planning/phases/<N>/SUMMARY.md` with the phase number captured, read off the deleted path and never guessed. */
@@ -411,13 +514,7 @@ function pruneLabels(repoDir, commits) {
   return labels;
 }
 
-/**
- * Every commit that deleted a phase SUMMARY, newest first, with its milestone label and the phase paths it removed.
- * Order is explicit, commit date descending then full sha descending, never git's own emission order.
- *
- * @param {string} repoDir
- * @returns {{prunes: PruneCommit[], warnings: string[]}}
- */
+/** List historical phase summary deletions by commit date and SHA, newest first. @param {string} repoDir @returns {{prunes: PruneCommit[], warnings: string[]}} */
 export function findPruneCommits(repoDir) {
   const out = git(repoDir, PRUNE_ARGV);
   if (!out.ok && !out.stdout) return { prunes: [], warnings: [] };
@@ -476,11 +573,7 @@ export function parsePruneRecords(stdout) {
   return prunes;
 }
 
-// keyed on the commit the record names, not the directory name, so a renumbered phase resolves unchanged
-// matching is shaMatches alone, a prefix test, so 7 and 8 character abbreviations both work
-// a sha this clone lacks is a stated absence, not a dropped row; the probe takes shas on stdin, never argv
-// the disk tier wins: an archive close leaves every archived phase recoverable from its parent too, so merging flat
-// would make the same rows ambiguous under two labels. Ambiguity within a tier is still an answer
+// Prefer the on-disk record when the same commit also appears in a recovered phase.
 
 /**
  * One recovered phase directory: describe's shape with `path` null and a `recovered` anchor naming its tree.

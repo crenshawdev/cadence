@@ -5,6 +5,7 @@
 
 import { lstatSync, readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { byCodeUnit } from './text-util.mjs';
 
 const AGILE_DIR = 'agile';
 
@@ -312,5 +313,5 @@ export function storyRecordsDirs(agile) {
   if (root && !root.isDirectory()) failed.push({ path: agile, error: 'a link or file where the agile folder should be - not followed' });
   else if (root) walk(agile);
   // code-unit order, what bare .sort() gave; localeCompare would reshuffle it by locale
-  return { dirs: dirs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), failed };
+  return { dirs: dirs.sort(byCodeUnit), failed };
 }
