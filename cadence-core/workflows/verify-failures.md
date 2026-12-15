@@ -11,8 +11,8 @@ For each item with `status: fail`:
    holding `{"cause": "<root cause>"}` (references/conventions.md). When the
    item was recorded by the deep pass, open
    `.planning/phases/<N>/records/verifier-findings.json` AT THIS POINT - the only
-   place this workflow opens it - and read the gap's `missing` (or the human
-   check's `why_human`) before diagnosing. If a
+   place this workflow opens it - and read the gap's `reason` and `expected` (or
+   the human check's `why_human`) before diagnosing. If a
    diagnosis deserves a second opinion, use the review-trigger interface
    (references/review-triggers.md) - never an embedded reviewer loop. Its
    artifact is the failed item's cited file PATHS - shape (c) - plus the

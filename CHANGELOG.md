@@ -7,6 +7,33 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+### Fixed
+
+- **The agent contracts match the code they run against.** A review of the seven role contracts found rules that
+  contradicted the workflows that dispatch them, or described steps Cadence no longer runs. The ones a run would hit:
+  - The executor no longer stops on a lint error the task didn't cause.
+  - A continuation no longer renames away the earlier task rows.
+  - The executor reads `workflow.lint_command` through `config.mjs get`, never from the repo's own config.
+  - The verifier copies a story's acceptance lines without their numbers, so the script accepts them.
+  - A verifier gap carries `expected`, which `uat merge` reads, so the item retested is the behaviour it should show.
+  - The planner returns `## PHASE TOO BIG` with its reason first, and `/cad-plan` no longer asks a size question
+    when the reason is missing information or unshipped work.
+  - The plan checker holds a story plan to its acceptance lines, spine decisions and standing rules, and a phase plan
+    to its CONTEXT acceptance criteria.
+  - The reviewer has defined `high` and `medium` severities.
+  - The analyzer measures only local files and no longer re-raises decisions an earlier phase locked.
+- **Tests that were already red before a plan reach you.** The executor's base-commit proof is gone: it couldn't run in
+  a worktree, and the exported base had no installed dependencies. When the suite is still red after the repair round,
+  the executor lists the tests it believes were already failing, and `/cad-execute` asks whether to accept them as
+  open items or fix them.
+
+### Changed
+
+- **The contracts lost their shouting and their repeats.** All-caps emphasis is plain case, with the reason written
+  out where the capitals carried the rule, and each rule is stated once. The probe-batching rule lives only in the
+  shared rules, with a fallback for agents without REPL. The plan checker now judges a compound task by the
+  planner's own rules, the one-concern title test and the six axes, so both agents split work the same way.
+
 ## [5.1.2] - 2026-12-14
 
 ### Fixed

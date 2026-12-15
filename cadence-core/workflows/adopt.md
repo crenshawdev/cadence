@@ -182,10 +182,10 @@ it?" A question that cannot name its gap is one the survey already answered.
 
 **Background checklist** (mental, never a conversation structure):
 
-- [ ] What this is (concrete enough to explain to a stranger)
-- [ ] Why it needs to exist (the problem or desire driving it)
-- [ ] Who it is for (even if just themselves)
-- [ ] What "done" looks like (observable outcomes)
+- [ ] The project itself, described well enough that an outsider could repeat it
+- [ ] The problem or want behind it
+- [ ] Its users (the person asking counts)
+- [ ] The observable outcomes that mean it's finished
 
 Weave in what is left naturally; do not switch to checklist mode. The REMAINING
 work - what the user wants next - is the one thing no repo states and what

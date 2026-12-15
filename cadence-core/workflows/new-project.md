@@ -126,8 +126,8 @@ Techniques:
 - Follow energy: whatever they emphasized or seemed excited about, dig there.
 - Challenge vagueness: "good" means what? "users" means who? "simple" means
   how? Never accept a fuzzy answer you would have to interpret later.
-- Make the abstract concrete: "Walk me through using this." "What does that
-  actually look like?" "Give me an example."
+- Ground abstractions in use: "Take me through one session with it, step by
+  step." "Give me an example."
 - Clarify ambiguity: "When you say X, do you mean A or B?"
 - Reveal motivation: "What prompted this?" "What are you doing today that
   this replaces?"
@@ -147,10 +147,10 @@ type, and resume structured questions only after processing what they said.
 
 **Background checklist** (mental, never a conversation structure):
 
-- [ ] What they're building (concrete enough to explain to a stranger)
-- [ ] Why it needs to exist (the problem or desire driving it)
-- [ ] Who it's for (even if just themselves)
-- [ ] What "done" looks like (observable outcomes)
+- [ ] The thing itself, described well enough that an outsider could repeat it
+- [ ] The problem or want behind it
+- [ ] Its users (the person asking counts)
+- [ ] The observable outcomes that mean it's finished
 
 If gaps remain, weave questions in naturally; don't switch to checklist mode.
 
@@ -236,9 +236,8 @@ scope boundaries.
 
 - If research ran: present its feature findings grouped by category
   (table stakes vs differentiators per category, briefly).
-- If not: gather through conversation. Ask: "What are the main things
-  users need to be able to do?" For each capability mentioned, clarify
-  until specific, probe for related capabilities, and group into
+- If not: gather through conversation. Ask what people should be able to
+  do with it. Narrow each capability they name until it's specific, probe for related capabilities, and group into
   categories.
 
 **Scope each category** (ask-user seam, multiSelect):
@@ -268,8 +267,8 @@ Value, say so and resolve it with the user before writing anything.
 **Quality bar.** Each requirement must be specific and testable,
 user-centric, and atomic. Push vague ones until they pass:
 
-- "Handle authentication" becomes "User can log in with email/password and
-  stay logged in across sessions"
+- "Handle authentication" becomes "A user signs in with an email and password,
+  and reopening the browser keeps them signed in"
 - "Support sharing" becomes "User can share a post via a link that opens in
   the recipient's browser"
 
