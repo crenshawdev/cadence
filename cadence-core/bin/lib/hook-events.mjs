@@ -33,6 +33,11 @@ export const HOOK_EVENTS = Object.freeze([
     why: 'the git guard: the one moment a destructive or publishing git command '
       + 'can still be refused, before the tool runs',
   }),
+  Object.freeze({
+    event: 'SessionStart',
+    why: 'the welcome message: the first moment after an install or update that a plugin '
+      + 'can show the user anything',
+  }),
 ]);
 
 /**

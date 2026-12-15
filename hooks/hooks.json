@@ -11,6 +11,18 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/welcome.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

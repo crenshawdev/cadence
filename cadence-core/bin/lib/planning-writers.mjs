@@ -45,6 +45,11 @@ export const FS_WRITE_EXCEPTIONS = Object.freeze([
     reason: 'the first is the session\'s, beside its transcript, and the host deletes it; the second is one clone\'s state git never tracks',
   }),
   Object.freeze({
+    path: 'cadence-core/bin/welcome.mjs',
+    writes: 'the welcome text it last showed, in the plugin\'s own data folder',
+    reason: 'it belongs to the user\'s install and not to a project, and the data folder is what survives an update',
+  }),
+  Object.freeze({
     path: 'cadence-core/bin/config.mjs',
     writes: 'a throwaway copy of the config layers for a preview, made and removed under the operating system temp directory',
     reason: 'the copy never touches the project tree, and the real config is written through the module',

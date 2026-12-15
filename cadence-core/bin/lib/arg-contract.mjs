@@ -884,6 +884,11 @@ export const CONTRACTS = {
     '*': {},
     '': {},
   },
+  // welcome.mjs is the session-start hook, no flags either
+  'welcome.mjs': {
+    '*': {},
+    '': {},
+  },
 
   // skim.mjs takes a file as its positional argument, never a subcommand, so the bare row carries the whole flag set
   'skim.mjs': {

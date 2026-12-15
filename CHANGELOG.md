@@ -7,6 +7,12 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 ## [Unreleased]
 
+### Added
+
+- **A welcome message after an install or update.** The first Claude Code session after either shows a banner and the
+  text in `cadence-core/welcome.txt`: where to start, and what changed. It shows once and comes back only when a
+  release changes that text. Claude never sees it, so it costs no tokens.
+
 ### Fixed
 
 - **The agent contracts match the code they run against.** A review of the seven role contracts found rules that
