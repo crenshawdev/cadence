@@ -167,6 +167,24 @@ task ceiling is the failure that ceiling exists to prevent, and it is worse
 than the overrun.
 </task_anatomy>
 
+<separation_of_concerns>
+Prefer small, single-purpose tasks and artifacts over one shared core. When
+two responsibilities differ on any of these axes, give them separate tasks or
+artifacts:
+
+- trigger - what invokes it.
+- size - its context cost.
+- lifecycle - how often it changes.
+- failure-resume - how it fails and recovers.
+- freshness - how current its data must be.
+- ownership - which actor or layer is responsible for it.
+
+This is a nudge to weigh, not a hard rule: a genuinely single-concern phase
+stays one task, and responsibilities that share all six axes belong together.
+It governs tasks and artifacts within a plan, not the split into plan files
+in `<plan_output>`.
+</separation_of_concerns>
+
 <plan_output>
 For a phase, write .planning/phases/<N>/PLAN.md following
 ${CLAUDE_PLUGIN_ROOT}/cadence-core/templates/PLAN.md. For a story, write it in

@@ -87,10 +87,14 @@ Check six dimensions:
    several plans is within it.
    Use that number, never a remembered default, and if the dispatch names
    none, say so in the finding rather than assuming one.
-   Flag a compound task the same way, by the planner's one-concern rule: a
-   task whose title needs "and" or a comma to describe it is that many
-   tasks, however few files it declares, and a plan that met its count by
-   merging concerns has not met it. `planning.mjs plan-size` counts tasks;
+   Flag a compound task the same way, by the planner's rules. A task whose
+   title needs "and" or a comma to describe it is that many tasks. A task or
+   artifact that joins two responsibilities differing on any of the six axes
+   (trigger, size, lifecycle, failure-resume, freshness, ownership) is two;
+   name the axis they differ on. Responsibilities that share all six belong
+   together and are no finding. Either way the task is over-large however few
+   files it declares, and a plan that met its count by merging concerns has
+   not met it. `planning.mjs plan-size` counts tasks;
    you judge what a count cannot see.
    Ask this apart from dimensions 1-5: a finding here is valid even when the
    plan would achieve the goal. Default severity WARNING; raise it only when

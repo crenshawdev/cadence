@@ -31,8 +31,8 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
 
 - **The contracts lost their shouting and their repeats.** All-caps emphasis is plain case, with the reason written
   out where the capitals carried the rule, and each rule is stated once. The probe-batching rule lives only in the
-  shared rules, with a fallback for agents without REPL. The planner's six-axes section is gone; one concern per
-  task is the single test the planner and the checker both use.
+  shared rules, with a fallback for agents without REPL. The plan checker now judges a compound task by the
+  planner's own rules, the one-concern title test and the six axes, so both agents split work the same way.
 
 ## [5.1.2] - 2026-12-14
 
