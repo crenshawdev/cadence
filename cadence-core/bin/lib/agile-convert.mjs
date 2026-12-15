@@ -19,6 +19,7 @@ import {
   agileDeclinedFile, agileDir, agileFiledFile, agileTasksDir, backlogFile, closingDir, closingVersion, convertArchive, epic45File, epicFile, epicsDir, oldCaptureFile,
   convertListFile, projectFile, releaseFile, releasesDir, requirementsFile, story45Number, tagSafeVersion, validEpicId,
 } from './agile-paths.mjs';
+import { byCodeUnit } from './text-util.mjs';
 
 /** @typedef {{from: string, to: string, unless?: string[]}} Move paths under the agile folder, `/` between their parts; a move is passed over when `unless` names a path that is there */
 /** @typedef {{path: string, text: string}} Write a path under the agile folder and that file's whole new text */
@@ -207,7 +208,7 @@ export function convertPlan(planningRoot) {
   try { names = readdirSync(releasesDir(agile)); } catch (e) {
     if (/** @type {any} */ (e).code !== 'ENOENT') return no('convert-unreadable', `${releasesDir(agile)} can't be read (${/** @type {any} */ (e).code ?? e})`);
   }
-  const closings = names.map(closingVersion).filter((v) => v !== null).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const closings = names.map(closingVersion).filter((v) => v !== null).sort(byCodeUnit);
   if (closings.length > 1) return no('convert-unreadable', `${releasesDir(agile)} holds more than one close under way: ${closings.join(', ')}`);
   const closing = closings[0] ?? null;
   if (closing !== null && !tagSafeVersion(closing)) return no('convert-unreadable', `${closingDir(agile, closing)} is not a close of a version git would take as a tag`);

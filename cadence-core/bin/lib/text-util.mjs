@@ -45,3 +45,6 @@ export function fenceScanner() {
     return true;
   };
 }
+
+/** Sort order for plain text, the same one a bare .sort() uses. @param {string} a @param {string} b */
+export function byCodeUnit(a, b) { return a < b ? -1 : a > b ? 1 : 0; }

@@ -9,7 +9,7 @@ import { allStories, readBacklogOrSeed, readEpic, readSprint, readStory, sprintN
 import { reviewStanding } from './agile-step.mjs';
 import { releaseVersionOf } from './agile-setup.mjs';
 import { ACTIVE_BULLET, isRequirementId } from './planning-files.mjs';
-import { fenceScanner, isPlainObject } from './text-util.mjs';
+import { byCodeUnit, fenceScanner, isPlainObject } from './text-util.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
 /** @typedef {{id: string, delivers: string, requirements: string[]}} ReleaseStory */
@@ -17,9 +17,6 @@ import { fenceScanner, isPlainObject } from './text-util.mjs';
 
 /** @param {string} detail @param {string} [reason] @returns {Refused} */
 const no = (detail, reason = 'invalid') => ({ ok: false, reason, detail });
-
-/** @param {string} a @param {string} b */
-const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const RELEASE_KEYS = ['version', 'title', 'cut_at', 'epics'];
 const EPIC_KEYS = ['id', 'name', 'stories'];

@@ -18,6 +18,7 @@ import { TASKS_DIR, fromRoot } from './project-homes.mjs';
 import { agileDir, backlogFile, storiesDir, storyIdOfFile, storyRecordsDir } from './agile-paths.mjs';
 import { RECORD_FILE, taskRecordsIn } from './task-record.mjs';
 import { parseAdjudication, parseCommitRows, shaMatches } from './why-record.mjs';
+import { byCodeUnit } from './text-util.mjs';
 
 // numbered PLAN-<k>.md files in a split phase, PLAN.md in an unsplit one, and nothing else in the directory is a plan
 const PLAN_FILE = /^PLAN(-\d+)?\.md$/;
@@ -279,7 +280,7 @@ export function storyDetails(dir, adjudications) {
     const text = readArtifact(join(dir.path, n)).text;
     if (!text?.trimStart().startsWith('{')) return true;
     try { return (JSON.parse(text).repo || null) === dir.repo; } catch { return false; }
-  }).sort();
+  }).sort(byCodeUnit);
   return { decision: { scope: 'story', lines: [...decisions, ...cited] }, files };
 }
 
@@ -419,8 +420,6 @@ function listRecordNames(dir, repoDir) {
       return { names: [], sub };
     }
   }
-  // code-unit order, the default sort's, spelled out; never localeCompare, or the order follows the machine's locale
-  const byCodeUnit = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
   return { names: names.filter((n) => n.startsWith(ADJ_PREFIX) && n.endsWith(ADJ_SUFFIX)).sort(byCodeUnit), sub };
 }
 

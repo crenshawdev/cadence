@@ -21,6 +21,7 @@ import { intersects } from './lease-grammar.mjs';
 import { planPaths } from './plan-brief.mjs';
 import { normalize, parseCaptureSnippets, sectionSpan } from './planning-files.mjs';
 import { atomicWrite, makeDir, removeTree, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
+import { byCodeUnit } from './text-util.mjs';
 
 /** @typedef {Record<string, any>} AgileRecord */
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string, files?: string[]}} Refused */
@@ -483,7 +484,7 @@ export function allStories(agile) {
   const records = new Map();
   const bad = [];
   // code-unit order, what bare .sort() gave; localeCompare would reshuffle it by locale
-  for (const name of names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const name of names.sort(byCodeUnit)) {
     const id = storyIdOfFile(name);
     if (id === null) continue;
     const got = readStory(agile, id);

@@ -104,7 +104,7 @@ import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
-import { isPlainObject } from './lib/text-util.mjs';
+import { byCodeUnit, isPlainObject } from './lib/text-util.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
 import { releaseLayers, setReleaseBranch, appliedOutside, changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, branchRemote, commitHolds, deleteBranchAt, deleteLocalBranch, deleteRemoteBranch, hasCommit, dropLandingBranch, sprintChanges, headCommit, historyRanks, sprintReviewsAt, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readRemoteBranch, readTag, readTagState, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside, dirtyOutside, commonGitDir } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
@@ -270,7 +270,7 @@ function unruledFiles(base) {
     const names = /** @type {string[]} */ (readdirSync(join(base, top), { recursive: true }));
     return names.filter((n) => isQueueName(basename(n)) && !names.includes(join(dirname(n), basename(n).replace('DEFERRED-', 'ADJUDICATION-'))))
       .map((n) => join(top, n).split(sep).join('/'));
-  }).sort();
+  }).sort(byCodeUnit);
 }
 
 /** The files the copy writes in the agile folder: its requirements, project file, two ledgers and backlog. @param {string} dir */
@@ -576,9 +576,9 @@ function stageSwitch(dir) {
     return `${m.base}/${parts.slice(0, m.base === planning && parts[0] === 'records' && parts.length > 1 ? 2 : 1).join('/')}`;
   };
   // code-unit order, so the list doesn't shift with the machine's locale
-  const paths = [...new Set(moved.map(top))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const paths = [...new Set(moved.map(top))].sort(byCodeUnit);
   for (const [base, to] of homes) if (moved.some((m) => m.base === base && add.includes(m.copy))) paths.push(to);
-  paths.push(...[...copied, ...written].filter((p) => add.includes(p)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+  paths.push(...[...copied, ...written].filter((p) => add.includes(p)).sort(byCodeUnit));
   emit({ ok: true, staged: add.length, paths: [...new Set(paths)] });
 }
 
