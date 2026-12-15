@@ -29,7 +29,8 @@
 //        agile.mjs sprint wave --id <sprint number>   (the stories the sprint builds now, or the unfinished ones a stopped run left, each saying whether it builds in the main tree, and each story left out with why; read-only)
 //        agile.mjs sprint wave-prep --id <sprint number> --main-root <folder>   (step 5a's conditions the code can test, then the moves, briefs, resolves and prompts: the build-wave workflow's args; side_by_side false names why and writes nothing)
 //        agile.mjs sprint wave-settle --id <sprint number> --pre <commit> --stories <story IDs> --out-dir <folder>   (steps 5d and 5e for the settled stories: merges, ranges, the suite, risk runs, statuses, moves; a story off the routine path comes back with its reason)
-//        agile.mjs sprint wave-check --id <sprint number> --story <story ID> --out-dir <folder>   (step 10's verifier dispatch for one story, written to a prompt file)
+//        agile.mjs sprint wave-check --id <sprint number> --story <story ID> --out-dir <folder> [--round 2]   (step 10's verifier dispatch for one story, written to a prompt file; --round 2 is step 11's check, whose result file is <story>-result-2.json)
+//        agile.mjs sprint exec-prompt --id <sprint number> --story <story ID> --out-dir <folder>   (step 9's executor dispatch for one story built in the main tree: brief, resolve and prompt, written to a prompt file)
 //        agile.mjs sprint wave-state --id <sprint number> --stories <story IDs>   (each story's status, planned flag and hold from its record and the lines its result failed, what main routes on after either workflow; read-only)
 //        agile.mjs sprint plan-prep --id <sprint number> --main-root <folder> --out-dir <folder> [--story <story ID> [--from plan|write|review]]   (build.md step 5a and build-plan.md step 6: the stories this run plans, side by side or one, each one's input and planner prompt: the plan-wave workflow's args)
 //        agile.mjs sprint plan-step --id <sprint number> --story <story ID> --out-dir <folder> --step write|check|recheck|revise|fold|review   (one step of a story's planning for the plan-wave workflow's clerk: the plan file into the record with its size and brief check, an agent's resolve and prompt file, or the plan review's fire and the planned mark)
@@ -95,7 +96,7 @@ import { promoteLesson, writeRetro } from './lib/agile-retro-write.mjs';
 import { releaseGather, releaseNotes } from './lib/agile-release.mjs';
 import { closeRelease, mergeRelease, tagRelease, writeRelease } from './lib/agile-release-write.mjs';
 import { sprintWave } from './lib/agile-wave.mjs';
-import { waveCheck, wavePrep, waveSettle, waveState } from './lib/agile-wave-run.mjs';
+import { execPrompt, waveCheck, wavePrep, waveSettle, waveState } from './lib/agile-wave-run.mjs';
 import { PLAN_FROM, PLAN_STEPS, planPrep, planStep } from './lib/agile-plan-run.mjs';
 import { nestedRepoOf } from './lib/nested-repos.mjs';
 import { planMainTree } from './lib/planning-files.mjs';
@@ -2560,10 +2561,17 @@ async function waveRunCall(key, dir, get) {
   if (typeof out !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(out) || !statSync(out, { throwIfNoEntry: false })?.isDirectory()) {
     return refuse({ reason: 'bad-args', detail: `${key} needs --out-dir naming the run's scratch directory`, hint: 'pass the scratch directory wave-prep answered, then re-run; nothing was written' });
   }
-  if (key === 'sprint wave-check') {
+  if (key === 'sprint wave-check' || key === 'sprint exec-prompt') {
     const story = get('--story');
-    if (typeof story !== 'string' || !validStoryId(story)) return refuse({ reason: 'bad-args', detail: 'sprint wave-check needs --story with a story ID', hint: 'add --story, then re-run; nothing was written' });
-    return emit(waveCheck(dir, n, story, out));
+    if (typeof story !== 'string' || !validStoryId(story)) return refuse({ reason: 'bad-args', detail: `${key} needs --story with a story ID`, hint: 'add --story, then re-run; nothing was written' });
+    if (key === 'sprint exec-prompt') {
+      const got = execPrompt(dir, n, story, out);
+      return got.ok === true ? emit(got) : refuse({ reason: got.reason, detail: got.detail, hint: got.hint || 'fix what the detail names, then re-run; the prompt was not written' });
+    }
+    const round = get('--round');
+    if (round !== undefined && round !== '1' && round !== '2') return refuse({ reason: 'bad-args', detail: `sprint wave-check --round takes 1 or 2, not ${JSON.stringify(round)}`, hint: 'pass --round 2 for step 11\'s check after the fix, or leave it out; nothing was written' });
+    const got = waveCheck(dir, n, story, out, round === '2' ? 2 : 1);
+    return got.ok === true ? emit(got) : refuse({ reason: got.reason, detail: got.detail, hint: 'fix what the detail names, then re-run; the prompt was not written' });
   }
   const pre = get('--pre');
   const stories = typeof get('--stories') === 'string' ? get('--stories').split(',').filter(Boolean) : [];
@@ -2624,8 +2632,8 @@ try {
   } else if (key === 'sprint plan-prep' || key === 'sprint plan-step') {
     const flags = Object.fromEntries(['--id', '--main-root', '--out-dir', '--story', '--from', '--step'].filter((f) => f in CONTRACTS['agile.mjs'][key]).map((f) => [f, arg(key, f)]));
     planRunCall(key, planningDir(arg(key, '--dir')), (flag) => flags[flag]);
-  } else if (key === 'sprint wave-prep' || key === 'sprint wave-settle' || key === 'sprint wave-check' || key === 'sprint wave-state') {
-    const flags = Object.fromEntries(['--id', '--main-root', '--pre', '--stories', '--out-dir', '--story'].filter((f) => f in CONTRACTS['agile.mjs'][key]).map((f) => [f, arg(key, f)]));
+  } else if (key === 'sprint wave-prep' || key === 'sprint wave-settle' || key === 'sprint wave-check' || key === 'sprint wave-state' || key === 'sprint exec-prompt') {
+    const flags = Object.fromEntries(['--id', '--main-root', '--pre', '--stories', '--out-dir', '--story', '--round'].filter((f) => f in CONTRACTS['agile.mjs'][key]).map((f) => [f, arg(key, f)]));
     await waveRunCall(key, planningDir(arg(key, '--dir')), (flag) => flags[flag]);
   }
   else if (key === 'sprint wave') waveCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
@@ -2652,7 +2660,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range|tree-check | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-check|wave-state|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop|edit | release gather|write|notes|merge|tag|close' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range|tree-check | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-check|wave-state|exec-prompt|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop|edit | release gather|write|notes|merge|tag|close' });
   }
 } catch (e) {
   emitCaught(e);

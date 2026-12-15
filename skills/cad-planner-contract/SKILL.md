@@ -204,7 +204,7 @@ compressed: return `## PHASE TOO BIG` (read it as story too big) with the
 **A story's files that fall short are added, never refused.** When the work
 needs a file the story's `files` doesn't hold, plan the story with that file and
 list it under `Files to add:` in your return, one path a line with why the work
-needs it. The build asks the user before it adds them.
+needs it. The build adds them to the story's `files` and goes on.
 
 **For a phase, one PLAN.md is the default.** Write more plans, PLAN-1.md,
 PLAN-2.md ..., when the tasks pass the `Task ceiling`, the files pass the

@@ -38,10 +38,11 @@ Act on the answer's `step`, never on your own reading of the records:
   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch --version '<version>'
   ```
 
-  A text holding a single quote, a space or nothing, or an answer with reason
-  `bad-version` or `release-branch-released`, is refused: say its `detail` and
-  ask again. On any other `ok:false`, print `detail` and `hint`, one line each,
-  and end, having asked and written nothing. On `ok:true`, switch only when the
+  A text holding a single quote, a space or nothing, or, from this `--version`
+  call, an answer with reason `bad-version` or `release-branch-released`, is
+  refused: say its `detail` and ask again. On any other `ok:false`, print
+  `detail` and `hint`, one line each, and end, having asked and written
+  nothing. On `ok:true`, switch only when the
   answer's `on_branch` is false: run `git switch --no-overwrite-ignore '<branch>'` with
   the answer's `branch` single-quoted (git's default writes over an ignored
   local file the branch tracks), and if git refuses, print what git said and
@@ -61,16 +62,15 @@ Act on the answer's `step`, never on your own reading of the records:
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/sprint-planning.md` and follow
   it; its commit lands on the release branch.
 - `build`: Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build.md` and
-  follow it with the answer's `sprint` number. This arm makes no call of its own:
-  the sprint's branch is that file's.
+  follow it with the answer's `sprint` number.
 - `review`: Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/review.md` and
-  follow it with the answer's `sprint` number. This arm makes no call of its own:
-  the sprint's branch and every call are that file's.
+  follow it with the answer's `sprint` number.
 - `retrospective`: Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/retrospective.md` and follow it
   with the answer's `sprint` number. This arm makes no call of its own: the
   release branch, every call and the commit are that file's.
-- `nothing`: say nothing is waiting, name `/cad-agile` and `/cad-capture`, and end.
+- `nothing`: say nothing is waiting, name `/cad-agile` and `/cad-capture` for new
+  work and `/cad-release` to ship what the sprints accepted, and end.
 
 The run ends after the one step it took and starts no other.
 </step>

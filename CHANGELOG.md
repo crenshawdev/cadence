@@ -26,9 +26,29 @@ Releases 1.0.0 through 3.0.0 are in [docs/history/CHANGELOG-v1-v2.md](https://gi
   a worktree, and the exported base had no installed dependencies. When the suite is still red after the repair round,
   the executor lists the tests it believes were already failing, and `/cad-execute` asks whether to accept them as
   open items or fix them.
+- **The `/cad-next` workflows match the scripts they call.** A review of the twelve agile workflow files found the same
+  kind of drift. The ones a run would hit:
+  - In a side-by-side wave where one story's risk run matched, its wave-mates no longer skip their diff review.
+  - A release cut between a sprint's review and its retrospective no longer strands the retrospective, or a review
+    still in progress: both ask for the next release's version and carry on.
+  - A wave story that merged but stayed `in-progress` goes on to its gate and its check on the next run, instead of
+    being built again.
+  - Each story's risk status is read from its own row, so one unsettled wave-mate no longer holds every story.
+  - A plan the checker folds or revises has its executor brief checked again, so a broken brief can't reach the
+    build.
+  - A held story can't be put in a sprint: `sprint ready --set` and `sprint add` refuse it with `held`.
+  - Record names use 16-character shas, so a resumed run finds the review it already fired. A record written before
+    this upgrade under a shorter name isn't found, so that one review fires again.
+  - Refinement and sprint planning commit the whole `sprints/` folder, which takes in a closed sprint an earlier
+    stopped run left uncommitted.
 
 ### Changed
 
+- **A plan that needs files outside the story's lease gets them.** The build adds them with `story edit` and carries
+  on, instead of asking whether to add them or hold the story. It holds the story only when the edit is refused.
+- **The one-at-a-time build and the story check take their prompts from scripts.** `sprint exec-prompt` writes the
+  executor's prompt, the same one the side-by-side build uses, and `sprint wave-check --round 2` writes the check
+  after a fix round, so the session no longer composes either by hand.
 - **The contracts lost their shouting and their repeats.** All-caps emphasis is plain case, with the reason written
   out where the capitals carried the rule, and each rule is stated once. The probe-batching rule lives only in the
   shared rules, with a fallback for agents without REPL. The plan checker now judges a compound task by the

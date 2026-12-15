@@ -7,7 +7,7 @@ Step 5f. An answer of `kind` `unfinished` holds the stories an earlier run left
 `in-progress` or in `review`, and no `ready` story beside them: those were its wave
 (D-10, D-20), so none is planned or built here. The stories are worked one at a
 time, in the answer's order, in the main tree on the sprint's branch and never
-through `execute-wave`. Every `agile.mjs` call here runs in the main tree (D-16).
+through `execute-wave`.
 
 This arm skips step 5, so it makes first what step 5 makes: the run's scratch
 directory, with step 5's `mktemp` line and the printed path kept as a literal, and
@@ -54,9 +54,9 @@ unfinished story's `story show --id <story>` answer, the open range's ask first.
   sprint's line took is a build that stopped, continued below, and the report names
   the branch left behind.
 
-**The gate comes first for every unfinished story** (D-13). The session that built
+**The gate comes first for every unfinished story**. The session that built
 a story is gone, so no start form names a base for what it left: the ranges in its
-record do (D-30). Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-review.md`
+record do. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-review.md`
 once (one consult site - this step), for steps 9a and 9b. `agile.mjs story show --id <story>` for the story, then
 `risk-check status` for each closed range of its `range`, with the entry's `first`
 as the base and its `last` as the head, as step 9a states the call:
@@ -72,15 +72,15 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" risk-check status --s
 ```
 
 A story with no closed range has nothing to pass. A `status` answer is read by its
-rows: a refusal lists every story the call counted, each with its state, and a range
-passes when the asked story's own row reads `recorded` or `skipped`, whatever a
-wave-mate's row reads. A refusal that names only other stories doesn't send this
-range to the risk step.
+rows: a refusal lists every range the call counted, each with its state, and a range
+passes when its own row, the one carrying `wanted`, reads `recorded` or `skipped`,
+whatever another row reads. A refusal whose own row passes doesn't send this range to
+the risk step.
 
 **A range that doesn't pass** gets step 9a's skip or `risk-check run` over that
 range, its `first` as the base and its `last` as the head, and its fire is blocking
 whatever the setting holds (D-13). Its `diff` review follows, below. A clone's entry
-gets the skip or the run as step 9a's clone arm states them, the run with its `repo` as `--repo <dir>`.
+gets the skip or the run as step 9a's clone arm states them.
 
 **A range that passes still owes its `diff` review when that review never settled**
 (D-18, D-35), and so does one that didn't pass, unless `review.triggers.diff.when` is
@@ -89,7 +89,8 @@ goes on to its check once its risk gate passes (D-11). `off` owes nothing. At ev
 other gate the review is step 9b's fire over the range, with the range's `first` and
 `last` as its refs, unless its settled record is there. `advisory` waits for nothing. The run tests that the file is there and reads nothing
 in it, in the story's records folder (`<the story's file>.records/`), each short sha
-as `git rev-parse --short` prints it:
+as `git rev-parse --short=16` prints it, never git's default length, which grows with
+the repository and would spell the name another way than the fire did:
 
 - `advisory`: its findings file, `REVIEW-diff-<short first>-<short last>.md`.
 - `blocking` and `adjudicated`: `ADJUDICATION-diff-<short first>-<short last>.json`.
@@ -99,17 +100,16 @@ A clone's closed entry owes its `diff` review as a project entry does, and its
 settled-record test uses the same three file names in the story's records folder, with
 the short shas printed by `git -C <dir> rev-parse --short=16`: the records folder is
 shared by the project and every clone, and the name carries no repository, so a
-clone's ends are spelled 16 long. Its fire is step 9b's clone arm.
+clone's ends are spelled 16 long, as the project's are. Its fire is step 9b's clone arm.
 
-That record is written only after the fixes the user picked have closed (step 9b), so
-its presence means the picks are settled too. The story isn't checked until the
+The story isn't checked until the
 review settles.
 
 **One order, for one unfinished story or several.** First the `status` over every
 closed range of every unfinished story, each read by its own row. Then the skip or
 `risk-check run` for every range whose own row didn't pass, with the one-time ask for
 `surfaces-unanswered` made once. A clone's entry is a range of its own in each of
-these, with its `repo` as `--repo <dir>`. Then the fires those runs called for and the `diff`
+these. Then the fires those runs called for and the `diff`
 reviews owed, a fix as step 9 states. Then `status` again for each range that didn't
 pass. `risk-check status` counts every story whose executor returned, so no story's
 second `status` comes before every run is made.
@@ -130,12 +130,25 @@ run goes to step 12 after the last one.
 Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build-check.md` once (one consult site - this step), for steps 10 and 11.
 A story that still fails after its fix round doesn't stop the others.
 
+**A story `in-progress` that a wave merged** is not dispatched again and is not the
+build that stopped below. It is the `in-progress` story whose `result` is empty and
+whose first project entry (no `repo`) in `range` has a `last` that came in by a merge:
+`git rev-list --first-parent '<first>..HEAD'` doesn't print that `last`. Its build
+came back `PLAN COMPLETE`, or stopped and merged on the user's answer, and step 10's
+check judges anything still missing. Once its
+every range passes and its `diff` review owed has settled, it is moved to `review`
+and taken as a story in `review` is:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to review
+```
+
 **A story `in-progress` whose `result` holds a failed line** is one an earlier run's
 check failed (D-12), a failed line being one of `result`'s lines that reads
 `<n>. fail:`. After its gate it gets step 11's one fix round, and is not planned
 again: its plan is the one the record holds, so no planner, plan checker or plan
 review runs for it and no `story edit` writes a plan. Its executor's brief is
-composed again from that plan with step 9 item 3's `story brief` call. The round
+composed again from that plan with step 9 item 3's `sprint exec-prompt` call. The round
 differs from step 11 in one way: the earlier run's scratch directory is gone, so the
 failing lines are the `result` lines marked `fail` in `story show`'s answer, written
 with the Write tool to `<the scratch directory>/<story>-failed.txt` and handed to the
@@ -153,16 +166,16 @@ step again. No `ready` story starts while it waits (D-12).
 
 **A story `in-progress` whose `result` holds no failed line** is a build that stopped
 (D-30): an empty `result`. It is not planned again: its executor's brief is composed again from the plan the record
-holds, with step 9 item 3's `story brief` call. Its executor is dispatched again in
+holds, with step 9 item 3's `sprint exec-prompt` call. Its executor is dispatched again in
 the main tree under the story's key, as step 9's items 2 to 5 state it, with the prompt
-step 9 item 4 gives and one sentence added: any commit already in the story's commit
+step 9 item 4 gives and one sentence added after it: any commit already in the story's commit
 scope is its own earlier work, to continue from and never redo. The range rule holds
 as for any dispatch. The start form comes before it and keeps the open range the stopped
 build left, so the close records the stopped build's commits with the continuation's;
 when the stopped build left no open range, the start opens one at the tip. The risk
 step's base is the one step 9a states for a continuation of a dispatch that got no
 risk step, so for a kept open range it is the stopped build's start and those
-commits are in the range the risk step and the `diff` review read (D-13). A range the
+commits are in the range the risk step and the `diff` review read. A range the
 stopped run had already closed is the gate's: it passed, or got its risk step, before
 this dispatch. Then it goes on as a built story does: the move to `review`, step 10's
 check, and step 11's fix round on a failing line.

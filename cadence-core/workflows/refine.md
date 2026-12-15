@@ -38,9 +38,9 @@ Take the number the user gives. Nothing is written yet.
 </step>
 
 <step name="refine">
-Step 3. For each chosen entry, in order, read what it says and the code it
-touches. An item's outcome, requirement IDs and spine decisions are read with
-its "done when" lines. Those lines are what its stories together must meet, and
+Step 3. For each chosen entry, in order, read what it says, and read the code it
+touches only as far as naming the files each story will change takes. An item's
+outcome, requirement IDs and spine decisions are read with its "done when" lines. Those lines are what its stories together must meet, and
 they stay on the item. Then propose its stories. Each is a small piece of
 work that delivers something by itself, with:
 - what it delivers
@@ -93,8 +93,7 @@ and show its `built_on_by` stories beside the proposed parts. For each of them
 the user says which of the new parts it needs, so no dependency is cut silently.
 When its `record` differs from the one step 1 gave, the story changed after
 the parts were drafted, so redo step 3 for that story and ask again before
-splitting. Show the changed list and ask again. Nothing is written before the user
-approves, so a size in a record is always one the user approved.
+splitting. Show the changed list and ask again.
 </step>
 
 <step name="write">
@@ -119,6 +118,10 @@ A story already in backlog status gets its content and size from:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story edit --id <story ID> --payload <file>
 ```
 
+Its payload is one object of the story's own fields, not a `stories` list: only
+the fields above that change, with `builds_on` as story IDs, such as
+`{"files": ["a.mjs", "b.mjs"]}`.
+
 A story this run split gets its `stories` list in order, the first replacing the
 story itself, and the `rev` from a `story show` run right before that split.
 When that show's `record` differs from the one step 4 showed, redo step 3 for
@@ -132,9 +135,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story split --id <story 
 
 Right after each split succeeds, and before the next call, run the `story edit`
 above on each `built_on_by` story whose builds-on the user re-pointed in step 4
-for it, with its new builds-on list. On `ok:false`, print `detail` and `hint`, then go to step 7 to
-commit what this run's earlier calls wrote, and end after it. That call wrote
-nothing.
+for it, with the payload `{"builds_on": [<its new list>]}`. On `ok:false`, print
+`detail` and `hint`, then go to step 7 to commit what this run's earlier calls
+wrote, and end after it. That call wrote nothing.
 </step>
 
 <step name="ready">
@@ -151,17 +154,24 @@ from the top.
 </step>
 
 <step name="commit">
-Step 7. Unless `planning.commit_docs` is false, stage and commit
-`.planning/agile/backlog.json` and `.planning/agile/stories/`, by path, which
-also takes any record an earlier stopped run left uncommitted. When
+Step 7. Read `planning.commit_docs`:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
+```
+
+Unless it is false, stage and commit
+`.planning/agile/backlog.json`, `.planning/agile/stories/` and
+`.planning/agile/sprints/`, by path, which also takes any record an earlier
+stopped run left uncommitted, a closed sprint's included. When
 `git ls-files --deleted -- .planning/agile/backlog.md` prints that path, add it
 to both commands, so the old capture file's removal lands with the backlog. The
 message is `docs: refine the backlog`, and the protected-branch guard applies
 (`references/git-guard.md` rail 1):
 
 ```
-git add -- .planning/agile/backlog.json .planning/agile/stories/
-git commit -m "docs: refine the backlog" -- .planning/agile/backlog.json .planning/agile/stories/
+git add -- .planning/agile/backlog.json .planning/agile/stories/ .planning/agile/sprints/
+git commit -m "docs: refine the backlog" -- .planning/agile/backlog.json .planning/agile/stories/ .planning/agile/sprints/
 ```
 </step>
 

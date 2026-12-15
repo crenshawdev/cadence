@@ -1,6 +1,6 @@
 // @ts-check
 // agile-wave-run.mjs - the side-by-side build's routine path in code: the prep before the build-wave launch, the
-// settle after its executors and each story's check prep. It runs the same CLIs the build's text runs, in the same
+// settle after its executors and each story's check prep, and the one-at-a-time build's executor prompt. It runs the same CLIs the build's text runs, in the same
 // order, so every gate answers exactly as it does for a run made by hand; a story off the routine path comes back
 // with a reason and is left in the state the matching step of build-wave.md or build-check.md picks it up from
 'use strict';
@@ -82,6 +82,31 @@ export function hostWhy(root) {
 }
 
 /**
+ * One story's executor prompt, the same lines for a worktree build and a main-tree one; `mode` is the lines that tell them apart.
+ * @param {string} root @param {ReturnType<typeof paths>} p @param {number} n @param {string} id
+ * @param {{route: any, v: Record<string, any>, brief: string, report: string}} o @param {string[]} mode
+ */
+function executorPrompt(root, p, n, id, { route, v, brief, report }, mode) {
+  const rec = readStory(p.agile, id);
+  const delivers = rec.ok ? rec.record.delivers : '';
+  const claude = join(root, 'CLAUDE.md');
+  const surfaces = route.surfaces_answered === false
+    ? 'No layer answered the risk surfaces, so all of the table\'s categories stand.'
+    : `The risk surfaces this work is written to: ${(route.surfaces || []).join(', ') || 'none'}.`;
+  return [
+    `Sprint ${n}. Story ${id}: ${delivers}`,
+    ...(existsSync(claude) ? [`Read first: ${claude}`] : []),
+    surfaces,
+    ...(scopeSet(v) ? ['A testing policy is active.'] : []),
+    `Your brief: ${brief}. Its \`## Standing rules\` bind the build; a brief with no such section has none.`,
+    `The sprint file is ${resolve(root, p.sprint)} and the story's file is ${resolve(root, p.story(id))}; your lease check takes them as --sprint and --story.`,
+    `Write your report to ${report}.`,
+    `Commit scope: ${n}-${id}, spelled whole, as in feat(${n}-${id}): ...`,
+    ...mode,
+  ].join('\n');
+}
+
+/**
  * Step 5a's conditions the code can test, then the moves to in-progress, each story's executor brief, resolve and
  * prompt: the build-wave workflow's args in one answer. Main still owns the one condition it alone can see, the Workflow
  * tool. A condition missing answers side_by_side false with why, having written nothing.
@@ -109,7 +134,6 @@ export function wavePrep(dir, n, mainRoot) {
   const left = [];
   /** @type {string[]} */
   const warnings = [];
-  const claude = join(root, 'CLAUDE.md');
   const built = [];
   for (const s of stories) {
     const moved = cli(root, 'agile.mjs', ['story', 'move', '--id', s.id, '--to', 'in-progress']);
@@ -119,23 +143,10 @@ export function wavePrep(dir, n, mainRoot) {
     const route = cli(root, 'route.mjs', ['resolve', '--role', 'cad-executor', '--attempt', '1', '--sprint', p.sprint, '--story', p.story(s.id)]);
     if (route.ok !== true) { left.push({ story: s.id, reason: 'resolve-refused', detail: route.detail }); continue; }
     for (const w of route.warnings || []) if (!warnings.includes(w)) warnings.push(w);
-    const rec = readStory(p.agile, s.id);
-    const delivers = rec.ok ? rec.record.delivers : '';
-    const surfaces = route.surfaces_answered === false
-      ? 'No layer answered the risk surfaces, so all of the table\'s categories stand.'
-      : `The risk surfaces this work is written to: ${(route.surfaces || []).join(', ') || 'none'}.`;
-    const prompt = [
-      `Sprint ${n}. Story ${s.id}: ${delivers}`,
-      ...(existsSync(claude) ? [`Read first: ${claude}`] : []),
-      surfaces,
-      ...(scopeSet(v) ? ['A testing policy is active.'] : []),
-      `Your brief: ${brief.path}. Its \`## Standing rules\` bind the build; a brief with no such section has none.`,
-      `The sprint file is ${resolve(root, p.sprint)} and the story's file is ${resolve(root, p.story(s.id))}; your lease check takes them as --sprint and --story.`,
-      `Write your report to ${join(scratch, `${s.id}-report.md`)}.`,
-      `Commit scope: ${n}-${s.id}, spelled whole, as in feat(${n}-${s.id}): ...`,
+    const prompt = executorPrompt(root, p, n, s.id, { route, v, brief: brief.path, report: join(scratch, `${s.id}-report.md`) }, [
       `Your worktree must start at commit ${pre.out}. The host may restart you with this same prompt, so any commit after that HEAD in this story's scope is your own earlier work to continue from and never redo.`,
       `Workflow worktree executor on branch \`cadence/sprint-${n}-${s.id}\` - worktree mode, workflow rules apply.`,
-    ].join('\n');
+    ]);
     built.push({ story: s.id, prompt, agent_type: route.agent_type, model: route.model || null });
   }
   if (built.length < 2) {
@@ -146,6 +157,25 @@ export function wavePrep(dir, n, mainRoot) {
     ok: true, side_by_side: true, scratch, pre: pre.out, left, warnings, left_out: wave.left_out,
     args: { sprint: n, root, plugin_root: dirname(dirname(BIN)), scratch, pre: pre.out, batch_size: batch, stories: built },
   };
+}
+
+/**
+ * Step 9's executor dispatch for one story built in the main tree: its brief, the resolve and the prompt, written to a file the
+ * executor reads first. The prompt is the wave's, with the sequential mode line where the wave's names the worktree.
+ * @param {string} dir @param {number} n @param {string} id @param {string} outDir
+ */
+export function execPrompt(dir, n, id, outDir) {
+  const root = resolve(dirname(resolve(dir)));
+  const p = paths(dir, n);
+  const brief = cli(root, 'agile.mjs', ['story', 'brief', '--id', id, '--sprint', String(n), '--role', 'executor', '--out-dir', outDir]);
+  if (brief.ok !== true) return { ok: false, reason: 'brief-refused', detail: brief.detail, hint: brief.hint };
+  const route = cli(root, 'route.mjs', ['resolve', '--role', 'cad-executor', '--sprint', p.sprint, '--story', p.story(id)]);
+  if (route.ok !== true) return { ok: false, reason: 'resolve-refused', detail: route.detail, hint: route.hint };
+  const report = join(outDir, `${id}-report.md`);
+  const text = executorPrompt(root, p, n, id, { route, v: config(root, ['testing.scope']), brief: brief.path, report }, ['Sequential executor on the normal working tree.']);
+  const file = join(outDir, `${id}-executor-prompt.md`);
+  writeFileSync(file, `${text}\n`);
+  return { ok: true, story: id, agent_type: route.agent_type, model: route.model || null, prompt_file: file, brief: brief.path, report, warnings: route.warnings || [] };
 }
 
 /** Remove a story's kept worktree, then its branch, once the branch has nothing left to give. @param {string} root @param {string} branch */
@@ -257,8 +287,8 @@ export async function waveSettle(dir, n, { pre, stories, outDir }) {
 function reviewerPrompt(root, storyFile, s, v, route, outDir) {
   const records = storyRecordsDir(resolve(root, storyFile));
   makeDir(records);
-  // named by its range, so a resumed story's step 5f sees this review already ran over it
-  const short = (/** @type {string} */ sha) => { const r = git(root, ['rev-parse', '--short', sha]); return r.ok ? r.out : sha.slice(0, 7); };
+  // named by its range, 16 long so the name a resumed story's step 5f tests for never shifts as git's default grows
+  const short = (/** @type {string} */ sha) => { const r = git(root, ['rev-parse', '--short=16', sha]); return r.ok ? r.out : sha.slice(0, 16); };
   const findings = join(records, `REVIEW-diff-${short(s.first)}-${short(s.last)}.md`);
   const text = [
     `Refute this diff; find the input that breaks it. The artifact is the committed range ${s.first}..${s.last} of story ${s.story}.`,
@@ -274,9 +304,10 @@ function reviewerPrompt(root, storyFile, s, v, route, outDir) {
 /**
  * Step 10's dispatch for one story in review: the verifier input, `built`, the resolve and the prompt, written to a file
  * the verifier reads first. Composed just before the dispatch, so `built` is the HEAD the verifier starts at.
- * @param {string} dir @param {number} n @param {string} id @param {string} outDir
+ * Round 2 is step 11's check after the fix, whose result gets its own file.
+ * @param {string} dir @param {number} n @param {string} id @param {string} outDir @param {number} [round]
  */
-export function waveCheck(dir, n, id, outDir) {
+export function waveCheck(dir, n, id, outDir, round = 1) {
   const root = resolve(dirname(resolve(dir)));
   const p = paths(dir, n);
   const input = cli(root, 'agile.mjs', ['story', 'brief', '--id', id, '--sprint', String(n), '--role', 'verifier', '--out-dir', outDir]);
@@ -288,7 +319,7 @@ export function waveCheck(dir, n, id, outDir) {
   const route = cli(root, 'route.mjs', ['resolve', '--role', 'cad-verifier', '--sprint', p.sprint, '--story', p.story(id)]);
   if (route.ok !== true) return { ok: false, reason: 'check-unusable', detail: route.detail };
   const v = config(root, ['testing.scope', 'workflow.test_command']);
-  const result = join(outDir, `${id}-result.json`);
+  const result = join(outDir, round > 1 ? `${id}-result-${round}.json` : `${id}-result.json`);
   const cmd = v['workflow.test_command'];
   const text = [
     `Sprint ${n}. Story ${id}. built: ${built === '' ? '(empty: the story has no range)' : built}.`,
@@ -298,7 +329,7 @@ export function waveCheck(dir, n, id, outDir) {
   ].join('\n');
   const file = join(outDir, `${id}-verifier-prompt.md`);
   writeFileSync(file, `${text}\n`);
-  return { ok: true, story: id, agent_type: route.agent_type, model: route.model || null, prompt_file: file, result_file: result, built };
+  return { ok: true, story: id, agent_type: route.agent_type, model: route.model || null, prompt_file: file, result_file: result, built, warnings: route.warnings || [] };
 }
 
 /**

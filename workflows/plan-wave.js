@@ -140,6 +140,16 @@ const revise = async (story, body) => {
   return !plannerBack(story, p);
 };
 
+// step 8's brief gate after any write of the plan: one revision with the refusal and its write, then brief-refused
+const briefed = async (story, got, also) => {
+  if (got.w.brief_ok) return got;
+  if (!(await revise(story, got.w.brief_detail))) return null;
+  const again = await write(story, also);
+  if (!again) return null;
+  if (!again.w.brief_ok) return back(story, 'brief-refused', again.w.brief_detail);
+  return again;
+};
+
 const chain = async (s) => {
   const story = s.story;
   let bytes = null;
@@ -149,15 +159,11 @@ const chain = async (s) => {
   }
   if (s.from !== 'review') {
     const checkStep = a.plan_check ? 'check' : null;
+    // the byte figure the report names is the last write's, since a fold or a revision can move it
+    const sized = (got) => { bytes = got.w.over_bytes ? `${got.w.bytes} bytes against a ceiling of ${got.w.max_bytes}` : null; return got; };
     let got = await write(story, checkStep);
-    if (!got) return;
-    if (!got.w.brief_ok) {
-      if (!(await revise(story, got.w.brief_detail))) return;
-      got = await write(story, checkStep);
-      if (!got) return;
-      if (!got.w.brief_ok) return back(story, 'brief-refused', got.w.brief_detail);
-    }
-    if (got.w.over_bytes) bytes = `${got.w.bytes} bytes against a ceiling of ${got.w.max_bytes}`;
+    if (!got || !(got = await briefed(story, got, checkStep))) return;
+    sized(got);
     if (a.plan_check) {
       const ck = got.next;
       if (!dispatchable(story, 'check', 'plan-checker', ck)) return back(story, 'step-unusable', ck && ck.detail ? ck.detail : 'the check step\'s answer named no usable checker');
@@ -172,6 +178,11 @@ const chain = async (s) => {
         const rk = again.next;
         if (!dispatchable(story, 'recheck', 'plan-checker', rk)) return back(story, 'step-unusable', rk && rk.detail ? rk.detail : 'the recheck step\'s answer named no usable checker');
         const r = await fromFile(story, 'recheck', rk, issues(c.report), `re-check ${story}`, CHECK_SCHEMA);
+        // the brief's fix waits for the re-check, whose before file a second revise would overwrite, and lands
+        // before any hand-back, since `--from review` writes nothing and so never checks the brief again
+        const fixed = await briefed(story, again, null);
+        if (!fixed) return;
+        sized(fixed);
         if (!plain(r) || !/VERIFICATION PASSED|ISSUES FOUND/.test(String(r.marker))) return back(story, 'checker-unusable', r ? JSON.stringify(r) : 'no return from the re-check');
         if (r.blockers > 0) return back(story, 'blocker-standing', r.report);
       } else if (/ISSUES FOUND/.test(marker) && c.warnings > 0) {
@@ -181,7 +192,9 @@ const chain = async (s) => {
         const p = await fromFile(story, 'fold', fd, `${fold}\n\n${issues(c.report)}`, `fold ${story}`, PLANNER_SCHEMA);
         if (plannerBack(story, p)) return;
         if (text(p.notes)) warnings.push(`${story}: ${p.notes}`.slice(0, 2000));
-        if (!(await write(story, null))) return;
+        let folded = await write(story, null);
+        if (!folded || !(folded = await briefed(story, folded, null))) return;
+        sized(folded);
       }
     }
   }

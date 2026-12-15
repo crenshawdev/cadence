@@ -1,13 +1,8 @@
 <purpose>
-The release, which the user runs when they decide to: it ships every story
-accepted since the last release. The version is the release branch's own,
-`release/<version>`, named when the branch was made. The stories and the
-requirements report are shown, and the run writes the release's record on the
-release branch, commits it, merges the release branch into main, tags the merge
-commit, then deletes the release branch here and on its remote and clears its
-name, since every release gets a branch of its own. A script makes every write,
-and the model edits no agile file itself. The branch's delete on the remote is
-the only push, and no epic is closed.
+The release, run when the user decides to: it ships every story accepted since
+the last release under the release branch's version, `release/<version>`. A
+script makes every write, and the model edits no agile file itself. The branch's
+delete on the remote is the only push, and no epic is closed.
 </purpose>
 
 <process>
@@ -26,8 +21,7 @@ release is open, so there is nothing to release, and end. On any other
 `ok:false`, print `detail` and `hint`, one line each, and end, having asked and
 written nothing. On `ok:true`, switch only when the answer's `on_branch` is
 false: run `git switch --no-overwrite-ignore '<branch>'` with the answer's
-`branch` single-quoted, since git's default writes over an ignored local file the
-target branch tracks, and if git refuses, print what git said and end, having
+`branch` single-quoted, and if git refuses, print what git said and end, having
 asked and written nothing. Hold that `branch` as the release branch's name and
 the answer's `version` as the release's version.
 </step>

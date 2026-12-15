@@ -17,9 +17,12 @@ this step leaves the build's commits in a closed range, and the replay's start o
 at HEAD, past them. A dispatch that ended in a checkpoint, a `PLAN PARTIAL`, a turn cap
 or an unusable return did the same: its range is closed and no risk step ran, so its
 continuation's start opens at HEAD, past those commits. So after the close, run
-`story show --id <story>` and take its `range` in order: the base is the `first` of
-the earliest entry whose own pair the status call below, given that entry's `first`
-and `last` as its base and head, still refuses, and HEAD when none refuses. The close
+`story show --id <story>` and take its `range` in order. For each entry, run the status
+call below with that entry's `first` and `last` as its base and head, and read the row
+of its `plans` that carries `wanted`: the base is the `first` of the earliest entry
+whose row's `state` is neither `recorded` nor `skipped`, and HEAD when there is none.
+The call's `ok` doesn't decide it: the status refuses while any closed range of the
+sprint's stories in progress or in review is unsettled, this dispatch's own included. The close
 extends the range the earlier dispatch left when HEAD hasn't moved since and adds an
 entry when it has, so for a continuation that entry starts where the earlier dispatch
 started either way. A continued build that had stopped takes the
@@ -98,7 +101,7 @@ Step 9b. The diff review fires for every story, after the story's build and agai
 after each fix round, before the story's check, as its gate resolves, and it reads no
 field of the story.
 
-**The key decides whether it fires in a build** (D-11). With
+**The key decides whether it fires in a build.** With
 `review.triggers.diff.when` at `phase_end`, as step 5's settings call read it, no
 story's diff review fires in a build, and the sprint's review fires one over the
 sprint's branch. Any other value, `null` included, means `per_plan`, and the review
@@ -133,8 +136,9 @@ the fix's dispatch, as step 9a takes it, and the head is HEAD after the close.
 
 The gate comes from the fire's own resolve. `off` fires nothing. `advisory` fires
 and the run goes on to the check, its findings file named by the refs,
-`REVIEW-diff-<short first>-<short last>.md`. The other gates act as `references/triage-gate.md`
-routes them.
+`REVIEW-diff-<short first>-<short last>.md`, each end as `git rev-parse --short=16`
+prints it, the one length the fire's records are named and looked up by. The other
+gates act as `references/triage-gate.md` routes them.
 
 A fix a gate calls for, a blocking FAIL's or the findings the user picked under
 `adjudicated`, is made by a continuation `cad-executor` in the main tree under the
@@ -155,9 +159,8 @@ ones a continuation takes, and the fix's own range in a fix round.
   only in a clone is still reviewed. The no-commit bullet above holds only the
   project's fire. A clone whose own entry gained no commit in the dispatch fires none.
 - **The payload reference is one text on every path.** A clone fire never passes the
-  bare refs object `{base_ref, head_ref}`: the reviewer runs in the project's
-  cwd, where the clone's shas don't resolve, and an unresolved reference comes back as
-  a false blocker on every fire. The reference is the text
+  bare refs object `{base_ref, head_ref}`, since the reviewer runs in the project's
+  cwd, where the clone's shas don't resolve. The reference is the text
   `git -C <dir> diff <first>..<last>`, with `<dir>` and both ends filled in. That
   one text is the artifact the reviewer resolves, the reference the inline payload
   names, and the string the workflow path passes as `artifact`, whichever path
@@ -168,9 +171,7 @@ ones a continuation takes, and the fix's own range in a fix round.
 - **The discriminator** is `<short first>-<short last>`, each end as
   `git -C <dir> rev-parse --short=16` prints it. The records folder is shared by the
   project and every clone and the name carries no repository, so a clone's ends are
-  spelled 16 long. The project's repository can't shorten a clone's sha, and step 5f
-  tests the record's name by this same spelling. Any other spelling makes a resume
-  fire the review again every time.
+  spelled 16 long, as the project's are, the spelling step 5f tests the record's name by.
 - **The settle is written with `--repo <dir>`**: the adjudication record at `blocking`
   and `adjudicated`, the `deferred record` member at `deferred`. The fire's `--base`
   and `--head` are the clone's two ends, and citations and any `fix_file` are spelled

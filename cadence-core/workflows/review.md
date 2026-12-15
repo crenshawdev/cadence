@@ -91,8 +91,7 @@ file.
     ran in this run. The run makes no landing call here and reads no landing file. A
     commit git refuses prints what git said and ends.
 
-The run settles no collision itself. It ends after the merge and starts no other step
-(D-06).
+The run settles no collision itself. It ends after the merge and starts no other step.
 </step>
 
 <step name="branch">
@@ -129,7 +128,7 @@ Step 2. Act on the sprint's `record.status`:
 </step>
 
 <step name="sprint-diff">
-Step 2a. The sprint's diff review (D-11). Read the key and its gate:
+Step 2a. The sprint's diff review. Read the key and its gate:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.triggers.diff.when review.triggers.diff.gate
@@ -139,7 +138,7 @@ At `phase_end` the run fires one `diff` review over the sprint's branch now, bef
 the sprint is shown. At any other value, `null` included, it fires nothing, says
 nothing and goes on to step 3: at `per_plan` the build fired each story's review,
 unless the key was changed after the build (below). Risk reviews are not fired here,
-they stay per story in the build. The run makes no fix here either (D-13): a fix the
+they stay per story in the build. The run makes no fix here either: a fix the
 review calls for is a fix story.
 
 **A key changed after the build.** At a value other than `phase_end`, with the gate
@@ -161,8 +160,10 @@ skips as above.
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
 ```
 
-The answer's `branch` is the release branch, and the sprint's branch is the
-`record.branch` step 1 read. Then, with both names single-quoted:
+On `release-version-unanswered` (a release was cut while this sprint waited), ask
+for the next version and make the call again with it, exactly as `next.md`'s
+`refinement` arm does. The answer's `branch` is the release branch, and the
+sprint's branch is the `record.branch` step 1 read. Then, with both names single-quoted:
 
 ```
 git merge-base '<release branch>' '<sprint branch>'
@@ -171,7 +172,8 @@ git rev-parse '<sprint branch>'
 
 The first line prints the base, the commit the sprint's branch was made at, and the
 second the head, the sprint branch's tip. The discriminator is `<short base>-<short
-head>`, each as `git rev-parse --short` prints it.
+head>` at every gate, `deferred` included, as a story's `diff` is named, each end as
+`git rev-parse --short=16` prints it.
 
 **A review that already settled** isn't fired a second time over the same range. A
 run started again tests, before the fire, that the fire's settled record for that
@@ -193,7 +195,7 @@ with no `--story`, and the sprint's file is
 `.planning/agile/sprints/<N>/sprint.json`. The refs `{base_ref, head_ref}` are the
 base and head above. The gate comes from the fire's own resolve, and `off` fires
 nothing. Its records go to the sprint's own records folder, and step 3's read lists
-them under the sprint (D-17).
+them under the sprint.
 
 **A gate that asks for a fix.** The gate acts as `references/triage-gate.md` routes
 it, with one difference: the review run never makes the fix itself (D-13, D-31). When
@@ -287,8 +289,7 @@ nothing out from the backlog or the story files.
 - The stories in `not_done`, named together, as what the sprint doesn't deliver
   as it stands.
 - Each story's `fires`, and `sprint_fires` for the sprint's own: the `phase`
-  it names, which is the sprint it came from, since a story's records folder
-  holds the fires of every sprint the story passed through, then the trigger,
+  it names, which is the sprint it came from, then the trigger,
   discriminator and round, the `range`, and how many findings it `raised`. Under
   each, every finding with its file and line, its severity and its claim, and
   its `mark`. Beside `survived`, say so when the finding is `downgraded` or
@@ -373,7 +374,9 @@ in this order, each after the one before it passed.
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
    ```
 
-   The answer's `branch` is the release branch. Run `git switch --no-overwrite-ignore '<that branch>'`
+   On `release-version-unanswered`, ask for the next version and call again with
+   it, as the range's call above does. The answer's `branch` is the release
+   branch. Run `git switch --no-overwrite-ignore '<that branch>'`
    with the branch single-quoted.
 
 4. Merge the sprint back:
@@ -389,7 +392,7 @@ which goes on to the route below after that print. Retry nothing, abort nothing 
 resolve nothing. Once what the answer names is settled, `/cad-next` takes the sprint
 up again.
 
-**A merge-back that answers `collision`** (D-37). The collision is settled on the sprint's
+**A merge-back that answers `collision`**. The collision is settled on the sprint's
 branch, where the script supplies the backlog and no one else touches it. The route puts no
 question to the user, settles no file itself (D-20) and makes no `sprint outcome` call,
 since the outcome is recorded. Make these, in this order, each after the one before it
@@ -449,7 +452,7 @@ Then ask once, through the ask-user seam, with no option recommended:
   - "Send it back - the stories you're satisfied with land on the release branch, the rest return to the backlog as ready, and the sprint ends"
   - "Fix it inside the sprint - a fix story is added, and the sprint stays open until it's accepted"
 
-**A held story is named in the ask** (D-29). When a story in step 3's `stories` has a
+**A held story is named in the ask.** When a story in step 3's `stories` has a
 `held` reason, the question says, before the two options, which story is held, that it
 can't be built in this sprint while it is held, that `story unhold --id <story>` lifts a
 hold whose fix needs no split once that fix is made, and that only a send-back takes it
@@ -464,10 +467,10 @@ two, and no setting, no earlier answer and no default answers for the user.
 </step>
 
 <step name="send-back">
-Step 7. Send it back (D-21). The sprint goes through the landing's four calls, in
+Step 7. Send it back. The sprint goes through the landing's four calls, in
 phase 5's order, and the run switches branches between them from each answer, since
 no call checks one out. The run moves no story and edits no record itself: the finish
-does both (D-01).
+does both.
 
 **Which stories.** The user names the stories that aren't right, by their IDs from what
 step 3 showed. The run asks for them in one open question and ends the turn. The
@@ -497,8 +500,9 @@ Make these calls, in this order, each after the one before it passed:
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-start --id <N> --back <the IDs, comma separated>
    ```
 
-   Print the answer's `going_back`, which holds the stories the script added because
-   they build on a named one, and its `accepted`.
+   Print the answer's `going_back`, every story going back, naming apart any the user
+   didn't name (the script added it because it builds on one going back), and its
+   `accepted`.
 4. Unless the answer's `nothing_to_land` is true, pick and prove the landing branch.
    With `nothing_to_land` true the run makes no pick and no suite call, and goes to
    call 5. Switch to the landing branch the start's answer names in `landing_branch`,
@@ -536,7 +540,7 @@ Make these calls, in this order, each after the one before it passed:
 6. The records. Unless `planning.commit_docs` is false, stage and commit the agile
    folder, by path, on the release branch, with the message `docs: send sprint <N>
    back`, under the protected-branch guard (`references/git-guard.md` rail 1). The
-   finish carries every agile file the sprint's branch changed (D-30), so the
+   finish carries every agile file the sprint's branch changed, so the
    commit takes the whole folder and not only the sprint's and the stories' folders.
    Run the commit only when the `git diff --cached --quiet` line exits 1:
 
@@ -561,13 +565,17 @@ answer's `renumbered` lists items, print one line for each: `BL-<old> is now
 BL-<new>`, its number on the sprint's branch and its new one. When it lists none,
 print nothing about it. When the answer's `left_behind` names members, print one line for
 each: those findings were about the sprint's branch, which is gone, and didn't come onto
-the release branch. That the sprint's branch is deleted. That the sprint stays in review as sent back, and that the
+the release branch. A member whose discriminator starts with the landing's short base
+(step 7a's noted base, or the standing answer's `landing_base`) is the exception: its
+fire covered the picks, which landed, so say that, and that its file is now in
+`.planning/agile/sprints/<N>/sprint.json.left-behind/`. That the sprint's branch is deleted.
+That the sprint stays in review as sent back, and that the
 retrospective is its next step (D-22). The run ends here and starts no other
 step (D-06).
 </step>
 
 <step name="collision">
-Step 7a. A pick answered `collision` (D-21). The pick has aborted, so the landing
+Step 7a. A pick answered `collision`. The pick has aborted, so the landing
 branch is at its base and HEAD is on it. Print the answer's `files`, then ask once,
 through the ask-user seam, with no option recommended:
 
@@ -618,11 +626,16 @@ scope `<N>-landing`; and the mode line "Sequential executor on the normal workin
 Once it is back, run `git rev-parse -q --verify CHERRY_PICK_HEAD`. A commit means a cherry-pick is
 still open: run `git cherry-pick --abort`, which leaves any pick the agent finished on
 the branch, put the landing branch back at its base as below, say the collision is
-unresolved, print the user's lines below and end. Otherwise the agent's fix goes through the diff review
-before the landing goes on: fire the `diff` trigger as `references/review-triggers.md`
+unresolved, print the user's lines below and end. Otherwise the landing goes through the
+diff review before it goes on. The agent's settling sits inside the picks and has no range
+of its own, so the fire covers every pick on the landing branch, the accepted stories'
+work included: fire the `diff` trigger as `references/review-triggers.md`
 states it, a sprint's fire as step 2a's is, with the landing's base noted above as
 `base_ref` and `git rev-parse HEAD` as `head_ref`, and the gate as the fire's own
-resolve gives it. At `off` it fires nothing. When the gate holds the landing, because a
+resolve gives it. At `off` it fires nothing. At `deferred` the fire's queue member goes to
+the sprint's records folder, and the finish moves every member there out of the queue
+although these picks land: print its findings now, and say that no queue holds them once
+the landing finishes. When the gate holds the landing, because a
 blocking fire fails or the user picks findings to fix under `adjudicated`, print those
 findings, say the landing isn't going on, put the landing branch back at its base as
 below, and end. A later `landing-pick --settled` then refuses `not-settled` rather than
@@ -668,7 +681,7 @@ made by the next step.
 </step>
 
 <step name="suite-failed">
-Step 7b. A landing's suite didn't pass (D-35). The suite call answered `suite-failed` or
+Step 7b. A landing's suite didn't pass. The suite call answered `suite-failed` or
 `suite-killed`, in a first run or in one taken up again, and HEAD is on the landing
 branch. Print the answer's `detail`, then the end of what the test command printed, with
 the answer's `output_file` single-quoted:
@@ -712,7 +725,7 @@ settled.
 </step>
 
 <step name="finish-collided">
-Step 7c. The finish stopped on a change under the landing (D-35). It answered `ok:false`
+Step 7c. The finish stopped on a change under the landing. It answered `ok:false`
 with the reason `collision`, the release branch changed the same lines the landing's
 merge changes since the landing started, or `release-moved` or `sprint-branch-moved`,
 the release branch or the sprint's branch moved since the start with or without a file
@@ -724,9 +737,13 @@ Print the answer's `files` and say that the release branch, or the sprint's bran
 `release-moved` and `sprint-branch-moved` list no `files`, so the run prints the answer's
 `detail` there. A `collision` or `release-moved` asks nothing, since the stories are the ones the user already sent back.
 A `sprint-branch-moved` asks once first, through the ask-user seam, with no option recommended: header "Moved", question
-"The sprint's branch has commits you never saw in review, and an accepted story may land with them. Start the landing again, or stop here?",
-options "Start again" and "Stop"; on "Stop" end as the refusals do. Then, with
-HEAD on the release branch:
+"The sprint's branch has commits you never saw in review, and an accepted story may land with them. Start the landing again, or stop and choose again between sending stories back and fixing inside the sprint?",
+options "Start again" and "Stop". On "Stop", make the drop in call 1 below, switch to
+the sprint's branch (step 1's `record.branch`, or the standing answer's `branch` in a run
+taken up again), single-quoted, and go to step 7d with the drop's `going_back`: fixing
+inside there takes the sprint, new commits included, back through a build and this
+review. When git refuses the switch, print what git said and end. Otherwise, with HEAD
+on the release branch:
 
 1. Drop the landing:
 
@@ -755,8 +772,9 @@ settled. A run that stops between the drop and the start is taken up as step 0's
 </step>
 
 <step name="choose-again">
-Step 7d. Both choices again (D-35, D-19). The run gets here from step 7b after a drop,
-with the drop's `going_back`, and from step 0's `landing-start` arm, which has none. The
+Step 7d. Both choices again. The run gets here after a drop in step 7b or
+on step 7c's "Stop", with the drop's `going_back`, and from step 0's `landing-start` arm,
+which has none. The
 sprint is already sent back, so the run makes no `sprint outcome` call. HEAD is on the
 sprint's branch.
 
@@ -777,7 +795,7 @@ clears the `sent-back` outcome (D-13), and the run clears nothing itself.
 </step>
 
 <step name="fix-inside">
-Step 8. Fix it inside the sprint (D-13). The sprint goes back to building and takes a new
+Step 8. Fix it inside the sprint. The sprint goes back to building and takes a new
 fix story. No done story is reopened, edited or moved, and the sprint's "done when"
 lines are not touched (D-08).
 
@@ -788,6 +806,20 @@ delivers, its acceptance lines with one check a line, the files it will change, 
 stories it builds on, and a size of S or M. Work that would be an L is proposed as more
 than one fix story. A fix story is standalone: it names no epic and comes from no
 backlog item.
+
+**Nothing to fix.** When the user names nothing to fix, no finding holds the sprint and
+`not_done` names stories, those are held stories and stories that build on them (no other
+undone story lets a sprint into review), and a fix story would have nothing to deliver.
+The run drafts none and asks nothing more. It moves the sprint back to building, which
+clears its outcome:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint move --id <N> --to building
+```
+
+Then it makes the records commit below, and reports that the sprint is building again,
+that each held story builds once `story unhold --id <story>` lifts its hold, and that the
+build is the next step.
 
 **The user approves it.** Show each proposed story, then ask once, through the ask-user
 seam, whether to write them at those sizes or change them:

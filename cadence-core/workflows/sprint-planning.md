@@ -57,9 +57,8 @@ Step 5. Ask once, after the listing and the suggestion:
   - "Suggested set (recommended) - plan the sprint with {the IDs}"
   - "Free pick - I'll say which stories, by their IDs"
 
-The free pick takes only IDs the listing holds. When the answer names any
-other ID, name that ID, say it isn't in the listing, and end with nothing
-written. A pick of zero stories ends the run with nothing written.
+A pick of zero stories ends the run with nothing written. Step 6's check
+refuses any picked ID the listing doesn't hold, a held story included.
 </step>
 
 <step name="write">
@@ -90,14 +89,21 @@ wrote nothing. The answer's `record.number` is the new sprint's number, N.
 </step>
 
 <step name="commit">
-Step 7. Unless `planning.commit_docs` is false, stage and commit
-`.planning/agile/backlog.json` and the sprint's folder, by path. The message is
+Step 7. Read `planning.commit_docs`:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
+```
+
+Unless `planning.commit_docs` is false, stage and commit
+`.planning/agile/backlog.json` and `.planning/agile/sprints/`, by path, which
+also takes a closed sprint record an earlier stopped run left uncommitted. The message is
 `docs: plan sprint N`, and the protected-branch guard applies
 (`references/git-guard.md` rail 1):
 
 ```
-git add -- .planning/agile/backlog.json .planning/agile/sprints/N/
-git commit -m "docs: plan sprint N" -- .planning/agile/backlog.json .planning/agile/sprints/N/
+git add -- .planning/agile/backlog.json .planning/agile/sprints/
+git commit -m "docs: plan sprint N" -- .planning/agile/backlog.json .planning/agile/sprints/
 ```
 </step>
 

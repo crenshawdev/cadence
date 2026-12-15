@@ -741,6 +741,22 @@ export function notReadyRefusal(agile, ids) {
 }
 
 /**
+ * A held story stays out of a sprint until refinement splits it or lifts its hold: it would reach the review unbuilt, since a hold doesn't block the review.
+ * `makeSprint` and the set check both run it, as they run `notReadyRefusal`. Each must read valid.
+ * @param {string} agile @param {string[]} ids @returns {Refused | null}
+ */
+export function heldRefusal(agile, ids) {
+  const lines = [];
+  for (const id of ids) {
+    const got = readStory(agile, id);
+    if (got.ok === false) return got;
+    if (got.record.held !== '') lines.push(`${id} is held: ${got.record.held}`);
+  }
+  if (lines.length === 0) return null;
+  return { ...no(`${lines.join('; ')}, and a sprint takes no held story`, 'held'), hint: 'refine it with /cad-next, which splits it or lifts its hold, or leave it out of the set, then re-run; nothing was written' };
+}
+
+/**
  * D-09's builds-on rule for a set of stories: none builds on a story that is neither done nor in the set. `makeSprint` runs it inside its
  * lock and the check of a suggested set runs this same function, so the check and the write can't disagree. Each story must read valid.
  * @param {string} agile @param {string[]} ids @returns {Refused | null}
@@ -772,7 +788,7 @@ export function makeSprint(agile, input) {
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, epic);
     if (gone) return gone;
-    const refused = storiesRefusal(agile, epic, stories, null) ?? notReadyRefusal(agile, stories) ?? setBuildsOnRefusal(agile, stories);
+    const refused = storiesRefusal(agile, epic, stories, null) ?? notReadyRefusal(agile, stories) ?? heldRefusal(agile, stories) ?? setBuildsOnRefusal(agile, stories);
     if (refused) return refused;
     const numbers = sprintNumbers(agile);
     const number = (numbers.length ? numbers[numbers.length - 1] : 0) + 1;

@@ -16,9 +16,22 @@ release branch:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch
 ```
 
-On `ok:false`, print `detail` and `hint`, one line each, and end, having asked
-and written nothing. On `ok:true`, switch only when the answer's `on_branch` is
-false: run `git switch --no-overwrite-ignore '<branch>'` with the answer's `branch`
+On `ok:false` with reason `release-version-unanswered`, a release was cut after
+the sprint's review and no release is open: ask once, in plain prose with no
+options, and end the turn on the question (`references/seam-ask-user.md`, the
+open-ended arm): "What version is the next release? Type v then the number, such
+as v1.2.0." Suggest none. Go on only with the next message's text, and make the
+call again with it single-quoted:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release-branch --version '<version>'
+```
+
+A text holding a single quote, a space or nothing, or, from this `--version`
+call, an answer with reason `bad-version` or `release-branch-released`, is
+refused: say its `detail` and ask again. On any other `ok:false`, print `detail` and `hint`, one line each, and
+end: that call wrote nothing. On `ok:true`, switch only when the answer's
+`on_branch` is false: run `git switch --no-overwrite-ignore '<branch>'` with the answer's `branch`
 single-quoted, since git's default writes over an ignored local file the target branch
 tracks, and if git refuses, print what git said and end. After a switch the records are the
 release branch's, so run the `step` call again:
@@ -127,7 +140,7 @@ wrote nothing. On `ok:true`, print each item the answer says was made.
 </step>
 
 <step name="promote">
-Step 4a. Promote the lessons that carry a link (D-15). A lesson is a Change next
+Step 4a. Promote the lessons that carry a link. A lesson is a Change next
 entry, counted from 1 in the order the retrospective holds them, and it carries a
 link when its entry holds `repeats`: the payload's entries when step 4 wrote, the
 stored `record`'s `change_next` when step 2 found it written. A lesson with no
@@ -150,7 +163,11 @@ it. Otherwise:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint promote --id <N> --lesson <position> --commit <commit>
 ```
 
-The script's test decides, and the user is not asked to confirm the diff. On
+The script tests only that the lesson's link names another sprint's lesson and
+that the commit is one of the sprint's stories' own commits or, on a sent-back
+sprint, a landed copy of one; it never reads the diff. The match the user
+confirmed is what makes the lesson a rule, and the commit is its
+citation. The script's test decides, and the user is not asked to confirm the diff. On
 `ok:true`, print the answer's `rule`, and when `added` is false, say the lesson was
 already a rule. On `ok:false`, print `detail`, say the lesson stays a backlog item,
 and go on: a refused promotion never stops the close.
@@ -158,9 +175,7 @@ and go on: a refused promotion never stops the close.
 
 <step name="records">
 Step 5. The sprint is still in review here, so a stop before or during this
-commit is taken up by the next `/cad-next`: `step` still answers
-`retrospective`, step 2 skips the write, and this commit runs again. Read
-`planning.commit_docs`:
+commit is taken up by the next `/cad-next`. Read `planning.commit_docs`:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
@@ -171,11 +186,12 @@ by path, on the release branch. The message is `docs: retrospective for sprint
 <N>`, and the protected-branch guard applies (`references/git-guard.md` rail 1).
 When `git status --porcelain -- .planning/agile/backlog.md` prints a line that
 starts `D ` (an earlier run staged the removal) or ` D` (not staged yet), the
-write moved the old capture file: add the path to the commands below, so its
-removal lands with the backlog, and stage the removal with this one beside the
-`git add` (`git add` refuses a path gone from both the index and the tree, as it
-is on a resumed run; this does nothing then). Run it only on that line, since it
-untracks a file still on disk:
+write moved the old capture file: run this line, which stages the removal and
+does nothing when it is already staged, and add the path to the
+`git diff --cached --quiet` and `git commit` lines below, so its removal lands with the
+backlog. Never add it to `git add`, which refuses a path gone from both the index
+and the tree. Run this line only on that status, since it untracks a file still
+on disk:
 
 ```
 git rm --cached --quiet --ignore-unmatch -- .planning/agile/backlog.md
@@ -225,7 +241,9 @@ git diff --cached --quiet -- .planning/agile/sprints/<N>/sprint.json
 git commit -m "docs: close sprint <N>" -- .planning/agile/sprints/<N>/sprint.json
 ```
 
-If git refuses, print what git said and end.
+If git refuses, print what git said and end, saying the closed record is
+uncommitted and these lines commit it once git's problem is fixed: no later step
+commits it.
 </step>
 
 <step name="report">
