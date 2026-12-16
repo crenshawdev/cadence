@@ -13,7 +13,7 @@ import { dirname, join, isAbsolute } from 'node:path';
 import { within } from './lib/contained.mjs';
 import { GLOBAL_CONFIG, layerIdentity, mergeLayers } from './lib/config-merge.mjs';
 import { rungFile, RUNG_FILES, RUNG_ORDER } from './lib/rung-agent.mjs';
-import { gateTriggers } from './lib/gate-agreement.mjs';
+import { FIXED_GATES, gateTriggers } from './lib/gate-agreement.mjs';
 import { retiredKeysIn } from './lib/retired-keys.mjs';
 import { isModelId } from './lib/model-id.mjs';
 import { emit as out, DONE } from './lib/seam-io.mjs';
@@ -516,17 +516,21 @@ function escalateRung(opts, cfg, effort, agent, reason) {
 
 // A gate a layer set beats the schema default, and the disagreement is spoken. Default-wins would make a key the user
 // set stop doing anything.
-// The walk is over the triggers the schema defines a gate for, from `gateTriggers`, shared with self-verify's
-// agreement check.
-// A gate has to be one of the key's own values before it can win: a typo (`"blockign"`) once silently replaced the
-// blocking `risk_surface` gate. `gateWon` records whether a valid configured gate answered, and the floor tests that,
-// not key presence.
+// The walk is over the triggers `gateTriggers` lists, shared with self-verify's agreement check.
+// A gate has to be one of the key's own values before it can win: a typo (`"blockign"`) once silently replaced a
+// blocking gate. `gateWon` records whether a valid configured gate answered, and the floor tests that, not key
+// presence.
 function resolveGates(cfg, reason, warnings) {
   const review = {};
   /** @type {Record<string, boolean>} */
   const gateWon = {};
   const retired = [];
   for (const trigger of gateTriggers(schemaKeys())) {
+    if (Object.hasOwn(FIXED_GATES, trigger)) {
+      review[trigger] = FIXED_GATES[trigger];
+      reason.push(`${trigger}: always ${JSON.stringify(FIXED_GATES[trigger])}`);
+      continue;
+    }
     const key = `review.triggers.${trigger}.gate`;
     const gateNames = schemaValues(key);
     const dflt = schemaRow(key).default;

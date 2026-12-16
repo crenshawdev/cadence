@@ -27,8 +27,8 @@ From the answer, under this trigger's name: `review` holds the gate and `reviewe
 reviewers. `agent_type` and `model` are the local reviewer's. The per-trigger `tier` and
 `effort` belong to outside models, and the script applies them.
 
-**A `risk_surface` review is always `blocking`,** whatever the answer says, `off`
-included. For the other two, the gate is the answer's:
+**A `risk_surface` review is always `blocking`,** and no setting changes that. For the
+other two, the gate is the answer's:
 
 - `off`: no review. Go on.
 - `advisory`: the findings are saved and shown, and nothing waits for them.

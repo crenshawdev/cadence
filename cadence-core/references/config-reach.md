@@ -107,7 +107,6 @@ and isn't checked. Backticks and extra spaces don't count, and `Universal.` read
 | `review.triggers.diff.when` | universal | `bin/lib/agile-wave-run.mjs`, `workflows/build.md` and `workflows/review.md`: `phase_end` reviews the whole sprint once, anything else reviews each story |
 | `review.triggers.diff.tier` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's model is `roles.cad-reviewer.model` |
 | `review.triggers.diff.effort` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's effort is `roles.cad-reviewer.effort` |
-| `review.triggers.risk_surface.gate` | universal | `bin/route.mjs`. The review itself always blocks (`references/review-triggers.md`, section 1) |
 | `review.triggers.risk_surface.tier` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's model is `roles.cad-reviewer.model` |
 | `review.triggers.risk_surface.effort` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's effort is `roles.cad-reviewer.effort` |
 | `review.triggers.risk_surface.surfaces` | universal | `bin/route.mjs` and `bin/planning/risk-check.mjs`: which areas count. Unset means all eight |

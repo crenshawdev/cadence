@@ -8,6 +8,18 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 ## [Unreleased]
 
+### Removed
+
+- **`review.triggers.risk_surface.gate`.** The risky code review always blocks, but `/cad-config` still offered this
+  setting and said `off` would turn the review off. It never did. The setting is gone from the menu and the walk. A
+  config that still holds it works as before with no warning, and `config.mjs set` refuses it.
+
+### Fixed
+
+- **Setting descriptions that no longer matched.** `workflow.plan_check`, `parallelization.enabled` and
+  `git.guard_bypass` described how Cadence used to work. The config template also still held `review.mode`, which 6.0.0
+  retired.
+
 ## [6.0.0] - 2026-12-15
 
 ### Added
