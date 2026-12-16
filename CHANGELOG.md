@@ -8,9 +8,14 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 ## [Unreleased]
 
+## [6.0.1] - 2026-12-16
+
 ### Added
 
 - **The Discord link in the welcome message.** The message after an install or update now says where to ask for help.
+- **`git.release_files`, off by default.** Turn it on for a project and `/cad-release` sets the version in
+  `.claude-plugin/plugin.json` and `package.json`, whichever exist, and dates the changelog's Unreleased section. An
+  empty Unreleased section, or an uncommitted change in one of those files, stops the release before anything is written.
 
 ### Changed
 
@@ -42,6 +47,12 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 - **Setting descriptions that no longer matched.** `workflow.plan_check`, `parallelization.enabled` and
   `git.guard_bypass` described how Cadence used to work. The config template also still held `review.mode`, which 6.0.0
   retired.
+- **A release merged through a pull request on the host counts as released.** An annotated version tag on a commit that
+  main holds, and that holds the release's commit, is now read as that release's tag. Before, the next `/cad-release`
+  stopped on it.
+- **The CI check waits for every run on the commit.** `test-policy ci-status` answers pending while another run of the
+  same workflow still owes a required job. When a run is run again, only the new attempt counts, so an earlier pass
+  can't let a merge go ahead.
 
 ## [6.0.0] - 2026-12-15
 
@@ -1371,6 +1382,7 @@ longer reads the twelve per-role `model.*` keys, so move any you set to
   don't control with Cadence, check its `.planning/config.json` for a dotted
   key.
 
+[6.0.1]: https://github.com/crenshawdev/cadence/releases/tag/v6.0.1
 [6.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v6.0.0
 [5.1.2]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.2
 [5.1.1]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.1

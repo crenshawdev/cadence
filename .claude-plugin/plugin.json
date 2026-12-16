@@ -2,7 +2,7 @@
   "name": "cadence",
   "displayName": "Cadence",
   "description": "A Claude Code plugin for software you'll keep running after the session ends. The model writes the code. Cadence handles the process around it: what comes next, what can be built now, and what has to pass before a story is done.",
-  "version": "6.0.0",
+  "version": "6.0.1",
   "author": {
     "name": "John Crenshaw"
   },
