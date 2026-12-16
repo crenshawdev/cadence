@@ -9,6 +9,8 @@
 // a run of a workflow that supplies a required job holds the pass until it has a check run for that job and finishes it
 // at the last read a completed run that didn't succeed holds it too, since GitHub leaves a cancelled run with no check runs
 // a workflow run list that can't be read, or lacks the suite of a required job's check run in either read, reads pending
+// a run run again keeps its suite, so a run past its first attempt only counts the check runs that are, by id, jobs of its current attempt
+// an attempt's jobs that can't be read, or a run with no run_attempt, reads pending too
 // --root is the project root, not --dir, which here is the planning directory
 'use strict';
 
@@ -309,8 +311,8 @@ const POLL_MS = 15000;
 const GH_TIMEOUT_MS = 30000;
 
 /**
- * @typedef {{name: string, status: string, conclusion: string|null, head_sha?: string, suite?: number|null, app?: string|null}} CheckRun
- * @typedef {{id?: number, workflow_id: number, check_suite_id: number, status: string, conclusion: string|null, html_url?: string}} WorkflowRun
+ * @typedef {{id?: number, name: string, status: string, conclusion: string|null, head_sha?: string, suite?: number|null, app?: string|null}} CheckRun
+ * @typedef {{id?: number, workflow_id: number, check_suite_id: number, run_attempt?: unknown, status: string, conclusion: string|null, html_url?: string}} WorkflowRun
  */
 
 /**
@@ -336,7 +338,7 @@ function readObjects(args) {
  * @returns {CheckRun[]|null}
  */
 function readCheckRuns(slug, sha) {
-  return readObjects(['--jq', '.check_runs[] | {name, status, conclusion, head_sha, suite: .check_suite.id, app: .app.slug}',
+  return readObjects(['--jq', '.check_runs[] | {id, name, status, conclusion, head_sha, suite: .check_suite.id, app: .app.slug}',
     `repos/${slug}/commits/${sha}/check-runs?per_page=100`]);
 }
 
@@ -347,8 +349,29 @@ function readCheckRuns(slug, sha) {
  * @returns {WorkflowRun[]|null}
  */
 function readWorkflowRuns(slug, sha) {
-  return readObjects(['--jq', '.workflow_runs[] | {id, workflow_id, check_suite_id, status, conclusion, html_url}',
+  return readObjects(['--jq', '.workflow_runs[] | {id, workflow_id, check_suite_id, run_attempt, status, conclusion, html_url}',
     `repos/${slug}/actions/runs?head_sha=${sha}&per_page=100`]);
+}
+
+/**
+ * A reader of one attempt's jobs, which reads each run's attempt once however often it is asked.
+ * Pages of 50: a page of 100 answered 502 on runs of about 150 jobs. It gives the ids of the
+ * jobs whose own `run_attempt` is the attempt asked for, or null when they can't be read.
+ * @param {string} slug
+ * @returns {(w: WorkflowRun) => Set<unknown>|null}
+ */
+function attemptReader(slug) {
+  /** @type {Map<string, Set<unknown>|null>} */
+  const seen = new Map();
+  return (w) => {
+    const key = `${w.id}/${w.run_attempt}`;
+    if (!seen.has(key)) {
+      const jobs = Number.isInteger(w.id) ? readObjects(['--jq', '.jobs[] | {id, run_attempt}',
+        `repos/${slug}/actions/runs/${w.id}/attempts/${w.run_attempt}/jobs?per_page=50`]) : null;
+      seen.set(key, jobs && new Set(jobs.filter((j) => j.run_attempt === w.run_attempt).map((j) => j.id)));
+    }
+    return seen.get(key) ?? null;
+  };
 }
 
 /** A check run matches a job on its exact name or the name followed by ` (`, which is how a matrix job reads. */
@@ -376,15 +399,20 @@ const roll = (jobs) => jobs.some((j) => j.answer === 'fail') ? 'fail' : jobs.eve
  * `github-actions` check run matching it belongs to one of its runs; each of its
  * unfinished runs (not completed, or completed as `action_required`) then needs a
  * check run of its own for that job, or the job waits on it. With `settled` set, a
- * run completed as anything but `success` counts as unfinished too. Null when a
+ * run completed as anything but `success` counts as unfinished too. A run past its
+ * first attempt shares its suite with the earlier attempts, so it needs a check run
+ * and every one of its suite's must be a job of its current attempt. A run whose
+ * attempt or jobs can't be read owes the job, and is added to `unread`. Null when a
  * `github-actions` check run for a required job belongs to a suite the list lacks.
  * @param {string[]} required
  * @param {CheckRun[]} checks
  * @param {WorkflowRun[]} listed
+ * @param {(w: WorkflowRun) => Set<unknown>|null} jobsOf
+ * @param {Set<WorkflowRun>} unread
  * @param {boolean} [settled]
  * @returns {Map<string, WorkflowRun[]>|null}
  */
-function owedByWorkflowRuns(required, checks, listed, settled = false) {
+function owedByWorkflowRuns(required, checks, listed, jobsOf, unread, settled = false) {
   const bySuite = new Map(listed.map((w) => [w.check_suite_id, w]));
   /** @type {Map<string, WorkflowRun[]>} */
   const owed = new Map();
@@ -397,9 +425,17 @@ function owedByWorkflowRuns(required, checks, listed, settled = false) {
       if (!w) return null;
       supplying.add(w.workflow_id);
     }
-    const waiting = listed.filter((w) => supplying.has(w.workflow_id)
-      && (w.status !== 'completed' || (settled ? w.conclusion !== 'success' : w.conclusion === 'action_required'))
-      && !mine.some((c) => c.suite === w.check_suite_id));
+    const waiting = listed.filter((w) => {
+      if (!supplying.has(w.workflow_id)) return false;
+      const attempt = w.run_attempt;
+      if (typeof attempt !== 'number' || !Number.isInteger(attempt) || attempt < 1) { unread.add(w); return true; }
+      if (!(w.status !== 'completed' || (settled ? w.conclusion !== 'success' : w.conclusion === 'action_required'))) return false;
+      const own = mine.filter((c) => c.suite === w.check_suite_id);
+      if (attempt === 1) return own.length === 0;
+      const ids = jobsOf(w);
+      if (ids === null) { unread.add(w); return true; }
+      return own.length === 0 || own.some((c) => !ids.has(c.id));
+    });
     if (waiting.length > 0) owed.set(job, waiting);
   }
   return owed;
@@ -412,13 +448,18 @@ const NO_WORKFLOW_RUNS = 'the commit\'s workflow runs could not be read in full,
  * The pending answer for what the workflow runs owe, or null when they owe nothing.
  * @param {ReturnType<typeof judgeJob>[]} jobs
  * @param {Map<string, WorkflowRun[]>|null} owed
+ * @param {Set<WorkflowRun>} unread the runs whose attempt could not be read
  */
-function heldBy(jobs, owed) {
+function heldBy(jobs, owed, unread) {
   if (owed === null) return { overall: 'pending', reason: NO_WORKFLOW_RUNS, jobs: jobs.map((j) => ({ ...j, answer: 'pending' })) };
   if (owed.size === 0) return null;
-  const urls = [...new Set([...owed.values()].flat().map((w) => w.html_url || `workflow run ${w.id}`))];
+  const urlsOf = (/** @type {WorkflowRun[]} */ ws) => [...new Set(ws.map((w) => w.html_url || `workflow run ${w.id}`))].join(', ');
+  const all = [...owed.values()].flat();
+  const reasons = [];
+  if (all.some((w) => !unread.has(w))) reasons.push(`a workflow run has not passed a required job: ${urlsOf(all.filter((w) => !unread.has(w)))}`);
+  if (all.some((w) => unread.has(w))) reasons.push(`a workflow run's attempt could not be read, so the required jobs it supplies are pending: ${urlsOf(all.filter((w) => unread.has(w)))}`);
   return {
-    overall: 'pending', reason: `a workflow run has not passed a required job: ${urls.join(', ')}`,
+    overall: 'pending', reason: reasons.join('; '),
     jobs: jobs.map((j) => (owed.has(j.job) ? { ...j, answer: 'pending' } : j)),
   };
 }
@@ -431,6 +472,11 @@ function heldBy(jobs, owed) {
  */
 function readVerdict(slug, sha, required) {
   const judge = (/** @type {CheckRun[]} */ checks) => required.map((j) => judgeJob(j, checks));
+  const jobsOf = attemptReader(slug);
+  const owedBy = (/** @type {CheckRun[]} */ checks, /** @type {WorkflowRun[]|null} */ listed, settled = false) => {
+    const unread = new Set();
+    return { owed: listed ? owedByWorkflowRuns(required, checks, listed, jobsOf, unread, settled) : null, unread };
+  };
   const first = readCheckRuns(slug, sha);
   if (first === null) return { overall: 'pending', jobs: [], reason: NO_CHECK_RUNS };
   const jobs = judge(first);
@@ -439,7 +485,8 @@ function readVerdict(slug, sha, required) {
 
   const full = first.find((c) => required.some((j) => matchesJob(j, c.name)) && /^[0-9a-f]{40}$/i.test(c.head_sha || ''))?.head_sha;
   const listed = full ? readWorkflowRuns(slug, full) : null;
-  const held = heldBy(jobs, listed ? owedByWorkflowRuns(required, first, listed) : null);
+  const early = owedBy(first, listed);
+  const held = heldBy(jobs, early.owed, early.unread);
   if (held) return held;
 
   // a run can start and fail between the two reads, and the list then calls it completed without the first read showing it
@@ -449,7 +496,8 @@ function readVerdict(slug, sha, required) {
   const answer = roll(settled);
   if (answer !== 'pass') return { overall: answer, jobs: settled };
   // a pass is held by any run that ended without success and left no check run for a required job; fail has won already
-  return heldBy(settled, owedByWorkflowRuns(required, last, /** @type {WorkflowRun[]} */ (listed), true)) ?? { overall: 'pass', jobs: settled };
+  const late = owedBy(last, listed, true);
+  return heldBy(settled, late.owed, late.unread) ?? { overall: 'pass', jobs: settled };
 }
 
 /**
