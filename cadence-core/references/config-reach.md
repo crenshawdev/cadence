@@ -72,6 +72,7 @@ and isn't checked. Backticks and extra spaces don't count, and `Universal.` read
 | `git.forge_host` | universal | `bin/forge.mjs`, `bin/issue-check.mjs` and `bin/issue-filing.mjs`: the Forgejo or Gitea server |
 | `git.guard_bypass` | only when both config layers set it | `bin/git-guard.mjs`, its push and commit checks, read from both files by `bin/lib/config-merge.mjs`. Opening and merging a request never read it |
 | `git.auto_close` | only when both config layers set it | `bin/git-publish.mjs` and `bin/land-cleanup.mjs`, through `bin/lib/repo-auto-close.mjs`, and `/cad-land` step 5, which asks them. Either file alone turns nothing on |
+| `git.release_files` | universal | `bin/agile.mjs`, its `release files` call, which `workflows/release.md` runs before the record is written: the version in the manifests and the date on the changelog. Only this repository's own file turns it on, and `config.mjs set --global` refuses it |
 | `workflow.config_menu` | /cad-config menu opening only | `workflows/config.md` section 2: with no argument, or with a sentence |
 | `planning.commit_docs` | universal | every command that commits records (`references/git-guard.md`, rail 2), and `bin/agile.mjs`, which reads a release's record from git when they are committed |
 | `testing.scope` | universal | `bin/planning/testing-policy.mjs`, `bin/lib/agile-wave-run.mjs`, and `references/test-policy.md` for every role. `config.mjs set --global` refuses it |

@@ -48,6 +48,7 @@
 //        agile.mjs backlog edit --id <item ID> --payload <file>   (the item's done_when lines, and the copy in every open sprint with a story from that item)
 //        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one) [--at top|bottom]
 //        agile.mjs release gather   (the done stories of every sprint whose review has finished and no earlier release shipped, grouped by epic, with which requirement IDs ship and which are still open, and `unfinished`, the release written and not finished with the call that comes next (D-18); read-only)
+//        agile.mjs release files --version <version>   (with git.release_files on in this repository's own config: sets the version, without its v, in .claude-plugin/plugin.json and package.json, whichever exist, and moves CHANGELOG.md's Unreleased entries under a dated heading, with HEAD on the release branch; answers every governed file that exists and the ones it changed. Off, it answers no files and writes nothing. Refused by name, with nothing written, for a manifest with no version, an Unreleased section with no entries, or a file holding a change no commit has)
 //        agile.mjs release write --version <version>   (D-11: writes releases/<version>/release.json from the stories the gather lists, with HEAD on the release branch; a version that is no tag-safe name, or is already a tag or a releases/ folder, is refused by name; refused too while a release is unfinished, except that release's own re-cut before its merge)
 //        agile.mjs release notes --version <version>   (the stored record of that release and its notes rendered from it, the title first; read-only, and no copy of the notes is written)
 //        agile.mjs release merge --version <version>   (D-16, D-18: with HEAD on main, merges the release's commit, the one its record was committed in, into main as a merge commit naming the version; run again it merges nothing, and it checks out nothing)
@@ -94,6 +95,7 @@ import { blockingFinding, committedDiffs } from './lib/agile-read.mjs';
 import { sprintLessons, sprintRetro } from './lib/agile-retro.mjs';
 import { promoteLesson, writeRetro } from './lib/agile-retro-write.mjs';
 import { releaseGather, releaseNotes } from './lib/agile-release.mjs';
+import { releaseFiles } from './lib/agile-release-files.mjs';
 import { closeRelease, mergeRelease, tagRelease, writeRelease } from './lib/agile-release-write.mjs';
 import { sprintWave } from './lib/agile-wave.mjs';
 import { execPrompt, waveCheck, waveOutside, wavePrep, waveSettle, waveState } from './lib/agile-wave-run.mjs';
@@ -1376,6 +1378,30 @@ function releaseNotesCall(dir, version) {
 }
 
 /**
+ * The release's own files (git.release_files): the version in the manifests and the changelog's date, set on the release branch before its record is written. Only this repository's own config layer turns it on,
+ * since a user-global value would change a repository that never opted in. `branchGround` answers that layer's value apart from the merged `git`.
+ * @param {string} dir @param {string | undefined} version
+ */
+function releaseFilesCall(dir, version) {
+  if (version === undefined) return refuse({ reason: 'missing-flag', detail: 'release files needs --version', hint: 'add --version with the release\'s version, then re-run; nothing was written' });
+  const ground = branchGround(dir);
+  if ('refusal' in ground) return refuse(ground.refusal);
+  const { release, root, releaseFiles: on, warnings } = ground;
+  const mismatch = notBranchVersion(release, version, 'nothing was written');
+  if (mismatch) return refuse(mismatch);
+  // the lib refuses a version git takes as no tag, but with the setting off it never runs
+  if (!tagSafeVersion(version)) return refuse({ reason: 'bad-version', detail: `${JSON.stringify(version)} is not a version git takes as a tag, a folder name and a tag at once`, hint: 'give --version a version like 1.0.0, then re-run; nothing was written' });
+  if (!on) return emit({ ok: true, files: [], changed: [], warnings });
+  const done = releaseFiles(agileDir(dir), root, version, {
+    branch: release, today: new Date().toISOString().slice(0, 10), current: () => readCurrentBranch(root),
+    unsaved: (paths) => unsavedAt(root, { dir: '.', files: paths.map((path) => ({ path, text: null })), skip: [] }),
+    headText: (path) => readFileAt(root, 'HEAD', path),
+  });
+  if (done.ok === false) return refuse({ reason: done.reason, detail: done.detail, ...(done.files ? { files: done.files } : {}), hint: done.hint || 'fix what the detail names, then re-run; nothing was written' });
+  emit({ ...done, warnings });
+}
+
+/**
  * The release's record (D-11), written on the release branch under the agile lock. The version is the call's only input, and the repository is checked before the lock is taken.
  * @param {string} dir @param {string | undefined} version
  */
@@ -1641,7 +1667,7 @@ function branchGround(dir, { named = true } = {}) {
   }
   const repo = checkRepo(root);
   if (repo.ok === false) return { refusal: repo };
-  return { release: name, root, inferred: !isBranchName(files.repo?.git?.release_branch_name), git: config.git || {}, commitDocs: config.planning?.commit_docs !== false, warnings };
+  return { release: name, root, inferred: !isBranchName(files.repo?.git?.release_branch_name), git: config.git || {}, releaseFiles: files.repo?.git?.release_files === true, commitDocs: config.planning?.commit_docs !== false, warnings };
 }
 
 /**
@@ -2721,6 +2747,7 @@ try {
   else if (key === 'sprint retro') retroCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'release gather') releaseGatherCall(planningDir(arg(key, '--dir')));
   else if (key === 'release notes') releaseNotesCall(planningDir(arg(key, '--dir')), arg(key, '--version'));
+  else if (key === 'release files') releaseFilesCall(planningDir(arg(key, '--dir')), arg(key, '--version'));
   else if (key === 'release write') releaseWriteCall(planningDir(arg(key, '--dir')), arg(key, '--version'));
   else if (key === 'release merge' || key === 'release tag' || key === 'release close') releaseStepCall(planningDir(arg(key, '--dir')), arg(key, '--version'), /** @type {'merge' | 'tag' | 'close'} */ (key.slice('release '.length)));
   else if (key === 'sprint lessons') lessonsCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
@@ -2740,7 +2767,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range|tree-check | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-outside|wave-check|wave-state|exec-prompt|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop|edit | release gather|write|notes|merge|tag|close' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range|tree-check | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-outside|wave-check|wave-state|exec-prompt|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop|edit | release gather|files|write|notes|merge|tag|close' });
   }
 } catch (e) {
   emitCaught(e);
