@@ -127,13 +127,14 @@ function gitSays(dir, args) {
  * path, and for a linked worktree the main worktree's, so a story worktree finds the project's own section.
  * Total: a git failure reads as no remote.
  * @param {string} dir the folder holding `.planning`
- * @returns {{repo: string|null, path: string}}
+ * `linked` says the folder is a linked worktree, whose settings belong to its branch.
+ * @returns {{repo: string|null, path: string, linked: boolean}}
  */
 export function projectNames(dir) {
   const here = realOr(dir);
   const layout = gitSays(here, ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir']);
   const [t, gd, cd] = layout === null ? [] : layout.split('\n');
-  if (!t || !gd || !cd) return { repo: null, path: here };
+  if (!t || !gd || !cd) return { repo: null, path: here, linked: false };
   const top = realOr(resolvePath(here, t));
   const gitDir = realOr(resolvePath(here, gd));
   const common = realOr(resolvePath(here, cd));
@@ -143,7 +144,7 @@ export function projectNames(dir) {
   const sub = below && !below.startsWith('..') && !isAbsolute(below) ? below.split(sep).join('/') : '';
   const origin = classifyOrigin(gitSays(here, ['remote', 'get-url', 'origin']));
   const repo = origin.host && origin.slug ? `${origin.host}/${origin.slug}`.toLowerCase() + (sub ? `/${sub}` : '') : null;
-  return { repo, path: sub ? join(main, sub) : main };
+  return { repo, path: sub ? join(main, sub) : main, linked: gitDir !== common };
 }
 
 /**
@@ -173,7 +174,7 @@ export function projectLayer(repoFile, globalLayer) {
 }
 
 /** A global object without its sections, as a copy: `projects` is no setting, and its names hold dots. @param {any} value */
-function withoutProjects(value) {
+export function withoutProjects(value) {
   if (!isPlainObject(value) || !Object.hasOwn(value, PROJECTS_KEY)) return value;
   const { [PROJECTS_KEY]: _sections, ...top } = value;
   return top;

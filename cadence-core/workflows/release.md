@@ -6,6 +6,7 @@ own branch from the remote.
 
 <process>
 
+Every script call's `warnings[]` entries are shown once, on `ok:false` too.
 When a step stops, say what it printed. Say that `/cad-release` goes on from there once that
 is settled, and only then: where the `hint` names something to do first, that comes first.
 

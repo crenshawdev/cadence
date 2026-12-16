@@ -59,6 +59,8 @@ Read the settings once, on a resumed session too:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get memory.backend review.consult.enabled review.consult.attempt_threshold testing.scope workflow.test_command
 ```
 
+Show each `warnings[]` entry once, on `ok:false` too.
+
 1. **Ideas.** Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/bug-patterns.md` before
    writing any down: a pattern whose sign fits comes with its cheapest check. When
    `memory.backend` is `builtin`, look for earlier work on the same thing too, with a few

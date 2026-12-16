@@ -20,6 +20,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { GLOBAL_CONFIG, PROJECTS_KEY, bothLayers, mergeLayers, isPlainObject, projectDirOf, projectNames, sharesGlobal } from './lib/config-merge.mjs';
 import { locateProject, saveProjectSettings } from './lib/project-section.mjs';
+import { convertFor } from './lib/config-convert.mjs';
 import { POLICY_FILE, writePolicy } from './planning/testing-policy.mjs';
 import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from './lib/retired-keys.mjs';
 import { atomicWrite, makeDir } from './lib/planning-store.mjs';
@@ -597,7 +598,8 @@ async function previewRead(tokens) {
         writeFileSync(scratchGlobal, JSON.stringify(place.kind === 'section' ? { ...top, [PROJECTS_KEY]: { [scratchName]: place.layer } } : top));
       }
     }
-    const env = { ...process.env, CADENCE_GLOBAL_CONFIG: scratchGlobal };
+    // the scratch copy shows the state as it is, so what runs on it never converts
+    const env = { ...process.env, CADENCE_GLOBAL_CONFIG: scratchGlobal, CADENCE_CONVERT: 'off' };
     // a child that answers nothing readable is held as `bad` and refused when its turn comes, so the first refusal is still the first in order
     const start = (script, args, where) => new Promise((resolve) => {
       const child = spawn(process.execPath, [join(HERE, script), ...args], { cwd: where, env });
@@ -699,6 +701,10 @@ try {
     fail('bad-schema', `cannot read/parse ${SCHEMA_PATH}: ${e.message}`,
       'restore config.schema.json at the path the detail names - a partial or damaged plugin install is the usual cause - then re-run');
   }
+  // a project's old file is moved into the user's file first, for the calls that work on the project; the file a --file
+  // names elsewhere, preview, keys, check and validate never convert
+  if (cmd === 'get' || cmd === 'set' || cmd === 'unset') convertFor(optFile(rest).file);
+  else if (cmd === 'layers' || cmd === 'catalog') convertFor(join(process.cwd(), '.planning', 'config.json'));
   if (cmd === 'validate') { const { file, global } = optFile(rest); validate(file, global); }
   else if (cmd === 'check') {
     // --global comes off its declared row like optFile reads it, but not through optFile: that falls through to

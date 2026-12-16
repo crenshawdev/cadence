@@ -58,7 +58,7 @@ function at(from, path) {
  * the committed file alike, so a key one side omits does not read as a change.
  * @param {any} testing
  */
-function fill(testing) {
+export function fill(testing) {
   /** @type {Record<string, any>} */
   const policy = {};
   for (const [path, dflt] of schemaKeys()) {

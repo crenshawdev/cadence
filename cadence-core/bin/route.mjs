@@ -17,6 +17,7 @@ import { FIXED_GATES, gateTriggers } from './lib/gate-agreement.mjs';
 import { retiredKeysIn } from './lib/retired-keys.mjs';
 import { isModelId } from './lib/model-id.mjs';
 import { emit as out, DONE } from './lib/seam-io.mjs';
+import { convertFor } from './lib/config-convert.mjs';
 import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
 import { declaredStoryFiles } from './lib/story-files.mjs';
 import { judgeSprintStory } from './lib/project-homes.mjs';
@@ -913,7 +914,11 @@ if (isMain()) try {
     // The argument-shape refusal carries no `warnings`: it fails before any config file is named, so no layer was read.
     const o = parseArgs(argv.slice(1));
     if (o.usage) out({ ok: false, reason: 'usage', detail: o.usage });
-    else resolve(o);
+    else {
+      // the project's old config file is moved into the user's file before the settings are read
+      convertFor(o.file);
+      resolve(o);
+    }
   } else if (cmd === 'agent-type') {
     agentType(argv.slice(1));
   } else {

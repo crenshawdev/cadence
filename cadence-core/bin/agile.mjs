@@ -114,6 +114,7 @@ import { isQueueName } from './lib/deferred-queue.mjs';
 import { RELEASE_PREFIX, answeredReleaseBranch, openQuestions, releaseVersionOf, releaseVersionOk, setupFiles, setupRecords, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { saveProjectSettings } from './lib/project-section.mjs';
+import { convertFor } from './lib/config-convert.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
 import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropBacklogItem, editBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, unholdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
@@ -721,7 +722,10 @@ function convertCall(dir) {
 
 /** A trailing slash makes lstat follow a link, so it comes off before anything is judged. @param {string | undefined} given */
 function planningDir(given) {
-  return (given || '.planning').replace(/[/\\]+$/, '') || '/';
+  const dir = (given || '.planning').replace(/[/\\]+$/, '') || '/';
+  // every call works on one project, and its old config file is moved into the user's file before anything reads settings
+  convertFor(join(dir, 'config.json'));
+  return dir;
 }
 
 /** Each record call and the flags it reads. */

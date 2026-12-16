@@ -4,8 +4,9 @@ Shows and changes Cadence's settings. They live in one file, the user's own,
 `~/.claude/cadence/config.json` or wherever `CADENCE_GLOBAL_CONFIG` points. Its top level
 applies to every project, and a project that differs has a section under `projects` that
 holds only what is different. The project's section wins over the top, and both over the
-defaults. A list is replaced whole, not joined. A project that still has an old
-`.planning/config.json` keeps using it until it is converted. `bin/config.mjs` does every
+defaults. A list is replaced whole, not joined. The first command run in a
+project with an old `.planning/config.json` moves it into the project's section and keeps a
+backup. `bin/config.mjs` does every
 read and write: never edit the file by hand. Show each entry of `warnings` once in the run.
 
 ## 1. Can the files be read?
