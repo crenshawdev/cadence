@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { GLOBAL_CONFIG, bothLayers, mergeLayers, isPlainObject, sharesGlobal } from './lib/config-merge.mjs';
+import { GLOBAL_CONFIG, PROJECTS_KEY, bothLayers, mergeLayers, isPlainObject, sharesGlobal } from './lib/config-merge.mjs';
 import { POLICY_FILE, writePolicy } from './planning/testing-policy.mjs';
 import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from './lib/retired-keys.mjs';
 import { atomicWrite, makeDir } from './lib/planning-store.mjs';
@@ -61,7 +61,27 @@ function splitPair(tok) {
 
 // --- subcommands -------------------------------------------------------------
 
-function validate(file) {
+// One config object's findings: its dotted keys, its unknown keys and its values that fail their schema. `section`
+// names the project section the object is, so the user knows which one to repair.
+function checkObject(cfg, section) {
+  // a dotted key is not a setting anywhere else, so it is reported here and never walked as one
+  const leaves = flatten(withoutDottedKeys(cfg), '', {});
+  /** @type {{key: string, error: string, value?: any, section?: string}[]} */
+  const errors = dottedKeyPaths(cfg).map((key) => ({ key, error: 'unknown key: a key spelled with a dot is not a setting - nest it' }));
+  for (const [path, v] of Object.entries(leaves)) {
+    if (Object.hasOwn(RETIRED_KEYS, path) && RETIRED_KEYS[path].quiet) continue;
+    // hasOwn, not SCHEMA[path]: a `__proto__` leaf found Object.prototype and read as "unknown schema type undefined"
+    const spec = Object.hasOwn(SCHEMA, path) ? SCHEMA[path] : undefined;
+    if (!spec) { errors.push({ key: path, error: 'unknown key' }); continue; }
+    const msg = checkValue(spec, v);
+    if (msg) errors.push({ key: path, error: msg, value: v });
+  }
+  return { checked: Object.keys(leaves).length, errors: section === undefined ? errors : errors.map((e) => ({ ...e, section })) };
+}
+
+// `global` is the user-global file: its top level is checked as a config, and so is each project section under
+// `projects`, with every error naming the section it came from.
+function validate(file, global) {
   let cfg;
   try { cfg = JSON.parse(readFileSync(file, 'utf8')); }
   catch (e) {
@@ -73,19 +93,28 @@ function validate(file) {
       errors: [{ key: '(root)', error: 'top-level config must be a JSON object', value: cfg }],
       hint: 'make the top level of this file a JSON object of key/value pairs - an empty {} is a valid layer - then re-run' });
   }
-  // a dotted key is not a setting anywhere else, so it is reported here and never walked as one
-  const leaves = flatten(withoutDottedKeys(cfg), '', {});
-  /** @type {{key: string, error: string, value?: any}[]} */
-  const errors = dottedKeyPaths(cfg).map((key) => ({ key, error: 'unknown key: a key spelled with a dot is not a setting - nest it' }));
-  for (const [path, v] of Object.entries(leaves)) {
-    if (Object.hasOwn(RETIRED_KEYS, path) && RETIRED_KEYS[path].quiet) continue;
-    // hasOwn, not SCHEMA[path]: a `__proto__` leaf found Object.prototype and read as "unknown schema type undefined"
-    const spec = Object.hasOwn(SCHEMA, path) ? SCHEMA[path] : undefined;
-    if (!spec) { errors.push({ key: path, error: 'unknown key' }); continue; }
-    const msg = checkValue(spec, v);
-    if (msg) errors.push({ key: path, error: msg, value: v });
+  if (!global && !sharesGlobal(file)) {
+    const { checked, errors } = checkObject(cfg);
+    return out({ ok: errors.length === 0, file, checked, errors });
   }
-  out({ ok: errors.length === 0, file, checked: Object.keys(leaves).length, errors });
+  const { [PROJECTS_KEY]: projects, ...top } = cfg;
+  const topRead = checkObject(top);
+  let checked = topRead.checked;
+  const errors = [...topRead.errors];
+  if (projects !== undefined && !isPlainObject(projects)) {
+    errors.push({ key: PROJECTS_KEY, error: `"${PROJECTS_KEY}" must be a JSON object of project sections`, value: projects });
+  } else if (projects !== undefined) {
+    for (const [name, section] of Object.entries(projects)) {
+      if (!isPlainObject(section)) {
+        errors.push({ key: '(section)', section: name, error: 'a project section must be a JSON object', value: section });
+        continue;
+      }
+      const read = checkObject(section, name);
+      checked += read.checked;
+      errors.push(...read.errors);
+    }
+  }
+  out({ ok: errors.length === 0, file, checked, errors });
 }
 
 // Validates key=value pairs. Returns {pairs, errors}.
@@ -502,7 +531,7 @@ try {
     fail('bad-schema', `cannot read/parse ${SCHEMA_PATH}: ${e.message}`,
       'restore config.schema.json at the path the detail names - a partial or damaged plugin install is the usual cause - then re-run');
   }
-  if (cmd === 'validate') { const { file } = optFile(rest); validate(file); }
+  if (cmd === 'validate') { const { file, global } = optFile(rest); validate(file, global); }
   else if (cmd === 'check') {
     // --global comes off its declared row like optFile reads it, but not through optFile: that falls through to
     // the --file row once a --file token shows up, check declares none, and undefined would reach evaluateFlag

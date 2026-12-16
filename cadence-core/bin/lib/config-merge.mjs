@@ -2,10 +2,13 @@
 // the one implementation of config layering, repo > global > defaults, so route.mjs and config.mjs can't drift
 'use strict';
 
-import { readFileSync, realpathSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve as resolvePath } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { dottedKeyPaths, dottedKeyWarning, stripGlobalOnly, withoutDottedKeys } from './global-only-keys.mjs';
+import { classifyOrigin } from './issue-decision.mjs';
+import { localGitEnv } from './publish-authorization.mjs';
 import { isPlainObject } from './text-util.mjs';
 export { isPlainObject };
 
@@ -75,6 +78,104 @@ export function layerIdentity(p) {
 
 /** @typedef {'set' | 'unset' | 'unreadable'} LayerState */
 
+// --- a project's section of the global file ------------------------------------------------------------------
+// The global file's top level is every project's settings; `projects` holds one section per project, keyed by the
+// name projectNames gives it. A project's own settings are in one place at a time: its section when it has one, and
+// its old .planning/config.json while that is all it has. Nothing merges the two.
+
+/** The global file's key that holds the sections. */
+export const PROJECTS_KEY = 'projects';
+
+/**
+ * The project a `.planning/config.json` path belongs to, as the folder holding `.planning`. Any other path is a plain
+ * file, so a `--file` elsewhere is read as the file it is.
+ * @param {any} file
+ * @returns {string|null}
+ */
+export function projectDirOf(file) {
+  if (typeof file !== 'string' || file === '') return null;
+  const full = resolvePath(file);
+  if (basename(full) !== 'config.json') return null;
+  const planning = dirname(full);
+  return basename(planning) === '.planning' ? dirname(planning) : null;
+}
+
+/** @param {string} p */
+function realOr(p) {
+  try { return realpathSync(p); } catch { return resolvePath(p); }
+}
+
+/**
+ * What git says in `dir`, or null on any failure: no git, no repository, no such remote. Aimed at `dir` alone.
+ * @param {string} dir @param {string[]} args
+ * @returns {string|null}
+ */
+function gitSays(dir, args) {
+  try {
+    const r = spawnSync('git', args, { cwd: dir, env: localGitEnv(), encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return r.status === 0 ? r.stdout.trim() : null;
+  } catch { return null; }
+}
+
+/**
+ * The two names a project's section can sit under. `repo` is `host/owner/name` from the origin remote, the same for
+ * an https and an ssh address, in lower case and without `.git`, with the project's subfolder after it when it isn't
+ * the repository's top; null with no origin, or one with no host and owner. `path` is the folder's real absolute
+ * path, and for a linked worktree the main worktree's, so a story worktree finds the project's own section.
+ * Total: a git failure reads as no remote.
+ * @param {string} dir the folder holding `.planning`
+ * @returns {{repo: string|null, path: string}}
+ */
+export function projectNames(dir) {
+  const here = realOr(dir);
+  const layout = gitSays(here, ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir']);
+  const [t, gd, cd] = layout === null ? [] : layout.split('\n');
+  if (!t || !gd || !cd) return { repo: null, path: here };
+  const top = realOr(resolvePath(here, t));
+  const gitDir = realOr(resolvePath(here, gd));
+  const common = realOr(resolvePath(here, cd));
+  // a linked worktree's git dir sits inside the common one, and the main worktree is the common dir's parent
+  const main = gitDir !== common && basename(common) === '.git' ? dirname(common) : top;
+  const below = relative(top, here);
+  const sub = below && !below.startsWith('..') && !isAbsolute(below) ? below.split(sep).join('/') : '';
+  const origin = classifyOrigin(gitSays(here, ['remote', 'get-url', 'origin']));
+  const repo = origin.host && origin.slug ? `${origin.host}/${origin.slug}`.toLowerCase() + (sub ? `/${sub}` : '') : null;
+  return { repo, path: sub ? join(main, sub) : main };
+}
+
+/**
+ * Where a project's own settings are, read off the global layer already in hand: its section (found by repo name,
+ * then by folder path), a torn answer when `projects` or the section isn't an object, or its old file.
+ * No git call unless the global file holds a `projects` object.
+ * @param {string} repoFile the project's `.planning/config.json`, whether or not it exists
+ * @param {{value: any, warning: string|null, present: boolean}|null} globalLayer
+ * @returns {{kind: 'file'} | {kind: 'torn', why: string} | {kind: 'found', name: string, section: any}}
+ */
+function projectLayer(repoFile, globalLayer) {
+  const dir = projectDirOf(repoFile);
+  if (dir === null || globalLayer === null || !globalLayer.present || !isPlainObject(globalLayer.value)
+      || !Object.hasOwn(globalLayer.value, PROJECTS_KEY)) return { kind: 'file' };
+  const projects = globalLayer.value[PROJECTS_KEY];
+  if (!isPlainObject(projects)) {
+    return { kind: 'torn', why: `config layer ${GLOBAL_CONFIG} "${PROJECTS_KEY}" is not an object, so no project section was read` };
+  }
+  const names = projectNames(dir);
+  const name = [names.repo, names.path].find((n) => n !== null && Object.hasOwn(projects, n));
+  if (name === undefined) return { kind: 'file' };
+  const section = projects[name];
+  if (!isPlainObject(section)) {
+    return { kind: 'torn', why: `config layer ${GLOBAL_CONFIG} section for project "${name}" is not an object, so no project section was read` };
+  }
+  return { kind: 'found', name, section };
+}
+
+/** A global object without its sections, as a copy: `projects` is no setting, and its names hold dots. @param {any} value */
+function withoutProjects(value) {
+  if (!isPlainObject(value) || !Object.hasOwn(value, PROJECTS_KEY)) return value;
+  const { [PROJECTS_KEY]: _sections, ...top } = value;
+  return top;
+}
+
 // one layer's read for bothLayers: an empty path is a layer that isn't there
 /** @param {string} file */
 const readOne = (file) => (file ? readLayer(file) : { value: null, warning: null, present: false });
@@ -99,10 +200,12 @@ function layerState(layer, path) {
 }
 
 /**
- * The both-layer opt-in read: does the repo config at `dir` and the user-global config each set every key in `keys`
- * to an explicit `true`? Each layer is read once, raw and never merged, since the merge skips a torn layer where
- * this answer has to withhold. Total: never throws, whatever `dir` is. `on` is true only when `repo` and `global`
- * are both `set` and are different files; `shared` means they're one file, and then `global` reads `unset`.
+ * The both-layer opt-in read: does the project's own layer at `dir` (its section of the global file, else its old
+ * `.planning/config.json`) and the top of the global config each set every key in `keys` to an explicit `true`? Each
+ * layer is read once, raw and never merged, since the merge skips a torn layer where this answer has to withhold.
+ * Total: never throws, whatever `dir` is. `on` is true only when `repo` and `global` are both `set` and are different
+ * layers; `shared` means they're one file, and then `global` reads `unset`. A `projects` or a section that isn't an
+ * object makes the project's own answer `unreadable`.
  * @param {string} dir repo/planning root
  * @param {string[]} keys dotted key paths
  * @returns {{shared: boolean, repoFile: string, globalFile: string, keys: Record<string, {on: boolean, repo: LayerState, global: LayerState}>}}
@@ -111,8 +214,11 @@ export function bothLayers(dir, keys) {
   let repoFile = '';
   try { repoFile = join(dir, '.planning', 'config.json'); } catch { /* non-string dir */ }
   const shared = sharesGlobal(repoFile);
-  const repoLayer = readOne(repoFile);
   const globalLayer = shared ? null : readOne(GLOBAL_CONFIG);
+  const project = shared ? { kind: /** @type {const} */ ('file') } : projectLayer(repoFile, globalLayer);
+  const repoLayer = project.kind === 'found' ? { value: project.section, warning: null, present: true }
+    : project.kind === 'torn' ? { value: null, warning: project.why, present: false }
+      : readOne(repoFile);
   /** @type {Record<string, {on: boolean, repo: LayerState, global: LayerState}>} */
   const answers = {};
   for (const key of keys) {
@@ -140,8 +246,15 @@ export const isAcceptedTestScope = (v) => typeof v === 'string' && ACCEPTED_TEST
  * Merge the global and repo layers (repo wins) into {config, source, warnings}. A layer that fails to parse or isn't
  * an object is skipped and named in `warnings` (#45.3). Defaults are the caller's concern.
  *
+ * The repo layer is the project's section of the global file when `repoFile` is a `.planning/config.json` and the
+ * global file holds a section for that project, and the old file otherwise. The two are never merged: a project with
+ * a section and an old file reads the section, and `scopeWarnings` says the old file can go. A `projects` or a section
+ * that isn't an object leaves the project's own answer unknown, so the global file is named in `tornLayers`.
+ *
  * `layers` keeps each validated layer, since a repo-only key must know which file carried it. One file resolving as
- * both layer paths is read once and collapses to the repo slot; `asGlobal` says which was meant.
+ * both layer paths is read once and collapses to the repo slot; `asGlobal` says which was meant. `projects` is taken
+ * off the top level first, so it reaches no layer, no merged config and no key check. `section` is the name of the
+ * section the repo layer came from, or null.
  *
  * `scopeWarnings` and `tornLayers` are separate fields, so an ignored key never reads as a torn layer.
  * The `testing` section is stripped from the global object by name.
@@ -154,13 +267,23 @@ export function mergeLayers(repoFile, opts = {}) {
   const rid = layerIdentity(repoFile);
   const shared = gid !== null && rid !== null && gid === rid;
   const global = shared ? null : readLayer(GLOBAL_CONFIG);
-  const repo = readLayer(repoFile);
+  const asGlobal = !!(opts && opts.asGlobal);
+  // a plain file is read as the file it is: the global file under another name, the asGlobal read, a --file elsewhere
+  const project = asGlobal || shared ? { kind: /** @type {const} */ ('file') } : projectLayer(repoFile, global);
+  const found = project.kind === 'found';
+  const repo = found ? { value: project.section, warning: null, present: true } : readLayer(repoFile);
+  // the file a repo-layer warning names: the section's home, or the old file
+  const repoLabel = found ? `${GLOBAL_CONFIG} (project section "${project.name}")` : repoFile;
   const layers = [];
   const warnings = [global ? global.warning : null, repo.warning].filter(Boolean);
   // the same four places on the class channel: the file behind each warning and never its wording
   const tornLayers = [];
   if (global && global.warning) tornLayers.push(GLOBAL_CONFIG);
   if (repo.warning) tornLayers.push(repoFile);
+  if (project.kind === 'torn') {
+    warnings.push(project.why);
+    tornLayers.push(GLOBAL_CONFIG);
+  }
   let globalValue = global ? global.value : null;
   let repoValue = repo.value;
   if (global && global.present && !isPlainObject(globalValue)) {
@@ -173,6 +296,9 @@ export function mergeLayers(repoFile, opts = {}) {
     tornLayers.push(repoFile);
     repoValue = null;
   }
+  // before anything else looks at either: the sections are not settings, and each name holds dots
+  globalValue = withoutProjects(globalValue);
+  if (shared) repoValue = withoutProjects(repoValue);
   // a dotted key is never a setting, in either layer: dropped before anything is published or merged, so get,
   // layers and every merged reader see the same layer, and named so validate-minded users find it
   /** @type {string[]} */
@@ -184,7 +310,7 @@ export function mergeLayers(repoFile, opts = {}) {
     return paths.length ? withoutDottedKeys(layer) : layer;
   };
   globalValue = noDots(globalValue, GLOBAL_CONFIG);
-  repoValue = noDots(repoValue, repoFile);
+  repoValue = noDots(repoValue, repoLabel);
   if (globalValue) layers.push('global');
   if (repoValue) layers.push('repo');
   // both paths are one file, so the label follows what the caller addressed, not the filesystem
@@ -192,8 +318,13 @@ export function mergeLayers(repoFile, opts = {}) {
   // the keys a tracked file must not choose are removed from the merge; layers.repo keeps the parsed content
   const scoped = opts && opts.asGlobal
     ? { layer: repoValue, warnings: [] }
-    : stripGlobalOnly(repoValue, repoFile);
+    : stripGlobalOnly(repoValue, repoLabel);
   const scopeWarnings = [...dottedWarnings, ...scoped.warnings];
+  // the old file isn't read once the section is: say so, since it can be deleted
+  if (found && existsSync(repoFile)) {
+    scopeWarnings.push(`${repoFile} was not read: this project's settings are in its section "${project.name}" of `
+      + `${GLOBAL_CONFIG}, so that file can be deleted`);
+  }
   // the global object the merge consumes has no testing section; layers.global is untouched
   let globalForMerge = globalValue;
   if (global && globalValue && Object.hasOwn(globalValue, 'testing')) {
@@ -206,10 +337,9 @@ export function mergeLayers(repoFile, opts = {}) {
     }
   }
   let config = deepMerge(globalForMerge || {}, scoped.layer || {});
-  const asGlobal = !!(opts && opts.asGlobal);
   if (!asGlobal && repoValue && isPlainObject(repoValue.testing) && repoValue.testing.scope != null
       && !isAcceptedTestScope(repoValue.testing.scope)) {
-    scopeWarnings.push(`config key "testing.scope" is ${JSON.stringify(repoValue.testing.scope)} in ${repoFile}, `
+    scopeWarnings.push(`config key "testing.scope" is ${JSON.stringify(repoValue.testing.scope)} in ${repoLabel}, `
       + 'which is not focused, integrated or thorough, so no testing policy is accepted');
   }
   return {
@@ -221,6 +351,7 @@ export function mergeLayers(repoFile, opts = {}) {
     scopeWarnings,
     // de-duplicated for the same reason: a file that resolves as both layer paths is one torn layer, not two
     tornLayers: [...new Set(tornLayers)],
+    section: found ? project.name : null,
   };
 }
 
