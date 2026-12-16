@@ -94,7 +94,8 @@ function committed(agile, version, g) {
 
 /**
  * The git reads the three calls make, handed over from agile.mjs. `pin` is the release's commit: with the records committed the newest commit on the release branch that changed the record, else
- * the record's `cut_at`; `standing` is where that commit stands on main and what the version is as a tag.
+ * the record's `cut_at`; `standing` is where that commit stands on main and what the version is as a tag. Its `merge` is the release's commit on main: the commit of the version's annotated tag when main holds it and it holds the pin, however
+ * main took the release, else the merge commit of Cadence's on main's first-parent line; `own` says the tag is on it.
  * @typedef {{branch: string, main: string | undefined, commitDocs: boolean, current: () => string, tip: () => any, pin: (version: string, cutAt: string | null) => any,
  *   accept: (version: string, cutAt: string | null, sha: string) => any, mainTip: () => any,
  *   recordText: (sha: string, version: string) => any, standing: (version: string, pin: string | null, mainTip?: string) => any, contains: (tip: string, sha: string) => any,
@@ -191,7 +192,7 @@ export function mergeRelease(agile, version, g) {
 }
 
 /**
- * A tag that is not this release's: lightweight, naming another commit, or only a name with a tag under it. Never moved or deleted by these calls.
+ * A tag that is not this release's: lightweight, annotated on a commit that main doesn't hold or that lacks the release's commit (or, with Cadence's merge commit found, not on it), or only a name with a tag under it. Never moved or deleted by these calls.
  * @param {string} version @param {{merge: string | null, tag: {kind: string, commit: string | null}}} st @param {string} nothing
  */
 function stray(version, st, nothing) {
@@ -202,7 +203,7 @@ function stray(version, st, nothing) {
 
 /**
  * `release tag` (D-17, D-18): an annotated tag named the version on the release's merge commit on main, its message the notes rendered from the record. Found from main's first-parent line and never
- * from the release branch's commit now; an existing tag is never moved, and the release's own is answered as already made.
+ * from the release branch's commit now; an existing tag is never moved, and the release's own is answered as already made, wherever on main it sits: an annotated tag that main holds and that holds the release's commit counts, a host's request merge included.
  * @param {string} agile @param {string} version @param {ReleaseGit} g
  */
 export function tagRelease(agile, version, g) {
