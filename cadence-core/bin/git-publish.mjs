@@ -42,12 +42,13 @@ function readRemotes(dir) {
  * It also returns the merged `git.auto_close`, because a second merge call here would move a count self-verify pins.
  * That value decides nothing: `authorized` reports it as `requested` and the both-layer read is the verdict. */
 function readProtectedBranches(dir) {
-  const { config, warnings, tornLayers } = mergeLayers(join(dir, '.planning', 'config.json'));
+  const { config, warnings, tornLayers, policy } = mergeLayers(join(dir, '.planning', 'config.json'));
   const git = config.git || {};
   const branches = resolveProtectedBranches(git);
+  // a policy file that is there but isn't a JSON object is no "none accepted": the arms that need the policy stop on it
   return { branches, autoCloseRequested: git.auto_close === true, warnings, tornLayers,
     base: git.base_branch || branches[0] || 'main', cleanup: git.on_land_cleanup !== false,
-    policy: isAcceptedTestScope(config.testing?.scope) };
+    policy: isAcceptedTestScope(config.testing?.scope), policyDamage: policy?.damage ?? null };
 }
 
 function run(dir, program, args) {
@@ -76,6 +77,7 @@ function release(dir, baseArg, version) {
   const refuse = (reason, detail) => emit({ ok: false, reason, detail, warnings,
     hint: 'resolve the reported release or remote conflict before publishing the commit or tag' });
   if (settings.tornLayers.length) return refuse('config-parse-failed', warnings.join(', '));
+  if (settings.policyDamage) return refuse('config-parse-failed', settings.policyDamage);
   if (!isBranchName(base) || !tagSafeVersion(version)) return refuse('bad-release', 'name the release version and its local base branch');
   if (!readRemotes(dir).includes('origin')) return emit({ ok: true, action: 'local', remote: null, base,
     reason: 'no origin remote is configured, so the release stays local', warnings });
@@ -290,6 +292,7 @@ function request(op, dir, flags) {
     const sha = git(dir, 'rev-parse', '--verify', ref);
     if (flags.sha && !sha.startsWith(flags.sha)) return refuse('head-mismatch', 'the checked commit is not the local branch tip');
     if (op === 'merge') {
+      if (settings.policyDamage) return refuse('config-parse-failed', settings.policyDamage);
       const accepted = committedPolicy(dir, sha);
       if ((accepted || settings.policy) && (program !== 'gh' || !flags.sha)) {
         return refuse('ci-unavailable', program === 'gh' ? 'pass --sha for the commit that passed the required CI jobs'

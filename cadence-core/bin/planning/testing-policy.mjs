@@ -21,10 +21,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boundedRun } from '../lib/bounded-run.mjs';
-import { readTestingPolicy } from '../lib/config-merge.mjs';
+import { POLICY_PATH, readTestingPolicy, testingPolicyAt } from '../lib/config-merge.mjs';
 import { isForgeSlug } from '../lib/forge-decision.mjs';
 import { onPath } from '../lib/on-path.mjs';
-import { atomicWrite, makeDir, removeTree, writeFileNew } from '../lib/planning-store.mjs';
+import { atomicWrite, makeDir, removeTree } from '../lib/planning-store.mjs';
 import { localGitEnv } from '../lib/publish-authorization.mjs';
 import { emit } from '../lib/seam-io.mjs';
 import { schemaPath } from '../lib/test-seam.mjs';
@@ -35,8 +35,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // the same file and the same CADENCE_CONFIG_SCHEMA override as config.mjs, resolved by the one schemaPath
 const SCHEMA_PATH = schemaPath(join(HERE, '..', '..', 'config.schema.json'));
 
-/** Where the committed policy lives, relative to the project root. */
-export const POLICY_FILE = '.github/cadence/coverage-policy.json';
+/** Where the committed policy lives, relative to the project root: the one place any `testing.*` value is kept. */
+export const POLICY_FILE = POLICY_PATH;
 
 /** The schema's `testing.*` keys as [dotted path under testing, default], in schema order. */
 function schemaKeys() {
@@ -94,6 +94,7 @@ function effectivePolicy(root, snapshot = null) {
 }
 
 // Keep git's glob rules while reading only the index and file contents of the selected commit.
+// The policy is the policy file at that commit; the forge keys are the project's settings as they are now.
 export function withPolicyCommit(root, ref, inspect) {
   const temp = join(tmpdir(), `cad-policy-${randomUUID()}`);
   const env = { ...localGitEnv(), GIT_INDEX_FILE: join(temp, 'index') };
@@ -103,19 +104,10 @@ export function withPolicyCommit(root, ref, inspect) {
   makeDir(temp);
   try {
     git('read-tree', commit);
-    const names = git('ls-files', '-z', '--', '.planning/config.json', POLICY_FILE, '.github/workflows').split('\0');
+    const names = git('ls-files', '-z', '--', POLICY_FILE, '.github/workflows').split('\0');
     const readAt = (path) => names.includes(path) ? git('show', `${commit}:${path}`) : null;
     const policy = readAt(POLICY_FILE);
-    const file = join(temp, 'config.json');
-    const stored = readAt('.planning/config.json');
-    if (stored !== null) writeFileNew(file, stored);
-    else if (policy !== null) {
-      // Projects with ignored planning records commit their accepted policy separately.
-      const local = readTestingPolicy(join(root, '.planning', 'config.json'));
-      writeFileNew(file, JSON.stringify({ testing: JSON.parse(policy),
-        git: { forge_provider: local.forgeProvider, forge_repo: local.forgeRepo } }));
-    }
-    const config = readTestingPolicy(file);
+    const config = testingPolicyAt(policy, POLICY_FILE, readTestingPolicy(join(root, '.planning', 'config.json')));
     const workflows = () => names.filter((name) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(name))
       .map((name) => normalize(readAt(name)));
     return inspect({ commit, config, env, policy, workflows });

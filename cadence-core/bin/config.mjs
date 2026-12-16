@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { GLOBAL_CONFIG, PROJECTS_KEY, bothLayers, mergeLayers, isPlainObject, sharesGlobal } from './lib/config-merge.mjs';
+import { GLOBAL_CONFIG, PROJECTS_KEY, bothLayers, mergeLayers, isPlainObject, projectDirOf, sharesGlobal } from './lib/config-merge.mjs';
 import { POLICY_FILE, writePolicy } from './planning/testing-policy.mjs';
 import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from './lib/retired-keys.mjs';
 import { atomicWrite, makeDir } from './lib/planning-store.mjs';
@@ -194,6 +194,31 @@ function setInto(obj, dotted, value) {
   node[parts[parts.length - 1]] = value;
 }
 
+// a `testing.*` key is kept in the project's policy file, and in no config file
+const isTestingKey = (key) => key.startsWith('testing.');
+
+// the policy file's text as an object: an absent file is an empty policy, one that won't parse is refused, never guessed at
+function readPolicyObject(policyFile) {
+  let text;
+  try { text = readFileSync(policyFile, 'utf8'); }
+  catch (e) {
+    if (e.code === 'ENOENT') return {};
+    return fail('read', `cannot read ${policyFile}: ${e.message}`, 'make the file readable and re-run');
+  }
+  let parsed;
+  try { parsed = JSON.parse(text); }
+  catch (e) {
+    return fail('read', `cannot read/parse ${policyFile}: ${e.message}`,
+      'repair the JSON in the file the detail names and re-run - a testing key is not saved over a policy it could not read');
+  }
+  if (!isPlainObject(parsed)) fail('read', `cannot read/parse ${policyFile}: top-level policy must be a JSON object`,
+    'make the top level of the file a JSON object and re-run');
+  return parsed;
+}
+
+// the policy file's path, from the project's own `.planning/config.json` path
+const policyFileOf = (root) => join(root, POLICY_FILE);
+
 // `create` (the --global path) starts from an empty config and makes the parent dir; a corrupt file still fails.
 function set(file, tokens, create, explicit) {
   // The layer comes from the target file, not the flag: `--file <the user-global path>` returns global:false and
@@ -214,27 +239,54 @@ function set(file, tokens, create, explicit) {
     file = GLOBAL_CONFIG;
     create = true;
   }
+  const root = create || sharesGlobal(file) ? null : projectDirOf(file);
   let cfg;
   try { cfg = JSON.parse(readFileSync(file, 'utf8')); }
   catch (e) {
     if (create && e.code === 'ENOENT') cfg = {};
+    // a project with no old file saves its testing keys in the policy file alone
+    else if (e.code === 'ENOENT' && root !== null && pairs.every(({ key }) => isTestingKey(key))) cfg = null;
     else fail('read', `cannot read/parse ${file}: ${e.message}`,
       'repair the JSON in the file the detail names and re-run - set will not overwrite a layer it could not read');
   }
-  if (!isPlainObject(cfg)) fail('invalid', [{ key: '(root)', error: 'top-level config must be a JSON object', value: cfg }],
+  if (cfg !== null && !isPlainObject(cfg)) fail('invalid', [{ key: '(root)', error: 'top-level config must be a JSON object', value: cfg }],
     `make the top level of ${file} a JSON object of key/value pairs - an empty {} is a valid layer - then re-run`);
-  const pathErrors = checkPaths(cfg, pairs);
+  // an old file that still holds its own `testing` keeps both copies in step, as it always did
+  const policyOnly = root !== null && !(cfg !== null && isPlainObject(cfg.testing));
+  const policyPairs = policyOnly ? pairs.filter(({ key }) => isTestingKey(key)) : [];
+  const filePairs = pairs.filter((p) => !policyPairs.includes(p));
+  // every pair of both files is checked before either is written
+  const pathErrors = filePairs.length ? checkPaths(cfg, filePairs) : [];
+  const policyFile = root === null ? '' : policyFileOf(root);
+  const policy = policyPairs.length ? readPolicyObject(policyFile) : {};
+  pathErrors.push(...checkPaths(policy, policyPairs.map(({ key, value }) => ({ key: key.slice('testing.'.length), value })))
+    .map((e) => ({ ...e, key: `testing.${e.key}` })));
   if (pathErrors.length) fail('invalid', pathErrors,
     `edit ${file} by hand to free the path each error names, then re-run`);
-  const before = flatten(cfg, '', {});
-  const changed = [...new Map(pairs.map((p) => [p.key, p])).values()]
-    .filter(({ key, value }) => !isDeepStrictEqual(before[key], value));
-  if (!changed.length) return out({ ok: true, file, changed });
+  const before = cfg === null ? {} : flatten(cfg, '', {});
+  const policyBefore = flatten(policy, '', {});
+  const distinct = (list) => [...new Map(list.map((p) => [p.key, p])).values()];
+  const changed = distinct(filePairs).filter(({ key, value }) => !isDeepStrictEqual(before[key], value));
+  const policyChanged = distinct(policyPairs)
+    .filter(({ key, value }) => !isDeepStrictEqual(policyBefore[key.slice('testing.'.length)], value));
+  if (!changed.length && !policyChanged.length) return out({ ok: true, file: policyPairs.length && !filePairs.length ? policyFile : file, changed: [] });
   for (const { key, value } of changed) setInto(cfg, key, value);
-  if (create) makeDir(dirname(file));
-  // atomicWrite, not a bare write: every other seam reads this layer mid-session and a crash can't leave it torn
-  atomicWrite(file, JSON.stringify(cfg, null, 2) + '\n');
-  out({ ok: true, file, changed, ...syncPolicy(file, cfg, changed.map((p) => p.key)) });
+  for (const { key, value } of policyChanged) setInto(policy, key.slice('testing.'.length), value);
+  if (changed.length) {
+    if (create) makeDir(dirname(file));
+    // atomicWrite, not a bare write: every other seam reads this layer mid-session and a crash can't leave it torn
+    atomicWrite(file, JSON.stringify(cfg, null, 2) + '\n');
+  }
+  if (policyChanged.length) {
+    try { writePolicy(root, policy); }
+    catch (e) {
+      fail('policy-write', `${changed.length ? `saved ${file}, but ` : ''}could not write ${policyFile}: ${e.message}`,
+        'repair the path and run planning.mjs test-policy render --root <project>');
+    }
+  }
+  const answered = [...changed, ...policyChanged];
+  if (policyPairs.length && !filePairs.length) return out({ ok: true, file: policyFile, changed: answered, policy: policyFile });
+  out({ ok: true, file, changed: answered, ...(policyChanged.length ? { policy: policyFile } : syncPolicy(file, cfg, changed.map((p) => p.key))) });
 }
 
 function syncPolicy(file, cfg, keys) {
@@ -253,36 +305,57 @@ function syncPolicy(file, cfg, keys) {
 // It validates nothing on purpose: refusing a retired key here would leave a migration with no way to remove it.
 // Nothing removed, nothing written: a no-op atomicWrite re-indents a hand-spaced layer and moves its sha256.
 // An emptied container isn't pruned: flatten skips an object with no entries, so validate passes over it.
+// A project's `testing.*` keys are removed from its policy file alone, unless its old file still holds `testing`.
 function unset(file, keys) {
   let cfg;
   try { cfg = JSON.parse(readFileSync(file, 'utf8')); }
   catch (e) {
     // ENOENT is "nothing to remove": failing here would break a migration on every project with no repo config
-    if (e.code === 'ENOENT') return out({ ok: true, file, removed: [] });
-    return fail('read', `cannot read/parse ${file}: ${e.message}`,
+    if (e.code !== 'ENOENT') return fail('read', `cannot read/parse ${file}: ${e.message}`,
       'repair the JSON in the file the detail names and re-run - unset will not overwrite a layer it could not read');
+    cfg = null;
   }
-  if (!isPlainObject(cfg)) fail('invalid', [{ key: '(root)', error: 'top-level config must be a JSON object', value: cfg }],
+  if (cfg !== null && !isPlainObject(cfg)) fail('invalid', [{ key: '(root)', error: 'top-level config must be a JSON object', value: cfg }],
     `make the top level of ${file} a JSON object of key/value pairs - an empty {} is a valid layer - then re-run`);
-  const removed = [];
-  for (const key of keys) {
-    const parts = key.split('.');
-    let node = cfg;
-    let depth = 0;
-    // hasOwn at every hop, or a bare node[part] walks the prototype chain and `unset toString` finds a function
-    for (; depth < parts.length - 1; depth++) {
-      const next = Object.hasOwn(node, parts[depth]) ? node[parts[depth]] : undefined;
-      if (!isPlainObject(next)) break;
-      node = next;
+  const root = sharesGlobal(file) ? null : projectDirOf(file);
+  const policyKeys = root !== null && !(cfg !== null && isPlainObject(cfg.testing)) ? keys.filter(isTestingKey) : [];
+  if (cfg === null && !policyKeys.length) return out({ ok: true, file, removed: [] });
+  /** @param {any} node @param {string[]} paths @returns {string[]} the paths that were there, now gone */
+  const take = (node, paths) => {
+    const gone = [];
+    for (const key of paths) {
+      const parts = key.split('.');
+      let at = node;
+      let depth = 0;
+      // hasOwn at every hop, or a bare node[part] walks the prototype chain and `unset toString` finds a function
+      for (; depth < parts.length - 1; depth++) {
+        const next = Object.hasOwn(at, parts[depth]) ? at[parts[depth]] : undefined;
+        if (!isPlainObject(next)) break;
+        at = next;
+      }
+      // fell out of the walk early: the path runs through something this file doesn't hold, so it's absent, not an error
+      if (depth !== parts.length - 1) continue;
+      if (!Object.hasOwn(at, parts[depth])) continue;
+      delete at[parts[depth]];
+      gone.push(key);
     }
-    // fell out of the walk early: the path runs through something this file doesn't hold, so it's absent, not an error
-    if (depth !== parts.length - 1) continue;
-    if (!Object.hasOwn(node, parts[depth])) continue;
-    delete node[parts[depth]];
-    removed.push(key);
-  }
+    return gone;
+  };
+  const removed = cfg === null ? [] : take(cfg, keys.filter((k) => !policyKeys.includes(k)));
+  const policyFile = root === null ? '' : policyFileOf(root);
+  const policy = policyKeys.length ? readPolicyObject(policyFile) : {};
+  const policyRemoved = take(policy, policyKeys.map((k) => k.slice('testing.'.length))).map((k) => `testing.${k}`);
   if (removed.length) atomicWrite(file, JSON.stringify(cfg, null, 2) + '\n');
-  out({ ok: true, file, removed, ...syncPolicy(file, cfg, removed) });
+  if (policyRemoved.length) {
+    try { writePolicy(root, policy); }
+    catch (e) {
+      fail('policy-write', `${removed.length ? `saved ${file}, but ` : ''}could not write ${policyFile}: ${e.message}`,
+        'repair the path and run planning.mjs test-policy render --root <project>');
+    }
+  }
+  const all = [...removed, ...policyRemoved];
+  if (policyKeys.length && !removed.length) return out({ ok: true, file: policyFile, removed: all, ...(policyRemoved.length ? { policy: policyFile } : {}) });
+  out({ ok: true, file, removed: all, ...(policyRemoved.length ? { policy: policyFile } : syncPolicy(file, cfg, removed)) });
 }
 
 // The effective value set: schema defaults, then the global layer, then the repo layer (the shared merge lib,
@@ -402,6 +475,7 @@ async function previewRead(tokens) {
 
   const cwd = process.cwd();
   const repoFile = join(cwd, '.planning', 'config.json');
+  const policyFile = policyFileOf(cwd);
   const layerOf = (key) => targetLayer(SCHEMA[key]);
   // Each layer is read once, here: an absent file is an unset layer, one that won't parse is refused, never guessed at.
   const readCopy = (file) => {
@@ -422,20 +496,26 @@ async function previewRead(tokens) {
   };
   const repoText = readCopy(repoFile);
   const globalText = readCopy(GLOBAL_CONFIG);
-  if (repoText === null && pairs.some((p) => layerOf(p.key) === 'repo')) {
+  const shared = sharesGlobal(repoFile);
+  // a project's testing keys are saved in its policy file, unless its old file still holds a `testing` of its own
+  const holdsTesting = repoText !== null && isPlainObject(JSON.parse(repoText).testing);
+  const inPolicy = (key) => isTestingKey(key) && !shared && !holdsTesting;
+  const policyText = pairs.some((p) => inPolicy(p.key)) ? readCopy(policyFile) : null;
+  if (repoText === null && pairs.some((p) => layerOf(p.key) === 'repo' && !inPolicy(p.key))) {
     fail('read', `cannot read ${repoFile}: no such file`, 'create this repo\'s config with /cad-agile, then re-run');
   }
   if (!GLOBAL_CONFIG && pairs.some((p) => layerOf(p.key) === 'global')) {
     fail('read', 'no user-global config path: the home directory could not be found', 'set CADENCE_GLOBAL_CONFIG to the file and re-run');
   }
-  const shared = sharesGlobal(repoFile);
 
   const scratch = mkdtempSync(join(tmpdir(), 'cad-preview-'));
   try {
     const scratchRepo = join(scratch, '.planning', 'config.json');
+    const scratchPolicy = policyFileOf(scratch);
     const scratchGlobal = shared ? scratchRepo : join(scratch, 'global', 'config.json');
     mkdirSync(dirname(scratchRepo), { recursive: true });
     if (repoText !== null) writeFileSync(scratchRepo, repoText);
+    if (policyText !== null) { mkdirSync(dirname(scratchPolicy), { recursive: true }); writeFileSync(scratchPolicy, policyText); }
     if (!shared && globalText !== null) { mkdirSync(dirname(scratchGlobal), { recursive: true }); writeFileSync(scratchGlobal, globalText); }
     const env = { ...process.env, CADENCE_GLOBAL_CONFIG: scratchGlobal };
     // a child that answers nothing readable is held as `bad` and refused when its turn comes, so the first refusal is still the first in order
@@ -477,6 +557,7 @@ async function previewRead(tokens) {
       const esc = (p) => JSON.stringify(p).slice(1, -1);
       let text = JSON.stringify(answer);
       if (!shared && GLOBAL_CONFIG) text = text.split(esc(scratchGlobal)).join(esc(GLOBAL_CONFIG));
+      text = text.split(esc(scratchPolicy)).join(esc(policyFile));
       return JSON.parse(text.split(esc(scratchRepo)).join(esc(repoFile)));
     };
     const apply = async (args) => { const r = await run('config.mjs', ['set', ...args], scratch); if (r.ok !== true) { out(realPaths(r)); throw DONE; } };
@@ -490,7 +571,10 @@ async function previewRead(tokens) {
     const files = [];
     for (const layer of ['repo', 'global']) {
       const mine = pairs.filter((p) => (shared ? 'repo' : layerOf(p.key)) === layer);
-      if (mine.length) files.push({ layer, file: layer === 'repo' ? repoFile : GLOBAL_CONFIG, pairs: mine });
+      const inFile = mine.filter((p) => !inPolicy(p.key));
+      const inPolicyFile = mine.filter((p) => inPolicy(p.key));
+      if (inFile.length) files.push({ layer, file: layer === 'repo' ? repoFile : GLOBAL_CONFIG, pairs: inFile });
+      if (inPolicyFile.length) files.push({ layer, file: policyFile, pairs: inPolicyFile });
     }
     out({ ok: true, ...buildPreview({ files, otherFile: { repo: repoFile, global: GLOBAL_CONFIG }, before, after, candidates }) });
   } finally {

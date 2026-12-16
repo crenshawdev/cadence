@@ -99,8 +99,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set [--global] <key>="$
   what it allows, and don't try a guess.
 - An empty `changed` means the value was already there. Otherwise name the file it wrote,
   `file`, and what `changed`.
-- `policy` names a file that belongs to the project and was written with the setting:
-  `.github/cadence/coverage-policy.json`. Say it has to be committed too.
+- A `testing.*` setting is saved in `.github/cadence/coverage-policy.json` alone, which
+  `file` and `policy` name. CI reads that one file and no config file holds a copy. Say it
+  has to be committed.
 
 **`git.auto_close`** does nothing until both files turn it on. When `preview` answers a
 `second_file`, ask:

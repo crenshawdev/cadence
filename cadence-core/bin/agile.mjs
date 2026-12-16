@@ -624,12 +624,12 @@ function readConfig(dir) {
  * @param {string} dir the planning folder
  */
 function setupOpen(dir, save = null) {
-  const { config, layers, warnings, tornLayers } = mergeLayers(join(dir, 'config.json'));
+  const { config, layers, stored, warnings, tornLayers } = mergeLayers(join(dir, 'config.json'));
   if (save !== null && tornLayers.length) return { ok: false, reason: 'config-unreadable', unreadable: tornLayers, warnings,
     open: [], detail: warnings.join(', '), hint: 'repair the named config files and repeat setup before answering questions' };
   const root = dirname(resolve(dir));
   const records = setupRecords(dir, config);
-  const files = setupFiles(dir, { config, layers, warnings }, save);
+  const files = setupFiles(dir, { config, layers, stored, warnings }, save);
   return { open: openQuestions({ config, layers }, hasIdentity(root), records.ignored.length > 0), warnings, ...records, ...files };
 }
 

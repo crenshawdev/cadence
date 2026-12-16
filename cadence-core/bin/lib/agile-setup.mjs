@@ -85,7 +85,7 @@ export function openQuestions(merged, identified, recordsIgnored = false) {
     ['git_identity', identified],
     // committing records git ignores fails at every records commit, so the two settings have to agree before any step runs
     ['records', at(config, 'planning', 'commit_docs') === false || !recordsIgnored],
-    // the testing policy is honoured from the repository layer alone
+    // the testing policy is the project's policy file alone
     ['testing', isAcceptedTestScope(at(merged.layers.repo, 'testing', 'scope'))],
   ];
   return questions.filter(([, answered]) => !answered).map(([name]) => name);
@@ -106,7 +106,8 @@ export function setupRecords(dir, config, paths = [], archive = []) {
   return { ignored, commit: checked && config.planning?.commit_docs !== false && !ignored.some((p) => records.has(p)) };
 }
 
-export function setupFiles(dir, { config, layers, warnings }, save) {
+// `stored` is what the config file holds, which never has the testing policy in it: that lives in its own file
+export function setupFiles(dir, { config, layers, stored, warnings }, save) {
   const root = dirname(resolve(dir));
   const git = (...args) => boundedRun('git', args, { cwd: root, timeout: 10000 }).stdout.trim();
   const current = git('symbolic-ref', '--quiet', '--short', 'HEAD');
@@ -118,11 +119,11 @@ export function setupFiles(dir, { config, layers, warnings }, save) {
   const paths = [];
   const file = join(dir, 'config.json');
   if (save && !base) throw new Error('no local base branch found, initialize git or check out the project base first');
-  if (save && base && layers.repo?.git?.base_branch !== base) {
-    if (warnings.length || (layers.repo?.git != null && !isPlainObject(layers.repo.git))) {
+  if (save && base && stored?.git?.base_branch !== base) {
+    if (warnings.length || (stored?.git != null && !isPlainObject(stored.git))) {
       throw new Error(`repair the config before saving the base branch: ${warnings.join(', ') || file}`);
     }
-    const next = { ...layers.repo, git: { ...layers.repo?.git, base_branch: base } };
+    const next = { ...stored, git: { ...stored?.git, base_branch: base } };
     if (config.git?.protected_branches === undefined && base !== protectedNames[0]) {
       next.git.protected_branches = [base, ...protectedNames.filter((name) => name !== base)];
     }
