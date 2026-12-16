@@ -24,11 +24,13 @@ const PROJECT_NAME = "this project's own settings (its section of the user-globa
  *
  * `shared` is the global path resolving to the project's own old file: one layer, so one-sided advice could never work.
  *
- * @param {{ repo?: unknown, global?: unknown, shared?: unknown, globalFile?: unknown }} [layers]
+ * `overruled` is the project's section saying yes while a leftover old file at `repoFile` still says no: that no keeps it off.
+ *
+ * @param {{ repo?: unknown, global?: unknown, shared?: unknown, globalFile?: unknown, repoFile?: unknown }} [layers]
  * @returns {string|null}
  */
 export function authorizationDetail(layers) {
-  const { repo, global, shared, globalFile } = layers && typeof layers === 'object' ? layers : {};
+  const { repo, global, shared, globalFile, repoFile } = layers && typeof layers === 'object' ? layers : {};
   if (repo === 'set' && global === 'set') return null;
   const torn = [];
   if (repo === 'unreadable') torn.push(PROJECT_NAME);
@@ -40,6 +42,12 @@ export function authorizationDetail(layers) {
     return `No unattended publish or merge is authorized: ${torn.join(' and ')} could not be read `
       + 'as a JSON config object, so the git.auto_close opt-in it may carry cannot be proven. '
       + 'Repair that file and re-run.';
+  }
+  if (repo === 'overruled') {
+    const leftover = typeof repoFile === 'string' && repoFile ? repoFile : 'the old .planning/config.json';
+    return 'No unattended publish or merge is authorized: this project\'s section of the user-global config sets '
+      + `git.auto_close, but the leftover ${leftover} still says no, and a no there keeps it off in this checkout. `
+      + 'Delete that file, or change its no, to authorize it here.';
   }
   if (shared === true) {
     const named = typeof globalFile === 'string' && globalFile ? `the user-global config ${globalFile}` : 'the user-global config';

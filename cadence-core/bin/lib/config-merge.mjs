@@ -5,10 +5,13 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
-import { dottedKeyPaths, dottedKeyWarning, stripGlobalOnly, withoutDottedKeys } from './global-only-keys.mjs';
+import { GLOBAL_ONLY_KEYS, dottedKeyPaths, dottedKeyWarning, stripGlobalOnly, withoutDottedKeys } from './global-only-keys.mjs';
 import { classifyOrigin } from './issue-decision.mjs';
 import { localGitEnv } from './publish-authorization.mjs';
+import { schemaPath } from './test-seam.mjs';
 import { isPlainObject } from './text-util.mjs';
 export { isPlainObject };
 
@@ -76,7 +79,10 @@ export function layerIdentity(p) {
   try { return resolvePath(p); } catch { return null; }
 }
 
-/** @typedef {'set' | 'unset' | 'unreadable'} LayerState */
+/**
+ * `overruled` is a section's yes that a leftover old project file's no keeps off in this checkout.
+ * @typedef {'set' | 'unset' | 'unreadable' | 'overruled'} LayerState
+ */
 
 // --- a project's section of the global file ------------------------------------------------------------------
 // The global file's top level is every project's settings; `projects` holds one section per project, keyed by the
@@ -180,6 +186,106 @@ export function withoutProjects(value) {
   return top;
 }
 
+// --- a leftover old project file beside a section ---------------------------------------------------------------
+// Once a project has a section, its old file isn't read. The one exception is a `false` to either two-yes key: a
+// checkout that still holds such a file says no to that key, and a clone's other checkouts must not turn it on by
+// converting first. A yes there turns nothing on, and nothing else in it counts.
+
+/** The keys that are on only when the project and the top of the global file both say yes. */
+export const BOTH_YES_KEYS = Object.freeze(['git.auto_close', 'git.guard_bypass']);
+
+/** Nothing at that path, which is not the same as a `null` there. */
+const NONE = Symbol('none');
+
+/** @param {any} node @param {string} dotted */
+function valueAt(node, dotted) {
+  let cur = node;
+  for (const part of dotted.split('.')) {
+    if (!isPlainObject(cur) || !Object.hasOwn(cur, part)) return NONE;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+/** The old project file's parsed object while it is there and parses, else null: it is not read then. @param {string} repoFile */
+function leftoverOf(repoFile) {
+  const read = readLayer(repoFile);
+  return read.warning === null && read.present && isPlainObject(read.value) ? read.value : null;
+}
+
+/** Dotted leaf paths of an object: arrays and null are leaves. @param {any} obj @param {string} prefix @param {Record<string, any>} acc */
+function leafPaths(obj, prefix, acc) {
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === '_meta') continue;
+    const path = prefix ? `${prefix}.${k}` : k;
+    if (isPlainObject(v)) leafPaths(v, path, acc);
+    else Object.defineProperty(acc, path, { value: v, writable: true, enumerable: true, configurable: true });
+  }
+  return acc;
+}
+
+/** The schema's keys, read only when a leftover file has something to compare. @returns {Record<string, any>|null} */
+function schemaKeys() {
+  try { return JSON.parse(readFileSync(schemaPath(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'config.schema.json')), 'utf8')).keys; }
+  catch { return null; }
+}
+
+/**
+ * What a leftover old file beside a section says: the two-yes keys its no keeps off, and every other setting whose value
+ * there differs from the one in effect. `section` and `top` are the layers as the answer reads them, and `config` is
+ * the merge with the no already applied.
+ * @param {any} left the old file's object
+ * @param {any} section @param {any} top @param {any} config
+ * @returns {{keptOff: string[], differs: Array<{key: string, there: any, here: any}>}}
+ */
+function leftoverFindings(left, section, top, config) {
+  /** @type {string[]} */
+  const keptOff = [];
+  /** @type {Array<{key: string, there: any, here: any}>} */
+  const differs = [];
+  /** @type {Record<string, boolean>} */
+  const on = {};
+  for (const key of BOTH_YES_KEYS) {
+    const yes = valueAt(section, key) === true && valueAt(top, key) === true;
+    const no = valueAt(left, key) === false;
+    if (yes && no) keptOff.push(key);
+    on[key] = yes && !no;
+  }
+  const leaves = leafPaths(left, '', {});
+  const known = Object.keys(leaves).filter((k) => !k.startsWith('testing.') && k !== 'testing');
+  if (!known.length) return { keptOff, differs };
+  const schema = schemaKeys();
+  if (schema === null) return { keptOff, differs };
+  const here = leafPaths(config, '', {});
+  for (const key of known) {
+    const inSchema = Object.hasOwn(schema, key) || key === 'git.release_branch_name';
+    // the global-only keys did nothing in a project file, whatever it held
+    if (!inSchema || GLOBAL_ONLY_KEYS.includes(key)) continue;
+    const dflt = Object.hasOwn(schema, key) && schema[key].default !== undefined ? schema[key].default : null;
+    const now = BOTH_YES_KEYS.includes(key) ? on[key] : here[key] !== undefined ? here[key] : dflt;
+    if (!isDeepStrictEqual(leaves[key], now)) differs.push({ key, there: leaves[key], here: now });
+  }
+  return { keptOff, differs };
+}
+
+/**
+ * What the merge says about a leftover old project file: that it can be deleted when it differs from nothing, else what
+ * it differs in and where its no is keeping a setting off.
+ * @param {string} repoFile @param {string} name the section's name
+ * @param {Array<{key: string, there: any, here: any}>} differs @param {string[]} keptOff
+ */
+function leftoverWarning(repoFile, name, differs, keptOff) {
+  const where = `this project's settings are in its section "${name}" of ${GLOBAL_CONFIG}`;
+  if (!differs.length && !keptOff.length) return `${repoFile} was not read: ${where}, so that file can be deleted`;
+  const parts = [`${repoFile} is a leftover: ${where}, and the only thing read from it is a no to ${BOTH_YES_KEYS.join(' or ')}.`];
+  if (keptOff.length) parts.push(`Its no keeps ${keptOff.join(' and ')} off in this checkout.`);
+  if (differs.length) {
+    parts.push(`It differs from what is in effect for ${differs.map((d) => `${d.key} (${JSON.stringify(d.there)} there, ${JSON.stringify(d.here)} here)`).join(', ')}.`);
+  }
+  parts.push('Delete it, or change the section to say what you want.');
+  return parts.join(' ');
+}
+
 // one layer's read for bothLayers: an empty path is a layer that isn't there
 /** @param {string} file */
 const readOne = (file) => (file ? readLayer(file) : { value: null, warning: null, present: false });
@@ -207,6 +313,8 @@ function layerState(layer, path) {
  * The both-layer opt-in read: does the project's own layer at `dir` (its section of the global file, else its old
  * `.planning/config.json`) and the top of the global config each set every key in `keys` to an explicit `true`? Each
  * layer is read once, raw and never merged, since the merge skips a torn layer where this answer has to withhold.
+ * With a section in use, a leftover old file that says an explicit `false` to a key keeps it off: the project's `repo`
+ * then reads `overruled`. A yes there, and any other setting in it, counts for nothing.
  * Total: never throws, whatever `dir` is. `on` is true only when `repo` and `global` are both `set` and are different
  * layers; `shared` means they're one file, and then `global` reads `unset`. A `projects` or a section that isn't an
  * object makes the project's own answer `unreadable`.
@@ -223,13 +331,16 @@ export function bothLayers(dir, keys) {
   const repoLayer = project.kind === 'found' ? { value: project.section, warning: null, present: true }
     : project.kind === 'torn' ? { value: null, warning: project.why, present: false }
       : readOne(repoFile);
+  // a leftover old file's no is the one thing in it that still counts
+  const leftover = project.kind === 'found' ? leftoverOf(repoFile) : null;
   /** @type {Record<string, {on: boolean, repo: LayerState, global: LayerState}>} */
   const answers = {};
   for (const key of keys) {
     const path = key.split('.');
-    const repo = layerState(repoLayer, path);
+    const state = layerState(repoLayer, path);
     const global = globalLayer === null ? 'unset' : layerState(globalLayer, path);
-    answers[key] = { on: repo === 'set' && global === 'set', repo, global };
+    const overruled = state === 'set' && leftover !== null && BOTH_YES_KEYS.includes(key) && valueAt(leftover, key) === false;
+    answers[key] = { on: state === 'set' && global === 'set' && !overruled, repo: overruled ? 'overruled' : state, global };
   }
   return { shared, repoFile, globalFile: GLOBAL_CONFIG, keys: answers };
 }
@@ -356,11 +467,6 @@ export function mergeLayers(repoFile, opts = {}) {
     ? { layer: repoValue, warnings: [] }
     : stripGlobalOnly(repoValue, repoLabel);
   scopeWarnings.push(...scoped.warnings);
-  // the old file isn't read once the section is: say so, since it can be deleted
-  if (found && existsSync(repoFile)) {
-    scopeWarnings.push(`${repoFile} was not read: this project's settings are in its section "${project.name}" of `
-      + `${GLOBAL_CONFIG}, so that file can be deleted`);
-  }
   // the global object the merge consumes has no testing section; layers.global is untouched
   let globalForMerge = globalValue;
   if (global && globalValue && Object.hasOwn(globalValue, 'testing')) {
@@ -372,6 +478,18 @@ export function mergeLayers(repoFile, opts = {}) {
     }
   }
   let config = deepMerge(globalForMerge || {}, scoped.layer || {});
+  // the old file isn't read once the section is, except for a no to a two-yes key; say so, and what differs
+  if (found && existsSync(repoFile)) {
+    const left = leftoverOf(repoFile);
+    const { keptOff, differs } = left === null ? { keptOff: [], differs: [] }
+      : leftoverFindings(left, repoValue, globalValue, config);
+    // the two-yes keys are `section.name`, so the no is laid over the merge as that pair
+    for (const key of keptOff) {
+      const [outer, inner] = key.split('.');
+      config = deepMerge(config, { [outer]: { [inner]: false } });
+    }
+    scopeWarnings.push(leftoverWarning(repoFile, project.name, differs, keptOff));
+  }
   if (!asGlobal && repoValue && isPlainObject(repoValue.testing) && repoValue.testing.scope != null
       && !isAcceptedTestScope(repoValue.testing.scope)) {
     scopeWarnings.push(`config key "testing.scope" is ${JSON.stringify(repoValue.testing.scope)} in ${testingFrom}, `

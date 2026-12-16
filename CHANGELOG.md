@@ -20,9 +20,12 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
   setup no longer creates `.planning/config.json`, and `/cad-config` saves a project's setting in its section.
 - **The first command in a project converts its old `.planning/config.json`.** The settings move into the project's
   section, a `config.json.bak` is kept beside the original, and the original is removed (git's record of it is left for
-  you to commit). The answer names the settings it dropped because Cadence no longer uses them. A setting that needs a
-  yes in both files, such as `git.auto_close`, is still off unless both said yes, and a file that comes back later from a
-  pull changes nothing. A conversion that can't finish leaves your files as they were.
+  you to commit, and everybody else on the project and your other machines should run a Cadence command first, since
+  the section is only in your file). The answer names the settings it dropped because Cadence no longer uses them. A
+  setting that needs a yes in both files, such as `git.auto_close`, is still off unless both said yes, and a file that
+  comes back later from a pull isn't read, except that a `false` in it for `git.auto_close` or `git.guard_bypass` keeps
+  that setting off in that checkout, and the warning names what differs. A project whose `.planning` is a symlink to
+  another folder is left alone. A conversion that can't finish leaves your files as they were.
 - **The testing policy lives only in `.github/cadence/coverage-policy.json`.** That is the file CI reads. No config file
   holds a copy any more, and `test-policy check` accepts a project whose policy is only there. An old file whose
   `testing` differs from a policy file already there isn't converted until `/cad-config --testing` settles the two.

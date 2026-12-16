@@ -9,7 +9,7 @@
 'use strict';
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -189,6 +189,15 @@ function backupPath(file, bytes) {
 }
 
 /**
+ * Is the project's `.planning` its own folder? A symlink there, or any path that resolves anywhere but under the project's
+ * real folder, is another project's settings. A link higher up, such as a symlinked home folder, moves both sides alike.
+ * @param {string} dir
+ */
+function ownPlanning(dir) {
+  try { return realpathSync(join(dir, '.planning')) === join(realpathSync(dir), '.planning'); } catch { return false; }
+}
+
+/**
  * Move the project's old `.planning/config.json` into its section of the user's file, when that can be done as it
  * stands. What the user is told is handed to the next emit, so the command shows it once.
  * @param {string} given the project's `.planning/config.json`
@@ -203,6 +212,8 @@ export function convertProject(given) {
   const dir = projectDirOf(repoFile);
   if (dir === null || !existsSync(repoFile)) return skip('no-file');
   if (sharesGlobal(repoFile) || !isAbsolute(GLOBAL_CONFIG)) return skip('no-global');
+  // a `.planning` that is somebody else's folder: converting would store their settings under this project and delete their file
+  if (!ownPlanning(dir)) return skip('linked-planning');
   const names = projectNames(dir);
   // a linked worktree's copy belongs to its branch
   if (names.linked) return skip('worktree');
@@ -255,43 +266,49 @@ export function convertProject(given) {
     tell(`${repoFile} could not be moved into ${GLOBAL_CONFIG}, so it was left as it was and this command read it: ${why}`);
     return skip('failed');
   };
-  /** @type {Array<() => void>} */
-  const undo = [];
   /** @type {any} */
   let result;
   try {
     makeDir(dirname(target));
     const locked = withPlanningFileLock(target, () => {
-      // read again inside the lock: another project may have saved since, or a second run may have converted this one
-      const got = gather();
-      if (got.skip) return { skipped: got.skip };
-      const { policy, plan } = planFor(got);
-      if (!plan.ok) return { refused: plan.why };
-      const bak = backupPath(repoFile, got.oldBytes);
-      if (!bak.made) {
-        durableWrite(bak.path, got.oldBytes);
-        undo.push(() => unlinkFile(bak.path));
+      /** @type {Array<() => void>} */
+      const undo = [];
+      try {
+        // read again inside the lock: another project may have saved since, or a second run may have converted this one
+        const got = gather();
+        if (got.skip) return { skipped: got.skip };
+        const { policy, plan } = planFor(got);
+        if (!plan.ok) return { refused: plan.why };
+        const bak = backupPath(repoFile, got.oldBytes);
+        if (!bak.made) {
+          durableWrite(bak.path, got.oldBytes);
+          undo.push(() => unlinkFile(bak.path));
+        }
+        if (plan.policyToWrite !== null) {
+          undo.push(() => unlinkFile(policy.file));
+          writePolicy(dir, plan.policyToWrite);
+        }
+        const whole = { ...got.topObj };
+        const sections = { ...got.sections };
+        Object.defineProperty(sections, home, { value: plan.section, writable: true, enumerable: true, configurable: true });
+        Object.defineProperty(whole, PROJECTS_KEY, { value: sections, writable: true, enumerable: true, configurable: true });
+        undo.push(() => { if (got.globalBytes === null) unlinkFile(target); else atomicWrite(target, got.globalBytes); });
+        atomicWrite(target, JSON.stringify(whole, null, 2) + '\n');
+        const isTracked = tracked(dir, relative(dir, repoFile));
+        unlinkFile(repoFile);
+        return { plan, backup: bak.path, tracked: isTracked, policyWritten: plan.policyToWrite !== null ? policy.file : null };
+      } catch (e) {
+        // put everything back while the lock is still held: a save by another project in a gap would be written over
+        for (const step of undo.reverse()) { try { step(); } catch { /* it was never made, or is already gone */ } }
+        return { failed: /** @type {Error} */ (e).message };
       }
-      if (plan.policyToWrite !== null) {
-        undo.push(() => unlinkFile(policy.file));
-        writePolicy(dir, plan.policyToWrite);
-      }
-      const whole = { ...got.topObj };
-      const sections = { ...got.sections };
-      Object.defineProperty(sections, home, { value: plan.section, writable: true, enumerable: true, configurable: true });
-      Object.defineProperty(whole, PROJECTS_KEY, { value: sections, writable: true, enumerable: true, configurable: true });
-      undo.push(() => { if (got.globalBytes === null) unlinkFile(target); else atomicWrite(target, got.globalBytes); });
-      atomicWrite(target, JSON.stringify(whole, null, 2) + '\n');
-      const isTracked = tracked(dir, relative(dir, repoFile));
-      unlinkFile(repoFile);
-      return { plan, backup: bak.path, tracked: isTracked, policyWritten: plan.policyToWrite !== null ? policy.file : null };
     });
     if (locked.ok === false) return failed(locked.detail);
     result = locked.value;
   } catch (e) {
-    for (const step of undo.reverse()) { try { step(); } catch { /* it was never made, or is already gone */ } }
     return failed(/** @type {Error} */ (e).message);
   }
+  if (result.failed) return failed(result.failed);
   if (result.skipped) return skip(result.skipped);
   if (result.refused) {
     tell(`${repoFile} was not moved into ${GLOBAL_CONFIG}, and this command read it as it is: ${result.refused}.`);
@@ -300,7 +317,12 @@ export function convertProject(given) {
 
   const { plan, backup, tracked: isTracked, policyWritten } = result;
   const parts = [`Moved this project's settings out of ${repoFile} into its section "${home}" of ${GLOBAL_CONFIG}, which now holds every Cadence setting. The original is kept at ${backup}.`];
-  if (isTracked) parts.push(`git tracks ${repoFile}, so its removal has to be committed: Cadence's merges refuse uncommitted changes.`);
+  if (isTracked) {
+    parts.push(`git tracks ${repoFile}, so its removal has to be committed: Cadence's merges refuse uncommitted changes. `
+      + 'Before you commit it, everyone else on this project and your other machines should run a Cadence command here: '
+      + 'the section is only in your file, so whoever pulls that commit first falls back to their top and the defaults '
+      + '(the old file is still in git\'s history).');
+  }
   if (policyWritten !== null) parts.push(`The testing settings went to ${policyWritten}, which CI reads: commit it too.`);
   if (plan.dropped.length) parts.push(`Left out because Cadence no longer uses them: ${plan.dropped.join(', ')}.`);
   if (plan.leftOut.length) parts.push(`Left out because they did nothing in a project file: ${plan.leftOut.join(', ')}.`);
