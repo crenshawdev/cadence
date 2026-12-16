@@ -7,7 +7,8 @@
 // ci-status runs from the main session, never the verifier subagent; no run, no gh or another forge reads pending
 // ci-status reads check runs first, then, when they would pass, the commit's workflow runs and the check runs again:
 // a run of a workflow that supplies a required job holds the pass until it has a check run for that job and finishes it
-// a workflow run list that can't be read, or lacks the suite of a required job's check run, reads pending
+// at the last read a completed run that didn't succeed holds it too, since GitHub leaves a cancelled run with no check runs
+// a workflow run list that can't be read, or lacks the suite of a required job's check run in either read, reads pending
 // --root is the project root, not --dir, which here is the planning directory
 'use strict';
 
@@ -374,14 +375,16 @@ const roll = (jobs) => jobs.some((j) => j.answer === 'fail') ? 'fail' : jobs.eve
  * The required jobs a workflow run still owes. A workflow supplies a job when a
  * `github-actions` check run matching it belongs to one of its runs; each of its
  * unfinished runs (not completed, or completed as `action_required`) then needs a
- * check run of its own for that job, or the job waits on it. Null when a
+ * check run of its own for that job, or the job waits on it. With `settled` set, a
+ * run completed as anything but `success` counts as unfinished too. Null when a
  * `github-actions` check run for a required job belongs to a suite the list lacks.
  * @param {string[]} required
  * @param {CheckRun[]} checks
  * @param {WorkflowRun[]} listed
+ * @param {boolean} [settled]
  * @returns {Map<string, WorkflowRun[]>|null}
  */
-function owedByWorkflowRuns(required, checks, listed) {
+function owedByWorkflowRuns(required, checks, listed, settled = false) {
   const bySuite = new Map(listed.map((w) => [w.check_suite_id, w]));
   /** @type {Map<string, WorkflowRun[]>} */
   const owed = new Map();
@@ -395,7 +398,7 @@ function owedByWorkflowRuns(required, checks, listed) {
       supplying.add(w.workflow_id);
     }
     const waiting = listed.filter((w) => supplying.has(w.workflow_id)
-      && (w.status !== 'completed' || w.conclusion === 'action_required')
+      && (w.status !== 'completed' || (settled ? w.conclusion !== 'success' : w.conclusion === 'action_required'))
       && !mine.some((c) => c.suite === w.check_suite_id));
     if (waiting.length > 0) owed.set(job, waiting);
   }
@@ -404,6 +407,21 @@ function owedByWorkflowRuns(required, checks, listed) {
 
 const NO_CHECK_RUNS = 'gh api failed or timed out, so no check run could be read';
 const NO_WORKFLOW_RUNS = 'the commit\'s workflow runs could not be read in full, so a run that still owes a required job might be missed';
+
+/**
+ * The pending answer for what the workflow runs owe, or null when they owe nothing.
+ * @param {ReturnType<typeof judgeJob>[]} jobs
+ * @param {Map<string, WorkflowRun[]>|null} owed
+ */
+function heldBy(jobs, owed) {
+  if (owed === null) return { overall: 'pending', reason: NO_WORKFLOW_RUNS, jobs: jobs.map((j) => ({ ...j, answer: 'pending' })) };
+  if (owed.size === 0) return null;
+  const urls = [...new Set([...owed.values()].flat().map((w) => w.html_url || `workflow run ${w.id}`))];
+  return {
+    overall: 'pending', reason: `a workflow run has not passed a required job: ${urls.join(', ')}`,
+    jobs: jobs.map((j) => (owed.has(j.job) ? { ...j, answer: 'pending' } : j)),
+  };
+}
 
 /**
  * One reading of a commit's required jobs: the check runs, and when they would
@@ -419,23 +437,19 @@ function readVerdict(slug, sha, required) {
   const overall = roll(jobs);
   if (overall !== 'pass') return { overall, jobs };
 
-  const stillPending = (/** @type {string} */ reason, /** @type {string[]} */ held = []) => ({
-    overall: 'pending', reason, jobs: jobs.map((j) => (held.length === 0 || held.includes(j.job) ? { ...j, answer: 'pending' } : j)),
-  });
   const full = first.find((c) => required.some((j) => matchesJob(j, c.name)) && /^[0-9a-f]{40}$/i.test(c.head_sha || ''))?.head_sha;
   const listed = full ? readWorkflowRuns(slug, full) : null;
-  const owed = listed ? owedByWorkflowRuns(required, first, listed) : null;
-  if (owed === null) return stillPending(NO_WORKFLOW_RUNS);
-  if (owed.size > 0) {
-    const urls = [...new Set([...owed.values()].flat().map((w) => w.html_url || `workflow run ${w.id}`))];
-    return stillPending(`a workflow run has not finished a required job: ${urls.join(', ')}`, [...owed.keys()]);
-  }
+  const held = heldBy(jobs, listed ? owedByWorkflowRuns(required, first, listed) : null);
+  if (held) return held;
 
   // a run can start and fail between the two reads, and the list then calls it completed without the first read showing it
   const last = readCheckRuns(slug, sha);
   if (last === null) return { overall: 'pending', jobs: [], reason: NO_CHECK_RUNS };
   const settled = judge(last);
-  return { overall: roll(settled), jobs: settled };
+  const answer = roll(settled);
+  if (answer !== 'pass') return { overall: answer, jobs: settled };
+  // a pass is held by any run that ended without success and left no check run for a required job; fail has won already
+  return heldBy(settled, owedByWorkflowRuns(required, last, /** @type {WorkflowRun[]} */ (listed), true)) ?? { overall: 'pass', jobs: settled };
 }
 
 /**

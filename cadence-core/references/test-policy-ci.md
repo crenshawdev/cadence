@@ -92,5 +92,8 @@ running the command again goes on waiting.
 
 A required job has to pass in every workflow run on the commit that should have it,
 so another unfinished run of the same workflow keeps the answer `pending`, even
-before its jobs appear. Workflow runs that can't be read also give `pending`, with
-the reason in `reason`.
+before its jobs appear. So does a run that was cancelled or failed to start before
+its required jobs appeared, until it is run again. A required job's name has to be
+used by one workflow only, because ci-status can't tell that a queued second
+workflow will run a job with the same name. Workflow runs that can't be read also
+give `pending`, with the reason in `reason`.
