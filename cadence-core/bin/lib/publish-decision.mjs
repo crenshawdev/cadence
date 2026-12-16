@@ -12,15 +12,17 @@ const REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 // how the refusal sentences name the user-global file when no path is in hand
 const GLOBAL_NAME = 'the user-global config (~/.claude/cadence/config.json, or the file CADENCE_GLOBAL_CONFIG names)';
 const SET_IT = '"git": {"auto_close": true}';
+// the project's own half: its section of the user-global config, or the old project file until the project is converted
+const PROJECT_NAME = "this project's own settings (its section of the user-global config, or its old .planning/config.json before the first command converts it)";
 
 /**
  * Which half of the unattended-close authorization is missing, as a sentence the user can act on, or null.
  *
- * It needs `git.auto_close` true in both the repo's config and the user-global one. `reason` stays `auto-close-off`
- * because consumers match it by equality, so the file to fix goes in this sentence. An unreadable file comes first
- * and is never called the missing half, since it may already carry the key.
+ * It needs `git.auto_close` true in both the project's own settings and at the top of the user-global config.
+ * `reason` stays `auto-close-off` because consumers match it by equality, so the place to fix goes in this sentence.
+ * An unreadable file comes first and is never called the missing half, since it may already carry the key.
  *
- * `shared` is the global path resolving to the repo's own config: one layer, so repo-only advice could never work.
+ * `shared` is the global path resolving to the project's own old file: one layer, so one-sided advice could never work.
  *
  * @param {{ repo?: unknown, global?: unknown, shared?: unknown, globalFile?: unknown }} [layers]
  * @returns {string|null}
@@ -29,7 +31,7 @@ export function authorizationDetail(layers) {
   const { repo, global, shared, globalFile } = layers && typeof layers === 'object' ? layers : {};
   if (repo === 'set' && global === 'set') return null;
   const torn = [];
-  if (repo === 'unreadable') torn.push("this repository's .planning/config.json");
+  if (repo === 'unreadable') torn.push(PROJECT_NAME);
   if (global === 'unreadable') {
     torn.push(typeof globalFile === 'string' && globalFile
       ? `the user-global config ${globalFile}` : GLOBAL_NAME);
@@ -47,18 +49,18 @@ export function authorizationDetail(layers) {
       + `when that is unset) and set ${SET_IT} there.`;
   }
   if (repo === 'set') {
-    return "This repository's .planning/config.json sets git.auto_close, but " + GLOBAL_NAME
-      + ' does not: a committed repository setting cannot authorize an unattended publish or '
-      + `merge on its own. Set ${SET_IT} in the user-global config to authorize it on this machine.`;
+    return `${PROJECT_NAME[0].toUpperCase()}${PROJECT_NAME.slice(1)} set git.auto_close, but the top of ${GLOBAL_NAME}`
+      + ' does not: a project setting, which can arrive with a clone, cannot authorize an unattended publish or '
+      + `merge on its own. Set ${SET_IT} at the top of the user-global config to authorize it on this machine.`;
   }
   if (global === 'set') {
-    return "The user-global config sets git.auto_close, but this repository's .planning/config.json "
-      + 'does not: a user-global setting cannot authorize an unattended publish or merge in a '
-      + `repository that did not opt in. Set ${SET_IT} in this repository's own .planning/config.json `
-      + 'to authorize it here.';
+    return 'The top of the user-global config sets git.auto_close, but this project\'s own settings '
+      + 'do not: a setting for every project cannot authorize an unattended publish or merge in a '
+      + `project that did not opt in. Set ${SET_IT} for this project, in its section of the user-global config `
+      + '(/cad-config saves it there), to authorize it here.';
   }
-  return 'git.auto_close is set in neither layer, so no unattended publish or merge is authorized. '
-    + `It needs ${SET_IT} in BOTH this repository's .planning/config.json and ${GLOBAL_NAME}; `
+  return 'git.auto_close is set in neither place, so no unattended publish or merge is authorized. '
+    + `It needs ${SET_IT} in BOTH ${PROJECT_NAME} and at the top of ${GLOBAL_NAME}; `
     + 'either one alone authorizes nothing.';
 }
 

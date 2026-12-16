@@ -1,6 +1,6 @@
 ---
 name: cad-config
-description: "Configure Cadence's config.json - workflow toggles, the per-role model and effort interview, and interactive cross-model review provider setup"
+description: "Configure Cadence's config file - workflow toggles, the per-role model and effort interview, and interactive cross-model review provider setup"
 argument-hint: "[--walk | --review [redetect] | --surfaces | --testing | --roles [--global] | <key>=<value> ... | what you want to change]"
 allowed-tools:
   - Read
@@ -11,7 +11,7 @@ allowed-tools:
 ---
 
 <objective>
-Manage `.planning/config.json`. config.md's Route picks the arm from the argument.
+Manage the user's one config file, `~/.claude/cadence/config.json`, and the project's section in it. config.md's Route picks the arm from the argument.
 `workflow.config_menu` is off by default; `/cad-config workflow.config_menu=true`
 turns the menu on.
 </objective>

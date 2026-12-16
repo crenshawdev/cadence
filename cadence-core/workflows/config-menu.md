@@ -35,7 +35,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" layers --group "<name>"
 List the `rows` in order, numbered, by `label`, with the value and who set it: `this repo`,
 `your global config` or `the default`. Add to a row what applies to it:
 
-- no `winner`: it is on only when both files set it. Say which one doesn't.
+- no `winner`: it is on only when both the project's section and the top of the user's file set it. Say which one doesn't.
 - a cell whose state is `ignored`: that file's value isn't used there.
 - `dropped`: those reviewers aren't in force until the user's own file lists them too.
 - `applies: false`: `(no effect right now)`.
@@ -56,7 +56,7 @@ the last line, and when it has no effect now, add "You can still set it now."
   `review.providers` to **Review provider setup**. Neither is typed here.
 - A value equal to the one in force changes nothing: say so. For `git.auto_close` and
   `review.reviewers` compare with what the file being written stores, because the value in
-  force comes from both files. When the project already turns `git.auto_close` on and the
+  force comes from both places. When the project already turns `git.auto_close` on and the
   user wants it on, the question about the second file is still asked.
 
 Then do **Saving** in `config.md`. Print its preview like this, leaving out a line with

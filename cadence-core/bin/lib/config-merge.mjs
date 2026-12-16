@@ -154,7 +154,7 @@ export function projectNames(dir) {
  * @param {{value: any, warning: string|null, present: boolean}|null} globalLayer
  * @returns {{kind: 'file'} | {kind: 'torn', why: string} | {kind: 'found', name: string, section: any}}
  */
-function projectLayer(repoFile, globalLayer) {
+export function projectLayer(repoFile, globalLayer) {
   const dir = projectDirOf(repoFile);
   if (dir === null || globalLayer === null || !globalLayer.present || !isPlainObject(globalLayer.value)
       || !Object.hasOwn(globalLayer.value, PROJECTS_KEY)) return { kind: 'file' };

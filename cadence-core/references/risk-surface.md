@@ -48,8 +48,8 @@ they come. Show each with its `reason` and add none. The first is the one labell
 something doesn't show it isn't there. The label is never a pre-selection, and the seam
 still blocks until the user answers.
 
-Save the picked option's `surfaces` as they are. When `.planning/` is there and its
-`config.json` isn't, write `{}` to that file with the Write tool first:
+Save the picked option's `surfaces` as they are. The call makes the project's section of
+the user's config when it has none:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set 'review.triggers.risk_surface.surfaces=<the picked set as a JSON list>'

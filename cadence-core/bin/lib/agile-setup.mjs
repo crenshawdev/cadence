@@ -11,6 +11,7 @@ import { boundedRun } from './bounded-run.mjs';
 import { isBranchName } from './config-value.mjs';
 import { deepMerge, isAcceptedTestScope, isPlainObject } from './config-merge.mjs';
 import { forgeRecordComplete } from './forge-decision.mjs';
+import { saveProjectSettings } from './project-section.mjs';
 import { resolveProtectedBranches } from './protected-branches.mjs';
 import { answeredSurfaces } from './surface-scan.mjs';
 
@@ -106,7 +107,7 @@ export function setupRecords(dir, config, paths = [], archive = []) {
   return { ignored, commit: checked && config.planning?.commit_docs !== false && !ignored.some((p) => records.has(p)) };
 }
 
-// `stored` is what the config file holds, which never has the testing policy in it: that lives in its own file
+// `stored` is what the project's own settings hold, which never has the testing policy in it: that lives in its own file
 export function setupFiles(dir, { config, layers, stored, warnings }, save) {
   const root = dirname(resolve(dir));
   const git = (...args) => boundedRun('git', args, { cwd: root, timeout: 10000 }).stdout.trim();
@@ -123,13 +124,22 @@ export function setupFiles(dir, { config, layers, stored, warnings }, save) {
     if (warnings.length || (stored?.git != null && !isPlainObject(stored.git))) {
       throw new Error(`repair the config before saving the base branch: ${warnings.join(', ') || file}`);
     }
-    const next = { ...stored, git: { ...stored?.git, base_branch: base } };
-    if (config.git?.protected_branches === undefined && base !== protectedNames[0]) {
-      next.git.protected_branches = [base, ...protectedNames.filter((name) => name !== base)];
+    /** @param {any} layer the project's own settings, as they are */
+    const withBase = (layer) => {
+      const next = { ...layer, git: { ...layer?.git, base_branch: base } };
+      if (config.git?.protected_branches === undefined && base !== protectedNames[0]) {
+        next.git.protected_branches = [base, ...protectedNames.filter((name) => name !== base)];
+      }
+      return next;
+    };
+    // saved where the project's settings are: its section of the user's config, or the old file while it has no section
+    const saved = saveProjectSettings(file, (layer) => (layer?.git?.base_branch === base ? null : withBase(layer)));
+    if (saved.ok === false) throw new Error(`${saved.detail}; ${saved.hint}`);
+    if (saved.where === 'file') {
+      makeDir(dir);
+      atomicWrite(file, JSON.stringify(withBase(stored), null, 2) + '\n');
+      paths.push(relative(root, resolve(file)));
     }
-    makeDir(dir);
-    atomicWrite(file, JSON.stringify(next, null, 2) + '\n');
-    paths.push(relative(root, resolve(file)));
   }
   const policy_missing = isAcceptedTestScope(layers.repo?.testing?.scope)
     && !existsSync(join(root, '.github', 'cadence', 'coverage-policy.json'));

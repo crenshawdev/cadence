@@ -119,7 +119,6 @@ The project has started and the repository exists. Stop at the first failure, wi
 2. **The answers,** in one call, each key only when it was asked:
 
    ```
-   [ -e .planning/config.json ] || printf '{}\n' > .planning/config.json
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set \
      'review.reviewers=["claude-subagent","<provider>"]' \
      'review.providers.<provider>.tiers.flagship=<id>' 'review.providers.<provider>.tiers.balanced=<id>' 'review.providers.<provider>.tiers.cheap=<id>' \

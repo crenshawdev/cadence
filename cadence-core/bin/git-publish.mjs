@@ -128,7 +128,7 @@ function branchExists(dir, branch) {
 /** The next step per gate, keyed by arm then reason, since `no-branch` means different things on publish and reap. */
 const GATE_HINTS = Object.freeze({
   publish: Object.freeze({
-    'auto-close-off': 'the unattended close needs `git.auto_close` true in BOTH this repository\'s `.planning/config.json` and the user-global config - the detail names which file to fix - or push by hand',
+    'auto-close-off': 'the unattended close needs `git.auto_close` true in BOTH this project\'s own settings and at the top of the user-global config - the detail names which one to fix - or push by hand',
     'no-branch': 'check out a branch first - a detached HEAD names nothing to publish',
     'bad-branch': 'rename the branch to plain characters (no leading `-`, no `:`, no shell metacharacters) and re-run',
     'protected-branch': 'publish the integration branch instead, or take this name off `git.protected_branches` if it was never meant to be protected',
@@ -142,7 +142,7 @@ const GATE_HINTS = Object.freeze({
     'current-branch': 'switch to another branch first - this one cannot be deleted while it is checked out',
   }),
   request: Object.freeze({
-    'auto-close-off': 'the unattended land needs `git.auto_close` true in BOTH this repository\'s `.planning/config.json` and the user-global config - the detail names which file to fix - or open and merge the request by hand',
+    'auto-close-off': 'the unattended land needs `git.auto_close` true in BOTH this project\'s own settings and at the top of the user-global config - the detail names which one to fix - or open and merge the request by hand',
     'bad-forge': 'pass --forge github, gitlab or forgejo, the host the remote is on',
     'no-branch': 'check out the branch the request is for - a detached HEAD names no request',
     'bad-branch': 'rename the branch to plain characters (no leading `-`, no `:`, no shell metacharacters) and re-run',
