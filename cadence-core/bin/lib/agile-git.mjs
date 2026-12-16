@@ -869,10 +869,11 @@ export function newestChange(root, tip, rel) {
 }
 
 /**
- * Where a release stands on main (D-18), asked of main's commit and the release's commit `pin` and nothing else: whether main holds the pin, the release's merge commit (the newest commit on
- * main's first-parent line whose second parent is the pin, or the pin itself where main reached it by a fast-forward), the version's tag, and whether that tag is the release's own: annotated
- * and naming that merge commit. A `pin` that is no commit here is held by nobody. Main holding the pin with no such merge commit, a merge made outside Cadence of a later commit, is refused as `merged-outside`
- * for every caller, until an annotated tag of the version on a commit of main's first-parent line that holds the pin names the release's commit.
+ * Where a release stands on main (D-18), asked of main's commit and the release's commit `pin` and nothing else: whether main holds the pin, the release's commit on main, the version's tag, and
+ * whether that tag is the release's own. An annotated tag of the version on a commit that main holds and that holds the pin is the release's, however main took it (a merge of Cadence's, a
+ * fast-forward, a host's request merge): `merge` is the tag's commit. With no such tag, `merge` is the newest commit on main's first-parent line whose second parent is the pin, or the pin itself where
+ * main reached it by a fast-forward, and a tag is the release's only when it names that commit. A `pin` that is no commit here is held by nobody. Main holding the pin with neither is refused as
+ * `merged-outside` for every caller, until an annotated tag of the version on a commit that main holds and that holds the pin names the release's commit.
  * @param {string} root @param {{mainTip: string, version: string, pin: string | null}} at
  * @returns {{ok: true, merged: boolean, merge: string | null, tag: TagState, own: boolean} | GitRefusal}
  */
@@ -885,20 +886,23 @@ export function releaseStanding(root, { mainTip, version, pin }) {
   /** @type {string | null} */
   let merge = null;
   if (held.held) {
-    const line = merging(root, ['rev-list', '--first-parent', '--parents', mainTip]);
-    if (!line.ok) return mergeFailed('read main\'s first-parent line', line.timedOut);
-    const firstParent = new Set();
-    for (const l of lines(line.stdout)) {
-      const [commit, , second] = l.split(' ');
-      firstParent.add(commit);
-      if (second === pin || commit === pin) { merge = commit; break; }
+    // the tag, when it is an annotated one that main holds and that holds the pin, says which commit is the release's, and no merge commit of Cadence's is looked for: a host's request merge leaves the tagged commit on the merge's second-parent side
+    if (tag.kind === 'annotated' && tag.commit !== null) {
+      const onMain = commitHolds(root, mainTip, tag.commit);
+      if (onMain.ok === false) return onMain;
+      if (onMain.held) {
+        const hasPin = commitHolds(root, tag.commit, /** @type {string} */ (pin));
+        if (hasPin.ok === false) return hasPin;
+        if (hasPin.held) merge = tag.commit;
+      }
     }
-    // main took the release outside Cadence, by a merge of a later commit of the release branch: there is no merge commit of Cadence's to find, and only an annotated tag of the
-    // version, made by hand on a commit of main's first-parent line that holds the pin, says which commit is the release's. A commit only reachable through a merge's second parent is the release side's, never the commit main took it at
-    if (merge === null && tag.kind === 'annotated' && tag.commit !== null && firstParent.has(tag.commit)) {
-      const hasPin = commitHolds(root, tag.commit, /** @type {string} */ (pin));
-      if (hasPin.ok === false) return hasPin;
-      if (hasPin.held) merge = tag.commit;
+    if (merge === null) {
+      const line = merging(root, ['rev-list', '--first-parent', '--parents', mainTip]);
+      if (!line.ok) return mergeFailed('read main\'s first-parent line', line.timedOut);
+      for (const l of lines(line.stdout)) {
+        const [commit, , second] = l.split(' ');
+        if (second === pin || commit === pin) { merge = commit; break; }
+      }
     }
     if (merge === null) {
       return { ok: false, reason: 'merged-outside', detail: `main holds the release's commit ${/** @type {string} */ (pin).slice(0, 10)} through a merge made outside Cadence, so there is no merge commit of Cadence's to tag`,
