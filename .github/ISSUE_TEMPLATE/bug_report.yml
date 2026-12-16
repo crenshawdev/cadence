@@ -1,0 +1,62 @@
+name: Bug report
+description: "A script threw, a hook misfired, a command did the wrong thing, or a doc claims something the code doesn't do"
+labels:
+  - bug
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The failing command and what it did.
+  - type: textarea
+    id: what-you-expected
+    attributes:
+      label: What you expected
+      description: What it should have done instead.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: The steps, and the surrounding state. A stack trace beats a paraphrase.
+  - type: input
+    id: cadence-version
+    attributes:
+      label: Cadence version
+      description: "`claude plugin list` shows it."
+    validations:
+      required: true
+  - type: input
+    id: host-claude-code-version
+    attributes:
+      label: "Host: Claude Code version"
+      description: "`claude --version` prints it."
+    validations:
+      required: true
+  - type: input
+    id: host-os
+    attributes:
+      label: "Host: operating system"
+      description: The name and version.
+    validations:
+      required: true
+  - type: input
+    id: node-version
+    attributes:
+      label: Node version
+      description: "What `node --version` prints."
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      multiple: false
+      options:
+        - "Blocker: a run breaks, or silently gives a wrong result"
+        - Wrong behavior, but I can recover or work around it
+        - "Nothing runs wrong: docs, wording or naming"
+    validations:
+      required: true
+  - type: textarea
+    id: planning-slice
+    attributes:
+      label: Relevant slice of .planning/ or config
+      description: Needed only if the bug is state-shaped.
