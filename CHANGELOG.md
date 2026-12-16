@@ -24,7 +24,8 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
   the section is only in your file). The answer names the settings it dropped because Cadence no longer uses them. A
   setting that needs a yes in both files, such as `git.auto_close`, is still off unless both said yes, and a file that
   comes back later from a pull isn't read, except that a `false` in it for `git.auto_close` or `git.guard_bypass` keeps
-  that setting off in that checkout, and the warning names what differs. A project whose `.planning` is a symlink to
+  that setting off in that checkout, and the warning names what differs. A file there that can't be read or parsed keeps
+  both off, and the warning says to repair or delete it. A project whose `.planning` is a symlink to
   another folder is left alone. A conversion that can't finish leaves your files as they were.
 - **The testing policy lives only in `.github/cadence/coverage-policy.json`.** That is the file CI reads. No config file
   holds a copy any more, and `test-policy check` accepts a project whose policy is only there. An old file whose

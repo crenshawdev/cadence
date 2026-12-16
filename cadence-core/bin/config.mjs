@@ -273,10 +273,11 @@ function set(file, tokens, create, explicit) {
   // a testing key needs no layer: it is saved in the policy file, so a refusal about the layer waits for the others
   if (place.kind === 'refused' && pairs.some(({ key }) => !isTestingKey(key))) fail(place.reason, place.detail, place.hint);
   const inSection = place.kind === 'section' || place.kind === 'new' || place.kind === 'refused';
-  // the file as it is now: a copy to change, and the same read made again inside the lock for the global file
-  const loadCfg = () => {
+  // the file as it is now: a copy to change, and the same read made again inside the lock for the global file, which
+  // opens the lock's own target and not the path again, since a symlink there may point elsewhere by now
+  const loadCfg = (from = file) => {
     let loaded;
-    try { loaded = JSON.parse(readFileSync(file, 'utf8')); }
+    try { loaded = JSON.parse(readFileSync(from, 'utf8')); }
     catch (e) {
       if (create && e.code === 'ENOENT') loaded = {};
       else fail('read', `cannot read/parse ${file}: ${e.message}`,
@@ -332,7 +333,7 @@ function set(file, tokens, create, explicit) {
     if (changed.length && (create || sharesGlobal(file))) {
       // the read above may be stale by now: the file and the checks come again inside the lock
       const sure = underGlobalLock(file, (target) => {
-        const again = loadCfg();
+        const again = loadCfg(target);
         const bad = checkPaths(again, filePairs);
         if (bad.length) fail('invalid', bad, `edit ${file} by hand to free the path each error names, then re-run`);
         const did = apply(again);
@@ -394,10 +395,11 @@ function unset(file, keys) {
   const place = root === null ? { kind: /** @type {const} */ ('file') } : locateProject(file);
   if (place.kind === 'refused' && keys.some((k) => !isTestingKey(k))) fail(place.reason, place.detail, place.hint);
   const inSection = place.kind === 'section' || place.kind === 'new' || place.kind === 'refused';
-  // the file as it is now, or null when there is none; read again inside the lock for the global file
-  const loadCfg = () => {
+  // the file as it is now, or null when there is none; read again inside the lock for the global file, from the lock's
+  // own target and not the path again
+  const loadCfg = (from = file) => {
     let loaded = null;
-    try { loaded = JSON.parse(readFileSync(file, 'utf8')); }
+    try { loaded = JSON.parse(readFileSync(from, 'utf8')); }
     catch (e) {
       // ENOENT is "nothing to remove": failing here would break a migration on every project with no repo config
       if (e.code !== 'ENOENT') return fail('read', `cannot read/parse ${file}: ${e.message}`,
@@ -446,7 +448,7 @@ function unset(file, keys) {
     if (removed.length && sharesGlobal(file)) {
       // the read above may be stale by now: the file comes again inside the lock
       removed = underGlobalLock(file, (target) => {
-        const again = loadCfg();
+        const again = loadCfg(target);
         const gone = again === null ? [] : take(again, others);
         if (gone.length) atomicWrite(target, JSON.stringify(again, null, 2) + '\n');
         return gone;
@@ -614,7 +616,11 @@ async function previewRead(tokens) {
   const repoText = sectioned ? null : readCopy(repoFile);
   // an old file left beside a section is copied as it is: its no to a two-yes key still counts, and nothing else in it is read
   let leftoverText = null;
-  if (place.kind === 'section') { try { leftoverText = readFileSync(repoFile, 'utf8'); } catch { /* none, or none that can be read */ } }
+  let leftoverUnreadable = false;
+  if (place.kind === 'section') {
+    try { leftoverText = readFileSync(repoFile, 'utf8'); }
+    catch (e) { leftoverUnreadable = !(e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')); }
+  }
   // a project's testing keys are saved in its policy file, unless its old file still holds a `testing` of its own
   const holdsTesting = repoText !== null && isPlainObject(JSON.parse(repoText).testing);
   const inPolicy = (key) => isTestingKey(key) && !shared && !holdsTesting;
@@ -638,6 +644,8 @@ async function previewRead(tokens) {
     mkdirSync(dirname(scratchRepo), { recursive: true });
     if (repoText !== null) writeFileSync(scratchRepo, repoText);
     else if (leftoverText !== null) writeFileSync(scratchRepo, leftoverText);
+    // a leftover that is there but can't be read is a folder in the copy, which no user can read either
+    else if (leftoverUnreadable) mkdirSync(scratchRepo);
     if (policyText !== null) { mkdirSync(dirname(scratchPolicy), { recursive: true }); writeFileSync(scratchPolicy, policyText); }
     if (!shared && (globalText !== null || sectioned)) {
       mkdirSync(dirname(scratchGlobal), { recursive: true });
