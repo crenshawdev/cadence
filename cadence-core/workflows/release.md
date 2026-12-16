@@ -6,6 +6,7 @@ own branch from the remote.
 
 <process>
 
+Every script call's `warnings[]` entries are shown once, on `ok:false` too.
 When a step stops, say what it printed. Say that `/cad-release` goes on from there once that
 is settled, and only then: where the `hint` names something to do first, that comes first.
 
@@ -54,6 +55,27 @@ Show, from that answer:
 - any release in `skipped`
 </step>
 
+<step name="files">
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release files --version '<version>'
+```
+
+On `ok:false`, print `detail` and `hint` and end. When `files` is empty, go on to **write**.
+Otherwise commit those files on the release's branch, under the protected-branch guard
+(`references/git-guard.md`, rail 1). This doesn't depend on `planning.commit_docs`, since
+they aren't planning files:
+
+```
+git add -- <the paths in files>
+git diff --cached --quiet -- <the paths in files>
+git commit -m "chore: set release <version> files" -- <the paths in files>
+```
+
+Skip the commit when the `git diff` exits 0: nothing is staged for those paths, so it was made
+already. When git refuses, print what it said and end. This comes before **write**, since the
+record names the branch's commit at that moment.
+</step>
+
 <step name="write">
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release write --version '<version>'
@@ -88,9 +110,9 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" release merge --version 
 When git refuses the switch, print what it said and end.
 
 On `release-changed`, the branch changed after the record was written. Print its `files`,
-switch back with `git switch --no-overwrite-ignore '<branch>'`, and go through **write**,
-**Commit** and **Merge** again, once. When it answers that a second time, or on any other
-`ok:false`, print `detail` and `hint` and end: nothing was merged.
+switch back with `git switch --no-overwrite-ignore '<branch>'`, and go through **files**,
+**write**, **Commit** and **Merge** again, once, so entries added since are caught. When it
+answers that a second time, or on any other `ok:false`, print `detail` and `hint` and end: nothing was merged.
 </step>
 
 <step name="tag">

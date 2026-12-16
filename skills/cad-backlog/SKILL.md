@@ -15,7 +15,7 @@ replace an item's done-when lines. `agile.mjs` makes the change, never an edit o
 
 <process>
 Every call below starts with `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs"`. On
-`ok:false`, print `detail` and `hint` and stop: nothing changed.
+`ok:false`, print `detail` and `hint` and stop: nothing changed. Show each `warnings[]` entry once, on `ok:false` too.
 
 1. **With no argument, show it:** `backlog show`. Print one line for each entry, numbered
    from 1. For an item: its ID, its name, and its epic or that it has none. For a story: its

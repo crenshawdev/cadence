@@ -1,10 +1,13 @@
 # cad-config workflow
 
-Shows and changes Cadence's settings. They live in two files: the project's
-`.planning/config.json`, and the user's own, `~/.claude/cadence/config.json` or wherever
-`CADENCE_GLOBAL_CONFIG` points. The project's wins over the user's, and both over the
-defaults. A list is replaced whole, not joined. `bin/config.mjs` does every read and
-write: never edit either file by hand. Show each entry of `warnings` once in the run.
+Shows and changes Cadence's settings. They live in one file, the user's own,
+`~/.claude/cadence/config.json` or wherever `CADENCE_GLOBAL_CONFIG` points. Its top level
+applies to every project, and a project that differs has a section under `projects` that
+holds only what is different. The project's section wins over the top, and both over the
+defaults. A list is replaced whole, not joined. The first command run in a
+project with an old `.planning/config.json` moves it into the project's section and keeps a
+backup. `bin/config.mjs` does every
+read and write: never edit the file by hand. Show each entry of `warnings` once in the run.
 
 ## 1. Can the files be read?
 
@@ -13,10 +16,8 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.config_men
 ```
 
 When the answer has `unreadable`, a file is damaged. Name it, say it has to be repaired
-first, and stop, before asking anything. When `.planning/config.json` isn't there, say
-that the project has no settings yet and that `/cad-agile` makes them, and ask whether to
-start an empty file here. On a yes, write `{}` to it. On a no, stop, unless the request
-only touches the user's own file.
+first, and stop, before asking anything. A project with no section yet is fine: its first
+saved setting makes one.
 
 When a warning says `stakes` was retired and is ignored, do the **Stakes migration** below
 first, then go on.
@@ -98,15 +99,17 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set [--global] <key>="$
 - A call saves all of its changes or none. On `ok:false`, show each entry of `detail` and
   what it allows, and don't try a guess.
 - An empty `changed` means the value was already there. Otherwise name the file it wrote,
-  `file`, and what `changed`.
-- `policy` names a file that belongs to the project and was written with the setting:
-  `.github/cadence/coverage-policy.json`. Say it has to be committed too.
+  `file`, and what `changed`. A project's setting goes to its section of the user's file:
+  say so, with the section's name, `section`.
+- A `testing.*` setting is saved in `.github/cadence/coverage-policy.json` alone, which
+  `file` and `policy` name. CI reads that one file and no config file holds a copy. Say it
+  has to be committed.
 
-**`git.auto_close`** does nothing until both files turn it on. When `preview` answers a
-`second_file`, ask:
+**`git.auto_close`** does nothing until the project's section and the top of your own
+file both turn it on. When `preview` answers a `second_file`, ask:
 
-- header: "Both files"
-- question: "This setting is still off. It only turns on when your own config file, {file}, turns it on too. A value there applies in every project that also turns it on. Do you want to write it there too?"
+- header: "Both places"
+- question: "This setting is still off. It only turns on when the top of your own config file, {file}, turns it on too. A value there applies in every project that also turns it on. Do you want to write it there too?"
 - options:
   - "Write it there too - the setting is on in this project"
   - "Only this project - the setting stays off"

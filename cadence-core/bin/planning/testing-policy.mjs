@@ -5,6 +5,12 @@
 // check compares text and never runs an accepted command: a config from a clone mustn't choose what runs
 // check --base <ref> reports what the config weakens against that ref, but doesn't fail it
 // ci-status runs from the main session, never the verifier subagent; no run, no gh or another forge reads pending
+// ci-status reads check runs first, then, when they would pass, the commit's workflow runs and the check runs again:
+// a run of a workflow that supplies a required job holds the pass until it has a check run for that job and finishes it
+// at the last read a completed run that didn't succeed holds it too, since GitHub leaves a cancelled run with no check runs
+// a workflow run list that can't be read, or lacks the suite of a required job's check run in either read, reads pending
+// a run run again keeps its suite, so a run past its first attempt only counts the check runs that are, by id, jobs of its current attempt
+// an attempt's jobs that can't be read, or a run with no run_attempt, reads pending too
 // --root is the project root, not --dir, which here is the planning directory
 'use strict';
 
@@ -15,10 +21,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boundedRun } from '../lib/bounded-run.mjs';
-import { readTestingPolicy } from '../lib/config-merge.mjs';
+import { POLICY_PATH, readTestingPolicy, testingPolicyAt } from '../lib/config-merge.mjs';
 import { isForgeSlug } from '../lib/forge-decision.mjs';
 import { onPath } from '../lib/on-path.mjs';
-import { atomicWrite, makeDir, removeTree, writeFileNew } from '../lib/planning-store.mjs';
+import { atomicWrite, makeDir, removeTree } from '../lib/planning-store.mjs';
 import { localGitEnv } from '../lib/publish-authorization.mjs';
 import { emit } from '../lib/seam-io.mjs';
 import { schemaPath } from '../lib/test-seam.mjs';
@@ -29,8 +35,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // the same file and the same CADENCE_CONFIG_SCHEMA override as config.mjs, resolved by the one schemaPath
 const SCHEMA_PATH = schemaPath(join(HERE, '..', '..', 'config.schema.json'));
 
-/** Where the committed policy lives, relative to the project root. */
-export const POLICY_FILE = '.github/cadence/coverage-policy.json';
+/** Where the committed policy lives, relative to the project root: the one place any `testing.*` value is kept. */
+export const POLICY_FILE = POLICY_PATH;
 
 /** The schema's `testing.*` keys as [dotted path under testing, default], in schema order. */
 function schemaKeys() {
@@ -52,7 +58,7 @@ function at(from, path) {
  * the committed file alike, so a key one side omits does not read as a change.
  * @param {any} testing
  */
-function fill(testing) {
+export function fill(testing) {
   /** @type {Record<string, any>} */
   const policy = {};
   for (const [path, dflt] of schemaKeys()) {
@@ -88,6 +94,7 @@ function effectivePolicy(root, snapshot = null) {
 }
 
 // Keep git's glob rules while reading only the index and file contents of the selected commit.
+// The policy is the policy file at that commit; the forge keys are the project's settings as they are now.
 export function withPolicyCommit(root, ref, inspect) {
   const temp = join(tmpdir(), `cad-policy-${randomUUID()}`);
   const env = { ...localGitEnv(), GIT_INDEX_FILE: join(temp, 'index') };
@@ -97,19 +104,10 @@ export function withPolicyCommit(root, ref, inspect) {
   makeDir(temp);
   try {
     git('read-tree', commit);
-    const names = git('ls-files', '-z', '--', '.planning/config.json', POLICY_FILE, '.github/workflows').split('\0');
+    const names = git('ls-files', '-z', '--', POLICY_FILE, '.github/workflows').split('\0');
     const readAt = (path) => names.includes(path) ? git('show', `${commit}:${path}`) : null;
     const policy = readAt(POLICY_FILE);
-    const file = join(temp, 'config.json');
-    const stored = readAt('.planning/config.json');
-    if (stored !== null) writeFileNew(file, stored);
-    else if (policy !== null) {
-      // Projects with ignored planning records commit their accepted policy separately.
-      const local = readTestingPolicy(join(root, '.planning', 'config.json'));
-      writeFileNew(file, JSON.stringify({ testing: JSON.parse(policy),
-        git: { forge_provider: local.forgeProvider, forge_repo: local.forgeRepo } }));
-    }
-    const config = readTestingPolicy(file);
+    const config = testingPolicyAt(policy, POLICY_FILE, readTestingPolicy(join(root, '.planning', 'config.json')));
     const workflows = () => names.filter((name) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(name))
       .map((name) => normalize(readAt(name)));
     return inspect({ commit, config, env, policy, workflows });
@@ -305,35 +303,193 @@ const POLL_MS = 15000;
 const GH_TIMEOUT_MS = 30000;
 
 /**
- * Every check run on one commit, every page: `--paginate` with a `--jq` that
- * prints one compact object per run, so the pages never have to be stitched
- * back into one JSON document. Null when `gh` fails or prints something else.
- * @param {string} slug
- * @param {string} sha
- * @returns {Array<{name: string, status: string, conclusion: string|null}>|null}
+ * @typedef {{id?: number, name: string, status: string, conclusion: string|null, head_sha?: string, suite?: number|null, app?: string|null}} CheckRun
+ * @typedef {{id?: number, workflow_id: number, check_suite_id: number, run_attempt?: unknown, status: string, conclusion: string|null, html_url?: string}} WorkflowRun
  */
-function readCheckRuns(slug, sha) {
-  const r = boundedRun('gh', ['api', '--paginate', '--jq', '.check_runs[] | {name, status, conclusion}',
-    `repos/${slug}/commits/${sha}/check-runs?per_page=100`], { timeout: GH_TIMEOUT_MS });
+
+/**
+ * Every line `gh api --paginate --jq` printed, parsed: each page's `--jq` prints
+ * one compact object per item, so the pages never have to be stitched into one
+ * JSON document. Null when `gh` fails or prints something else.
+ * @param {string[]} args
+ * @returns {any[]|null}
+ */
+function readObjects(args) {
+  const r = boundedRun('gh', ['api', '--paginate', ...args], { timeout: GH_TIMEOUT_MS });
   if (!r.ok) return null;
   try {
-    return r.stdout.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
+    const items = r.stdout.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
+    return items.every((i) => i && typeof i === 'object') ? items : null;
   } catch { return null; }
 }
 
 /**
- * One required job's answer from the runs that match it: a run matches on the
- * job's exact name or the name followed by ` (`, which is how a matrix job reads.
+ * Every check run on one commit, every page. Null when it can't be read.
+ * @param {string} slug
+ * @param {string} sha
+ * @returns {CheckRun[]|null}
+ */
+function readCheckRuns(slug, sha) {
+  return readObjects(['--jq', '.check_runs[] | {id, name, status, conclusion, head_sha, suite: .check_suite.id, app: .app.slug}',
+    `repos/${slug}/commits/${sha}/check-runs?per_page=100`]);
+}
+
+/**
+ * Every workflow run on one commit, every page. `head_sha` matches the full SHA only.
+ * @param {string} slug
+ * @param {string} sha the full 40-character SHA
+ * @returns {WorkflowRun[]|null}
+ */
+function readWorkflowRuns(slug, sha) {
+  return readObjects(['--jq', '.workflow_runs[] | {id, workflow_id, check_suite_id, run_attempt, status, conclusion, html_url}',
+    `repos/${slug}/actions/runs?head_sha=${sha}&per_page=100`]);
+}
+
+/**
+ * A reader of one attempt's jobs, which reads each run's attempt once however often it is asked.
+ * Pages of 50: a page of 100 answered 502 on runs of about 150 jobs. It gives the ids of the
+ * jobs whose own `run_attempt` is the attempt asked for, or null when they can't be read.
+ * @param {string} slug
+ * @returns {(w: WorkflowRun) => Set<unknown>|null}
+ */
+function attemptReader(slug) {
+  /** @type {Map<string, Set<unknown>|null>} */
+  const seen = new Map();
+  return (w) => {
+    const key = `${w.id}/${w.run_attempt}`;
+    if (!seen.has(key)) {
+      const jobs = Number.isInteger(w.id) ? readObjects(['--jq', '.jobs[] | {id, run_attempt}',
+        `repos/${slug}/actions/runs/${w.id}/attempts/${w.run_attempt}/jobs?per_page=50`]) : null;
+      seen.set(key, jobs && new Set(jobs.filter((j) => j.run_attempt === w.run_attempt).map((j) => j.id)));
+    }
+    return seen.get(key) ?? null;
+  };
+}
+
+/** A check run matches a job on its exact name or the name followed by ` (`, which is how a matrix job reads. */
+const matchesJob = (/** @type {string} */ job, /** @type {unknown} */ name) => typeof name === 'string' && (name === job || name.startsWith(`${job} (`));
+
+/**
+ * One required job's answer from the runs that match it.
  * @param {string} job
- * @param {Array<{name: string, status: string, conclusion: string|null}>} runs
+ * @param {CheckRun[]} runs
  */
 function judgeJob(job, runs) {
-  const matches = runs.filter((r) => typeof r.name === 'string' && (r.name === job || r.name.startsWith(`${job} (`)));
+  const matches = runs.filter((r) => matchesJob(job, r.name));
   const finished = (/** @type {{status: string}} */ r) => r.status === 'completed';
   let answer = 'pending';
   if (matches.some((r) => finished(r) && r.conclusion !== 'success')) answer = 'fail';
   else if (matches.length > 0 && matches.every((r) => finished(r) && r.conclusion === 'success')) answer = 'pass';
   return { job, answer, runs: matches.map((r) => ({ name: r.name, status: r.status, conclusion: r.conclusion })) };
+}
+
+/** @param {Array<{answer: string}>} jobs */
+const roll = (jobs) => jobs.some((j) => j.answer === 'fail') ? 'fail' : jobs.every((j) => j.answer === 'pass') ? 'pass' : 'pending';
+
+/**
+ * The required jobs a workflow run still owes. A workflow supplies a job when a
+ * `github-actions` check run matching it belongs to one of its runs; each of its
+ * unfinished runs (not completed, or completed as `action_required`) then needs a
+ * check run of its own for that job, or the job waits on it. With `settled` set, a
+ * run completed as anything but `success` counts as unfinished too. A run past its
+ * first attempt shares its suite with the earlier attempts, so it needs a check run
+ * and every one of its suite's must be a job of its current attempt. A run whose
+ * attempt or jobs can't be read owes the job, and is added to `unread`. Null when a
+ * `github-actions` check run for a required job belongs to a suite the list lacks.
+ * @param {string[]} required
+ * @param {CheckRun[]} checks
+ * @param {WorkflowRun[]} listed
+ * @param {(w: WorkflowRun) => Set<unknown>|null} jobsOf
+ * @param {Set<WorkflowRun>} unread
+ * @param {boolean} [settled]
+ * @returns {Map<string, WorkflowRun[]>|null}
+ */
+function owedByWorkflowRuns(required, checks, listed, jobsOf, unread, settled = false) {
+  const bySuite = new Map(listed.map((w) => [w.check_suite_id, w]));
+  /** @type {Map<string, WorkflowRun[]>} */
+  const owed = new Map();
+  for (const job of required) {
+    const mine = checks.filter((c) => matchesJob(job, c.name));
+    const supplying = new Set();
+    for (const c of mine) {
+      if (c.app !== 'github-actions') continue;
+      const w = bySuite.get(/** @type {number} */ (c.suite));
+      if (!w) return null;
+      supplying.add(w.workflow_id);
+    }
+    const waiting = listed.filter((w) => {
+      if (!supplying.has(w.workflow_id)) return false;
+      const attempt = w.run_attempt;
+      if (typeof attempt !== 'number' || !Number.isInteger(attempt) || attempt < 1) { unread.add(w); return true; }
+      if (!(w.status !== 'completed' || (settled ? w.conclusion !== 'success' : w.conclusion === 'action_required'))) return false;
+      const own = mine.filter((c) => c.suite === w.check_suite_id);
+      if (attempt === 1) return own.length === 0;
+      const ids = jobsOf(w);
+      if (ids === null) { unread.add(w); return true; }
+      return own.length === 0 || own.some((c) => !ids.has(c.id));
+    });
+    if (waiting.length > 0) owed.set(job, waiting);
+  }
+  return owed;
+}
+
+const NO_CHECK_RUNS = 'gh api failed or timed out, so no check run could be read';
+const NO_WORKFLOW_RUNS = 'the commit\'s workflow runs could not be read in full, so a run that still owes a required job might be missed';
+
+/**
+ * The pending answer for what the workflow runs owe, or null when they owe nothing.
+ * @param {ReturnType<typeof judgeJob>[]} jobs
+ * @param {Map<string, WorkflowRun[]>|null} owed
+ * @param {Set<WorkflowRun>} unread the runs whose attempt could not be read
+ */
+function heldBy(jobs, owed, unread) {
+  if (owed === null) return { overall: 'pending', reason: NO_WORKFLOW_RUNS, jobs: jobs.map((j) => ({ ...j, answer: 'pending' })) };
+  if (owed.size === 0) return null;
+  const urlsOf = (/** @type {WorkflowRun[]} */ ws) => [...new Set(ws.map((w) => w.html_url || `workflow run ${w.id}`))].join(', ');
+  const all = [...owed.values()].flat();
+  const reasons = [];
+  if (all.some((w) => !unread.has(w))) reasons.push(`a workflow run has not passed a required job: ${urlsOf(all.filter((w) => !unread.has(w)))}`);
+  if (all.some((w) => unread.has(w))) reasons.push(`a workflow run's attempt could not be read, so the required jobs it supplies are pending: ${urlsOf(all.filter((w) => unread.has(w)))}`);
+  return {
+    overall: 'pending', reason: reasons.join('; '),
+    jobs: jobs.map((j) => (owed.has(j.job) ? { ...j, answer: 'pending' } : j)),
+  };
+}
+
+/**
+ * One reading of a commit's required jobs: the check runs, and when they would
+ * pass, the workflow runs and the check runs once more, which decide.
+ * @param {string} slug @param {string} sha @param {string[]} required
+ * @returns {{overall: string, jobs: ReturnType<typeof judgeJob>[], reason?: string}}
+ */
+function readVerdict(slug, sha, required) {
+  const judge = (/** @type {CheckRun[]} */ checks) => required.map((j) => judgeJob(j, checks));
+  const jobsOf = attemptReader(slug);
+  const owedBy = (/** @type {CheckRun[]} */ checks, /** @type {WorkflowRun[]|null} */ listed, settled = false) => {
+    const unread = new Set();
+    return { owed: listed ? owedByWorkflowRuns(required, checks, listed, jobsOf, unread, settled) : null, unread };
+  };
+  const first = readCheckRuns(slug, sha);
+  if (first === null) return { overall: 'pending', jobs: [], reason: NO_CHECK_RUNS };
+  const jobs = judge(first);
+  const overall = roll(jobs);
+  if (overall !== 'pass') return { overall, jobs };
+
+  const full = first.find((c) => required.some((j) => matchesJob(j, c.name)) && /^[0-9a-f]{40}$/i.test(c.head_sha || ''))?.head_sha;
+  const listed = full ? readWorkflowRuns(slug, full) : null;
+  const early = owedBy(first, listed);
+  const held = heldBy(jobs, early.owed, early.unread);
+  if (held) return held;
+
+  // a run can start and fail between the two reads, and the list then calls it completed without the first read showing it
+  const last = readCheckRuns(slug, sha);
+  if (last === null) return { overall: 'pending', jobs: [], reason: NO_CHECK_RUNS };
+  const settled = judge(last);
+  const answer = roll(settled);
+  if (answer !== 'pass') return { overall: answer, jobs: settled };
+  // a pass is held by any run that ended without success and left no check run for a required job; fail has won already
+  const late = owedBy(last, listed, true);
+  return heldBy(settled, late.owed, late.unread) ?? { overall: 'pass', jobs: settled };
 }
 
 /**
@@ -386,19 +542,10 @@ function cmdCiStatus(root, opts) {
   }
 
   const deadline = Date.now() + wait * 1000;
-  let judged = null;
   for (;;) {
-    const runs = readCheckRuns(String(forgeRepo), sha);
-    judged = runs === null ? null : required.map((/** @type {string} */ j) => judgeJob(j, runs));
-    const overall = judged === null ? 'pending'
-      : judged.some((j) => j.answer === 'fail') ? 'fail'
-        : judged.every((j) => j.answer === 'pass') ? 'pass' : 'pending';
+    const { overall, jobs, reason } = readVerdict(String(forgeRepo), sha, required);
     const left = deadline - Date.now();
-    if (overall !== 'pending' || left <= 0) {
-      const result = answer(overall, { jobs: judged || [],
-        ...(judged === null ? { reason: 'gh api failed or timed out, so no check run could be read' } : {}) });
-      return ok(result);
-    }
+    if (overall !== 'pending' || left <= 0) return ok(answer(overall, { jobs, ...(reason ? { reason } : {}) }));
     sleep(Math.min(POLL_MS, left));
   }
 }

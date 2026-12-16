@@ -95,8 +95,8 @@ in, before going on.
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/git-publish.mjs" authorized --dir <root>
    ```
 
-   - `ok:true`: the user has turned on `git.auto_close` in this project's config and in
-     their own. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/land-unattended.md`
+   - `ok:true`: the user has turned on `git.auto_close` in this project's settings and at
+     the top of their own config. Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/land-unattended.md`
      and follow it.
    - `ok:false`: Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/land-publish.md` and
      follow it. When `requested` is true, print `detail` first: only one of the two is on.

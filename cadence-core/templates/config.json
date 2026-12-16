@@ -26,7 +26,6 @@
   "planning": { "commit_docs": true },
   "memory": { "backend": "builtin" },
   "review": {
-    "mode": "adjudicated",
     "reviewers": ["claude-subagent"],
     "key_file": null,
     "providers": {

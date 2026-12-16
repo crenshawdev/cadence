@@ -6,13 +6,33 @@
 
 **Appearance is cheap. Verification is the work.**
 
-Cadence is a Claude Code plugin that brings engineering practices to software you'll keep running after the session ends. It works from a written spec, plans before it writes code, commits once per task, has a subagent review the work in a fresh context, and verifies the result against acceptance checks set before the build.
+Cadence is a Claude Code plugin for software you'll keep running after the session ends. The model writes the code. Cadence handles the process around it: what comes next, what can be built now, and what has to pass before a story is done.
 
 Getting an agent to write code is usually the easy part. Keeping it working toward the thing you actually asked for takes more attention. Decisions get lost between sessions. A small change grows an abstraction nobody needed. The tests pass, but you still have to work out what they established.
 
-Cadence gives that work a structure. Requirements, decisions, plans and results stay in your repository under `.planning/`, so they survive a `/clear`. Reviews run in a fresh context, apart from the work they check. A new session reads where the project stands and picks up from there, so you can clear between steps and keep context rot out of long work.
+Much of that comes from leaving the process to the model. Left to itself, it picks the next step from whatever is still in the conversation and can call the work finished because it looks finished. Cadence moves those calls into scripts that read the project's records. Requirements, decisions, plans and results stay in your repository under `.planning/`, so after a `/clear` a new session picks up where the last one stopped.
 
 You decide what you're building and the constraints it needs to respect. Cadence carries those decisions through the work.
+
+## What Cadence handles
+
+| Question | How it's settled |
+|---|---|
+| What comes next? | `/cadence:cad-next` runs a script that reads the records and names the step. The model is told to go by that answer, never by its own reading of the records. |
+| What can be built now? | The stories that build on nothing unfinished and share no file with each other. Two or more can be built side by side, each in its own worktree. That needs Claude Code's `worktree.baseRef` set to `head`, which `/cadence:cad-config` offers to do. When a condition isn't met, Cadence says which and builds them one at a time. |
+| When is a story done? | When another agent has checked every acceptance line against the commits that were built, and all of them passed. The script that records that result is the only way a story gets marked done. |
+| What if it fails? | It gets one repair and a second check. If that fails too, the story is held for you and the others carry on. |
+| What has to be reviewed? | A script scans each story's commits for the risky areas you picked at setup, such as logins, secrets or deletes. A match gets a blocking review, and no setting turns that off. |
+
+Some of this still rests on a model's judgment. An agent writes the code, and another one rules on each acceptance line. Scripts control what happens with the answer, and they can't prove the answer is right. [Controls and limits](https://crenshawdev.github.io/cadence/how-it-works/controls.html) says which rules are code and which are instructions.
+
+Cadence also does three things a single session can't do well by itself:
+
+- **Lessons stick.** Each sprint ends with a look back. When the same lesson comes up in a second sprint, you confirm it and a commit shows it, it becomes a standing rule that every later story is planned and built by.
+- **Code can be explained.** `/cadence:cad-why <path>:<line>` shows the commits behind a line, with the story, task, decision and review each one belongs to.
+- **Another model can check the work.** Claude reviews in a fresh context by default. OpenAI, Gemini, DeepSeek and DeepInfra models can review too, on your own key, once you set one up with `/cadence:cad-config --review`.
+
+Out of the box, each plan is reviewed and the findings are reported without stopping the build, unless the story touches a risky area. The review of every story's commits is off until you set `review.triggers.diff.gate`.
 
 ## Install
 
@@ -49,17 +69,25 @@ The first run asks for the settings the project doesn't have yet, then adds an e
 | Cut a release | `/cadence:cad-release` | When. |
 | Publish it | `/cadence:cad-land` | How. |
 
-Each story is planned just before it's built, on the sprint's own branch, and it's done only when another agent has seen its acceptance lines pass. A story that fails twice is held for you, and the others carry on. An accepted sprint is merged into the release's branch. `/cadence:cad-release` merges that into main and tags it with notes made from the stories. Nothing is pushed until `/cadence:cad-land`, apart from the release branch's delete on the remote.
-
-Two commands work outside the sprint. `/cadence:cad-task` is for an urgent fix: it branches off main, merges into main and is pulled into the open release. It pushes nothing. `/cadence:cad-capture` puts anything that can wait at the bottom of the backlog.
+Each story is planned just before it's built, on the sprint's own branch. An accepted sprint is merged into the release's branch. `/cadence:cad-release` merges that into main and tags it with notes made from the stories. Nothing is pushed until `/cadence:cad-land`, apart from the release branch's delete on the remote.
 
 If your project was planned in phases, or made by Cadence 4.5.0 to 4.7.0, `/cadence:cad-agile` brings it over. It shows what it will move and asks first, archives the old files, and turns the unfinished work into backlog items.
+
+### Outside the sprint
+
+| Command | What it's for |
+|---|---|
+| `/cadence:cad-task` | An urgent fix. It branches off main, merges into main and is pulled into the open release. It pushes nothing. Work that isn't urgent goes to `/cadence:cad-capture`. |
+| `/cadence:cad-capture` | Anything that can wait. It goes to the bottom of the backlog. |
+| `/cadence:cad-debug` | Finding a bug's cause before changing anything. What it learns survives a `/clear`. |
+| `/cadence:cad-spike` | Answering one question with a throwaway experiment, inside a limit you agree on first. |
+| `/cadence:cad-decision-review` | Trying to prove one decision wrong before you build on it. |
+| `/cadence:cad-minimalism-review` | Listing code that works and doesn't need to exist. |
+| `/cadence:cad-docs-verify` | Checking what the docs claim against the code. |
 
 ### Testing policy
 
 An agent can find a reason to write another test almost indefinitely. Cadence's testing policy, opt-in per repository, sets the scope before implementation: reuse existing tests that cover the behavior, add the fewest checks that prove the rest, and stop when the agreed behavior is covered and the required checks pass in GitHub Actions. Going past that needs a demonstrated defect, an uncovered acceptance requirement or a measured coverage shortfall. The [testing chapter](https://crenshawdev.github.io/cadence/testing/policy.html) has the rules, thresholds and supported tools.
-
-The record stays with the project, so you can end a session without making the next one reconstruct your decisions from chat.
 
 ## Foundation
 
@@ -67,9 +95,9 @@ Cadence is one of the Claude Code plugins in Foundation, the marketplace you ins
 
 | | Plugin | What it does |
 |---|---|---|
-| [![Cadence](https://raw.githubusercontent.com/crenshawdev/foundation/main/assets/cadence/cadence-avatar-128.png)](https://github.com/crenshawdev/cadence) | [cadence](https://github.com/crenshawdev/cadence) | Brings engineering practices to software you'll keep running after the session ends. |
+| [![Cadence](https://raw.githubusercontent.com/crenshawdev/foundation/main/assets/cadence/cadence-avatar-128.png)](https://github.com/crenshawdev/cadence) | [cadence](https://github.com/crenshawdev/cadence) | Handles the process around the model's code: what comes next, what can be built now, and what has to pass before it's done. |
 | [![burnrate](https://raw.githubusercontent.com/crenshawdev/foundation/main/assets/burnrate/burnrate-avatar-128.png)](https://github.com/crenshawdev/burnrate) | [burnrate](https://github.com/crenshawdev/burnrate) | Builds a local, self-contained dashboard of your own Claude Code token usage from your transcripts, and answers quick usage questions in chat. |
-| [![Headroom](https://raw.githubusercontent.com/crenshawdev/foundation/main/assets/headroom/headroom-avatar-128.png)](https://github.com/crenshawdev/headroom) | [headroom](https://github.com/crenshawdev/headroom) | Reminds you to `/clear` with a toast when your session's context fills past a point you choose, then again each step after. |
+| [![Headroom](https://raw.githubusercontent.com/crenshawdev/foundation/main/assets/headroom/headroom-avatar-128.png)](https://github.com/crenshawdev/headroom) | [headroom](https://github.com/crenshawdev/headroom) | Reminds you to `/clear` when your session's context fills past a point you choose. Turn on auto-clear and it clears for you at the points Cadence marks as safe. |
 | [![Seldon](https://raw.githubusercontent.com/crenshawdev/foundation/main/assets/seldon/seldon-avatar-128.png)](https://github.com/crenshawdev/seldon) | [seldon](https://github.com/crenshawdev/seldon) | Does the design work before Cadence builds. It interviews you, then writes a brief, a PRD, an architecture spine and a set of epics. |
 
 ## Documentation

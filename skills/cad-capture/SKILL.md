@@ -27,6 +27,7 @@ list on this machine instead.
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
    ```
 
+   Show each `warnings[]` entry once, on `ok:false` too.
    On `ok:false`, nothing was saved. Say so, with the `detail`, the `hint` and the user's
    sentence, and stop.
 

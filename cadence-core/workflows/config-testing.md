@@ -61,8 +61,9 @@ commands and what each tool needs are in
 4. **Save it** in one call, as **Saving** in `config.md` says, each list as JSON from its own
    file: `testing.scope`, the three `testing.coverage` thresholds, `testing.coverage.include`,
    `.exclude` and `.commands`, `testing.strong_areas` and `testing.required_jobs`. The
-   commands keep `{lines}`, `{branches}` and `{statements}` as they are. The call also writes
-   `.github/cadence/coverage-policy.json`.
+   commands keep `{lines}`, `{branches}` and `{statements}` as they are. The call writes
+   `.github/cadence/coverage-policy.json` and no other file: the policy lives there, CI reads
+   it, it has to be committed, and no config file holds a copy.
 
    Then check it:
 
