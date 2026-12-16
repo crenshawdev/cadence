@@ -8,6 +8,10 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 ## [Unreleased]
 
+### Added
+
+- **The Discord link in the welcome message.** The message after an install or update now says where to ask for help.
+
 ### Removed
 
 - **`review.triggers.risk_surface.gate`.** The risky code review always blocks, but `/cad-config` still offered this

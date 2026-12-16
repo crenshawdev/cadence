@@ -1,13 +1,16 @@
 New to Cadence? Run /cadence:cad-agile in your project to start.
 After that, /cadence:cad-next takes the next step each time you run it.
 
-Cadence 6.0.0 runs only the agile path. The phase commands, such as
+Cadence 6 runs only the agile path. The phase commands, such as
 /cad-plan and /cad-execute, are gone. If your project was planned in
 phases, run /cadence:cad-agile in it. It shows what it will move and
 asks before it moves anything.
 
 Builds also stop less. A file a story missed is added, and a story that
 fails its check twice is held while the rest go on.
+
+Need help? Ask in #tools-help on the Foundation Discord:
+https://jcrenshaw.dev/discord
 
 Full changelog:
 https://github.com/crenshawdev/cadence/blob/main/CHANGELOG.md
