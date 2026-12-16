@@ -97,3 +97,9 @@ its required jobs appeared, until it is run again. A required job's name has to 
 used by one workflow only, because ci-status can't tell that a queued second
 workflow will run a job with the same name. Workflow runs that can't be read also
 give `pending`, with the reason in `reason`.
+
+When a run is run again, only its newest attempt counts: the answer stays `pending`
+until that attempt has passed the required jobs, whatever an earlier attempt passed.
+A required job GitHub didn't repeat, because only the failed jobs were run again,
+keeps its pass. An attempt that can't be read also gives `pending`, with the reason
+in `reason`.
