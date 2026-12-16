@@ -84,9 +84,9 @@ const retiredWindowCeiling = (key) => Object.freeze({
 });
 
 // These keys read quietly and give unset instructions on write.
-const quietRetirement = (/** @type {string} */ detail) => (/** @type {string} */ key) => Object.freeze({
+const quietRetirement = (/** @type {string} */ detail, since = 'v6.0.0') => (/** @type {string} */ key) => Object.freeze({
   replacement: null,
-  since: 'v6.0.0',
+  since,
   quiet: true,
   detail: `${detail} \`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
 });
@@ -260,6 +260,7 @@ export const RETIRED_KEYS = Object.freeze({
   'review.triggers.phase_diff.gate': retiredPhaseKey('review.triggers.phase_diff.gate'),
   'review.triggers.phase_diff.tier': retiredPhaseKey('review.triggers.phase_diff.tier'),
   'review.triggers.phase_diff.effort': retiredPhaseKey('review.triggers.phase_diff.effort'),
+  'review.triggers.risk_surface.gate': quietRetirement('The risky code review always blocks, so there is no gate to pick.', 'v6.0.1')('review.triggers.risk_surface.gate'),
   'roles.cad-assumptions-analyzer.model': retiredPhaseKey('roles.cad-assumptions-analyzer.model'),
   'roles.cad-assumptions-analyzer.effort': retiredPhaseKey('roles.cad-assumptions-analyzer.effort'),
   'planning.code_map': retiredMapKey('planning.code_map'),

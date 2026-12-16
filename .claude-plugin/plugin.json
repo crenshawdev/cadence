@@ -1,8 +1,8 @@
 {
   "name": "cadence",
   "displayName": "Cadence",
-  "description": "A Claude Code plugin that brings engineering practices to software you'll keep running after the session ends. It works from a written spec, plans before it writes code, commits once per task, has a subagent review the work in a fresh context, and verifies the result against acceptance checks set before the build. Reviews are adversarial, and an OpenAI, Gemini or DeepSeek model can add a second opinion. Its records live in your repository, so a new session picks up where the last one stopped. It marks the safe points to /clear, so the Headroom plugin can clear the session there and run the next command for you.",
-  "version": "6.0.0",
+  "description": "A Claude Code plugin for software you'll keep running after the session ends. The model writes the code. Cadence handles the process around it: what comes next, what can be built now, and what has to pass before a story is done.",
+  "version": "6.0.1",
   "author": {
     "name": "John Crenshaw"
   },

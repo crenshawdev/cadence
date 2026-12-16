@@ -20,7 +20,7 @@ const LETTERS = [
   '╚██████╗██║  ██║██████╔╝███████╗██║ ╚████║╚██████╗███████╗',
   ' ╚═════╝╚═╝  ╚═╝╚═════╝ ╚══════╝╚═╝  ╚═══╝ ╚═════╝╚══════╝',
 ];
-const TAGLINE = "Engineering practices for software you'll keep running";
+const TAGLINE = 'The model writes the code. Cadence handles the process.';
 
 /** The drawing, for a monospaced font. @param {string} version */
 function drawing(version) {

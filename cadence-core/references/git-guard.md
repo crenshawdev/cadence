@@ -69,7 +69,7 @@ committed apart from code, and only when `planning.commit_docs` is true.
 ## 3. Nothing is pushed unasked
 
 Two commands publish. `/cad-land` pushes what the user picks, or runs its chain when
-`git.auto_close` is on in both of their config files. `/cad-release` removes its own
+`git.auto_close` is on in both the project's settings and the top of the user's config. `/cad-release` removes its own
 merged branch from the remote. Nothing else pushes, and a push a command wants is the
 user's to make through `/cad-land`.
 

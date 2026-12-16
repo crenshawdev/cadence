@@ -8,6 +8,52 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 ## [Unreleased]
 
+## [6.0.1] - 2026-12-16
+
+### Added
+
+- **The Discord link in the welcome message.** The message after an install or update now says where to ask for help.
+- **`git.release_files`, off by default.** Turn it on for a project and `/cad-release` sets the version in
+  `.claude-plugin/plugin.json` and `package.json`, whichever exist, and dates the changelog's Unreleased section. An
+  empty Unreleased section, or an uncommitted change in one of those files, stops the release before anything is written.
+
+### Changed
+
+- **All your settings are in one file.** `~/.claude/cadence/config.json`, or the file `CADENCE_GLOBAL_CONFIG` names, holds
+  them. Its top applies to every project, and a project that differs has its own section under `projects`, matched by
+  the git remote's repo name (`github.com/octo/toolshed`) or by the folder path when there is no remote. `/cad-agile`
+  setup no longer creates `.planning/config.json`, and `/cad-config` saves a project's setting in its section.
+- **The first command in a project converts its old `.planning/config.json`.** The settings move into the project's
+  section, a `config.json.bak` is kept beside the original, and the original is removed (git's record of it is left for
+  you to commit, and everybody else on the project and your other machines should run a Cadence command first, since
+  the section is only in your file). The answer names the settings it dropped because Cadence no longer uses them. A
+  setting that needs a yes in both files, such as `git.auto_close`, is still off unless both said yes, and a file that
+  comes back later from a pull isn't read, except that a `false` in it for `git.auto_close` or `git.guard_bypass` keeps
+  that setting off in that checkout, and the warning names what differs. A file there that can't be read or parsed keeps
+  both off, and the warning says to repair or delete it. A project whose `.planning` is a symlink to
+  another folder is left alone. A conversion that can't finish leaves your files as they were.
+- **The testing policy lives only in `.github/cadence/coverage-policy.json`.** That is the file CI reads. No config file
+  holds a copy any more, and `test-policy check` accepts a project whose policy is only there. An old file whose
+  `testing` differs from a policy file already there isn't converted until `/cad-config --testing` settles the two.
+
+### Removed
+
+- **`review.triggers.risk_surface.gate`.** The risky code review always blocks, but `/cad-config` still offered this
+  setting and said `off` would turn the review off. It never did. The setting is gone from the menu and the walk. A
+  config that still holds it works as before with no warning, and `config.mjs set` refuses it.
+
+### Fixed
+
+- **Setting descriptions that no longer matched.** `workflow.plan_check`, `parallelization.enabled` and
+  `git.guard_bypass` described how Cadence used to work. The config template also still held `review.mode`, which 6.0.0
+  retired.
+- **A release merged through a pull request on the host counts as released.** An annotated version tag on a commit that
+  main holds, and that holds the release's commit, is now read as that release's tag. Before, the next `/cad-release`
+  stopped on it.
+- **The CI check waits for every run on the commit.** `test-policy ci-status` answers pending while another run of the
+  same workflow still owes a required job. When a run is run again, only the new attempt counts, so an earlier pass
+  can't let a merge go ahead.
+
 ## [6.0.0] - 2026-12-15
 
 ### Added
@@ -1336,6 +1382,7 @@ longer reads the twelve per-role `model.*` keys, so move any you set to
   don't control with Cadence, check its `.planning/config.json` for a dotted
   key.
 
+[6.0.1]: https://github.com/crenshawdev/cadence/releases/tag/v6.0.1
 [6.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v6.0.0
 [5.1.2]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.2
 [5.1.1]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.1

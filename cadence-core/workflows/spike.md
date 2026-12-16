@@ -47,7 +47,7 @@ should do about it. Delete the throwaway code you made, or say where it is.
 ## 5. Save it
 
 Read `planning.commit_docs` with
-`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs`.
+`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs`. Show each `warnings[]` entry once, on `ok:false` too.
 When it is true and `git check-ignore -q <path to SPIKE.md>` finds no rule, apply the
 protected-branch guard (`references/git-guard.md`, rail 1), then:
 

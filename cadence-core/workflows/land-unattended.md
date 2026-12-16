@@ -1,6 +1,6 @@
 # /cad-land: the unattended chain
 
-Step 5 of `/cad-land`, when `git.auto_close` is on in both config files. It opens a
+Step 5 of `/cad-land`, when `git.auto_close` is on in both the project's settings and the top of the user's config. It opens a
 request, merges it and cleans up, and asks once, before a release tag is pushed. Any
 `ok:false` below stops the chain: print the `reason` and `detail`, and don't do the same
 thing another way in Bash. Nothing already done is undone.

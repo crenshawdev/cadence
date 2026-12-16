@@ -1,13 +1,21 @@
 New to Cadence? Run /cadence:cad-agile in your project to start.
 After that, /cadence:cad-next takes the next step each time you run it.
 
-Cadence 6.0.0 runs only the agile path. The phase commands, such as
-/cad-plan and /cad-execute, are gone. If your project was planned in
-phases, run /cadence:cad-agile in it. It shows what it will move and
-asks before it moves anything.
+Your settings now live in one file, ~/.claude/cadence/config.json. The
+first Cadence command you run in a project moves its
+.planning/config.json there and keeps a backup where the old file was.
 
-Builds also stop less. A file a story missed is added, and a story that
-fails its check twice is held while the rest go on.
+If git tracks the old file, its removal is left for you to commit.
+Before you do, have everyone else on the project update Cadence and run
+a command in it, and do the same on your other machines. Anyone who
+pulls the removal first loses the project's settings.
+
+Coming from Cadence 5? The phase commands, such as /cad-plan and
+/cad-execute, are gone. If your project was planned in phases, run
+/cadence:cad-agile in it. It asks before it moves anything.
+
+Need help? Ask in #tools-help on the Foundation Discord:
+https://jcrenshaw.dev/discord
 
 Full changelog:
 https://github.com/crenshawdev/cadence/blob/main/CHANGELOG.md

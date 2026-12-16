@@ -99,17 +99,18 @@ export function appliesFlips(keys, before, after) {
 /**
  * The preview's answer from the two reads.
  * @param {{
- *   files: {layer: 'repo'|'global', file: string, pairs: {key: string, value: any}[]}[],
- *   otherFile: {repo: string, global: string},
+ *   files: {layer: 'repo'|'global', file: string, section?: string, pairs: {key: string, value: any}[]}[],
+ *   otherFile: {repo: string, global: string, section?: string},
  *   before: {rows: Record<string, any>, decisions: Record<string, any>},
  *   after: {rows: Record<string, any>, decisions: Record<string, any>},
  *   candidates: string[],
  * }} read
  */
 export function buildPreview({ files, otherFile, before, after, candidates }) {
-  const outFiles = files.map(({ layer, file, pairs }) => ({
+  const outFiles = files.map(({ layer, file, section, pairs }) => ({
     layer,
     file,
+    ...(section !== undefined ? { section } : {}),
     pairs: pairs.map(({ key, value }) => {
       const b = before.rows[key];
       const a = after.rows[key];
@@ -119,7 +120,7 @@ export function buildPreview({ files, otherFile, before, after, candidates }) {
         const other = layer === 'repo' ? 'global' : 'repo';
         const cell = b[other];
         if (!(cell && cell.state === 'set' && cell.value === true)) {
-          Object.assign(row, { second_file: { layer: other, file: otherFile[other] }, stays_off: true });
+          Object.assign(row, { second_file: { layer: other, file: otherFile[other], ...(other === 'repo' && otherFile.section !== undefined ? { section: otherFile.section } : {}) }, stays_off: true });
         }
       }
       return row;

@@ -230,8 +230,8 @@ export function gatherLocked(agile, gitFor, omit, nested = undefined) {
 }
 
 /**
- * The release written and not finished, read from git and stored nowhere (D-18): the first record, by version, that is not finished. A version that is not its own tag is `merge` while main
- * doesn't hold the release's commit and `tag` once it does, whatever the release branch gained since; one tagged while its own release branch is still there is `close`. `next` names a call and
+ * The release written and not finished, read from git and stored nowhere (D-18): the first record, by version, that is not finished. A version whose annotated tag is not on the release's commit on main (the tag's
+ * own commit when main holds it and it holds the release's commit, else Cadence's merge commit) is `merge` while main doesn't hold the release's commit and `tag` once it does, whatever the release branch gained since; one tagged while its own release branch is still there is `close`. `next` names a call and
  * makes none. A project with no repository, no main or no git reads handed over has nothing to find: null.
  * @param {Record<string, any>[]} records @param {() => any} gitFor
  * @returns {{ok: true, value: Record<string, any> | null} | Refused}

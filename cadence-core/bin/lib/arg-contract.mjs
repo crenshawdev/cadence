@@ -687,6 +687,10 @@ export const CONTRACTS = {
     'release notes': {
       '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the release's version in its manifests and its changelog's date, set on the release branch before the record; the version is --version, exactly as typed
+    'release files': {
+      '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
     // the release's record (D-11), written on the release branch; the version is --version, exactly as typed
     'release write': {
       '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

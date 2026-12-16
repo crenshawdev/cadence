@@ -13,11 +13,28 @@
  */
 export const DONE = Symbol('cadence-seam-done');
 
+/** @type {{warnings: string[], extra: Record<string, any>} | null} what the next answer carries besides its own fields */
+let notice = null;
+
+/**
+ * Have the next answer carry `warnings` and `extra`, once. For a thing that happened before the command read its
+ * settings and that the user has to be told: the answer is the one place every command shows.
+ * @param {{warnings: string[], extra?: Record<string, any>}} what
+ */
+export function setNotice(what) {
+  notice = { warnings: what.warnings, extra: what.extra ?? {} };
+}
+
 /**
  * Write the one JSON line and mirror `ok` into the exit code.
  * @param {Record<string, any>} obj
  */
 export function emit(obj) {
+  if (notice !== null) {
+    const { warnings, extra } = notice;
+    notice = null;
+    obj = { ...obj, ...extra, warnings: [...(Array.isArray(obj.warnings) ? obj.warnings : []), ...warnings] };
+  }
   process.stdout.write(JSON.stringify(obj) + '\n');
   process.exitCode = obj.ok === false ? 1 : 0;
 }
