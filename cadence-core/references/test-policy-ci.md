@@ -89,3 +89,8 @@ job.
 the main session. `--wait` is a number of seconds, at most 540 a call. When the time
 runs out the answer is `pending`: nothing is recorded as passed, nothing lands, and
 running the command again goes on waiting.
+
+A required job has to pass in every workflow run on the commit that should have it,
+so another unfinished run of the same workflow keeps the answer `pending`, even
+before its jobs appear. Workflow runs that can't be read also give `pending`, with
+the reason in `reason`.
