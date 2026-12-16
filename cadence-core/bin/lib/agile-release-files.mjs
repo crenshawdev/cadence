@@ -1,5 +1,5 @@
 // @ts-check
-// agile-release-files.mjs - `release files`: with git.release_files on, the release's version goes into the manifests that exist
+// agile-release-files.mjs - `release files`: with git.release_files on, the release's version goes into the manifests that exist and the changelog's Unreleased entries move under a dated heading
 // no git child here: agile.mjs hands the git reads over, as it does for the release's record. Every check on every file comes before the first write
 'use strict';
 
@@ -8,11 +8,13 @@ import { join } from 'node:path';
 import { tagSafeVersion } from './agile-paths.mjs';
 import { underAgileLock } from './agile-records.mjs';
 import { atomicWrite } from './planning-store.mjs';
+import { fenceScanner } from './text-util.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string, files?: string[]}} Refused */
 
 /** The files a release governs, from the project folder. */
-export const GOVERNED = ['.claude-plugin/plugin.json', 'package.json'];
+export const GOVERNED = ['.claude-plugin/plugin.json', 'package.json', 'CHANGELOG.md'];
+const CHANGELOG = 'CHANGELOG.md';
 
 /** @param {string} detail @param {string} hint @param {string} reason @param {string[]} [files] @returns {Refused} */
 const no = (detail, hint, reason, files) => ({ ok: false, reason, detail, hint, ...(files ? { files } : {}) });
@@ -72,16 +74,74 @@ function topVersionSpan(text) {
   return found;
 }
 
+/** Whether a changelog line is an entry: not blank, not a heading and not a link definition, outside a code fence its fence lines count as text. @param {string} line @param {boolean} fenced */
+const isEntry = (line, fenced) => fenced || !(line.trim() === '' || /^ {0,3}#{1,6}(\s|$)/.test(line) || /^ {0,3}\[[^\]]+\]:\s*\S/.test(line));
+
 /**
- * What this call leaves of a governed file, from `text` as its copy reads.
- * @param {string} path @param {string} text @param {string} number
+ * The changelog as this call leaves it for release `number`: the Unreleased entries under `## [<number>] - <date>`, an empty Unreleased above it. `date` is the UTC day, handed in by the caller.
+ * @param {string} text @param {string} number @param {string} date @returns {{ok: true, text: string} | Refused}
  */
-function made(path, text, number) {
-  return setVersion(path, text, number);
+function dateChangelog(text, number, date) {
+  const lines = text.split('\n');
+  const fence = fenceScanner();
+  const plain = lines.map((line) => line.replace(/\r$/, ''));
+  const fenced = plain.map((line) => fence(line));
+  const heading = plain.map((line, i) => (fenced[i] ? null : line));
+  const unreleased = heading.findIndex((l) => l !== null && /^## \[unreleased\]/i.test(l));
+  const own = heading.findIndex((l) => l !== null && l.startsWith(`## [${number}]`));
+  /** The entries a section holds, from the line after its heading to the next one. @param {number} at */
+  const entries = (at) => {
+    if (at < 0) return 0;
+    let n = 0;
+    for (let i = at + 1; i < lines.length; i++) {
+      if (/^#{1,2}\s/.test(heading[i] ?? '')) break;
+      if (isEntry(plain[i], fenced[i])) n++;
+    }
+    return n;
+  };
+  const loose = entries(unreleased);
+  const filed = entries(own);
+  if (unreleased < 0 && own < 0) {
+    return no(`${CHANGELOG} has neither an "## [Unreleased]" heading nor a section for ${number}`, `add an "## [Unreleased]" heading with the release's entries under it, commit it, then re-run; nothing was written`, 'changelog-no-heading');
+  }
+  if (loose === 0 && filed === 0) {
+    return no(`${CHANGELOG} holds no entries for ${number}: its Unreleased section is empty${own >= 0 ? ` and so is its section for ${number}` : ''}`, 'write the release\'s entries under Unreleased, commit them, then re-run; nothing was written', 'changelog-empty');
+  }
+  if (own >= 0 && loose > 0) {
+    return no(`${CHANGELOG} has a section for ${number} and ${loose} line${loose === 1 ? '' : 's'} of entries still under Unreleased, which would be left out of the release`, `move those entries under the ${number} section, commit the change, then re-run; nothing was written`, 'changelog-entries-left');
+  }
+  // the version's section holds the entries already: nothing to move, and its date stays
+  if (loose === 0) return { ok: true, text };
+  const eol = text.includes('\r\n') ? '\r' : '';
+  // the heading goes in below the Unreleased one and the blank lines after it, so no text moves
+  let at = unreleased + 1;
+  while (at < lines.length - 1 && lines[at].replace(/\r$/, '').trim() === '') at++;
+  const put = [`## [${number}] - ${date}${eol}`, eol];
+  if (at === unreleased + 1) put.unshift(eol);
+  return { ok: true, text: [...lines.slice(0, at), ...put, ...lines.slice(at)].join('\n') };
+}
+
+/** The date the changelog already gives release `number`, null when it has no such dated heading. @param {string} text @param {string} number */
+function datedAs(text, number) {
+  const fence = fenceScanner();
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    if (fence(line)) continue;
+    if (line.startsWith(`## [${number}] - `)) return /^\d{4}-\d{2}-\d{2}/.exec(line.slice(`## [${number}] - `.length))?.[0] ?? null;
+  }
+  return null;
 }
 
 /**
- * Sets release `version` in the manifests, whichever of the two files exist. Every file is read and judged before any is written: HEAD is on the release branch, each file is one this
+ * What this call leaves of a governed file, from `text` as its copy reads. A changelog is dated with the date the file on disk already gives the release, else the day handed in.
+ * @param {string} path @param {string} text @param {string} number @param {string} date
+ */
+function made(path, text, number, date) {
+  return path === CHANGELOG ? dateChangelog(text, number, date) : setVersion(path, text, number);
+}
+
+/**
+ * Sets release `version` in the manifests and dates the changelog, whichever of the three files exist. Every file is read and judged before any is written: HEAD is on the release branch, each file is one this
  * call can make its change to, and each holds no change that no commit has, except what a stopped run of this call left. `files` is every file that exists, changed or not, and `changed` the ones this run wrote.
  * @param {string} agile the agile folder @param {string} root the project folder @param {string} version
  * @param {{branch: string, today: string, current: () => string,
@@ -111,7 +171,7 @@ export function releaseFiles(agile, root, version, reads) {
     /** @type {Map<string, string>} */
     const next = new Map();
     for (const f of here) {
-      const got = made(f.path, f.text, number);
+      const got = made(f.path, f.text, number, datedAs(f.text, number) ?? reads.today);
       if (got.ok === false) return got;
       next.set(f.path, got.text);
     }
@@ -124,7 +184,8 @@ export function releaseFiles(agile, root, version, reads) {
       const head = reads.headText(path);
       if (head.ok === false) return head;
       const ours = head.text === null ? [] : [head.text, head.text.replace(/\r?\n/g, '\r\n')];
-      const left = ours.some((from) => { const got = made(path, from, number); return got.ok && got.text === disk; });
+      const date = datedAs(disk ?? '', number) ?? reads.today;
+      const left = ours.some((from) => { const got = made(path, from, number, date); return got.ok && got.text === disk; });
       if (!left) stray.push(path);
     }
     if (stray.length > 0) {
