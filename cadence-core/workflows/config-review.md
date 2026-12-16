@@ -39,8 +39,8 @@ Save the three as **Saving** in `config.md` says, as
 
 ## 3. Turn it on
 
-An outside model reviews a project only when both files list it under `review.reviewers`.
-Add the name to the project's list, keeping the others.
+An outside model reviews a project only when the project's list and the top of the user's own
+file both list it under `review.reviewers`. Add the name to the project's list, keeping the others.
 
 Then look at the user's own list, `config.mjs get --global review.reviewers`. When it has
 the name already, say that it reviews here from now on, and in every other project that

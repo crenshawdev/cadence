@@ -9,7 +9,7 @@ Takes the project's next step, which a script names, and only that one.
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" step
 ```
 
-On `ok:false`, print `detail` and `hint` and end. Go by the `step` it answers, never by
+On `ok:false`, print `detail` and `hint` and end. Show each `warnings[]` entry once, on `ok:false` too. Go by the `step` it answers, never by
 your own reading of the records.
 </step>
 

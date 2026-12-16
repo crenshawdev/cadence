@@ -5,19 +5,19 @@ Every question carries what is in force, so the user can keep it.
 
 ## Roles interview (`--roles`)
 
-### 1. Which file
+### 1. Which place
 
-Look whether the user's own file has any roles set, since that decides what this run writes:
+Look whether the top of the user's own file has any roles set, since that decides what this run writes:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" layers --group "Models and effort"
 ```
 
-- **No role has a value in the user's file,** or `--global` was given: the answers go to the
-  user's file, all ten, whatever was picked.
-- **Otherwise** they go to this project's file, and only the ones that changed.
+- **No role has a value at the top of the user's file,** or `--global` was given: the answers
+  go to the top of the user's file, all ten, whatever was picked.
+- **Otherwise** they go to this project's section of it, and only the ones that changed.
 
-Say which file it is before asking.
+Say which place it is before asking.
 
 ### 2. The questions
 
@@ -69,8 +69,8 @@ the ones skipped now named in the question. The picked list replaces the old one
 ### 3. Save
 
 Do **Saving** in `config.md`. The risk answer is a setting of its own,
-`review.triggers.risk_surface.waive_routing_floor`: save it in this project's file, in a call
-of its own, and only when areas were picked. Name each file that was written. With no change,
+`review.triggers.risk_surface.waive_routing_floor`: save it in this project's section, in a call
+of its own, and only when areas were picked. Name where each was written. With no change,
 write nothing.
 
 ## Stakes migration
@@ -78,9 +78,11 @@ write nothing.
 `stakes` was one level that set every role's model and effort. Nothing reads it any more, and
 its value has to be turned into the ten settings before it is removed.
 
-1. Read both files for a top-level `stakes`, each by itself. This is the one time they are
-   read directly, because the question is which file holds it.
-2. Turn the value of each file that has one into ten settings for that same file:
+1. Read the user's file for a `stakes` at its top level and in this project's section under
+   `projects`, each by itself (`config.mjs get` names the section). This is the one time the
+   file is read directly, because the question is which place holds it. A project that still
+   has an old `.planning/config.json` may hold one there too.
+2. Turn the value of each place that has one into ten settings for that same place:
 
    | Was | Models | Effort |
    |---|---|---|
@@ -88,21 +90,21 @@ its value has to be turned into the ten settings before it is removed.
    | `shipped` | `opus`, and `sonnet` for the plan checker | planner, reviewer and executor `high`, verifier and plan checker `medium` |
    | `critical` | `opus` for all five | `xhigh` for all five |
 
-3. Show the ten for each file and ask:
+3. Show the ten for each place and ask:
 
    - header: "Roles"
-   - question: "Your old setting `stakes` is retired. These ten settings do what it did. Save them in {file}?"
+   - question: "Your old setting `stakes` is retired. These ten settings do what it did. Save them in {place}?"
    - options:
      - "Save them as shown (recommended)"
      - "Change some - you go through the questions, starting from these"
 
-4. Save all ten in that file, the ones the user kept as shown included, as **Saving** in
-   `config.md` says. Only when that answered `ok:true`, remove the old key from the same file:
+4. Save all ten in that place, the ones the user kept as shown included, as **Saving** in
+   `config.md` says. Only when that answered `ok:true`, remove the old key from the same place:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset [--global] stakes
    ```
 
-5. Say which files changed, and that the review settings didn't come across: the gates, and
+5. Say which places changed, and that the review settings didn't come across: the gates, and
    the outside reviewers' tiers and efforts, are at their defaults unless set by name. Then
    run the command that brought you here again.

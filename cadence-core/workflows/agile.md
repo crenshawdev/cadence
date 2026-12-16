@@ -86,7 +86,7 @@ ignores the files in `ignored`. Otherwise:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" stage-switch
-git status --porcelain --untracked-files=all -- .planning/records/state.json .planning/records/.gitignore .planning/config.json .github/cadence/coverage-policy.json
+git status --porcelain --untracked-files=all -- .planning/records/state.json .planning/records/.gitignore .github/cadence/coverage-policy.json
 ```
 
 `stage-switch` stages what a move or a convert changed and answers it as `paths`. Commit

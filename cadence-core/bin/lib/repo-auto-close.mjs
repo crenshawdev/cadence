@@ -1,7 +1,8 @@
 // @ts-check
 // repo-auto-close.mjs - the one read of `git.auto_close`: may this machine publish or merge here unattended.
-// Authorized only when the repo config and the user-global config both set it to an explicit `true`.
-// The repo config arrives with a clone, so it alone must never switch on an unattended push.
+// Authorized only when the project's own layer (its section of the global file, else its old .planning/config.json)
+// and the top of the global file both set it to an explicit `true`.
+// A project file arrives with a clone, so it alone must never switch on an unattended push.
 // The read is bothLayers': raw per half, not `mergeLayers`, since the merge skips a torn layer where this must withhold.
 // Anything that throws or isn't an explicit `true` is no opt-in: an answer that unlocks a push fails closed.
 // If CADENCE_GLOBAL_CONFIG names the repo's own config, that's one layer, not two; `shared` says so.

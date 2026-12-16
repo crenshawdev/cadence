@@ -113,6 +113,8 @@ import { readCurrentBranch } from './lib/git-head.mjs';
 import { isQueueName } from './lib/deferred-queue.mjs';
 import { RELEASE_PREFIX, answeredReleaseBranch, openQuestions, releaseVersionOf, releaseVersionOk, setupFiles, setupRecords, unusableReleaseBranch } from './lib/agile-setup.mjs';
 import { mergeLayers } from './lib/config-merge.mjs';
+import { saveProjectSettings } from './lib/project-section.mjs';
+import { convertFor } from './lib/config-convert.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
 import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropBacklogItem, editBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, unholdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
@@ -624,12 +626,12 @@ function readConfig(dir) {
  * @param {string} dir the planning folder
  */
 function setupOpen(dir, save = null) {
-  const { config, layers, warnings, tornLayers } = mergeLayers(join(dir, 'config.json'));
+  const { config, layers, stored, warnings, tornLayers } = mergeLayers(join(dir, 'config.json'));
   if (save !== null && tornLayers.length) return { ok: false, reason: 'config-unreadable', unreadable: tornLayers, warnings,
     open: [], detail: warnings.join(', '), hint: 'repair the named config files and repeat setup before answering questions' };
   const root = dirname(resolve(dir));
   const records = setupRecords(dir, config);
-  const files = setupFiles(dir, { config, layers, warnings }, save);
+  const files = setupFiles(dir, { config, layers, stored, warnings }, save);
   return { open: openQuestions({ config, layers }, hasIdentity(root), records.ignored.length > 0), warnings, ...records, ...files };
 }
 
@@ -720,7 +722,10 @@ function convertCall(dir) {
 
 /** A trailing slash makes lstat follow a link, so it comes off before anything is judged. @param {string | undefined} given */
 function planningDir(given) {
-  return (given || '.planning').replace(/[/\\]+$/, '') || '/';
+  const dir = (given || '.planning').replace(/[/\\]+$/, '') || '/';
+  // every call works on one project, and its old config file is moved into the user's file before anything reads settings
+  convertFor(join(dir, 'config.json'));
+  return dir;
 }
 
 /** Each record call and the flags it reads. */
@@ -1499,22 +1504,31 @@ function notBranchVersion(release, version, nothing) {
   if (own === version || (version !== '' && !tagSafeVersion(version))) return null;
   return own === null
     ? { reason: 'release-branch-old-name', detail: `the release branch ${release} isn't named release/v<number>, so it carries no version`,
-      hint: `finish or drop what ${release} holds, clear cadence.releaseBranch in local Git config and any git.release_branch_name in .planning/config.json, then run /cad-next, which asks for the next version; ${nothing}` }
+      hint: `finish or drop what ${release} holds, clear cadence.releaseBranch in local Git config and any git.release_branch_name in this project's settings (config.mjs unset git.release_branch_name), then run /cad-next, which asks for the next version; ${nothing}` }
     : { reason: 'not-the-branch-version', detail: `the release branch ${release} is for ${own}, not ${version}`, hint: `give --version ${own}, then re-run; ${nothing}` };
 }
 
 /** @returns {{ok: true} | ({ok: false} & Refusal)} */
 function clearReleaseName(dir) {
   const file = join(dir, 'config.json');
-  let cfg;
-  try { cfg = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
-    if (/** @type {any} */ (e)?.code !== 'ENOENT') {
-      return { ok: false, reason: 'config-unreadable', detail: `${file} can't be read as JSON`, hint: `repair ${file}, then re-run` };
+  // the project's settings may be in its section of the user's config: the name is cleared where it is held
+  const saved = saveProjectSettings(file, (layer) => {
+    if (!(isPlainObject(layer?.git) && Object.hasOwn(layer.git, 'release_branch_name'))) return null;
+    delete layer.git.release_branch_name;
+    return layer;
+  });
+  if (saved.ok === false) return { ok: false, reason: 'config-unreadable', detail: saved.detail, hint: saved.hint };
+  if (saved.where === 'file') {
+    let cfg;
+    try { cfg = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
+      if (/** @type {any} */ (e)?.code !== 'ENOENT') {
+        return { ok: false, reason: 'config-unreadable', detail: `${file} can't be read as JSON`, hint: `repair ${file}, then re-run` };
+      }
     }
-  }
-  if (isPlainObject(cfg?.git) && Object.hasOwn(cfg.git, 'release_branch_name')) {
-    delete cfg.git.release_branch_name;
-    atomicWrite(file, JSON.stringify(cfg, null, 2) + '\n');
+    if (isPlainObject(cfg?.git) && Object.hasOwn(cfg.git, 'release_branch_name')) {
+      delete cfg.git.release_branch_name;
+      atomicWrite(file, JSON.stringify(cfg, null, 2) + '\n');
+    }
   }
   return setReleaseBranch(dirname(resolve(dir)), null);
 }
@@ -1659,7 +1673,7 @@ function branchGround(dir, { named = true } = {}) {
   if (unusable !== null) {
     const why = unusable.why === 'protected' ? 'a protected branch (git.protected_branches)' : "one of Cadence's own branch names, or the folder they sit in (cadence/sprint-* and cadence/fix-*)";
     return { refusal: { reason: 'release-branch-unusable', detail: `the release branch is ${JSON.stringify(unusable.name)}, which is ${why}`,
-      hint: 'clear cadence.releaseBranch in local Git config and any git.release_branch_name in .planning/config.json, then run /cad-next, which asks for the next version; nothing was written' } };
+      hint: 'clear cadence.releaseBranch in local Git config and any git.release_branch_name in the settings of this project (config.mjs unset git.release_branch_name), then run /cad-next, which asks for the next version; nothing was written' } };
   }
   if (name === null && named) {
     return { refusal: { reason: 'release-version-unanswered', detail: 'no release is open, so there is no release branch yet',

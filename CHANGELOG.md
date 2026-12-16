@@ -12,6 +12,25 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 - **The Discord link in the welcome message.** The message after an install or update now says where to ask for help.
 
+### Changed
+
+- **All your settings are in one file.** `~/.claude/cadence/config.json`, or the file `CADENCE_GLOBAL_CONFIG` names, holds
+  them. Its top applies to every project, and a project that differs has its own section under `projects`, matched by
+  the git remote's repo name (`github.com/octo/toolshed`) or by the folder path when there is no remote. `/cad-agile`
+  setup no longer creates `.planning/config.json`, and `/cad-config` saves a project's setting in its section.
+- **The first command in a project converts its old `.planning/config.json`.** The settings move into the project's
+  section, a `config.json.bak` is kept beside the original, and the original is removed (git's record of it is left for
+  you to commit, and everybody else on the project and your other machines should run a Cadence command first, since
+  the section is only in your file). The answer names the settings it dropped because Cadence no longer uses them. A
+  setting that needs a yes in both files, such as `git.auto_close`, is still off unless both said yes, and a file that
+  comes back later from a pull isn't read, except that a `false` in it for `git.auto_close` or `git.guard_bypass` keeps
+  that setting off in that checkout, and the warning names what differs. A file there that can't be read or parsed keeps
+  both off, and the warning says to repair or delete it. A project whose `.planning` is a symlink to
+  another folder is left alone. A conversion that can't finish leaves your files as they were.
+- **The testing policy lives only in `.github/cadence/coverage-policy.json`.** That is the file CI reads. No config file
+  holds a copy any more, and `test-policy check` accepts a project whose policy is only there. An old file whose
+  `testing` differs from a policy file already there isn't converted until `/cad-config --testing` settles the two.
+
 ### Removed
 
 - **`review.triggers.risk_surface.gate`.** The risky code review always blocks, but `/cad-config` still offered this

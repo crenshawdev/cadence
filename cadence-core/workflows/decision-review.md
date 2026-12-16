@@ -17,6 +17,8 @@ line)". When the line isn't in the file, say so and stop.
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.reviewers review.decision_review.tier review.decision_review.effort
 ```
 
+Show each `warnings[]` entry once, on `ok:false` too.
+
 Write the instruction to a file in a scratch folder
 (`D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")"`):
 
