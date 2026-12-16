@@ -78,7 +78,7 @@ function topVersionSpan(text) {
 const isEntry = (line, fenced) => fenced || !(line.trim() === '' || /^ {0,3}#{1,6}(\s|$)/.test(line) || /^ {0,3}\[[^\]]+\]:\s*\S/.test(line));
 
 /**
- * The changelog as this call leaves it for release `number`: the Unreleased entries under `## [<number>] - <date>`, an empty Unreleased above it. `date` is the UTC day, handed in by the caller.
+ * The changelog as this call leaves it for release `number`: the Unreleased entries under `## [<number>] - <date>`, an empty Unreleased above it. `date` is the UTC date, handed in by the caller.
  * @param {string} text @param {string} number @param {string} date @returns {{ok: true, text: string} | Refused}
  */
 function dateChangelog(text, number, date) {
@@ -133,7 +133,7 @@ function datedAs(text, number) {
 }
 
 /**
- * What this call leaves of a governed file, from `text` as its copy reads. A changelog is dated with the date the file on disk already gives the release, else the day handed in.
+ * What this call leaves of a governed file, from `text` as its copy reads. A changelog is dated with the date the file on disk already gives the release, else the date handed in.
  * @param {string} path @param {string} text @param {string} number @param {string} date
  */
 function made(path, text, number, date) {
@@ -145,7 +145,7 @@ function made(path, text, number, date) {
  * call can make its change to, and each holds no change that no commit has, except what a stopped run of this call left. `files` is every file that exists, changed or not, and `changed` the ones this run wrote.
  * @param {string} agile the agile folder @param {string} root the project folder @param {string} version
  * @param {{branch: string, today: string, current: () => string,
- *   unsaved: (paths: string[]) => any, headText: (path: string) => any}} reads the release branch's name, the UTC day, the branch HEAD is on, the files git says differ from HEAD and a file as HEAD holds it
+ *   unsaved: (paths: string[]) => any, headText: (path: string) => any}} reads the release branch's name, the UTC date, the branch HEAD is on, the files git says differ from HEAD and a file as HEAD holds it
  * @returns {{ok: true, files: string[], changed: string[]} | Refused}
  */
 export function releaseFiles(agile, root, version, reads) {
