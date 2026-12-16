@@ -78,6 +78,23 @@ function topVersionSpan(text) {
 const isEntry = (line, fenced) => fenced || !(line.trim() === '' || /^ {0,3}#{1,6}(\s|$)/.test(line) || /^ {0,3}\[[^\]]+\]:\s*\S/.test(line));
 
 /**
+ * `line` without its HTML comments, and whether one is still open at its end. A comment's text stays in the file; it only isn't an entry.
+ * @param {string} line @param {boolean} open whether a comment is open where the line starts @returns {{rest: string, open: boolean}}
+ */
+function outsideComments(line, open) {
+  let rest = '';
+  let inside = open;
+  for (let i = 0; i < line.length;) {
+    const at = line.indexOf(inside ? '-->' : '<!--', i);
+    if (at < 0) { if (!inside) rest += line.slice(i); break; }
+    if (!inside) rest += line.slice(i, at);
+    i = at + (inside ? 3 : 4);
+    inside = !inside;
+  }
+  return { rest, open: inside };
+}
+
+/**
  * The changelog as this call leaves it for release `number`: the Unreleased entries under `## [<number>] - <date>`, an empty Unreleased above it. `date` is the UTC date, handed in by the caller.
  * @param {string} text @param {string} number @param {string} date @returns {{ok: true, text: string} | Refused}
  */
@@ -93,9 +110,13 @@ function dateChangelog(text, number, date) {
   const entries = (at) => {
     if (at < 0) return 0;
     let n = 0;
+    let open = false;
     for (let i = at + 1; i < lines.length; i++) {
-      if (/^#{1,2}\s/.test(heading[i] ?? '')) break;
-      if (isEntry(plain[i], fenced[i])) n++;
+      if (/^ {0,3}#{1,2}(\s|$)/.test(heading[i] ?? '')) break;
+      if (fenced[i]) { n++; continue; }
+      const seen = outsideComments(plain[i], open);
+      open = seen.open;
+      if (isEntry(seen.rest, false)) n++;
     }
     return n;
   };
@@ -158,21 +179,37 @@ export function releaseFiles(agile, root, version, reads) {
     if (on !== reads.branch) {
       return no(`HEAD is on ${on || 'no branch'}, and a release's files are set on the release branch ${reads.branch}`, `run git switch ${reads.branch}, then re-run; nothing was written`, 'wrong-branch');
     }
-    /** @type {{path: string, text: string}[]} */
+    /** @type {{path: string, text: string, utf8: boolean}[]} */
     const here = [];
+    /** @type {string[]} */
+    const gone = [];
     for (const path of GOVERNED) {
       const st = lstatSync(join(root, path), { throwIfNoEntry: false });
-      if (st === undefined) continue;
+      if (st === undefined) {
+        // a file HEAD still holds and the working tree lost is a change no commit has, and the commit of the others would leave it at the old version
+        const head = reads.headText(path);
+        if (head.ok === false) return head;
+        if (head.text !== null) gone.push(path);
+        continue;
+      }
       let text = null;
-      if (st.isFile()) { try { text = readFileSync(join(root, path), 'utf8'); } catch { text = null; } }
+      let utf8 = true;
+      if (st.isFile()) {
+        try { const raw = readFileSync(join(root, path)); text = raw.toString('utf8'); utf8 = Buffer.from(text, 'utf8').equals(raw); } catch { text = null; }
+      }
       if (text === null) return no(`${path} is there but can't be read as a file`, `make ${path} a plain file, or take it out of the release by hand, then re-run; nothing was written`, 'file-unreadable');
-      here.push({ path, text });
+      here.push({ path, text, utf8 });
+    }
+    if (gone.length > 0) {
+      return no(`${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} missing, and HEAD still holds ${gone.length === 1 ? 'it' : 'them'}`, 'restore the file or commit its removal, then re-run; nothing was written', 'unsaved-changes', gone);
     }
     /** @type {Map<string, string>} */
     const next = new Map();
     for (const f of here) {
       const got = made(f.path, f.text, number, datedAs(f.text, number) ?? reads.today);
       if (got.ok === false) return got;
+      // writing the decoded text would turn bytes that aren't UTF-8 into U+FFFD
+      if (!f.utf8 && got.text !== f.text) return no(`${f.path} isn't valid UTF-8, so it can't be changed without changing other bytes`, `save ${f.path} as UTF-8 and commit it, then re-run; nothing was written`, 'not-utf8', [f.path]);
       next.set(f.path, got.text);
     }
     // the workflow commits every file whole, so one holding a change no commit has stops the release, unless it is what a stopped run of this call left
