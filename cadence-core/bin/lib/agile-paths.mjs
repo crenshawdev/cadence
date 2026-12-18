@@ -250,6 +250,26 @@ export function gitJournalFile(agile) {
   }
 }
 
+const TOP_RECORDS = Object.freeze(['backlog.json', 'rules.json', 'project.md', 'REQUIREMENTS.md', 'filed.md', 'declined.md']);
+
+/**
+ * Whether a path relative to the agile folder is one a record write may name: a top-level record, a story file, a sprint's record or retro, an epic's record or a release's record, exact in case.
+ * A `.` segment and either separator are normalized first; nothing else is accepted, so a journal can name no `.git` path and no file Cadence doesn't keep.
+ * @param {unknown} path
+ */
+export function isRecordPath(path) {
+  if (typeof path !== 'string') return false;
+  const parts = path.split(/[\\/]/).filter((seg) => seg !== '.');
+  if (parts.some((seg) => seg === '')) return false;
+  if (parts.length === 1) return TOP_RECORDS.includes(parts[0]);
+  if (parts.length === 2) return parts[0] === 'stories' && storyIdOfFile(parts[1]) !== null;
+  if (parts.length !== 3) return false;
+  const [dir, name, file] = parts;
+  if (dir === 'sprints') return sprintNumberOfDir(name) !== null && (file === `sprint${RECORD}` || file === `retro${RECORD}`);
+  if (dir === 'epics') return validEpicId(name) && file === `epic${RECORD}`;
+  return dir === 'releases' && tagSafeVersion(name) && file === `release${RECORD}`;
+}
+
 /** Where each epic's folder goes. @param {string} agile */
 export function epicsDir(agile) {
   return join(agile, 'epics');
