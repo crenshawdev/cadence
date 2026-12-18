@@ -81,17 +81,20 @@ const CRED_NAME = '(?:(?:[A-Za-z0-9]+[_.-]){0,4}'
 // the unterminated forms exist because the sanitize window can cut a value after its opening quote, and 73 bytes of one
 // once reached the envelope that way; terminated forms go first, so the worst case is over-redacting a malformed tail
 const CRED_VALUE = `(?:"[^"]*"|'[^']*'|"[^"]*$|'[^']*$|[^\\s&"',;)\\]}>]+)`;
+// a name may start after a `-` that opens its run, so a diff's removed line (`-password: v`) and a `--token=v` flag go too
+const CRED_START = '(?<![A-Za-z0-9_.]|[A-Za-z0-9_.]-)';
+// npm spells its keys with leading underscores (`//registry.npmjs.org/:_authToken=v`), and its `_auth` is user:password
 const CRED_PAIR = new RegExp(
-  `(?<![A-Za-z0-9_.-])["']?${CRED_NAME}["']?\\s*[:=]\\s*${CRED_VALUE}`, 'gi');
+  `${CRED_START}["']?(?:_+auth|_*${CRED_NAME})["']?\\s*[:=]\\s*${CRED_VALUE}`, 'gi');
 
 // 5. rule 4 in camelCase (`apiSecret`), which its prefix can't reach; no `i` flag, case is the discriminator
 const CRED_PAIR_CAMEL = new RegExp(
-  `(?<![A-Za-z0-9_.-])["']?[a-z][A-Za-z0-9]{0,30}(?:Key|Token|Secret|Passwd|Password)["']?`
+  `${CRED_START}["']?_*[a-z][A-Za-z0-9]{0,30}(?:Key|Token|Secret|Passwd|Password)["']?`
   + `\\s*[:=]\\s*${CRED_VALUE}`, 'g');
 
 // 6. upper case, no separator (`PGPASSWORD`); no `KEY`, `PASS` or `PWD`, since `MONKEY` and `BYPASS` end in them
 const CRED_PAIR_UPPER = new RegExp(
-  `(?<![A-Za-z0-9_.-])["']?[A-Z][A-Z0-9]{0,30}(?:PASSWORD|PASSWD|SECRET|TOKEN)["']?`
+  `${CRED_START}["']?[A-Z][A-Z0-9]{0,30}(?:PASSWORD|PASSWD|SECRET|TOKEN)["']?`
   + `\\s*[:=]\\s*${CRED_VALUE}`, 'g');
 
 /**
