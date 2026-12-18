@@ -219,16 +219,19 @@ const INSIDE = Symbol('git folder inside its working tree');
 /** What a `.git` entry names for the working tree holding it: its git folder, `INSIDE` when that folder lies in the tree itself, or null when it names none. @param {string} holder the folder holding the entry @returns {string | null | typeof INSIDE} */
 function gitFolderOf(holder) {
   const entry = join(holder, '.git');
-  try {
-    if (statSync(entry).isDirectory()) return entry;
-    const first = readFileSync(entry, 'utf8').split('\n', 1)[0].replace(/\r$/, '');
-    const m = /^gitdir: (.+)$/.exec(first);
-    if (!m) return null;
-    const folder = resolve(holder, m[1]);
-    if (!statSync(folder).isDirectory()) return null;
-    // a folder inside the working tree is one a commit can put files in
+  // a folder inside the working tree is one a commit can put files in
+  const placed = (folder) => {
     const [real, tree] = [realpathSync(folder), realpathSync(holder)];
     return real === tree || real.startsWith(`${tree}${sep}`) ? INSIDE : folder;
+  };
+  try {
+    if (lstatSync(entry).isDirectory()) return entry;
+    if (statSync(entry).isDirectory()) return placed(entry);
+    // git strips every trailing CR and LF from the file and keeps a newline inside the folder's name
+    const text = readFileSync(entry, 'utf8').replace(/[\r\n]+$/, '');
+    if (!text.startsWith('gitdir: ') || text.length === 'gitdir: '.length) return null;
+    const folder = resolve(holder, text.slice('gitdir: '.length));
+    return statSync(folder).isDirectory() ? placed(folder) : null;
   } catch {
     return null;
   }
