@@ -81,18 +81,30 @@ const CRED_NAME = '(?:(?:[A-Za-z0-9]+[_.-]){0,4}'
 // the unterminated forms exist because the sanitize window can cut a value after its opening quote, and 73 bytes of one
 // once reached the envelope that way; terminated forms go first, so the worst case is over-redacting a malformed tail
 const CRED_VALUE = `(?:"[^"]*"|'[^']*'|"[^"]*$|'[^']*$|[^\\s&"',;)\\]}>]+)`;
+// a name may start after a `-` that opens its run, so a diff's removed line (`-password: v`) and a `--token=v` flag go too
+const CRED_START = '(?<![A-Za-z0-9_.]|[A-Za-z0-9_.]-)';
+// npm spells its keys with leading underscores (`//registry.npmjs.org/:_authToken=v`), and its `_auth` is user:password
 const CRED_PAIR = new RegExp(
-  `(?<![A-Za-z0-9_.-])["']?${CRED_NAME}["']?\\s*[:=]\\s*${CRED_VALUE}`, 'gi');
+  `${CRED_START}["']?(?:_+auth|_*${CRED_NAME})["']?\\s*[:=]\\s*${CRED_VALUE}`, 'gi');
 
 // 5. rule 4 in camelCase (`apiSecret`), which its prefix can't reach; no `i` flag, case is the discriminator
 const CRED_PAIR_CAMEL = new RegExp(
-  `(?<![A-Za-z0-9_.-])["']?[a-z][A-Za-z0-9]{0,30}(?:Key|Token|Secret|Passwd|Password)["']?`
+  `${CRED_START}["']?_*[a-z][A-Za-z0-9]{0,30}(?:Key|Token|Secret|Passwd|Password)["']?`
   + `\\s*[:=]\\s*${CRED_VALUE}`, 'g');
 
 // 6. upper case, no separator (`PGPASSWORD`); no `KEY`, `PASS` or `PWD`, since `MONKEY` and `BYPASS` end in them
 const CRED_PAIR_UPPER = new RegExp(
-  `(?<![A-Za-z0-9_.-])["']?[A-Z][A-Z0-9]{0,30}(?:PASSWORD|PASSWD|SECRET|TOKEN)["']?`
+  `${CRED_START}["']?[A-Z][A-Z0-9]{0,30}(?:PASSWORD|PASSWD|SECRET|TOKEN)["']?`
   + `\\s*[:=]\\s*${CRED_VALUE}`, 'g');
+
+// 7. a `--name=value` flag: the shell ends its value at whitespace only, so `--password=a,b` goes whole, and an empty
+// `--token=` keeps the next argument; the name is checked apart so `--monkey=1` crosses
+const CRED_FLAG = /(?<![A-Za-z0-9_.-])(--)([A-Za-z0-9_][A-Za-z0-9_.-]{0,62})=((?:"[^"]*"|'[^']*'|[^\s"']\S*)?)/g;
+
+/** @param {string} name @returns {boolean} */
+function isCredentialName(name) {
+  return OUT_YAML_KEY.test(name) || OUT_YAML_KEY_CAMEL.test(name);
+}
 
 /**
  * `s` with every credential-shaped span replaced by `<redacted>`: name, separator and value, never the value alone.
@@ -104,6 +116,7 @@ const CRED_PAIR_UPPER = new RegExp(
 export function redactCredentials(s) {
   return String(s)
     .replace(AUTH_SCHEME, MARK)
+    .replace(CRED_FLAG, (m, dashes, name) => (isCredentialName(name) ? dashes + MARK : m))
     .replace(CRED_PAIR, MARK)
     .replace(CRED_PAIR_CAMEL, MARK)
     .replace(CRED_PAIR_UPPER, MARK);
@@ -267,16 +280,23 @@ function wideTracked(t, spans) {
     t = replaceTracked(t, SCHEME_USERINFO_CUT, (m) => [m[1].length, m[0].length], spans, last);
   }
   if (t.text.indexOf(':', last) !== -1) t = replaceTracked(t, BARE_USERINFO_CUT, (m) => [0, m[0].length], spans, last);
-  for (const re of [AUTH_SCHEME, CRED_PAIR, CRED_PAIR_CAMEL, CRED_PAIR_UPPER]) {
+  t = replaceTracked(t, AUTH_SCHEME, (m) => [0, m[0].length], spans);
+  t = replaceTracked(t, CRED_FLAG, (m) => (isCredentialName(m[2]) ? [m[1].length, m[0].length] : null), spans);
+  for (const re of [CRED_PAIR, CRED_PAIR_CAMEL, CRED_PAIR_UPPER]) {
     t = replaceTracked(t, re, (m) => [0, m[0].length], spans);
   }
   return t;
 }
 
 // a YAML block under a credential name (`PRIVATE_KEY: |`, `>-`): the wide rules take the `|` as the value and let the
-// block cross, so config text loses the block first; any case, since `private_key: |` holds the same PEM
-const OUT_YAML_BLOCK = new RegExp(`^([+ -]?)([ \\t]*(?:-[ \\t]+)?)(?:${OUT_NAME})[ \\t]*:[ \\t]+[|>][+-]?[ \\t]*(?:#.*)?$`,
-  'gim');
+// block cross, so config text loses the block first. This finds every block key; OUT_YAML_KEY says which are credentials.
+// a header may carry an anchor or a tag (`&pem`, `!!binary`) and an indentation indicator either side of the chomp
+const OUT_YAML_BLOCK =
+  /^([+ -]?)([ \t]*(?:-[ \t]+)?)(["']?)([^\s:"'#]+)\3[ \t]*:[ \t]+(?:[!&]\S*[ \t]+){0,2}[|>](?:[1-9][+-]?|[+-][1-9]?)?[ \t]*(?:#.*)?$/gm;
+
+// any case and spelling (`private_key`, `tls.key`, `private-key`), and camelCase (`privateKey`) whose capital is the tell
+const OUT_YAML_KEY = new RegExp(`^_*(?:${OUT_NAME}|${CRED_NAME})$`, 'i');
+const OUT_YAML_KEY_CAMEL = /^_*[a-z][A-Za-z0-9]{0,30}(?:Key|Token|Secret|Passwd|Password)$/;
 
 /**
  * The block under each OUT_YAML_BLOCK key as a cut, from its first line's text to its last line's end; the key line,
@@ -289,6 +309,7 @@ function yamlBlockCuts(text) {
   const cuts = [];
   OUT_YAML_BLOCK.lastIndex = 0;
   for (let head = OUT_YAML_BLOCK.exec(text); head !== null; head = OUT_YAML_BLOCK.exec(text)) {
+    if (!OUT_YAML_KEY.test(head[4]) && !OUT_YAML_KEY_CAMEL.test(head[4])) continue;
     // `$` stops before a `\r` too, so the key line runs to its own `\n` and a CRLF key line keeps both bytes
     let headEnd = text.indexOf('\n', head.index + head[0].length);
     if (headEnd === -1) headEnd = text.length;
@@ -389,7 +410,7 @@ export function redactOutbound(s) {
     /** @type {number[]} */
     const spans = [];
     narrowTracked({ text: part, from: null, to: null }, spans);
-    const blocks = /:[ \t]+[|>]/.test(part) ? yamlBlockCuts(part) : [];
+    const blocks = /:[ \t]+(?:[!&]\S*[ \t]+){0,2}[|>]/.test(part) ? yamlBlockCuts(part) : [];
     wideTracked(applyCuts({ text: part, from: null, to: null }, blocks, spans), spans);
     return markSpans(part, spans);
   }).join('');
