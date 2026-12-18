@@ -8,6 +8,8 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 ## [Unreleased]
 
+## [6.0.2] - 2026-12-18
+
 ### Fixed
 
 - **A credential no longer reaches the outside AI reviewer on a removed diff line, in a flag, or under an unusual key.**
@@ -1396,6 +1398,7 @@ longer reads the twelve per-role `model.*` keys, so move any you set to
   don't control with Cadence, check its `.planning/config.json` for a dotted
   key.
 
+[6.0.2]: https://github.com/crenshawdev/cadence/releases/tag/v6.0.2
 [6.0.1]: https://github.com/crenshawdev/cadence/releases/tag/v6.0.1
 [6.0.0]: https://github.com/crenshawdev/cadence/releases/tag/v6.0.0
 [5.1.2]: https://github.com/crenshawdev/cadence/releases/tag/v5.1.2
