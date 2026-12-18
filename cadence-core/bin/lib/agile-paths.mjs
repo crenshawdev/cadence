@@ -1,10 +1,11 @@
 // @ts-check
 // agile-paths.mjs - the one place that spells where the agile path keeps its files, so a planning store can move them later
-// pure: a planning root in, a path out, except storyRecordsDirs, which lists folders
+// pure: a planning root in, a path out, except storyRecordsDirs, which lists folders and gitJournalFile, which reads the file system for the git folder
 'use strict';
 
-import { lstatSync, readdirSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { byCodeUnit } from './text-util.mjs';
 
 const AGILE_DIR = 'agile';
@@ -208,9 +209,86 @@ export function oldCaptureFile(agile) {
   return join(agile, 'backlog.md');
 }
 
-/** The redo journal a locked write that spans files leaves while it runs; the next locked call finishes it. @param {string} agile */
+/** The redo journal a locked write that spans files leaves while it runs, where no git folder holds it (`gitJournalFile`); the next locked call finishes it. A git working tree with its git folder inside it writes one here too, but a locked call refuses it there and never replays it (`gitTreeWithoutJournal`). @param {string} agile */
 export function pendingFile(agile) {
   return join(agile, `pending${RECORD}`);
+}
+
+const INSIDE = Symbol('git folder inside its working tree');
+
+/** What a `.git` entry names for the working tree holding it: its git folder, `INSIDE` when that folder lies in the tree itself, or null when it names none. @param {string} holder the folder holding the entry @returns {string | null | typeof INSIDE} */
+function gitFolderOf(holder) {
+  const entry = join(holder, '.git');
+  // a folder inside the working tree is one a commit can put files in
+  const placed = (folder) => {
+    const [real, tree] = [realpathSync(folder), realpathSync(holder)];
+    return real === tree || real.startsWith(`${tree}${sep}`) ? INSIDE : folder;
+  };
+  try {
+    if (lstatSync(entry).isDirectory()) return entry;
+    if (statSync(entry).isDirectory()) return placed(entry);
+    // git strips every trailing CR and LF from the file and keeps a newline inside the folder's name
+    const text = readFileSync(entry, 'utf8').replace(/[\r\n]+$/, '');
+    if (!text.startsWith('gitdir: ') || text.length === 'gitdir: '.length) return null;
+    const folder = resolve(holder, text.slice('gitdir: '.length));
+    return statSync(folder).isDirectory() ? placed(folder) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Walks up from the agile folder for the git folder that holds its journal, and for a git working tree whose own git folder lies inside it.
+ * The first `.git` that names a git folder outside its tree is used; one that is unreadable, malformed or names a folder inside its own tree is skipped for an enclosing one.
+ * @param {string} agile @returns {{journal: string | null, inside: boolean}}
+ */
+function journalPlace(agile) {
+  const start = resolve(agile);
+  let inside = false;
+  for (let at = start; ; at = dirname(at)) {
+    const git = gitFolderOf(at);
+    if (git === INSIDE) inside = true;
+    else if (git !== null) {
+      const place = relative(at, start).split(sep).join('/');
+      return { journal: join(git, `cadence-agile-journal-${createHash('sha256').update(place).digest('hex').slice(0, 16)}${RECORD}`), inside: false };
+    }
+    if (dirname(at) === at) return { journal: null, inside };
+  }
+}
+
+/**
+ * Where the redo journal goes inside the working tree's git folder, or null when no git folder lies above the agile folder. Found by reading the file system, never by running git.
+ * The name carries the agile folder's place in the working tree, so two agile folders in one tree never share a journal.
+ * @param {string} agile @returns {string | null}
+ */
+export function gitJournalFile(agile) {
+  return journalPlace(agile).journal;
+}
+
+/** Whether the agile folder is in a git working tree that has no safe place for a journal, because its git folder lies inside the tree and a commit can put files there. @param {string} agile */
+export function gitTreeWithoutJournal(agile) {
+  const { journal, inside } = journalPlace(agile);
+  return journal === null && inside;
+}
+
+const TOP_RECORDS = Object.freeze(['backlog.json', 'rules.json', 'project.md', 'REQUIREMENTS.md', 'filed.md', 'declined.md']);
+
+/**
+ * Whether a path relative to the agile folder is one a record write may name: a top-level record, a story file, a sprint's record or retro, an epic's record or a release's record, exact in case.
+ * A `.` segment and either separator are normalized first; nothing else is accepted, so a journal can name no `.git` path and no file Cadence doesn't keep.
+ * @param {unknown} path
+ */
+export function isRecordPath(path) {
+  if (typeof path !== 'string') return false;
+  const parts = path.split(/[\\/]/).filter((seg) => seg !== '.');
+  if (parts.some((seg) => seg === '')) return false;
+  if (parts.length === 1) return TOP_RECORDS.includes(parts[0]);
+  if (parts.length === 2) return parts[0] === 'stories' && storyIdOfFile(parts[1]) !== null;
+  if (parts.length !== 3) return false;
+  const [dir, name, file] = parts;
+  if (dir === 'sprints') return sprintNumberOfDir(name) !== null && (file === `sprint${RECORD}` || file === `retro${RECORD}`);
+  if (dir === 'epics') return validEpicId(name) && file === `epic${RECORD}`;
+  return dir === 'releases' && tagSafeVersion(name) && file === `release${RECORD}`;
 }
 
 /** Where each epic's folder goes. @param {string} agile */
