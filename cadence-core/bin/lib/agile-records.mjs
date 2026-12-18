@@ -12,7 +12,7 @@ import {
   addItem, appendEntry, backlogProblem, captureItem, combineBacklogs, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
 } from './agile-backlog.mjs';
 import {
-  agileLockFile, backlogFile, epicFile, gitJournalFile, isRecordPath, landingFile, landingOutFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, backlogFile, epicFile, gitJournalFile, gitTreeWithoutJournal, isRecordPath, landingFile, landingOutFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
 import { CAPTURE_HEADINGS } from './capture-file.mjs';
@@ -385,35 +385,43 @@ function journalFile(agile) {
 /**
  * Every write of a journal made again in order, then the journal removed; each is a file's whole text, so a replay is safe to repeat.
  * The links are checked again right before each write, since a folder can become one after the journal was validated; a write that would land outside refuses and the journal stays.
- * @param {string} agile @param {{path: string, text: string}[]} writes @returns {Refused | null}
+ * `file` is the journal being applied: the one written or read, not one found again, so its name in a refusal and the file removed at the end are that same one.
+ * @param {string} agile @param {{path: string, text: string}[]} writes @param {string} file @returns {Refused | null}
  */
-export function applyJournal(agile, writes) {
+export function applyJournal(agile, writes, file) {
   for (const w of writes) {
     const swapped = linkInside(agile, w.path);
-    if (swapped) return no(`${journalFile(agile)} holds a write to ${JSON.stringify(w.path)} through ${swapped}, which is a link, so it was not made`, 'invalid-journal');
+    if (swapped) return no(`${file} holds a write to ${JSON.stringify(w.path)} through ${swapped}, which is a link, so it was not made`, 'invalid-journal');
     try {
       makeDir(dirname(join(agile, w.path)));
       const outside = realOutside(agile, w.path);
-      if (outside) return no(`${journalFile(agile)} holds a write to ${JSON.stringify(w.path)} whose folder is really ${outside}, outside the agile folder, so it was not made`, 'invalid-journal');
+      if (outside) return no(`${file} holds a write to ${JSON.stringify(w.path)} whose folder is really ${outside}, outside the agile folder, so it was not made`, 'invalid-journal');
       atomicWrite(join(agile, w.path), w.text);
     } catch (e) {
       // a file system that refuses a write is a refusal the call can say, not a throw out of every later locked call
-      return { ...no(`${journalFile(agile)} holds a write to ${JSON.stringify(w.path)} that the file system refused: ${/** @type {any} */ (e)?.message}`, 'invalid-journal'),
-        hint: `clear what stands in that path, or remove ${journalFile(agile)} if its writes are not wanted, then re-run` };
+      return { ...no(`${file} holds a write to ${JSON.stringify(w.path)} that the file system refused: ${/** @type {any} */ (e)?.message}`, 'invalid-journal'),
+        hint: `clear what stands in that path, or remove ${file} if its writes are not wanted, then re-run` };
     }
   }
-  unlinkFile(journalFile(agile));
+  unlinkFile(file);
   return null;
 }
 
 /** A journal left by a write that was interrupted is finished before anything else; null when none is there, else the refusal. @param {string} agile @returns {Refused | null} */
 function replayPending(agile) {
-  const file = journalFile(agile);
-  if (file !== pendingFile(agile)) {
+  const git = gitJournalFile(agile);
+  const file = git ?? pendingFile(agile);
+  // a git working tree with no safe place for a journal writes one at pendingFile, and a locked call never replays one found there
+  const walled = git === null && gitTreeWithoutJournal(agile);
+  if (git !== null || walled) {
     // a pending.json in the agile folder came with a commit or an older Cadence, not from this machine's own journal
     const stray = pendingFile(agile);
     let found = true;
     try { lstatSync(stray); } catch (e) { found = /** @type {any} */ (e)?.code !== 'ENOENT'; }
+    if (found && walled) {
+      return { ...no(`${stray} is in a repository that keeps its git folder inside its working tree, so it is never replayed`, 'invalid-journal'),
+        hint: `this repository keeps its git folder inside its working tree, so a journal in ${stray} can't be told from one a commit brought; look at it, remove it, and re-run; nothing was written` };
+    }
     if (found) {
       return { ...no(`${stray} is not where this machine keeps its journal, so it is never replayed`, 'invalid-journal'),
         hint: `look at ${stray}, remove it, and re-run; nothing was written` };
@@ -430,7 +438,7 @@ function replayPending(agile) {
   }
   const bad = journalProblem(agile, rec);
   if (bad) return no(`${file} ${bad}`, 'invalid-journal');
-  return applyJournal(agile, rec.writes);
+  return applyJournal(agile, rec.writes, file);
 }
 
 /**
@@ -454,8 +462,9 @@ export function writeTogether(agile, writes) {
   const bad = journalProblem(agile, journal);
   if (bad) return no(`the writes ${bad}`, 'invalid-journal');
   makeDir(agile);
-  atomicWrite(journalFile(agile), `${JSON.stringify(journal, null, 2)}\n`);
-  return applyJournal(agile, journal.writes) ?? { ok: /** @type {const} */ (true) };
+  const file = journalFile(agile);
+  atomicWrite(file, `${JSON.stringify(journal, null, 2)}\n`);
+  return applyJournal(agile, journal.writes, file) ?? { ok: /** @type {const} */ (true) };
 }
 
 /** A record's epic reads valid, or the refusal naming it. @param {string} agile @param {string} epic @returns {Refused | null} */
@@ -1600,10 +1609,10 @@ export function carryUnwritable(agile, files) {
   return null;
 }
 
-/** Whether a path segment is one git itself refuses as `.git`: its spelling with the HFS+ ignorable characters dropped, `git~1` (NTFS's short name for it), or a name that opens an NTFS stream on it. @param {string} seg */
+/** Whether a path segment is one git itself refuses as `.git` (its `is_ntfs_dotgit`): `.git` or `git~1` after the HFS+ ignorable characters are dropped and case is folded, then any dots and spaces, then the end or a `:` that opens an NTFS stream. @param {string} seg */
 function gitSegment(seg) {
-  const bare = seg.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase().replace(/[. ]+$/, '');
-  return bare === '.git' || seg.toLowerCase().replace(/[. ]+$/, '') === 'git~1' || seg.toLowerCase().startsWith('.git:');
+  const bare = seg.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase();
+  return /^(\.git|git~1)[. ]*(:|$)/.test(bare);
 }
 
 /**
@@ -1611,7 +1620,7 @@ function gitSegment(seg) {
  * @param {{path: string}[]} files @returns {Refused | null}
  */
 export function carryReserved(files) {
-  const own = files.filter((f) => /^sprints\/[^/]+\/landing\.json(\/|$)/.test(f.path) || /^pending\.json(\/|$)/.test(f.path)).map((f) => f.path);
+  const own = files.filter((f) => /^sprints\/[^/]+\/landing\.json(\/|$)/i.test(f.path) || /^pending\.json(\/|$)/i.test(f.path)).map((f) => f.path);
   const dotGit = files.filter((f) => f.path.split(/[\\/]/).some(gitSegment)).map((f) => f.path);
   if (own.length === 0 && dotGit.length === 0) return null;
   const said = [];

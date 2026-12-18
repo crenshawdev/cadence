@@ -209,12 +209,14 @@ export function oldCaptureFile(agile) {
   return join(agile, 'backlog.md');
 }
 
-/** The redo journal a locked write that spans files leaves while it runs, where no git folder holds it (`gitJournalFile`); the next locked call finishes it. @param {string} agile */
+/** The redo journal a locked write that spans files leaves while it runs, where no git folder holds it (`gitJournalFile`); the next locked call finishes it. A git working tree with its git folder inside it writes one here too, but a locked call refuses it there and never replays it (`gitTreeWithoutJournal`). @param {string} agile */
 export function pendingFile(agile) {
   return join(agile, `pending${RECORD}`);
 }
 
-/** The git folder a `.git` entry names for the working tree holding it, or null: a folder, or a `gitdir:` file naming one outside that tree. @param {string} holder the folder holding the entry */
+const INSIDE = Symbol('git folder inside its working tree');
+
+/** What a `.git` entry names for the working tree holding it: its git folder, `INSIDE` when that folder lies in the tree itself, or null when it names none. @param {string} holder the folder holding the entry @returns {string | null | typeof INSIDE} */
 function gitFolderOf(holder) {
   const entry = join(holder, '.git');
   try {
@@ -226,28 +228,44 @@ function gitFolderOf(holder) {
     if (!statSync(folder).isDirectory()) return null;
     // a folder inside the working tree is one a commit can put files in
     const [real, tree] = [realpathSync(folder), realpathSync(holder)];
-    return real === tree || real.startsWith(`${tree}${sep}`) ? null : folder;
+    return real === tree || real.startsWith(`${tree}${sep}`) ? INSIDE : folder;
   } catch {
     return null;
   }
 }
 
 /**
+ * Walks up from the agile folder for the git folder that holds its journal, and for a git working tree whose own git folder lies inside it.
+ * The first `.git` that names a git folder outside its tree is used; one that is unreadable, malformed or names a folder inside its own tree is skipped for an enclosing one.
+ * @param {string} agile @returns {{journal: string | null, inside: boolean}}
+ */
+function journalPlace(agile) {
+  const start = resolve(agile);
+  let inside = false;
+  for (let at = start; ; at = dirname(at)) {
+    const git = gitFolderOf(at);
+    if (git === INSIDE) inside = true;
+    else if (git !== null) {
+      const place = relative(at, start).split(sep).join('/');
+      return { journal: join(git, `cadence-agile-journal-${createHash('sha256').update(place).digest('hex').slice(0, 16)}${RECORD}`), inside: false };
+    }
+    if (dirname(at) === at) return { journal: null, inside };
+  }
+}
+
+/**
  * Where the redo journal goes inside the working tree's git folder, or null when no git folder lies above the agile folder. Found by reading the file system, never by running git.
- * The first `.git` that names a git folder is used; one that is unreadable, malformed or names a folder inside its own working tree is skipped for an enclosing one.
  * The name carries the agile folder's place in the working tree, so two agile folders in one tree never share a journal.
  * @param {string} agile @returns {string | null}
  */
 export function gitJournalFile(agile) {
-  const start = resolve(agile);
-  for (let at = start; ; at = dirname(at)) {
-    const git = gitFolderOf(at);
-    if (git !== null) {
-      const place = relative(at, start).split(sep).join('/');
-      return join(git, `cadence-agile-journal-${createHash('sha256').update(place).digest('hex').slice(0, 16)}${RECORD}`);
-    }
-    if (dirname(at) === at) return null;
-  }
+  return journalPlace(agile).journal;
+}
+
+/** Whether the agile folder is in a git working tree that has no safe place for a journal, because its git folder lies inside the tree and a commit can put files there. @param {string} agile */
+export function gitTreeWithoutJournal(agile) {
+  const { journal, inside } = journalPlace(agile);
+  return journal === null && inside;
 }
 
 const TOP_RECORDS = Object.freeze(['backlog.json', 'rules.json', 'project.md', 'REQUIREMENTS.md', 'filed.md', 'declined.md']);
