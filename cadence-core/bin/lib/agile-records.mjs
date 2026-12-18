@@ -12,7 +12,7 @@ import {
   addItem, appendEntry, backlogProblem, captureItem, combineBacklogs, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
 } from './agile-backlog.mjs';
 import {
-  agileLockFile, backlogFile, epicFile, landingFile, landingOutFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
+  agileLockFile, backlogFile, epicFile, gitJournalFile, landingFile, landingOutFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
   storyRecord, validEpicId, validItemId, validSprintNumber, validStoryId,
 } from './agile-paths.mjs';
 import { CAPTURE_HEADINGS } from './capture-file.mjs';
@@ -372,6 +372,11 @@ function realOutside(agile, path) {
   return parent === home || parent.startsWith(`${home}${sep}`) ? null : parent;
 }
 
+/** Where this agile folder's redo journal is: inside the working tree's git folder when there is one, where no commit can put a file, else beside the records. @param {string} agile */
+function journalFile(agile) {
+  return gitJournalFile(agile) ?? pendingFile(agile);
+}
+
 /**
  * Every write of a journal made again in order, then the journal removed; each is a file's whole text, so a replay is safe to repeat.
  * The links are checked again right before each write, since a folder can become one after the journal was validated; a write that would land outside refuses and the journal stays.
@@ -380,25 +385,35 @@ function realOutside(agile, path) {
 export function applyJournal(agile, writes) {
   for (const w of writes) {
     const swapped = linkInside(agile, w.path);
-    if (swapped) return no(`${pendingFile(agile)} holds a write to ${JSON.stringify(w.path)} through ${swapped}, which is a link, so it was not made`, 'invalid-journal');
+    if (swapped) return no(`${journalFile(agile)} holds a write to ${JSON.stringify(w.path)} through ${swapped}, which is a link, so it was not made`, 'invalid-journal');
     try {
       makeDir(dirname(join(agile, w.path)));
       const outside = realOutside(agile, w.path);
-      if (outside) return no(`${pendingFile(agile)} holds a write to ${JSON.stringify(w.path)} whose folder is really ${outside}, outside the agile folder, so it was not made`, 'invalid-journal');
+      if (outside) return no(`${journalFile(agile)} holds a write to ${JSON.stringify(w.path)} whose folder is really ${outside}, outside the agile folder, so it was not made`, 'invalid-journal');
       atomicWrite(join(agile, w.path), w.text);
     } catch (e) {
       // a file system that refuses a write is a refusal the call can say, not a throw out of every later locked call
-      return { ...no(`${pendingFile(agile)} holds a write to ${JSON.stringify(w.path)} that the file system refused: ${/** @type {any} */ (e)?.message}`, 'invalid-journal'),
-        hint: `clear what stands in that path, or remove ${pendingFile(agile)} if its writes are not wanted, then re-run` };
+      return { ...no(`${journalFile(agile)} holds a write to ${JSON.stringify(w.path)} that the file system refused: ${/** @type {any} */ (e)?.message}`, 'invalid-journal'),
+        hint: `clear what stands in that path, or remove ${journalFile(agile)} if its writes are not wanted, then re-run` };
     }
   }
-  unlinkFile(pendingFile(agile));
+  unlinkFile(journalFile(agile));
   return null;
 }
 
 /** A journal left by a write that was interrupted is finished before anything else; null when none is there, else the refusal. @param {string} agile @returns {Refused | null} */
 function replayPending(agile) {
-  const file = pendingFile(agile);
+  const file = journalFile(agile);
+  if (file !== pendingFile(agile)) {
+    // a pending.json in the agile folder came with a commit or an older Cadence, not from this machine's own journal
+    const stray = pendingFile(agile);
+    let found = true;
+    try { lstatSync(stray); } catch (e) { found = /** @type {any} */ (e)?.code !== 'ENOENT'; }
+    if (found) {
+      return { ...no(`${stray} is not where this machine keeps its journal, so it is never replayed`, 'invalid-journal'),
+        hint: `look at ${stray}, remove it, and re-run; nothing was written` };
+    }
+  }
   let st;
   try { st = lstatSync(file); } catch (e) {
     return /** @type {any} */ (e)?.code === 'ENOENT' ? null : no(`${file} can't be read: ${/** @type {any} */ (e)?.message}`, 'invalid-journal');
@@ -434,7 +449,7 @@ export function writeTogether(agile, writes) {
   const bad = journalProblem(agile, journal);
   if (bad) return no(`the writes ${bad}`, 'invalid-journal');
   makeDir(agile);
-  atomicWrite(pendingFile(agile), `${JSON.stringify(journal, null, 2)}\n`);
+  atomicWrite(journalFile(agile), `${JSON.stringify(journal, null, 2)}\n`);
   return applyJournal(agile, journal.writes) ?? { ok: /** @type {const} */ (true) };
 }
 
