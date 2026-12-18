@@ -277,9 +277,12 @@ function wideTracked(t, spans) {
 }
 
 // a YAML block under a credential name (`PRIVATE_KEY: |`, `>-`): the wide rules take the `|` as the value and let the
-// block cross, so config text loses the block first; any case, since `private_key: |` holds the same PEM
-const OUT_YAML_BLOCK = new RegExp(`^([+ -]?)([ \\t]*(?:-[ \\t]+)?)(?:${OUT_NAME})[ \\t]*:[ \\t]+[|>][+-]?[ \\t]*(?:#.*)?$`,
-  'gim');
+// block cross, so config text loses the block first. This finds every block key; OUT_YAML_KEY says which are credentials.
+const OUT_YAML_BLOCK = /^([+ -]?)([ \t]*(?:-[ \t]+)?)(["']?)([^\s:"'#]+)\3[ \t]*:[ \t]+[|>][+-]?[ \t]*(?:#.*)?$/gm;
+
+// any case and spelling (`private_key`, `tls.key`, `private-key`), and camelCase (`privateKey`) whose capital is the tell
+const OUT_YAML_KEY = new RegExp(`^_*(?:${OUT_NAME}|${CRED_NAME})$`, 'i');
+const OUT_YAML_KEY_CAMEL = /^_*[a-z][A-Za-z0-9]{0,30}(?:Key|Token|Secret|Passwd|Password)$/;
 
 /**
  * The block under each OUT_YAML_BLOCK key as a cut, from its first line's text to its last line's end; the key line,
@@ -292,6 +295,7 @@ function yamlBlockCuts(text) {
   const cuts = [];
   OUT_YAML_BLOCK.lastIndex = 0;
   for (let head = OUT_YAML_BLOCK.exec(text); head !== null; head = OUT_YAML_BLOCK.exec(text)) {
+    if (!OUT_YAML_KEY.test(head[4]) && !OUT_YAML_KEY_CAMEL.test(head[4])) continue;
     // `$` stops before a `\r` too, so the key line runs to its own `\n` and a CRLF key line keeps both bytes
     let headEnd = text.indexOf('\n', head.index + head[0].length);
     if (headEnd === -1) headEnd = text.length;
