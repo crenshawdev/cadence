@@ -97,6 +97,15 @@ const CRED_PAIR_UPPER = new RegExp(
   `${CRED_START}["']?[A-Z][A-Z0-9]{0,30}(?:PASSWORD|PASSWD|SECRET|TOKEN)["']?`
   + `\\s*[:=]\\s*${CRED_VALUE}`, 'g');
 
+// 7. a `--name=value` flag: the shell ends its value at whitespace only, so `--password=a,b` goes whole, and an empty
+// `--token=` keeps the next argument; the name is checked apart so `--monkey=1` crosses
+const CRED_FLAG = /(?<![A-Za-z0-9_.-])(--)([A-Za-z0-9_][A-Za-z0-9_.-]{0,62})=((?:"[^"]*"|'[^']*'|[^\s"']\S*)?)/g;
+
+/** @param {string} name @returns {boolean} */
+function isCredentialName(name) {
+  return OUT_YAML_KEY.test(name) || OUT_YAML_KEY_CAMEL.test(name);
+}
+
 /**
  * `s` with every credential-shaped span replaced by `<redacted>`: name, separator and value, never the value alone.
  * Everything else is byte-identical, including a bare credential word with no value.
@@ -107,6 +116,7 @@ const CRED_PAIR_UPPER = new RegExp(
 export function redactCredentials(s) {
   return String(s)
     .replace(AUTH_SCHEME, MARK)
+    .replace(CRED_FLAG, (m, dashes, name) => (isCredentialName(name) ? dashes + MARK : m))
     .replace(CRED_PAIR, MARK)
     .replace(CRED_PAIR_CAMEL, MARK)
     .replace(CRED_PAIR_UPPER, MARK);
@@ -270,7 +280,9 @@ function wideTracked(t, spans) {
     t = replaceTracked(t, SCHEME_USERINFO_CUT, (m) => [m[1].length, m[0].length], spans, last);
   }
   if (t.text.indexOf(':', last) !== -1) t = replaceTracked(t, BARE_USERINFO_CUT, (m) => [0, m[0].length], spans, last);
-  for (const re of [AUTH_SCHEME, CRED_PAIR, CRED_PAIR_CAMEL, CRED_PAIR_UPPER]) {
+  t = replaceTracked(t, AUTH_SCHEME, (m) => [0, m[0].length], spans);
+  t = replaceTracked(t, CRED_FLAG, (m) => (isCredentialName(m[2]) ? [m[1].length, m[0].length] : null), spans);
+  for (const re of [CRED_PAIR, CRED_PAIR_CAMEL, CRED_PAIR_UPPER]) {
     t = replaceTracked(t, re, (m) => [0, m[0].length], spans);
   }
   return t;
@@ -278,7 +290,9 @@ function wideTracked(t, spans) {
 
 // a YAML block under a credential name (`PRIVATE_KEY: |`, `>-`): the wide rules take the `|` as the value and let the
 // block cross, so config text loses the block first. This finds every block key; OUT_YAML_KEY says which are credentials.
-const OUT_YAML_BLOCK = /^([+ -]?)([ \t]*(?:-[ \t]+)?)(["']?)([^\s:"'#]+)\3[ \t]*:[ \t]+[|>][+-]?[ \t]*(?:#.*)?$/gm;
+// a header may carry an anchor or a tag (`&pem`, `!!binary`) and an indentation indicator either side of the chomp
+const OUT_YAML_BLOCK =
+  /^([+ -]?)([ \t]*(?:-[ \t]+)?)(["']?)([^\s:"'#]+)\3[ \t]*:[ \t]+(?:[!&]\S*[ \t]+){0,2}[|>](?:[1-9][+-]?|[+-][1-9]?)?[ \t]*(?:#.*)?$/gm;
 
 // any case and spelling (`private_key`, `tls.key`, `private-key`), and camelCase (`privateKey`) whose capital is the tell
 const OUT_YAML_KEY = new RegExp(`^_*(?:${OUT_NAME}|${CRED_NAME})$`, 'i');
@@ -396,7 +410,7 @@ export function redactOutbound(s) {
     /** @type {number[]} */
     const spans = [];
     narrowTracked({ text: part, from: null, to: null }, spans);
-    const blocks = /:[ \t]+[|>]/.test(part) ? yamlBlockCuts(part) : [];
+    const blocks = /:[ \t]+(?:[!&]\S*[ \t]+){0,2}[|>]/.test(part) ? yamlBlockCuts(part) : [];
     wideTracked(applyCuts({ text: part, from: null, to: null }, blocks, spans), spans);
     return markSpans(part, spans);
   }).join('');
