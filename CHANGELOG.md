@@ -8,6 +8,15 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 ## [Unreleased]
 
+### Fixed
+
+- **A credential no longer reaches the outside AI reviewer on a removed diff line, in a flag, or under an unusual key.**
+  Text sent to the reviewer now loses the value on a removed line such as `-password: v`, in a `--password=` or
+  `--token=` flag, and under npm's `_authToken`, `_password` and `_auth` keys in `.npmrc`. A YAML block under a dotted,
+  hyphenated, camelCase or quoted credential key, such as `tls.key`, `private-key`, `privateKey` or `"private_key"`,
+  loses its block too. Words that only look like credentials, such as `monkey=1` and `git --no-verify`, still cross
+  unchanged.
+
 ## [6.0.1] - 2026-12-16
 
 ### Added
