@@ -1564,14 +1564,24 @@ export function carryUnwritable(agile, files) {
   return null;
 }
 
+/** Whether a path segment is one git itself refuses as `.git`: its spelling with the HFS+ ignorable characters dropped, `git~1` (NTFS's short name for it), or a name that opens an NTFS stream on it. @param {string} seg */
+function gitSegment(seg) {
+  const bare = seg.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase().replace(/[. ]+$/, '');
+  return bare === '.git' || seg.toLowerCase().replace(/[. ]+$/, '') === 'git~1' || seg.toLowerCase().startsWith('.git:');
+}
+
 /**
- * The refusal for a carry that names the landing's working file or the redo journal, or null. The gate asks it before the merge, so the refusal is never made after one.
+ * The refusal for a carry that names the landing's working file, the redo journal or a path with a `.git` segment in any spelling git refuses, or null. The gate asks it before the merge, so the refusal is never made after one.
  * @param {{path: string}[]} files @returns {Refused | null}
  */
 export function carryReserved(files) {
   const own = files.filter((f) => /^sprints\/[^/]+\/landing\.json(\/|$)/.test(f.path) || /^pending\.json(\/|$)/.test(f.path)).map((f) => f.path);
-  if (own.length === 0) return null;
-  return { ...no(`the sprint's branch holds ${own.join(', ')}, which the script keeps for itself`, 'carry-reserved'), hint: 'the landing never carries those; nothing was merged' };
+  const dotGit = files.filter((f) => f.path.split(/[\\/]/).some(gitSegment)).map((f) => f.path);
+  if (own.length === 0 && dotGit.length === 0) return null;
+  const said = [];
+  if (own.length) said.push(`the sprint's branch holds ${own.join(', ')}, which the script keeps for itself`);
+  if (dotGit.length) said.push(`the sprint's branch holds ${dotGit.join(', ')}, and a .git folder is never carried`);
+  return { ...no(said.join('; '), 'carry-reserved'), hint: 'the landing never carries those; nothing was merged' };
 }
 
 /**
