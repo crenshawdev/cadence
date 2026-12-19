@@ -257,3 +257,14 @@ jobs:
           OUT="$(node "$INSTALL/cadence-core/bin/config.mjs" get workflow.plan_check)"
           echo "$OUT"
           echo "$OUT" | node -e "process.exit(JSON.parse(require('fs').readFileSync(0, 'utf8')).ok === true ? 0 : 1)"
+
+  storage:
+    # The storage program's own tests, on the runner's stable Rust. The fetch needs the network; the tests then run offline
+    # against the locked crates. It needs neither the tests clone nor the docs clone. ST-45 adds Mac and Windows.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fetch --locked --manifest-path storage/Cargo.toml
+      - run: cargo test --offline --locked --manifest-path storage/Cargo.toml
