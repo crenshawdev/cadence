@@ -113,8 +113,22 @@ fn save_backlog(tx: &Transaction, project: i64, b: &Backlog) -> Result<(), Refus
     for item in &b.items {
         item_rows.insert(item.number, save_item(tx, project, rows.get(&item.number).copied(), item)?);
     }
+    // the kept entries' own ranks, handed out in the requested order, so an unchanged save moves nothing past an entry this version can't read
+    let mut pool: Vec<i64> = Vec::new();
+    for number in &b.order {
+        if let Some(id) = entries.get(number) {
+            pool.push(tx.query_row("SELECT rank FROM backlog_entry WHERE id = ?1", params![id], |r| r.get(0))?);
+        }
+    }
+    pool.sort_unstable();
+    // extra entries go above every rank the project holds, the entries with no item included
+    let top: i64 = tx.query_row("SELECT coalesce(max(rank), 0) FROM backlog_entry WHERE project_id = ?1", params![project], |r| r.get(0))?;
+    let mut above = top;
     for (at, number) in b.order.iter().enumerate() {
-        let rank = at as i64 + 1;
+        let rank = pool.get(at).copied().unwrap_or_else(|| {
+            above += 1;
+            above
+        });
         match entries.get(number) {
             Some(id) => tx.execute("UPDATE backlog_entry SET rank = ?2 WHERE id = ?1", params![id, rank])?,
             None => tx.execute(

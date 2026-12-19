@@ -39,9 +39,32 @@ pub fn open_for_save() -> Result<Connection, Refusal> {
             "make that folder writable, or fix the path, and run the command again; nothing was saved".to_string(),
         )
     })?;
-    open(
-        &dir.join("cadence.db"),
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    let path = dir.join("cadence.db");
+    make_private(&path)?;
+    open(&path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+}
+
+/// On Unix a database this program creates is the owner's alone from the moment it exists; one already there keeps its mode.
+#[cfg(unix)]
+fn make_private(path: &Path) -> Result<(), Refusal> {
+    use std::os::unix::fs::OpenOptionsExt;
+    match fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(unreachable_db(path, &e)),
+    }
+}
+
+#[cfg(not(unix))]
+fn make_private(_path: &Path) -> Result<(), Refusal> {
+    Ok(())
+}
+
+fn unreachable_db(path: &Path, why: &dyn std::fmt::Display) -> Refusal {
+    Refusal::new(
+        "database-error",
+        format!("the database {} can't be used: {why}", path.display()),
+        "make sure that path is a file this user can read and write, and run the command again; nothing was changed".to_string(),
     )
 }
 
@@ -49,8 +72,12 @@ pub fn open_for_save() -> Result<Connection, Refusal> {
 /// because SQLite can't recover from a killed save on a read-only connection.
 pub fn open_for_read() -> Result<Option<Connection>, Refusal> {
     let path = data_dir()?.join("cadence.db");
-    if !path.is_file() {
-        return Ok(None);
+    // only a file that isn't there means nothing was saved; any other failed lookup is a refusal
+    match fs::metadata(&path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Err(unreachable_db(&path, &"it exists but is not a file")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(unreachable_db(&path, &e)),
     }
     let conn = open(&path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     let held: i64 = conn.query_row(

@@ -90,6 +90,11 @@ fn an_epic_two_items_and_their_order_come_back_the_same_in_later_runs() {
     // the backlog comes first in the request, and its item still finds the epic saved beside it
     h.save(json!([{"kind": "backlog", "record": backlog}, saved_epic]));
     assert!(h.db().is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(h.db()).unwrap().permissions().mode() & 0o777, 0o600, "the owner alone reads and writes the database");
+    }
 
     assert_eq!(h.read(&["epic", "E-02"]), saved_epic["record"]);
     assert_eq!(h.read(&["backlog"]), backlog);
@@ -112,16 +117,28 @@ fn a_database_with_a_table_and_columns_the_program_does_not_know_keeps_what_they
          UPDATE item SET flag = 'flagged' WHERE number = 1;
          ALTER TABLE backlog_entry ADD COLUMN pin TEXT;
          UPDATE backlog_entry SET pin = 'pinned' WHERE item_id = (SELECT id FROM item WHERE number = 2);
-         INSERT INTO backlog_entry (project_id, rank, item_id, pin) VALUES (1, 99, NULL, 'no item');",
+         UPDATE backlog_entry SET rank = 3 WHERE item_id = (SELECT id FROM item WHERE number = 2);
+         INSERT INTO backlog_entry (project_id, rank, item_id, pin) VALUES (1, 2, NULL, 'no item');",
     )
     .unwrap();
     drop(db);
+
+    // the entry with no item sits between the two items, and a save never moves an item past it unless the order asks
+    let ranked = || {
+        let db = Connection::open(h.db()).unwrap();
+        let mut stmt = db.prepare("SELECT coalesce(i.number, 0), b.rank FROM backlog_entry b LEFT JOIN item i ON i.id = b.item_id ORDER BY b.rank, b.id").unwrap();
+        stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap().map(|r| r.unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(ranked(), vec![(1, 1), (0, 2), (2, 3)]);
+    h.save(json!([{"kind": "backlog", "record": {"order": ["BL-1", "BL-2"], "items": [item("BL-1", "E-02", "First"), item("BL-2", "", "Second")]}}]));
+    assert_eq!(ranked(), vec![(1, 1), (0, 2), (2, 3)]);
 
     let changed = json!({"order": ["BL-2", "BL-1"], "items": [item("BL-1", "E-02", "First, changed"), item("BL-2", "", "Second")]});
     h.save(json!([{"kind": "backlog", "record": changed}, epic("E-02", "done")]));
 
     assert_eq!(h.read(&["backlog"]), changed);
     assert_eq!(h.read(&["epic", "E-02"])["status"], "done");
+    assert_eq!(ranked(), vec![(2, 1), (0, 2), (1, 3)]);
 
     let db = Connection::open(h.db()).unwrap();
     let one = |sql: &str| db.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
@@ -129,6 +146,19 @@ fn a_database_with_a_table_and_columns_the_program_does_not_know_keeps_what_they
     assert_eq!(one("SELECT flag FROM item WHERE number = 1"), "flagged");
     assert_eq!(one("SELECT pin FROM backlog_entry WHERE item_id = (SELECT id FROM item WHERE number = 2)"), "pinned");
     assert_eq!(one("SELECT pin FROM backlog_entry WHERE item_id IS NULL"), "no item");
+}
+
+#[test]
+fn a_database_that_cannot_be_reached_is_refused_and_not_read_as_empty() {
+    let h = Home::new("unreadable");
+    let db = h.db();
+    fs::create_dir_all(&db).unwrap(); // cadence.db is a folder
+    for args in [&["read", "backlog"][..], &["read", "epic", "E-01"][..]] {
+        let (code, answer, _) = h.run(args, "");
+        assert_eq!((code, &answer["ok"], &answer["reason"]), (1, &json!(false), &json!("database-error")), "{args:?}: {answer}");
+        says(&answer, "detail", &[db.to_str().unwrap(), "not a file"]);
+        assert!(answer["hint"].as_str().is_some_and(|s| !s.is_empty()), "{answer}");
+    }
 }
 
 #[test]
