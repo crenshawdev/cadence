@@ -36,7 +36,7 @@ impl From<rusqlite::Error> for Refusal {
     }
 }
 
-const USAGE: &str = "cadence-storage [--dir <folder>] save | read epic <E-NN> | read backlog | next-id item | next-id epic";
+const USAGE: &str = "cadence-storage [--dir <folder>] save | read epic <E-NN> | read backlog";
 
 fn bad_arguments(detail: String) -> Refusal {
     Refusal::new("bad-arguments", detail, format!("run one of: {USAGE}; nothing was saved"))
@@ -76,7 +76,6 @@ fn run(args: Vec<String>) -> Result<Value, Refusal> {
         }
         ["read", "epic", id] => backlog::read_epic(dir, id),
         ["read", "backlog"] => backlog::read_backlog(dir),
-        ["next-id", kind @ ("item" | "epic")] => backlog::next_id(dir, kind),
         [] => Err(bad_arguments("no command was given".to_string())),
         other => Err(bad_arguments(format!("`{}` is not a command this program knows", other.join(" ")))),
     }

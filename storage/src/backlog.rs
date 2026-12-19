@@ -326,26 +326,3 @@ pub fn read_backlog(dir: Option<&str>) -> Result<Value, Refusal> {
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({"ok": true, "record": {"order": order, "items": items}}))
 }
-
-/// The next ID of a kind for the project, given out and counted as used in one immediate transaction.
-pub fn next_id(dir: Option<&str>, kind: &str) -> Result<Value, Refusal> {
-    let (name, spell): (&str, fn(i64) -> String) = match kind {
-        "item" => ("item", records::item_id),
-        "epic" => ("epic", records::epic_id),
-        _ => unreachable!("main hands over only item or epic"),
-    };
-    let folder = db::project_folder(dir)?;
-    let mut conn = db::open_for_save()?;
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute_batch(db::SCHEMA)?;
-    let project = db::ensure_project(&tx, &folder)?;
-    let Some(number) = db::take_next(&tx, project, name, records::MAX_NUMBER as i64)? else {
-        return Err(Refusal::new(
-            "counter-exhausted",
-            format!("this project has already used {name} number {}, the largest that can be counted exactly, so no new {name} can be numbered", records::MAX_NUMBER),
-            format!("keep working with the {name}s already numbered, or report it, since normal use never gets here; nothing was changed"),
-        ));
-    };
-    tx.commit()?;
-    Ok(json!({"ok": true, "id": spell(number)}))
-}

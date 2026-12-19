@@ -196,6 +196,9 @@ fn bad_arguments_and_input_that_is_not_json_are_refused_whole() {
         (vec!["--dir", "a", "--dir", "b", "save"], "{}", "bad-arguments"),
         (vec!["read", "epic"], "", "bad-arguments"),
         (vec!["read", "backlog", "extra"], "", "bad-arguments"),
+        (vec!["next-id"], "", "bad-arguments"),
+        (vec!["next-id", "item"], "", "bad-arguments"),
+        (vec!["next-id", "epic"], "", "bad-arguments"),
         (vec!["save"], "this is not json", "bad-input"),
         (vec!["save"], "", "bad-input"),
         (vec!["save"], "[]", "bad-input"),
@@ -215,6 +218,10 @@ fn bad_arguments_and_input_that_is_not_json_are_refused_whole() {
         assert_eq!(stderr, "", "{args:?}");
     }
     assert!(!h.home.join(".claude").exists(), "a refused call makes no database");
+    // next-id is refused as any command the program doesn't know, with no message of its own
+    let (_, answer, _) = h.run(&["next-id", "item"], "");
+    says(&answer, "detail", &["`next-id item` is not a command this program knows"]);
+    assert!(!answer["hint"].as_str().unwrap().contains("next-id"), "{answer}");
 }
 
 impl Home {
@@ -328,12 +335,6 @@ fn an_item_left_out_of_the_order_keeps_its_record() {
 }
 
 impl Home {
-    fn next_id(&self, kind: &str) -> Value {
-        let (code, answer, _) = self.run(&["next-id", kind], "");
-        assert_eq!((code, &answer["ok"]), (0, &json!(true)), "{answer}");
-        answer["id"].clone()
-    }
-
     fn backlog_of(items: &[Value]) -> Value {
         let order: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
         json!(put(&order, items))
@@ -345,9 +346,13 @@ fn a_dropped_items_number_is_never_given_again() {
     let h = Home::new("next-after-drop");
     h.save(Home::backlog_of(&[item("BL-1", "", "First"), item("BL-2", "", "Second")]));
     h.save(Home::backlog_of(&[item("BL-1", "", "First")]));
-    assert_eq!(h.next_id("item"), "BL-3");
-    assert_eq!(h.next_id("item"), "BL-4");
-    assert_eq!(h.next_id("epic"), "E-01");
+    assert_eq!(h.save(json!([new_item_record("Third")])), json!(["BL-3"]));
+    assert_eq!(h.save(json!([new_item_record("Fourth")])), json!(["BL-4"]));
+    assert_eq!(h.save(json!([new_epic_record("First epic")])), json!(["E-01"]));
+    // the dropped item keeps its record, out of the order
+    let (order, items) = read_back(&h);
+    assert_eq!(order, vec![json!("BL-1"), json!("BL-3"), json!("BL-4")]);
+    assert_eq!(items.iter().map(|i| i["id"].clone()).collect::<Vec<_>>(), vec![json!("BL-1"), json!("BL-2"), json!("BL-3"), json!("BL-4")]);
 }
 
 #[test]
@@ -368,26 +373,25 @@ fn two_projects_each_hold_their_own_first_item() {
     assert_eq!(code, 0);
     assert_eq!(answer["record"]["items"][0]["name"], "In the other project");
 
-    assert_eq!(h.next_id("item"), "BL-2");
-    let (code, answer, _) = h.run_in(&other, &["next-id", "item"], "");
-    assert_eq!((code, &answer["id"]), (0, &json!("BL-2")));
-}
-
-#[test]
-fn the_first_id_on_a_fresh_machine_is_recorded_as_used() {
-    let h = Home::new("fresh-next");
-    assert_eq!(h.next_id("item"), "BL-1");
-    assert!(h.db().is_file());
-    assert_eq!(h.next_id("item"), "BL-2");
+    // each project counts its own: the next new item in either is BL-2
+    assert_eq!(h.save(json!([new_item_record("Second in the first project")])), json!(["BL-2"]));
+    let request = json!({"records": [new_item_record("Second in the other project")]}).to_string();
+    let (code, answer, _) = h.run_in(&other, &["save"], &request);
+    assert_eq!((code, answer), (0, json!({"ok": true, "ids": ["BL-2"]})));
 }
 
 #[test]
 fn a_counter_at_the_largest_number_gives_out_no_more() {
     let h = Home::new("counter-limit");
     h.save(Home::backlog_of(&[item("BL-9007199254740991", "", "Last")]));
-    let (code, answer, _) = h.run(&["next-id", "item"], "");
-    assert_eq!((code, &answer["reason"]), (1, &json!("counter-exhausted")));
-    says(&answer, "hint", &["nothing was changed"]);
+    let answer = h.refused(json!([new_item_record("One too many")]));
+    assert_eq!(answer["reason"], "counter-exhausted");
+    says(&answer, "detail", &["9007199254740991", "no new item can be numbered"]);
+    says(&answer, "hint", &["nothing from this call was saved"]);
+    // a new epic numbered before the refusal is given back with it
+    h.refused(json!([new_epic_record("N"), new_item_record("One too many")]));
+    let (code, answer, _) = h.run(&["read", "epic", "E-01"], "");
+    assert_eq!((code, &answer["reason"]), (1, &json!("no-record")));
     let past = json!({"records": Home::backlog_of(&[item("BL-9007199254740992", "", "Past")])}).to_string();
     let (code, answer, _) = h.run(&["save"], &past);
     assert_eq!((code, &answer["reason"]), (1, &json!("invalid-record")));
@@ -508,39 +512,12 @@ fn a_refusal_names_the_record_by_its_id_or_else_by_its_place_and_kind() {
 }
 
 #[test]
-fn a_dropped_items_number_is_not_given_out_to_a_new_item() {
-    let h = Home::new("new-after-drop");
-    h.save(json!(put(&["BL-1", "BL-2"], &[item("BL-1", "", "First"), item("BL-2", "", "Second")])));
-    h.save(json!([{"kind": "backlog", "record": {"order": ["BL-1"]}}]));
-    let ids = h.save(json!([new_item_record("Third")]));
-    assert_eq!(ids, json!(["BL-3"]));
-    let (order, items) = read_back(&h);
-    assert_eq!(order, vec![json!("BL-1"), json!("BL-3")]);
-    assert_eq!(items.iter().map(|i| i["id"].clone()).collect::<Vec<_>>(), vec![json!("BL-1"), json!("BL-2"), json!("BL-3")]);
-}
-
-#[test]
 fn a_new_item_after_the_order_in_the_same_package_goes_below_the_order() {
     let h = Home::new("order-then-new");
     h.save(json!(put(&["BL-1"], &[item("BL-1", "", "First")])));
     let ids = h.save(json!([new_item_record("Second"), {"kind": "item", "record": item("BL-9", "", "Nine")}, {"kind": "backlog", "record": {"order": ["BL-9", "BL-1"]}}]));
     assert_eq!(ids, json!(["BL-10", "BL-9", null]));
     assert_eq!(read_back(&h).0, vec![json!("BL-9"), json!("BL-1"), json!("BL-10")]);
-}
-
-#[test]
-fn a_save_that_cannot_number_a_new_record_is_refused_whole() {
-    let h = Home::new("exhausted");
-    h.save(json!(Home::backlog_of(&[item("BL-9007199254740991", "", "Last")])));
-    let answer = h.refused(json!([new_item_record("One too many")]));
-    assert_eq!(answer["reason"], "counter-exhausted");
-    says(&answer, "detail", &["9007199254740991", "no new item can be numbered"]);
-    says(&answer, "hint", &["nothing from this call was saved"]);
-    // a new epic beside it is given back too
-    let epic_record = json!({"kind": "epic", "record": {"name": "N", "outcome": "", "status": "open", "requirements": [], "spine_decisions": [], "source": ""}});
-    h.refused(json!([epic_record, new_item_record("One too many")]));
-    let (code, answer, _) = h.run(&["read", "epic", "E-01"], "");
-    assert_eq!((code, &answer["reason"]), (1, &json!("no-record")));
 }
 
 #[test]
