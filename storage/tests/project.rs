@@ -75,6 +75,12 @@ impl Home {
         answer
     }
 
+    /// The command that is answered with `{"ok":true}` and nothing else.
+    fn answered_in(&self, dir: &Path, args: &[&str]) {
+        let (code, answer) = self.run_in(dir, args, "");
+        assert_eq!((code, answer), (0, json!({"ok": true})));
+    }
+
     /// Every row of every table, as text, so a test can tell that nothing changed.
     fn dump(&self) -> Vec<String> {
         let db = Connection::open(self.db()).unwrap();
@@ -152,6 +158,15 @@ fn item(name: &str) -> Value {
 
 fn item_names(backlog: &Value) -> Vec<String> {
     backlog["items"].as_array().unwrap().iter().map(|i| text(i, "name")).collect()
+}
+
+/// An epic, three items and an order that leaves one of the items out.
+fn fill(h: &Home, dir: &Path) {
+    let epic = json!({"kind": "epic", "record": {"id": "E-02", "name": "Epic", "outcome": "It works", "status": "open", "requirements": ["STORE-03"], "spine_decisions": [], "source": ""}});
+    let record = |id: &str, epic: &str| json!({"kind": "item", "record": {"id": id, "name": format!("Item {id}"), "epic": epic, "done_when": ["it saves"], "outcome": "", "requirements": [], "spine_decisions": []}});
+    let order = json!({"kind": "backlog", "record": {"order": ["BL-3", "BL-1", "BL-2"]}});
+    h.save_in(dir, json!([epic, record("BL-1", "E-02"), record("BL-2", ""), record("BL-3", ""), order]));
+    h.save_in(dir, json!([{"kind": "backlog", "record": {"order": ["BL-3", "BL-1"]}}]));
 }
 
 #[test]
@@ -240,4 +255,89 @@ fn a_subfolder_only_the_worktree_has_is_refused_unless_a_project_is_known_there(
     h.save_in(&wt.join("extra"), json!([item("in extra")]));
     fs::remove_dir(main.join("extra")).unwrap();
     assert_eq!(item_names(&h.read_in(&wt.join("extra"), &["backlog"])), ["in extra"]);
+}
+
+#[test]
+fn a_yes_gives_the_moved_folder_its_records_with_every_id_unchanged() {
+    let h = Home::new("answer-yes");
+    let old = h.folder("old");
+    fill(&h, &old);
+    let (epic, backlog) = (h.read_in(&old, &["epic", "E-02"]), h.read_in(&old, &["backlog"]));
+    let old_text = canonical(&old);
+    let new = h.home.join("new");
+    fs::rename(&old, &new).unwrap();
+
+    h.answered_in(&new, &["project", "same", &old_text]);
+    assert_eq!(h.folders(), [canonical(&new)]);
+    assert_eq!(h.read_in(&new, &["epic", "E-02"]), epic);
+    assert_eq!(h.read_in(&new, &["backlog"]), backlog);
+    // the dropped item's number counts as used, so the next one continues the count
+    assert_eq!(h.save_in(&new, json!([item("next")])), json!(["BL-4"]));
+}
+
+#[test]
+fn a_no_starts_an_empty_project_and_leaves_the_old_one_as_it_was() {
+    let h = Home::new("answer-no");
+    let old = h.folder("old");
+    fill(&h, &old);
+    let old_text = canonical(&old);
+    let before = h.dump();
+    let new = h.home.join("new");
+    fs::rename(&old, &new).unwrap();
+    h.answered_in(&new, &["project", "new"]);
+    assert_eq!(h.folders(), [old_text, canonical(&new)]);
+    // everything the old project held is as it was: only the new project's row was added
+    let after = h.dump();
+    assert_eq!(after.iter().filter(|r| !r.starts_with("project:")).collect::<Vec<_>>(), before.iter().filter(|r| !r.starts_with("project:")).collect::<Vec<_>>());
+    assert_eq!(after.iter().filter(|r| r.starts_with("project:")).count(), 2);
+    assert_eq!(after.iter().find(|r| r.starts_with("project: ")), before.iter().find(|r| r.starts_with("project: ")));
+
+    // not asked again, and counting from BL-1
+    assert_eq!(h.read_in(&new, &["backlog"]), json!({"order": [], "items": []}));
+    assert_eq!(h.save_in(&new, json!([item("first")])), json!(["BL-1"]));
+}
+
+#[test]
+fn an_answer_is_refused_where_it_would_make_no_sense_and_the_database_stays_as_it_was() {
+    let h = Home::new("answer-refused");
+    // with no database a yes has nothing to move, and nothing is made
+    let here = h.folder("here");
+    let answer = h.refused_in(&here, &["project", "same", "/no/such/folder"], "unknown-project");
+    says(&answer, "detail", &["/no/such/folder"]);
+    says(&answer, "hint", &["project new", "nothing was changed"]);
+    assert!(!h.home.join(".claude").exists());
+
+    let old = h.folder("old");
+    h.save_in(&old, json!([item("kept")]));
+    let (old_text, here_text) = (canonical(&old), canonical(&here));
+    let before = h.dump();
+
+    // the folder is a known project already, so nothing is being asked there
+    for args in [&["project", "new"][..], &["project", "same", &old_text][..]] {
+        let answer = h.refused_in(&old, args, "project-known");
+        says(&answer, "detail", &[&old_text, "already a known project"]);
+        assert_eq!(h.dump(), before);
+    }
+    // no project is known at the folder named
+    let answer = h.refused_in(&here, &["project", "same", &format!("{old_text}-typo")], "unknown-project");
+    says(&answer, "detail", &[&format!("{old_text}-typo")]);
+    // the project at that folder hasn't moved, since its folder is still there
+    let answer = h.refused_in(&here, &["project", "same", &old_text], "project-not-moved");
+    says(&answer, "detail", &[&old_text, "still a folder"]);
+    says(&answer, "hint", &[&here_text, "project new"]);
+    assert_eq!(h.dump(), before);
+    assert_eq!(h.folders(), [old_text]);
+}
+
+#[test]
+fn an_answer_is_refused_in_a_subfolder_the_main_checkout_does_not_have() {
+    let h = Home::new("answer-subfolder");
+    let (main, wt) = h.repo();
+    h.save_in(&main, json!([item("kept")]));
+    let before = h.dump();
+    fs::create_dir_all(wt.join("extra")).unwrap();
+    for args in [&["project", "new"][..], &["project", "same", &canonical(&main)][..]] {
+        h.refused_in(&wt.join("extra"), args, "folder-not-in-main-checkout");
+        assert_eq!(h.dump(), before);
+    }
 }

@@ -3,9 +3,11 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde_json::{Value, json};
 
 use crate::Refusal;
+use crate::db;
 
 /// The folder a command's project is known by.
 pub struct Folder {
@@ -162,4 +164,64 @@ pub fn read_project(conn: Option<&Connection>, folder: &Folder) -> Result<Option
     }
     folder.require_on_disk()?;
     Ok(None)
+}
+
+fn already_known(folder: &Folder) -> Refusal {
+    Refusal::new(
+        "project-known",
+        format!("{} is already a known project, so there is nothing to answer there", quoted(&folder.path)),
+        "run the command you meant to run; a project is only asked about when its folder isn't known; nothing was changed".to_string(),
+    )
+}
+
+/// `project same <old folder>`: the known project at `old` gets this folder's path, and keeps every record and ID.
+pub fn same(dir: Option<&str>, old: &str) -> Result<Value, Refusal> {
+    let folder = project_folder(dir)?;
+    folder.require_on_disk()?;
+    let no_project = || {
+        Refusal::new(
+            "unknown-project",
+            format!("no project is known at {}", quoted(old)),
+            format!(
+                "name the folder exactly as the question printed it, or if {} is a different project run `cadence-storage --dir {} project new`; nothing was changed",
+                quoted(&folder.path),
+                quoted(&folder.path)
+            ),
+        )
+    };
+    let Some(mut conn) = db::open_for_read()? else { return Err(no_project()) };
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if find_project(&tx, &folder.path)?.is_some() {
+        return Err(already_known(&folder));
+    }
+    let Some(id) = find_project(&tx, old)? else { return Err(no_project()) };
+    if Path::new(old).is_dir() {
+        return Err(Refusal::new(
+            "project-not-moved",
+            format!("{} is still a folder, so that project hasn't moved", quoted(old)),
+            format!(
+                "if {} is a different project, run `cadence-storage --dir {} project new`; nothing was changed",
+                quoted(&folder.path),
+                quoted(&folder.path)
+            ),
+        ));
+    }
+    tx.execute("UPDATE project SET folder = ?2 WHERE id = ?1", params![id, &folder.path])?;
+    tx.commit()?;
+    Ok(json!({"ok": true}))
+}
+
+/// `project new`: this folder becomes a project with no records.
+pub fn new_project(dir: Option<&str>) -> Result<Value, Refusal> {
+    let folder = project_folder(dir)?;
+    folder.require_on_disk()?;
+    let mut conn = db::open_for_save()?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(db::SCHEMA)?;
+    if find_project(&tx, &folder.path)?.is_some() {
+        return Err(already_known(&folder));
+    }
+    tx.execute("INSERT INTO project (folder) VALUES (?1)", params![&folder.path])?;
+    tx.commit()?;
+    Ok(json!({"ok": true}))
 }
