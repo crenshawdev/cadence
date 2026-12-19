@@ -93,9 +93,10 @@ call for each file it named:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set [--global] <key>="$(cat <D>/<file>)" ...
 ```
 
-- Some settings only count in the user's own file, such as the test command and the key
-  file. The script saves them there even without `--global`, and refuses a call that mixes
-  them with project settings, so give them a call of their own.
+- Some settings only count in the user's own file, such as the test command, the key
+  file and the database's folder, `database.folder`. The script saves them there even
+  without `--global`, and refuses a call that mixes them with project settings, so give
+  them a call of their own.
 - A call saves all of its changes or none. On `ok:false`, show each entry of `detail` and
   what it allows, and don't try a guess.
 - An empty `changed` means the value was already there. Otherwise name the file it wrote,

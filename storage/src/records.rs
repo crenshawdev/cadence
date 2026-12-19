@@ -1,0 +1,514 @@
+// records.rs - reads a request and checks each record against its type's description, naming everything that is wrong
+use serde_json::{Map, Value, json};
+
+use crate::Refusal;
+use crate::kinds::{Field, IdForm, KINDS, Kind, Rule, kind};
+
+/// The largest number an ID may carry: the largest whole number the scripts' JSON numbers hold exactly.
+pub const MAX_NUMBER: i64 = 9_007_199_254_740_991;
+
+pub const NOTHING_SAVED: &str = "nothing from this call was saved";
+
+pub const NOTHING_CHANGED: &str = "nothing was changed";
+
+/// Where a record names another one: by its ID, or by its place in the request, counted from 0.
+pub enum To {
+    Id(i64),
+    Place(usize),
+}
+
+pub struct Link {
+    pub kind: &'static Kind,
+    pub to: To,
+}
+
+/// Where a move puts a record.
+pub enum Spot {
+    Top,
+    Bottom,
+    Out,
+    Before(Link),
+    After(Link),
+}
+
+/// A field's value once it passed its rule.
+pub enum Held {
+    Text(String),
+    Link(Option<Link>),
+    Order(Vec<Link>),
+    Moves(Vec<(Link, Spot)>),
+}
+
+pub struct Record {
+    pub kind: &'static Kind,
+    /// How a refusal names this record.
+    pub label: String,
+    /// The ID the request spelled out, or None for a new record.
+    pub number: Option<i64>,
+    pub values: Vec<(&'static Field, Held)>,
+    /// The fields it wasn't sent with: fine for a record that is already saved, refused for one that isn't.
+    pub missing: Vec<&'static str>,
+}
+
+impl Record {
+    /// Every record this one names, with the field that names it.
+    pub fn links(&self) -> impl Iterator<Item = (&'static Field, &Link)> {
+        self.values.iter().flat_map(|(field, held)| {
+            let links: Vec<&Link> = match held {
+                Held::Link(link) => link.iter().collect(),
+                Held::Order(order) => order.iter().collect(),
+                Held::Moves(moves) => moves
+                    .iter()
+                    .flat_map(|(what, spot)| match spot {
+                        Spot::Before(other) | Spot::After(other) => vec![what, other],
+                        _ => vec![what],
+                    })
+                    .collect(),
+                Held::Text(_) => Vec::new(),
+            };
+            links.into_iter().map(move |link| (*field, link))
+        })
+    }
+}
+
+impl Link {
+    pub fn shown(&self) -> Value {
+        match self.to {
+            To::Id(n) => json!(self.kind.id_of(n)),
+            To::Place(p) => json!({"record": p}),
+        }
+    }
+}
+
+impl Kind {
+    pub fn id_of(&self, number: i64) -> String {
+        let form = self.id.as_ref().expect("only a numbered type has IDs");
+        format!("{}{number:0width$}", form.prefix, width = form.digits)
+    }
+
+    /// The number an ID carries, or what is wrong with it, said to follow "but it": the form, a number too large to count exactly,
+    /// or a spelling that would read back as different text (E-001 reads back as E-01).
+    pub fn number_of(&self, id: &str) -> Result<i64, String> {
+        let Some(form) = &self.id else {
+            return Err(format!("can't be given: {} has no ID", self.a));
+        };
+        let wrong_form = || format!("must be {} ID like {}", self.a, form.example);
+        let digits = id.strip_prefix(form.prefix).filter(|r| r.len() >= form.digits && r.bytes().all(|b| b.is_ascii_digit()));
+        let Some(digits) = digits else {
+            return Err(wrong_form());
+        };
+        let Some(n) = digits.parse::<i64>().ok().filter(|n| *n <= MAX_NUMBER) else {
+            return Err(format!("must hold a number no larger than {MAX_NUMBER}"));
+        };
+        if n < form.first {
+            return Err(wrong_form());
+        }
+        let canonical = self.id_of(n);
+        if canonical == id {
+            Ok(n)
+        } else {
+            Err(format!("would read back as {canonical}, so it must be written {canonical}"))
+        }
+    }
+}
+
+/// Everything found wrong, so one refusal names it all.
+#[derive(Default)]
+pub struct Wrong {
+    reason: Option<String>,
+    details: Vec<String>,
+    hints: Vec<String>,
+}
+
+impl Wrong {
+    /// The first thing found gives the refusal its reason.
+    pub fn add(&mut self, reason: impl Into<String>, detail: String, hint: String) {
+        self.reason.get_or_insert(reason.into());
+        self.details.push(detail);
+        self.hints.push(hint);
+    }
+
+    pub fn lacks(&mut self, what: &str, fields: &[&str]) {
+        self.add("invalid-record", format!("{what} lacks {}", named(fields)), format!("add {} to {what}", named(fields)));
+    }
+
+    /// A field's value is wrong: name the record, the field and the value, and say what to change.
+    fn value(&mut self, label: &str, field: &str, v: &Value, must: &str) {
+        self.add(
+            "invalid-record",
+            format!("{label} field {field} is {v}, but it {must}"),
+            format!("change field {field} of {label} (it {must})"),
+        );
+    }
+
+    /// Refuses once with all of it, or says nothing was wrong.
+    pub fn refusal(&self, tail: &str) -> Result<(), Refusal> {
+        match &self.reason {
+            None => Ok(()),
+            Some(reason) => Err(Refusal::new(reason, self.details.join("; "), format!("{}; {tail}", self.hints.join("; ")))),
+        }
+    }
+}
+
+fn named(fields: &[&str]) -> String {
+    format!("the field{} {}", if fields.len() == 1 { "" } else { "s" }, fields.join(", "))
+}
+
+/// The object's fields, with every missing and every extra one named.
+fn object<'a>(v: &'a Value, what: &str, required: &[&str], optional: &[&str], wrong: &mut Wrong) -> Option<&'a Map<String, Value>> {
+    let Some(map) = v.as_object() else {
+        wrong.add("invalid-record", format!("{what} is {v}, not a JSON object"), format!("send {what} as a JSON object"));
+        return None;
+    };
+    let missing: Vec<&str> = required.iter().copied().filter(|k| !map.contains_key(*k)).collect();
+    let extra: Vec<&str> = map.keys().map(String::as_str).filter(|k| !required.contains(k) && !optional.contains(k)).collect();
+    if !missing.is_empty() {
+        wrong.lacks(what, &missing);
+    }
+    if !extra.is_empty() {
+        wrong.add(
+            "invalid-record",
+            format!("{what} shouldn't have {}", named(&extra)),
+            format!("remove {} from {what}", named(&extra)),
+        );
+    }
+    Some(map)
+}
+
+/// A record named by its ID, or by its place in this request as {"record": N}. What is wrong comes back to follow "but it".
+/// Whether the place holds the right type of record is checked once the whole request is read.
+fn link(v: &Value, to: &'static Kind, form: &str) -> Result<Link, String> {
+    let at = match v {
+        Value::String(id) => To::Id(to.number_of(id)?),
+        Value::Object(m) => match (m.len(), m.get("record").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok())) {
+            (1, Some(place)) => To::Place(place),
+            _ => return Err("must be {\"record\": N}, N being the place of a record in this request, a whole number counted from 0".to_string()),
+        },
+        _ => return Err(form.to_string()),
+    };
+    Ok(Link { kind: to, to: at })
+}
+
+/// One change to the order: {"move": X} with one of "to": "top", "bottom" or "out", "before": Y, or "after": Y.
+fn one_move(v: &Value, of: &'static Kind) -> Result<(Link, Spot), String> {
+    let form = "must hold move, and one of to (top, bottom or out), before or after";
+    let map = v.as_object().filter(|m| m.len() == 2).ok_or(form)?;
+    let what = link(map.get("move").ok_or(form)?, of, form)?;
+    let spot = match (map.get("to").map(Value::as_str), map.get("before"), map.get("after")) {
+        (Some(Some("top")), ..) => Spot::Top,
+        (Some(Some("bottom")), ..) => Spot::Bottom,
+        (Some(Some("out")), ..) => Spot::Out,
+        (None, Some(y), _) => Spot::Before(link(y, of, form)?),
+        (None, _, Some(y)) => Spot::After(link(y, of, form)?),
+        _ => return Err(form.to_string()),
+    };
+    Ok((what, spot))
+}
+
+fn is_story_id(id: &str) -> bool {
+    id.strip_prefix("ST-").is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit()) && !r.is_empty() && !r.starts_with('0'))
+}
+
+/// The value of a field, or None with what is wrong with it added to `wrong`.
+fn held(field: &'static Field, v: &Value, label: &str, wrong: &mut Wrong) -> Option<Held> {
+    let place_of = |to: &Kind| format!("{{\"record\": N}} for {} in this request", to.a);
+    let example_of = |to: &Kind| to.id.as_ref().map_or("", |form: &IdForm| form.example);
+    match &field.rule {
+        Rule::Text => match v.as_str() {
+            Some(text) => return Some(Held::Text(text.to_string())),
+            None => wrong.value(label, field.name, v, "must be text"),
+        },
+        Rule::OneOf(words) => match v.as_str().filter(|s| words.contains(s)) {
+            Some(word) => return Some(Held::Text(word.to_string())),
+            None => wrong.value(label, field.name, v, &format!("must be one of {}", words.join(", "))),
+        },
+        Rule::ListOf(ok, must) => match v.as_array() {
+            Some(entries) => {
+                let mut sound = true;
+                for bad in entries.iter().filter(|e| !ok(e)) {
+                    wrong.value(label, field.name, bad, must);
+                    sound = false;
+                }
+                if sound {
+                    return Some(Held::Text(v.to_string()));
+                }
+            }
+            None => wrong.value(label, field.name, v, "must be a list"),
+        },
+        Rule::Link(to) => {
+            let to = kind(to).expect("a described type");
+            if v == "" {
+                return Some(Held::Link(None));
+            }
+            let form = format!("must be {} ID like {}, {}, or empty", to.a, example_of(to), place_of(to));
+            match link(v, to, &form) {
+                Ok(l) => return Some(Held::Link(Some(l))),
+                Err(why) => wrong.value(label, field.name, v, &why),
+            }
+        }
+        Rule::Order(to) => {
+            let to = kind(to).expect("a described type");
+            let Some(entries) = v.as_array() else {
+                wrong.value(label, field.name, v, "must be a list");
+                return None;
+            };
+            let form = format!("must hold {} IDs like {}, or {}", to.name, example_of(to), place_of(to));
+            let mut order = Vec::new();
+            for entry in entries {
+                if let Some(story) = entry.as_str().filter(|s| is_story_id(s)) {
+                    wrong.add(
+                        "unknown-story",
+                        format!("{label} field {} holds {entry}, a story, and this database holds no stories yet", field.name),
+                        format!("take {story} out of the {}, since stories can't be saved here yet", field.name),
+                    );
+                    continue;
+                }
+                match link(entry, to, &form) {
+                    Ok(l) => order.push(l),
+                    Err(why) => wrong.value(label, field.name, entry, &why),
+                }
+            }
+            return Some(Held::Order(order));
+        }
+        Rule::Moves(to) => {
+            let to = kind(to).expect("a described type");
+            let Some(entries) = v.as_array() else {
+                wrong.value(label, field.name, v, "must be a list");
+                return None;
+            };
+            let mut moves = Vec::new();
+            for entry in entries {
+                match one_move(entry, to) {
+                    Ok(made) => moves.push(made),
+                    Err(why) => wrong.value(label, field.name, entry, &why),
+                }
+            }
+            return Some(Held::Moves(moves));
+        }
+    }
+    None
+}
+
+/// Checks one record of this type against its description.
+fn record(at: usize, kind: &'static Kind, v: &Value, wrong: &mut Wrong) -> Record {
+    // how a refusal names the record: by its ID when it has a usable one, else by its place and type;
+    // a number it is about to get is never used, because after a refusal nobody has it
+    let id = v.as_object().map(|m| m.get("id"));
+    let label = match (&kind.id, id) {
+        (None, _) => kind.a.to_string(),
+        (_, Some(Some(Value::String(id)))) if kind.number_of(id).is_ok() => format!("{} {id}", kind.name),
+        (_, Some(None)) => format!("records[{at}], a new {}", kind.name),
+        _ => format!("records[{at}], {}", kind.a),
+    };
+    let mut made = Record { kind, label, number: None, values: Vec::new(), missing: Vec::new() };
+    let fields: Vec<&str> = kind.fields.iter().map(|f| f.name).collect();
+    let mut allowed = fields.clone();
+    if kind.id.is_some() {
+        allowed.push("id");
+    }
+    // only a record with no ID is known to be new here; one with an ID may be an update, which sends only what changes
+    let new = kind.id.is_some() && id == Some(None);
+    let required: &[&str] = if new { &fields } else { &[] };
+    let Some(map) = object(v, &made.label, required, &allowed, wrong) else {
+        return made;
+    };
+    made.missing = kind.fields.iter().map(|f| f.name).filter(|n| !map.contains_key(*n)).collect();
+    if let (Some(form), Some(id)) = (&kind.id, map.get("id")) {
+        let parsed = match id.as_str() {
+            Some(text) => kind.number_of(text),
+            None => Err(format!("must be {} ID like {}", kind.a, form.example)),
+        };
+        match parsed {
+            Ok(n) => made.number = Some(n),
+            Err(why) => wrong.value(&made.label, "id", id, &why),
+        }
+    }
+    for f in kind.fields {
+        if let Some(held) = map.get(f.name).and_then(|v| held(f, v, &made.label, wrong)) {
+            made.values.push((f, held));
+        }
+    }
+    made
+}
+
+/// A place has to hold the type of record the field names; what is wrong comes back to follow "but it".
+/// A place whose entry couldn't be read passes, since nobody can say what it would have been.
+fn check_place(slots: &[Option<Record>], place: usize, want: &Kind) -> Result<(), String> {
+    let Some(held) = slots.get(place) else {
+        return Err(format!("must name {} in this request, which holds places 0 to {}", want.a, slots.len() - 1));
+    };
+    let Some(held) = held else {
+        return Ok(());
+    };
+    if held.kind.name == want.name {
+        Ok(())
+    } else {
+        Err(format!("must name {}, but records[{place}] holds {}", want.a, held.kind.a))
+    }
+}
+
+/// Which record a link means, as far as the request shows it: the ID it spells or the ID of the record at its place,
+/// and for a new record at a place, that place.
+#[derive(PartialEq)]
+enum Meant {
+    Number(i64),
+    Place(usize),
+}
+
+/// None for a place whose entry couldn't be read, since nobody can say what it would have been.
+fn meant(slots: &[Option<Record>], link: &Link) -> Option<Meant> {
+    match link.to {
+        To::Id(n) => Some(Meant::Number(n)),
+        To::Place(p) => match slots.get(p)?.as_ref()?.number {
+            Some(n) => Some(Meant::Number(n)),
+            None => Some(Meant::Place(p)),
+        },
+    }
+}
+
+/// An entry can't be moved before or after itself, however its two ends are written.
+fn check_moves(slots: &[Option<Record>], r: &Record, wrong: &mut Wrong) {
+    let placed = |l: &Link| match l.to {
+        To::Id(_) => true,
+        To::Place(p) => check_place(slots, p, l.kind).is_ok(),
+    };
+    for (field, held) in &r.values {
+        let Held::Moves(moves) = held else {
+            continue;
+        };
+        for (what, spot) in moves {
+            let (word, other) = match spot {
+                Spot::Before(other) => ("before", other),
+                Spot::After(other) => ("after", other),
+                _ => continue,
+            };
+            if placed(what) && placed(other) && let (Some(a), Some(b)) = (meant(slots, what), meant(slots, other)) && a == b {
+                let (what, other) = (what.shown(), other.shown());
+                wrong.add(
+                    "invalid-record",
+                    format!("{} field {} moves {what} {word} {other}, but that is the same record, and a record can't be placed beside itself", r.label, field.name),
+                    format!("name another record to move {what} {word}, or use to"),
+                );
+            }
+        }
+    }
+}
+
+/// What needs the whole request: nothing is sent or listed twice, and every place holds the type its field names.
+fn check_together(slots: &[Option<Record>], wrong: &mut Wrong) {
+    for (at, slot) in slots.iter().enumerate() {
+        let Some(r) = slot else {
+            continue;
+        };
+        let same = |e: &Record| e.kind.name == r.kind.name && e.number == r.number;
+        if (r.number.is_some() || r.kind.id.is_none()) && slots[..at].iter().flatten().any(same) {
+            wrong.add("invalid-record", format!("the request holds {} twice", r.label), format!("send {} once", r.label));
+        }
+        let mut listed = Vec::new();
+        for (field, l) in r.links() {
+            if let To::Place(p) = l.to
+                && let Err(why) = check_place(slots, p, l.kind)
+            {
+                wrong.value(&r.label, field.name, &l.shown(), &why);
+                continue;
+            }
+            // the same record named twice in an order, by ID, by place, or one of each
+            if matches!(field.rule, Rule::Order(_)) {
+                let Some(which) = meant(slots, l) else {
+                    continue;
+                };
+                if listed.contains(&which) {
+                    wrong.add(
+                        "invalid-record",
+                        format!("{}'s {} lists {} twice", r.label, field.name, l.shown()),
+                        format!("list {} once in {}", l.shown(), field.name),
+                    );
+                }
+                listed.push(which);
+            }
+        }
+        check_moves(slots, r, wrong);
+    }
+}
+
+/// The entries of a request: one JSON object holding a `records` list.
+fn entries(input: &str, example: &str, tail: &str) -> Result<Vec<Value>, Refusal> {
+    let bad = |detail: String| Refusal::new("bad-input", detail, format!("send one JSON object like {{\"records\": [{example}]}} on stdin; {tail}"));
+    let value: Value = serde_json::from_str(input).map_err(|e| bad(format!("stdin isn't JSON: {e}")))?;
+    let Some(top) = value.as_object() else {
+        return Err(bad("stdin is JSON but not an object".to_string()));
+    };
+    if let Some(k) = top.keys().find(|k| *k != "records") {
+        return Err(bad(format!("the request has a field it shouldn't: {k}")));
+    }
+    match top.get("records").and_then(Value::as_array) {
+        Some(entries) => Ok(entries.clone()),
+        None => Err(bad("the request lacks a records list".to_string())),
+    }
+}
+
+/// The type an entry names, or what the types there are.
+fn kind_named(place: &str, name: &Value, wrong: &mut Wrong) -> Option<&'static Kind> {
+    let found = name.as_str().and_then(kind);
+    if found.is_none() {
+        let names: Vec<&str> = KINDS.iter().map(|k| k.name).collect();
+        wrong.value(place, "kind", name, &format!("must be one of {}", names.join(", ")));
+    }
+    found
+}
+
+/// The records a save carries, with what is wrong as far as the request itself shows it.
+pub fn parse_save(input: &str) -> Result<(Vec<Record>, Wrong), Refusal> {
+    let example = format!("{{\"kind\": \"{}\", \"record\": {{...}}}}", KINDS[0].name);
+    let entries = entries(input, &example, NOTHING_SAVED)?;
+    let mut wrong = Wrong::default();
+    // one slot for every entry sent, so a place keeps its number; an entry that couldn't be read leaves None
+    let mut slots: Vec<Option<Record>> = Vec::new();
+    for (at, entry) in entries.iter().enumerate() {
+        let place = format!("records[{at}]");
+        let Some(map) = object(entry, &place, &["kind", "record"], &[], &mut wrong) else {
+            slots.push(None);
+            continue;
+        };
+        let k = map.get("kind").and_then(|name| kind_named(&place, name, &mut wrong));
+        slots.push(match (k, map.get("record")) {
+            (Some(k), Some(v)) => Some(record(at, k, v, &mut wrong)),
+            _ => None,
+        });
+    }
+    check_together(&slots, &mut wrong);
+    // an entry that couldn't be read always means a refusal, so the save needs only the records that were
+    Ok((slots.into_iter().flatten().collect(), wrong))
+}
+
+/// What a read asks for: a type, and the number of one record or None for all of them.
+pub fn parse_read(input: &str) -> Result<Vec<(&'static Kind, Option<i64>)>, Refusal> {
+    let first = &KINDS[0];
+    let example = format!("{{\"kind\": \"{}\", \"id\": \"{}\"}}", first.name, first.id.as_ref().map_or("", |form| form.example));
+    let entries = entries(input, &example, NOTHING_CHANGED)?;
+    let mut wrong = Wrong::default();
+    let mut asked = Vec::new();
+    for (at, entry) in entries.iter().enumerate() {
+        let place = format!("records[{at}]");
+        let Some(map) = object(entry, &place, &["kind"], &["id"], &mut wrong) else {
+            continue;
+        };
+        let Some(k) = map.get("kind").and_then(|name| kind_named(&place, name, &mut wrong)) else {
+            continue;
+        };
+        let Some(id) = map.get("id") else {
+            asked.push((k, None));
+            continue;
+        };
+        let parsed = match id.as_str() {
+            Some(text) => k.number_of(text),
+            None => Err("must be text".to_string()),
+        };
+        match parsed {
+            Ok(n) => asked.push((k, Some(n))),
+            Err(why) => wrong.value(&place, "id", id, &why),
+        }
+    }
+    wrong.refusal(NOTHING_CHANGED)?;
+    Ok(asked)
+}

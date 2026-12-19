@@ -10,18 +10,20 @@ Fork freely. The license is MIT and it means it. If you want Cadence to hold som
 
 ## Running the checks
 
-Cadence has no build step and no runtime dependencies. The scripts inside are zero-dependency Node, nothing under `cadence-core/bin/` imports a third-party package, and running Cadence never installs one. The typecheck is the one exception, and it is a check rather than a dependency: CI installs both packages, at the versions `.github/workflows/test.yml` pins, with `npm install --no-save --no-package-lock --ignore-scripts` before it runs `node_modules/.bin/tsc`. Locally you need the same two — `npx` fetches `typescript` for you on first use, but not `@types/node`, and `tsconfig.ci.json` sets `"types": ["node"]`, so without it the check fails with `TS2688: Cannot find type definition file for 'node'`. Run the same install line once, or skip the third check. The tests live in their own repository, [cadence-tests](https://github.com/crenshawdev/cadence-tests), cloned into `tests/` at the commit `.github/tests-pin` names; `.gitignore` keeps that clone out of this repository. It is a plain clone, not a submodule: the plugin directory refuses a submodule set to `update = none`, and without that setting a plugin install pulls the suite into the user's plugin cache. A change that needs new or different tests lands them on cadence-tests' `main` first and moves `.github/tests-pin` to that commit in the same pull request, since CI and the release guard both run the suite at the pinned commit. The first two checks need nothing but `node` and `git` on your PATH:
+The scripts inside are zero-dependency Node, nothing under `cadence-core/bin/` imports a third-party package, and running Cadence never installs one. The one build step is the storage program in `storage/`, which is Rust and needs `cargo` to test. The typecheck is the one exception, and it is a check rather than a dependency: CI installs both packages, at the versions `.github/workflows/test.yml` pins, with `npm install --no-save --no-package-lock --ignore-scripts` before it runs `node_modules/.bin/tsc`. Locally you need the same two — `npx` fetches `typescript` for you on first use, but not `@types/node`, and `tsconfig.ci.json` sets `"types": ["node"]`, so without it the check fails with `TS2688: Cannot find type definition file for 'node'`. Run the same install line once, or skip the third check. The tests live in their own repository, [cadence-tests](https://github.com/crenshawdev/cadence-tests), cloned into `tests/` at the commit `.github/tests-pin` names; `.gitignore` keeps that clone out of this repository. It is a plain clone, not a submodule: the plugin directory refuses a submodule set to `update = none`, and without that setting a plugin install pulls the suite into the user's plugin cache. A change that needs new or different tests lands them on cadence-tests' `main` first and moves `.github/tests-pin` to that commit in the same pull request, since CI and the release guard both run the suite at the pinned commit. The first checks need `node` and `git` on your PATH, and `cargo` too, because the Node tests now build the storage program to start it through its script:
 
 ```
 git clone https://github.com/crenshawdev/cadence-tests tests  # once, on a fresh clone
 git -C tests checkout "$(cat .github/tests-pin)"              # the pinned suite; fetch first when the pin moves
 git clone https://github.com/crenshawdev/cadence-docs docs    # once, on a fresh clone
 git -C docs checkout "$(cat .github/docs-pin)"                # the pinned docs; fetch first when the pin moves
+cargo fetch --locked --manifest-path storage/Cargo.toml        # the storage crates, once, and again when storage/Cargo.lock changes
 node --test tests/*.test.mjs                                  # unit tests for the seam cores (~25s)
 node tests/test.mjs routing                                   # just one group (~6s)
 node tests/test.mjs --list                                    # the groups and what each owns
 node cadence-core/bin/self-verify.mjs                         # the prose<->code drift linter
 npx tsc -p tsconfig.ci.json                                   # checkJs over cadence-core/bin, tests excluded
+cargo test --offline --locked --manifest-path storage/Cargo.toml  # the storage program's tests
 ```
 
 The self-verify step is the one that catches most drift. It lints the prose against the code: every config key, script invocation, and file path named in the workflows has to actually exist, or the build fails. It also weighs every agent file, every SKILL.md, every workflow, and every file under `cadence-core/references/` and `cadence-core/templates/`, and fails when one EXCEEDS its recorded byte count in `cadence-core/bin/weight-budgets.json`, or when an agent's prose reaches for a tool its frontmatter never declared. A file with no entry there fails too. The budget is a ceiling, not an equality: a surface you shrank is green, and its entry can be re-pinned whenever it suits you. If you touch a command or a config key, run it before you push, because the build will run it for you either way.
@@ -34,6 +36,18 @@ Some things are kept in a register, and self-verify says which one when you miss
 - **Text that came from a file, an agent or a forge** goes to a script as a path and never inside quotes on the command line, where the shell would run a `$(...)` in it. `lib/text-transport.mjs` lists the sites.
 - **A call with more than about 10,000 bytes of output** goes to a file and reads back only what the step uses. `lib/bulk-output.mjs` lists those.
 - **A script that writes a planning file** does it through `lib/planning-store.mjs`. Any other write needs its reason in `lib/planning-writers.mjs`.
+
+## The storage program's copies
+
+A release carries the storage program built for five systems, so nothing is compiled on a user's machine. `cadence-core/bin/storage.mjs` starts the copy in `storage/programs/` that fits the machine, and git ignores that folder. To build one for your own machine, name it as `cadence-core/bin/lib/storage-program.mjs` lists, here for Linux on x86_64:
+
+```
+cargo build --release --locked --manifest-path storage/Cargo.toml
+mkdir -p storage/programs && cp storage/target/release/cadence-storage storage/programs/linux-x86_64
+echo '{"records":[{"kind":"backlog"}]}' | node cadence-core/bin/storage.mjs read
+```
+
+To pack the plugin's zip, put all five copies in one folder and run `node storage/pack.mjs <that folder> <zip to write>`. It zips the files git tracks at the checkout's HEAD plus the five programs, and sets the run permission on the Linux and Mac ones. It needs `git`, `tar` and `zip`, and refuses by name when a copy is missing. The release workflow does this with what `.github/workflows/storage.yml` builds.
 
 ## Writing tests
 

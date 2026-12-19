@@ -637,6 +637,11 @@ export const CONTRACTS = {
     '*': {},
     '': {},
   },
+  // storage.mjs hands every argument to the storage program, which owns them and refuses a bad one itself
+  'storage.mjs': {
+    '*': {},
+    '': {},
+  },
   // welcome.mjs is the session-start hook, no flags either
   'welcome.mjs': {
     '*': {},

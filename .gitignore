@@ -69,3 +69,9 @@ scratch/
 # The accepted coverage command writes its LCOV report to the repo root
 /lcov.info
 /.claude/settings.json
+
+# The storage program's build output
+/storage/target/
+
+# The storage program's built copies, packed into a release's zip
+/storage/programs/

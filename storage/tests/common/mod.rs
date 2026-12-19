@@ -1,0 +1,132 @@
+// What the three test files share: a fresh home, the built program started as a separate process, and the checks on its one line of JSON.
+// HOME and USERPROFILE are set to the fresh folder, so nothing here touches the real ~/.claude
+// CADENCE_GLOBAL_CONFIG is the home's settings path when a test gave one, and is removed otherwise, so the machine's own never counts
+#![allow(dead_code)] // each test file uses only some of these helpers
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+
+pub struct Home {
+    pub home: PathBuf,
+    /// The settings file CADENCE_GLOBAL_CONFIG names in every run; None leaves the program its default one in the home.
+    pub settings: Option<PathBuf>,
+}
+
+/// What a run of the program gives back: its exit code, its stdout as one JSON object and its stderr.
+pub type Run = (i32, Value, String);
+
+impl Home {
+    pub fn new(name: &str) -> Home {
+        let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = fs::remove_dir_all(&home);
+        // a .git folder of its own, so these tests behave the same when this repository is itself checked out as a worktree
+        fs::create_dir_all(home.join(".git")).unwrap();
+        Home { home, settings: None }
+    }
+
+    /// A folder in this home, made now.
+    pub fn folder(&self, name: &str) -> PathBuf {
+        let dir = self.home.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    pub fn db(&self) -> PathBuf {
+        self.home.join(".claude").join("cadence").join("cadence.db")
+    }
+
+    pub fn run_in(&self, dir: &Path, args: &[&str], stdin: &str) -> Run {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cadence-storage"));
+        match &self.settings {
+            Some(file) => command.env("CADENCE_GLOBAL_CONFIG", file),
+            None => command.env_remove("CADENCE_GLOBAL_CONFIG"),
+        };
+        let mut child = command
+            .args(args)
+            .current_dir(dir)
+            .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let answer: Value = serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("stdout is not one JSON object ({e}): {stdout:?}"));
+        assert_eq!(stdout.matches('\n').count(), 1, "one line of output: {stdout:?}");
+        (out.status.code().unwrap(), answer, String::from_utf8(out.stderr).unwrap())
+    }
+
+    /// A save that works; gives back the ID of each record, null for the backlog.
+    pub fn save_in(&self, dir: &Path, records: Value) -> Value {
+        let (code, answer, stderr) = self.run_in(dir, &["save"], &json!({"records": records}).to_string());
+        assert_eq!((code, &answer["ok"], stderr.as_str()), (0, &json!(true), ""), "{answer}");
+        assert_eq!(answer.as_object().unwrap().len(), 2, "only ok and ids: {answer}");
+        answer["ids"].clone()
+    }
+
+    fn read_in(&self, dir: &Path, asked: Value) -> Run {
+        self.run_in(dir, &["read"], &json!({"records": asked}).to_string())
+    }
+
+    /// Asks for the epic with this ID, whatever comes back.
+    pub fn ask_epic_in(&self, dir: &Path, id: &str) -> Run {
+        self.read_in(dir, json!([{"kind": "epic", "id": id}]))
+    }
+
+    /// Asks for the items and the order, whatever comes back.
+    pub fn ask_backlog_in(&self, dir: &Path) -> Run {
+        self.read_in(dir, json!([{"kind": "item"}, {"kind": "backlog"}]))
+    }
+
+    /// A read that works; gives back the epic.
+    pub fn epic_in(&self, dir: &Path, id: &str) -> Value {
+        worked(self.ask_epic_in(dir, id))[0]["record"].clone()
+    }
+
+    /// A read that works; gives back the order and the items together as {"order": [...], "items": [...]}.
+    pub fn backlog_in(&self, dir: &Path) -> Value {
+        let records = worked(self.ask_backlog_in(dir));
+        let of = |kind: &str| -> Vec<Value> { records.as_array().unwrap().iter().filter(|r| r["kind"] == kind).map(|r| r["record"].clone()).collect() };
+        json!({"order": of("backlog")[0]["order"], "items": of("item")})
+    }
+}
+
+/// A new item with this name and nothing else filled in.
+pub fn item(name: &str) -> Value {
+    json!({"kind": "item", "record": {"name": name, "epic": "", "done_when": [], "outcome": "", "requirements": [], "spine_decisions": []}})
+}
+
+/// The names of the items in a backlog as `Home::backlog_in` gives it.
+pub fn item_names(backlog: &Value) -> Vec<String> {
+    backlog["items"].as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap().to_string()).collect()
+}
+
+/// A read that works; gives back its records.
+fn worked((code, answer, _): Run) -> Value {
+    assert_eq!((code, &answer["ok"]), (0, &json!(true)), "{answer}");
+    answer["records"].clone()
+}
+
+/// The check that a run was refused: exit 1, and all four fields of a refusal. Gives back the answer.
+pub fn refusal((code, answer, stderr): Run) -> Value {
+    assert_eq!(code, 1, "{answer}");
+    assert_eq!(answer["ok"], false);
+    for field in ["reason", "detail", "hint"] {
+        assert!(answer[field].as_str().is_some_and(|s| !s.is_empty()), "lacks {field}: {answer}");
+    }
+    assert_eq!(stderr, "");
+    answer
+}
+
+pub fn says(answer: &Value, field: &str, parts: &[&str]) {
+    let text = answer[field].as_str().unwrap();
+    for part in parts {
+        assert!(text.contains(part), "{field} lacks {part:?}: {answer}");
+    }
+}

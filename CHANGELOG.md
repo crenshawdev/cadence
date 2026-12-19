@@ -8,6 +8,30 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 ## [Unreleased]
 
+### Added
+
+- **Cadence's repository now holds the source of the storage program.** It is a Rust program in `storage/` that saves and
+  reads epics, backlog items and the backlog's order in one SQLite database. Each release now carries a zip of the
+  plugin with the program built for Linux (x86_64 and arm64), Mac (Intel and Apple silicon) and Windows (x86_64), and
+  `cadence-core/bin/storage.mjs` starts the copy that fits the machine, so nothing is compiled or downloaded on the
+  user's machine. A release isn't published when one of the five copies fails to build or start. Nothing in Cadence
+  uses the program yet.
+- **The storage program knows a project by its main folder.** A command run in a git worktree uses the main checkout's
+  records, so side-by-side builds share one set of them, and a folder it doesn't know is never matched by name, history
+  or remote. When a folder isn't known and a known project's folder is gone, it refuses with the question whether this
+  is the same project, naming the old folder, and reads and saves nothing until you answer with `project same <old
+  folder>` (the records come along with the same IDs) or `project new` (an empty project of its own).
+- **The storage program has one save and one read for every type of record.** Each type is described once, and the save
+  and the read work from that description. An update sends only the fields that changed, and a record that isn't saved
+  yet has to be whole. One error names everything missing, extra or wrong in a request, and nothing is saved. The
+  backlog's order is changed by moves (an item to the top, the bottom or out, or before or after another item), made to
+  the order as it stands, so an item another session added meanwhile stays in it. `read` takes the types and IDs it is
+  asked for on stdin and answers in the shape the save takes.
+- **The storage program's database can be in another folder.** One setting in your own settings file, `database.folder`,
+  names it, and it can be on another drive. The program stops and says so when that folder isn't there, and never starts
+  an empty database somewhere else. A project's settings can't set it. Moving an existing database is up to you: close
+  your other Claude Code sessions, move `cadence.db` and any file beside it whose name starts with `cadence.db`, then change the setting.
+
 ## [6.0.2] - 2026-12-18
 
 ### Fixed
