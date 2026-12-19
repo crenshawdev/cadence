@@ -56,7 +56,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
-      # Zero-dep repo, so no install step.
+      # Zero-dep repo, so no npm install. The storage tests build the program offline, so the crates come first; only `other` holds that test file.
+      - name: Fetch the storage crates
+        if: matrix.group == 'other'
+        run: cargo fetch --locked --manifest-path storage/Cargo.toml
       - run: node tests/test.mjs ${{ matrix.group }}
 
   windows-suite-end:
@@ -121,6 +124,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
+      # The storage tests build the program offline, so the crates come first
+      - name: Fetch the storage crates
+        run: cargo fetch --locked --manifest-path storage/Cargo.toml
       - name: Run the suite with coverage
         env:
           CADENCE_GLOBAL_CONFIG: ${{ runner.temp }}/no-global/config.json

@@ -72,3 +72,6 @@ scratch/
 
 # The storage program's build output
 /storage/target/
+
+# The storage program's built copies, packed into a release's zip
+/storage/programs/

@@ -86,6 +86,8 @@ jobs:
 
       # Run the gates against the tagged SHA itself, not whatever test.yml did on some other commit.
       # typecheck is left out on purpose: it needs an ephemeral npm install.
+      # The storage tests build the program offline, so the crates come first
+      - run: cargo fetch --locked --manifest-path storage/Cargo.toml
       - run: node tests/test.mjs
       - run: node cadence-core/bin/self-verify.mjs
 
