@@ -143,12 +143,33 @@ fn find_project(conn: &Connection, folder: &str) -> Result<Option<i64>, Refusal>
     Ok(conn.query_row("SELECT id FROM project WHERE folder = ?1", params![folder], |r| r.get(0)).optional()?)
 }
 
+/// Refuses a folder no project is known at while some known project's folder isn't a folder on disk any more.
+fn ask_if_moved(conn: &Connection, folder: &Folder) -> Result<(), Refusal> {
+    let mut stmt = conn.prepare("SELECT folder FROM project ORDER BY id")?;
+    let known = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    let gone: Vec<String> = known.into_iter().filter(|f| !Path::new(f).is_dir()).collect();
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let (here, some) = (quoted(&folder.path), if gone.len() == 1 { "a known project's folder is" } else { "known projects' folders are" });
+    let named = gone.iter().map(|g| quoted(g)).collect::<Vec<_>>().join(", ");
+    let yes = gone.iter().map(|g| format!("`cadence-storage --dir {here} project same {}`", quoted(g))).collect::<Vec<_>>().join(" or ");
+    Err(Refusal::new(
+        "is-it-the-same-project",
+        format!("{here} isn't a project this database knows, and {some} gone: {named}. Is it the same project, moved?"),
+        format!(
+            "if it is, run {yes}, naming the folder it moved from; if it is a different project, run `cadence-storage --dir {here} project new`; then run the first command again; nothing was read or saved"
+        ),
+    ))
+}
+
 /// The project for a save, added when its folder is new; refuses before anything else is written.
 pub fn ensure_project(tx: &Transaction, folder: &Folder) -> Result<i64, Refusal> {
     if let Some(id) = find_project(tx, &folder.path)? {
         return Ok(id);
     }
     folder.require_on_disk()?;
+    ask_if_moved(tx, folder)?;
     tx.execute("INSERT INTO project (folder) VALUES (?1)", params![&folder.path])?;
     Ok(tx.last_insert_rowid())
 }
@@ -163,6 +184,7 @@ pub fn read_project(conn: Option<&Connection>, folder: &Folder) -> Result<Option
         return Ok(Some(id));
     }
     folder.require_on_disk()?;
+    ask_if_moved(conn, folder)?;
     Ok(None)
 }
 

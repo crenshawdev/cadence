@@ -263,9 +263,19 @@ fn a_yes_gives_the_moved_folder_its_records_with_every_id_unchanged() {
     let old = h.folder("old");
     fill(&h, &old);
     let (epic, backlog) = (h.read_in(&old, &["epic", "E-02"]), h.read_in(&old, &["backlog"]));
+    let before = h.dump();
     let old_text = canonical(&old);
     let new = h.home.join("new");
     fs::rename(&old, &new).unwrap();
+
+    // asked on every save and read, naming the old folder, and nothing changes
+    for args in [&["save"][..], &["read", "backlog"][..], &["read", "epic", "E-02"][..]] {
+        let answer = h.refused_in(&new, args, "is-it-the-same-project");
+        says(&answer, "detail", &[&old_text, &canonical(&new)]);
+        says(&answer, "hint", &["project same", "project new", "--dir", &old_text, "run the first command again", "nothing was read or saved"]);
+        assert_eq!(h.dump(), before, "{args:?} changed the database");
+    }
+    assert_eq!(h.folders(), std::slice::from_ref(&old_text));
 
     h.answered_in(&new, &["project", "same", &old_text]);
     assert_eq!(h.folders(), [canonical(&new)]);
@@ -284,6 +294,8 @@ fn a_no_starts_an_empty_project_and_leaves_the_old_one_as_it_was() {
     let before = h.dump();
     let new = h.home.join("new");
     fs::rename(&old, &new).unwrap();
+    h.refused_in(&new, &["read", "backlog"], "is-it-the-same-project");
+
     h.answered_in(&new, &["project", "new"]);
     assert_eq!(h.folders(), [old_text, canonical(&new)]);
     // everything the old project held is as it was: only the new project's row was added
@@ -340,4 +352,55 @@ fn an_answer_is_refused_in_a_subfolder_the_main_checkout_does_not_have() {
         h.refused_in(&wt.join("extra"), args, "folder-not-in-main-checkout");
         assert_eq!(h.dump(), before);
     }
+}
+
+#[test]
+fn every_folder_that_is_gone_is_named_and_a_known_folder_is_used_without_asking() {
+    let h = Home::new("two-gone");
+    let (a, b, c) = (h.folder("a"), h.folder("b"), h.folder("c"));
+    for dir in [&a, &b, &c] {
+        h.save_in(dir, json!([item("kept")]));
+    }
+    let (a_text, b_text) = (canonical(&a), canonical(&b));
+    fs::rename(&a, h.home.join("a2")).unwrap();
+    fs::rename(&b, h.home.join("b2")).unwrap();
+
+    // c is known: it's used straight away, though two other folders are gone
+    assert_eq!(item_names(&h.read_in(&c, &["backlog"])), ["kept"]);
+
+    let d = h.folder("d");
+    let answer = h.refused_in(&d, &["read", "backlog"], "is-it-the-same-project");
+    says(&answer, "detail", &[&a_text, &b_text, &canonical(&d)]);
+    says(&answer, "hint", &[&format!("project same \"{a_text}\""), &format!("project same \"{b_text}\""), "project new"]);
+
+    // the user says which: the other one is still gone, and still named
+    h.answered_in(&d, &["project", "same", &b_text]);
+    assert_eq!(item_names(&h.read_in(&d, &["backlog"])), ["kept"]);
+    let e = h.folder("e");
+    let answer = h.refused_in(&e, &["read", "backlog"], "is-it-the-same-project");
+    says(&answer, "detail", &[&a_text]);
+    assert!(!text(&answer, "detail").contains(&b_text), "{answer}");
+}
+
+#[test]
+fn a_second_clone_beside_the_first_is_asked_nothing_and_starts_its_own_count() {
+    let h = Home::new("two-clones");
+    let (main, _) = h.repo();
+    h.save_in(&main, json!([item("one"), item("two")]));
+    let before = h.dump();
+
+    h.git(&h.home, &["clone", "-q", main.to_str().unwrap(), "clone2"]);
+    let clone = h.home.join("clone2");
+    assert_eq!(h.read_in(&clone, &["backlog"]), json!({"order": [], "items": []}));
+    assert_eq!(h.save_in(&clone, json!([item("first of the clone")])), json!(["BL-1"]));
+    assert_eq!(item_names(&h.read_in(&clone, &["backlog"])), ["first of the clone"]);
+    assert_eq!(item_names(&h.read_in(&main, &["backlog"])), ["one", "two"]);
+
+    // the first clone's rows are as they were
+    let after = h.dump();
+    assert!(after.len() > before.len());
+    for row in &before {
+        assert!(after.contains(row), "{row} is gone");
+    }
+    assert_eq!(h.folders(), [canonical(&main), canonical(&clone)]);
 }

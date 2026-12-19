@@ -278,9 +278,11 @@ pub fn read_epic(dir: Option<&str>, id: &str) -> Result<Value, Refusal> {
     };
     let folder = project::project_folder(dir)?;
     let conn = db::open_for_read()?;
-    let Some(project) = project::read_project(conn.as_ref(), &folder)? else { return Err(no_record()) };
-    let conn = conn.expect("a project was found in a database");
-    let row: Option<(String, String, String, String, String, Option<String>)> = conn
+    // the lookup and the read are one transaction, so a folder moved meanwhile can't show up half changed
+    let tx = conn.as_ref().map(|c| c.unchecked_transaction()).transpose()?;
+    let Some(project) = project::read_project(tx.as_deref(), &folder)? else { return Err(no_record()) };
+    let tx = tx.expect("a project was found in a database");
+    let row: Option<(String, String, String, String, String, Option<String>)> = tx
         .query_row(
             "SELECT name, outcome, status, requirements, decisions, source FROM epic WHERE project_id = ?1 AND number = ?2",
             params![project, number],
@@ -330,10 +332,10 @@ pub fn read_backlog(dir: Option<&str>) -> Result<Value, Refusal> {
     let empty = json!({"ok": true, "record": {"order": [], "items": []}});
     let folder = project::project_folder(dir)?;
     let conn = db::open_for_read()?;
-    let Some(project) = project::read_project(conn.as_ref(), &folder)? else { return Ok(empty) };
-    let conn = conn.expect("a project was found in a database");
-    // one transaction, so the items and the order are read at the same moment
-    let tx = conn.unchecked_transaction()?;
+    // one transaction, so the project, the items and the order are read at the same moment
+    let tx = conn.as_ref().map(|c| c.unchecked_transaction()).transpose()?;
+    let Some(project) = project::read_project(tx.as_deref(), &folder)? else { return Ok(empty) };
+    let tx = tx.expect("a project was found in a database");
     let items = read_items(&tx, project)?;
     let mut stmt = tx.prepare(
         "SELECT i.number FROM backlog_entry b JOIN item i ON i.id = b.item_id WHERE b.project_id = ?1 ORDER BY b.rank, b.id",

@@ -16,6 +16,11 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
   `cadence-core/bin/storage.mjs` starts the copy that fits the machine, so nothing is compiled or downloaded on the
   user's machine. A release isn't published when one of the five copies fails to build or start. Nothing in Cadence
   uses the program yet.
+- **The storage program knows a project by its main folder.** A command run in a git worktree uses the main checkout's
+  records, so side-by-side builds share one set of them, and a folder it doesn't know is never matched by name, history
+  or remote. When a folder isn't known and a known project's folder is gone, it refuses with the question whether this
+  is the same project, naming the old folder, and reads and saves nothing until you answer with `project same <old
+  folder>` (the records come along with the same IDs) or `project new` (an empty project of its own).
 
 ## [6.0.2] - 2026-12-18
 
