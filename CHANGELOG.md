@@ -8,6 +8,11 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 ## [Unreleased]
 
+### Added
+
+- **Cadence's repository now holds the source of the storage program.** It is a Rust program in `storage/` that saves and
+  reads epics, backlog items and the backlog's order in one SQLite database. Nothing in Cadence uses it yet.
+
 ## [6.0.2] - 2026-12-18
 
 ### Fixed
