@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::Refusal;
 use crate::db;
-use crate::records::{self, Backlog, Epic, Item};
+use crate::records::{self, Backlog, Epic, Item, Record};
 
 fn stored_json(text: &str, what: &str) -> Result<Value, Refusal> {
     serde_json::from_str(text).map_err(|e| {
@@ -22,9 +22,9 @@ fn to_text(v: &Value) -> String {
     v.to_string()
 }
 
-fn save_epic(tx: &Transaction, project: i64, e: &Epic) -> Result<(), Refusal> {
+fn save_epic(tx: &Transaction, project: i64, number: i64, e: &Epic) -> Result<(), Refusal> {
     let held: Option<i64> = tx
-        .query_row("SELECT id FROM epic WHERE project_id = ?1 AND number = ?2", params![project, e.number], |r| r.get(0))
+        .query_row("SELECT id FROM epic WHERE project_id = ?1 AND number = ?2", params![project, number], |r| r.get(0))
         .optional()?;
     // an update names its columns, so a column a newer version added keeps what it holds
     match held {
@@ -34,13 +34,14 @@ fn save_epic(tx: &Transaction, project: i64, e: &Epic) -> Result<(), Refusal> {
         )?,
         None => tx.execute(
             "INSERT INTO epic (project_id, number, name, outcome, status, requirements, decisions, source) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![project, e.number, e.name, e.outcome, e.status, to_text(&e.requirements), to_text(&e.decisions), e.source],
+            params![project, number, e.name, e.outcome, e.status, to_text(&e.requirements), to_text(&e.decisions), e.source],
         )?,
     };
     Ok(())
 }
 
-fn save_item(tx: &Transaction, project: i64, item: &Item) -> Result<(), Refusal> {
+/// Saves one item under `number` and gives back its row.
+fn save_item(tx: &Transaction, project: i64, number: i64, item: &Item) -> Result<i64, Refusal> {
     let epic_row = match item.epic {
         None => None,
         Some(n) => {
@@ -48,31 +49,36 @@ fn save_item(tx: &Transaction, project: i64, item: &Item) -> Result<(), Refusal>
                 .query_row("SELECT id FROM epic WHERE project_id = ?1 AND number = ?2", params![project, n], |r| r.get(0))
                 .optional()?;
             if row.is_none() {
-                let (item_id, epic_id) = (records::item_id(item.number), records::epic_id(n));
+                let (label, epic_id) = (&item.label, records::epic_id(n));
                 return Err(Refusal::new(
                     "unknown-epic",
-                    format!("item {item_id} field epic is \"{epic_id}\", and no epic {epic_id} is saved for this project or in this request"),
-                    format!("save epic {epic_id} in the same request, or correct the epic of item {item_id}; nothing from this call was saved"),
+                    format!("{label} field epic is \"{epic_id}\", and no epic {epic_id} is saved for this project or in this request"),
+                    format!("save epic {epic_id} in the same request, or correct the epic of {label}; nothing from this call was saved"),
                 ));
             }
             row
         }
     };
     let held: Option<i64> = tx
-        .query_row("SELECT id FROM item WHERE project_id = ?1 AND number = ?2", params![project, item.number], |r| r.get(0))
+        .query_row("SELECT id FROM item WHERE project_id = ?1 AND number = ?2", params![project, number], |r| r.get(0))
         .optional()?;
     // an update names its columns, so a column a newer version added keeps what it holds
     match held {
-        Some(id) => tx.execute(
-            "UPDATE item SET epic_id = ?2, name = ?3, outcome = ?4, done_when = ?5, requirements = ?6, decisions = ?7 WHERE id = ?1",
-            params![id, epic_row, item.name, item.outcome, to_text(&item.done_when), to_text(&item.requirements), to_text(&item.decisions)],
-        )?,
-        None => tx.execute(
-            "INSERT INTO item (project_id, number, epic_id, name, outcome, done_when, requirements, decisions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![project, item.number, epic_row, item.name, item.outcome, to_text(&item.done_when), to_text(&item.requirements), to_text(&item.decisions)],
-        )?,
-    };
-    Ok(())
+        Some(id) => {
+            tx.execute(
+                "UPDATE item SET epic_id = ?2, name = ?3, outcome = ?4, done_when = ?5, requirements = ?6, decisions = ?7 WHERE id = ?1",
+                params![id, epic_row, item.name, item.outcome, to_text(&item.done_when), to_text(&item.requirements), to_text(&item.decisions)],
+            )?;
+            Ok(id)
+        }
+        None => {
+            tx.execute(
+                "INSERT INTO item (project_id, number, epic_id, name, outcome, done_when, requirements, decisions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![project, number, epic_row, item.name, item.outcome, to_text(&item.done_when), to_text(&item.requirements), to_text(&item.decisions)],
+            )?;
+            Ok(tx.last_insert_rowid())
+        }
+    }
 }
 
 fn unknown_item(entry: i64) -> Refusal {
@@ -141,7 +147,31 @@ fn save_backlog(tx: &Transaction, project: i64, b: &Backlog) -> Result<(), Refus
     Ok(())
 }
 
-/// Saves one request whole, or nothing of it.
+/// The number a record is saved under: the one it spells out, or the project's next of that kind.
+fn number_for(tx: &Transaction, project: i64, kind: &str, own: Option<i64>) -> Result<i64, Refusal> {
+    if let Some(n) = own {
+        return Ok(n);
+    }
+    db::take_next(tx, project, kind, records::MAX_NUMBER as i64)?.ok_or_else(|| {
+        Refusal::new(
+            "counter-exhausted",
+            format!("this project has already used {kind} number {}, the largest that can be counted exactly, so no new {kind} can be numbered", records::MAX_NUMBER),
+            format!("keep working with the {kind}s already numbered, or report it, since normal use never gets here; nothing from this call was saved"),
+        )
+    })
+}
+
+/// A new item goes below everything the backlog holds, the entries with no item included.
+fn append_entry(tx: &Transaction, project: i64, item_row: i64) -> Result<(), Refusal> {
+    tx.execute(
+        "INSERT INTO backlog_entry (project_id, rank, item_id) \
+         VALUES (?1, (SELECT coalesce(max(rank), 0) + 1 FROM backlog_entry WHERE project_id = ?1), ?2)",
+        params![project, item_row],
+    )?;
+    Ok(())
+}
+
+/// Saves one request whole, or nothing of it, and answers with the ID of each record, null for the backlog.
 pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     let request = records::parse_request(input)?;
     let folder = db::project_folder(dir)?;
@@ -149,19 +179,61 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch(db::SCHEMA)?;
     let project = db::ensure_project(&tx, &folder)?;
-    for epic in &request.epics {
-        save_epic(&tx, project, epic)?;
-        db::raise_counter(&tx, project, "epic", epic.number)?;
+    // the IDs the request spells out count as used before any new record is numbered, so none of them is given out
+    for record in &request.records {
+        match record {
+            Record::Epic(Epic { number: Some(n), .. }) => db::raise_counter(&tx, project, "epic", *n)?,
+            Record::Item(Item { number: Some(n), .. }) => db::raise_counter(&tx, project, "item", *n)?,
+            _ => {}
+        }
     }
-    for item in &request.items {
-        save_item(&tx, project, item)?;
-        db::raise_counter(&tx, project, "item", item.number)?;
+    // the new records are numbered in the order they were sent
+    let mut numbers: Vec<Option<i64>> = Vec::new();
+    for record in &request.records {
+        numbers.push(match record {
+            Record::Epic(e) => Some(number_for(&tx, project, "epic", e.number)?),
+            Record::Item(i) => Some(number_for(&tx, project, "item", i.number)?),
+            Record::Backlog(_) => None,
+        });
     }
-    if let Some(b) = &request.backlog {
-        save_backlog(&tx, project, b)?;
+    for (record, number) in request.records.iter().zip(&numbers) {
+        if let (Record::Epic(e), Some(n)) = (record, number) {
+            save_epic(&tx, project, *n, e)?;
+        }
+    }
+    let mut added: Vec<(i64, i64)> = Vec::new();
+    for (record, number) in request.records.iter().zip(&numbers) {
+        if let (Record::Item(i), Some(n)) = (record, number) {
+            let row = save_item(&tx, project, *n, i)?;
+            if i.number.is_none() {
+                added.push((*n, row));
+            }
+        }
+    }
+    let mut listed: HashSet<i64> = HashSet::new();
+    for record in &request.records {
+        if let Record::Backlog(b) = record {
+            save_backlog(&tx, project, b)?;
+            listed.extend(b.order.iter().copied());
+        }
+    }
+    for (number, row) in added {
+        if !listed.contains(&number) {
+            append_entry(&tx, project, row)?;
+        }
     }
     tx.commit()?;
-    Ok(json!({"ok": true}))
+    let ids: Vec<Value> = request
+        .records
+        .iter()
+        .zip(&numbers)
+        .map(|(record, number)| match (record, number) {
+            (Record::Epic(_), Some(n)) => json!(records::epic_id(*n)),
+            (Record::Item(_), Some(n)) => json!(records::item_id(*n)),
+            _ => Value::Null,
+        })
+        .collect();
+    Ok(json!({"ok": true, "ids": ids}))
 }
 
 pub fn read_epic(dir: Option<&str>, id: &str) -> Result<Value, Refusal> {

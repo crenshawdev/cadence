@@ -14,7 +14,8 @@ const EPIC_STATUSES: [&str; 2] = ["open", "done"];
 const NOTHING_SAVED: &str = "nothing from this call was saved";
 
 pub struct Epic {
-    pub number: i64,
+    /// The ID the request spelled out, or None for a new epic.
+    pub number: Option<i64>,
     pub name: String,
     pub outcome: String,
     pub status: String,
@@ -24,7 +25,10 @@ pub struct Epic {
 }
 
 pub struct Item {
-    pub number: i64,
+    /// The ID the request spelled out, or None for a new item.
+    pub number: Option<i64>,
+    /// How a refusal names this record.
+    pub label: String,
     pub name: String,
     pub epic: Option<i64>,
     pub done_when: Value,
@@ -38,11 +42,15 @@ pub struct Backlog {
     pub order: Vec<i64>,
 }
 
-/// What a save carries: the epics, then the items, then the order, whatever their place in the request.
+pub enum Record {
+    Epic(Epic),
+    Item(Item),
+    Backlog(Backlog),
+}
+
+/// What a save carries: its records, in the order they were sent.
 pub struct Request {
-    pub epics: Vec<Epic>,
-    pub items: Vec<Item>,
-    pub backlog: Option<Backlog>,
+    pub records: Vec<Record>,
 }
 
 pub fn epic_id(number: i64) -> String {
@@ -116,7 +124,7 @@ fn wrong(record: &str, field: &str, value: &Value, must: &str) -> Refusal {
     )
 }
 
-fn object<'a>(v: &'a Value, what: &str, fields: &[&str]) -> Result<&'a Map<String, Value>, Refusal> {
+fn object<'a>(v: &'a Value, what: &str, required: &[&str], optional: &[&str]) -> Result<&'a Map<String, Value>, Refusal> {
     let Some(map) = v.as_object() else {
         return Err(invalid(
             format!("{what} is {}, not a JSON object", shown(v)),
@@ -124,14 +132,14 @@ fn object<'a>(v: &'a Value, what: &str, fields: &[&str]) -> Result<&'a Map<Strin
         ));
     };
     for k in map.keys() {
-        if !fields.contains(&k.as_str()) {
+        if !required.contains(&k.as_str()) && !optional.contains(&k.as_str()) {
             return Err(invalid(
                 format!("{what} has a field it shouldn't: {k}"),
                 format!("remove the field {k} from {what}; {NOTHING_SAVED}"),
             ));
         }
     }
-    for k in fields {
+    for k in required {
         if !map.contains_key(*k) {
             return Err(invalid(
                 format!("{what} lacks the field {k}"),
@@ -140,6 +148,23 @@ fn object<'a>(v: &'a Value, what: &str, fields: &[&str]) -> Result<&'a Map<Strin
         }
     }
     Ok(map)
+}
+
+/// How a refusal names the epic or item at place `at`: by its ID when it has a usable one, else by its place and kind.
+/// A number it is about to get is never used, because after a refusal nobody has it.
+fn label_of(at: usize, kind: &str, v: &Value, usable: fn(&str) -> bool) -> String {
+    match v.as_object().map(|m| m.get("id")) {
+        Some(Some(Value::String(id))) if usable(id) => format!("{kind} {id}"),
+        Some(None) => format!("records[{at}], a new {kind}"),
+        _ => format!("records[{at}], an {kind}"),
+    }
+}
+
+/// The number a record's own `id` holds; None when it has no `id` field, which makes it a new record.
+fn own_number(map: &Map<String, Value>, label: &str, read: fn(&str) -> Result<i64, String>, form: &str) -> Result<Option<i64>, Refusal> {
+    let Some(v) = map.get("id") else { return Ok(None) };
+    let Some(id) = v.as_str() else { return Err(wrong(label, "id", v, form)) };
+    read(id).map(Some).map_err(|why| wrong(label, "id", v, &why))
 }
 
 fn text(map: &Map<String, Value>, record: &str, field: &str) -> Result<String, Refusal> {
@@ -193,48 +218,43 @@ fn epic_ref(map: &Map<String, Value>, record: &str) -> Result<Option<i64>, Refus
     }
 }
 
-fn parse_epic(v: &Value) -> Result<Epic, Refusal> {
-    let map = object(v, "an epic", &["id", "name", "outcome", "status", "requirements", "spine_decisions", "source"])?;
-    let Value::String(id) = &map["id"] else {
-        return Err(wrong("an epic", "id", &map["id"], "must be an epic ID like E-02"));
-    };
-    let number = epic_number(id).map_err(|e| wrong("an epic", "id", &map["id"], &e))?;
-    let record = format!("epic {id}");
-    let status = text(map, &record, "status")?;
+fn parse_epic(at: usize, v: &Value) -> Result<Epic, Refusal> {
+    let label = label_of(at, "epic", v, |id| epic_number(id).is_ok());
+    let map = object(v, &label, &["name", "outcome", "status", "requirements", "spine_decisions", "source"], &["id"])?;
+    let number = own_number(map, &label, epic_number, "must be an epic ID like E-02")?;
+    let status = text(map, &label, "status")?;
     if !EPIC_STATUSES.contains(&status.as_str()) {
-        return Err(wrong(&record, "status", &map["status"], &format!("must be one of {}", EPIC_STATUSES.join(", "))));
+        return Err(wrong(&label, "status", &map["status"], &format!("must be one of {}", EPIC_STATUSES.join(", "))));
     }
     Ok(Epic {
         number,
-        name: text(map, &record, "name")?,
-        outcome: text(map, &record, "outcome")?,
+        name: text(map, &label, "name")?,
+        outcome: text(map, &label, "outcome")?,
         status,
-        requirements: requirements(map, &record)?,
-        decisions: decisions(map, &record)?,
-        source: text(map, &record, "source")?,
+        requirements: requirements(map, &label)?,
+        decisions: decisions(map, &label)?,
+        source: text(map, &label, "source")?,
     })
 }
 
-fn parse_item(v: &Value) -> Result<Item, Refusal> {
-    let map = object(v, "an item", &["id", "name", "epic", "done_when", "outcome", "requirements", "spine_decisions"])?;
-    let Value::String(id) = &map["id"] else {
-        return Err(wrong("an item", "id", &map["id"], FORM_ITEM));
-    };
-    let number = item_number(id).map_err(|e| wrong("an item", "id", &map["id"], &e))?;
-    let record = format!("item {id}");
+fn parse_item(at: usize, v: &Value) -> Result<Item, Refusal> {
+    let label = label_of(at, "item", v, |id| item_number(id).is_ok());
+    let map = object(v, &label, &["name", "epic", "done_when", "outcome", "requirements", "spine_decisions"], &["id"])?;
+    let number = own_number(map, &label, item_number, FORM_ITEM)?;
     Ok(Item {
         number,
-        name: text(map, &record, "name")?,
-        epic: epic_ref(map, &record)?,
-        done_when: texts(map, &record, "done_when")?,
-        outcome: text(map, &record, "outcome")?,
-        requirements: requirements(map, &record)?,
-        decisions: decisions(map, &record)?,
+        name: text(map, &label, "name")?,
+        epic: epic_ref(map, &label)?,
+        done_when: texts(map, &label, "done_when")?,
+        outcome: text(map, &label, "outcome")?,
+        requirements: requirements(map, &label)?,
+        decisions: decisions(map, &label)?,
+        label,
     })
 }
 
 fn parse_backlog(v: &Value) -> Result<Backlog, Refusal> {
-    let map = object(v, "the backlog", &["order"])?;
+    let map = object(v, "the backlog", &["order"], &[])?;
     let order = list(map, "the backlog", "order")?;
     let mut seen = HashSet::new();
     let mut numbers = Vec::new();
@@ -280,39 +300,47 @@ pub fn parse_request(input: &str) -> Result<Request, Refusal> {
     let Some(Value::Array(entries)) = top.get("records") else {
         return Err(bad_input("the request lacks a records list".to_string()));
     };
-    let mut request = Request { epics: Vec::new(), items: Vec::new(), backlog: None };
-    for entry in entries {
-        let map = object(entry, "a request record", &["kind", "record"])?;
-        match map["kind"].as_str() {
+    let mut records: Vec<Record> = Vec::new();
+    for (at, entry) in entries.iter().enumerate() {
+        let place = format!("records[{at}]");
+        let map = object(entry, &place, &["kind", "record"], &[])?;
+        let record = match map["kind"].as_str() {
             Some("epic") => {
-                let epic = parse_epic(&map["record"])?;
-                if request.epics.iter().any(|e| e.number == epic.number) {
-                    return Err(invalid(
-                        format!("the request holds epic {} twice", epic_id(epic.number)),
-                        format!("send each epic once; {NOTHING_SAVED}"),
-                    ));
+                let epic = parse_epic(at, &map["record"])?;
+                if let Some(n) = epic.number {
+                    let twice = |r: &Record| matches!(r, Record::Epic(e) if e.number == Some(n));
+                    if records.iter().any(twice) {
+                        return Err(invalid(
+                            format!("the request holds epic {} twice", epic_id(n)),
+                            format!("send each epic once; {NOTHING_SAVED}"),
+                        ));
+                    }
                 }
-                request.epics.push(epic);
+                Record::Epic(epic)
             }
             Some("item") => {
-                let item = parse_item(&map["record"])?;
-                if request.items.iter().any(|i| i.number == item.number) {
-                    return Err(invalid(
-                        format!("the request holds item {} twice", item_id(item.number)),
-                        format!("send each item once; {NOTHING_SAVED}"),
-                    ));
+                let item = parse_item(at, &map["record"])?;
+                if let Some(n) = item.number {
+                    let twice = |r: &Record| matches!(r, Record::Item(i) if i.number == Some(n));
+                    if records.iter().any(twice) {
+                        return Err(invalid(
+                            format!("the request holds item {} twice", item_id(n)),
+                            format!("send each item once; {NOTHING_SAVED}"),
+                        ));
+                    }
                 }
-                request.items.push(item);
+                Record::Item(item)
             }
-            Some("backlog") if request.backlog.is_none() => request.backlog = Some(parse_backlog(&map["record"])?),
+            Some("backlog") if !records.iter().any(|r| matches!(r, Record::Backlog(_))) => Record::Backlog(parse_backlog(&map["record"])?),
             Some("backlog") => {
                 return Err(invalid(
                     "the request holds the backlog twice".to_string(),
                     format!("send the backlog once; {NOTHING_SAVED}"),
                 ));
             }
-            _ => return Err(wrong("a request record", "kind", &map["kind"], "must be epic, item or backlog")),
-        }
+            _ => return Err(wrong(&place, "kind", &map["kind"], "must be epic, item or backlog")),
+        };
+        records.push(record);
     }
-    Ok(request)
+    Ok(Request { records })
 }
