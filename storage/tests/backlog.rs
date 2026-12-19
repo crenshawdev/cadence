@@ -244,3 +244,70 @@ fn records_that_break_a_rule_are_each_refused_with_what_was_wrong() {
     }
     h.holds_nothing("E-01");
 }
+
+impl Home {
+    fn next_id(&self, kind: &str) -> Value {
+        let (code, answer, _) = self.run(&["next-id", kind], "");
+        assert_eq!((code, &answer["ok"]), (0, &json!(true)), "{answer}");
+        answer["id"].clone()
+    }
+
+    fn backlog_of(items: &[Value]) -> Value {
+        let order: Vec<Value> = items.iter().map(|i| i["id"].clone()).collect();
+        json!([{"kind": "backlog", "record": {"order": order, "items": items}}])
+    }
+}
+
+#[test]
+fn a_dropped_items_number_is_never_given_again() {
+    let h = Home::new("next-after-drop");
+    h.save(Home::backlog_of(&[item("BL-1", "", "First"), item("BL-2", "", "Second")]));
+    h.save(Home::backlog_of(&[item("BL-1", "", "First")]));
+    assert_eq!(h.next_id("item"), "BL-3");
+    assert_eq!(h.next_id("item"), "BL-4");
+    assert_eq!(h.next_id("epic"), "E-01");
+}
+
+#[test]
+fn two_projects_each_hold_their_own_first_item() {
+    let h = Home::new("two-projects");
+    let other = h.home.join("other");
+    fs::create_dir_all(&other).unwrap();
+    let other_arg = other.to_str().unwrap();
+
+    h.save(Home::backlog_of(&[item("BL-1", "", "In the first project")]));
+    let request = json!({"records": Home::backlog_of(&[item("BL-1", "", "In the other project")])}).to_string();
+    let (code, answer, _) = h.run(&["--dir", other_arg, "save"], &request);
+    assert_eq!((code, answer), (0, json!({"ok": true})));
+
+    assert_eq!(h.read(&["backlog"])["items"][0]["name"], "In the first project");
+    // the other project is named by the current folder this time
+    let (code, answer, _) = h.run_in(&other, &["read", "backlog"], "");
+    assert_eq!(code, 0);
+    assert_eq!(answer["record"]["items"][0]["name"], "In the other project");
+
+    assert_eq!(h.next_id("item"), "BL-2");
+    let (code, answer, _) = h.run_in(&other, &["next-id", "item"], "");
+    assert_eq!((code, &answer["id"]), (0, &json!("BL-2")));
+}
+
+#[test]
+fn the_first_id_on_a_fresh_machine_is_recorded_as_used() {
+    let h = Home::new("fresh-next");
+    assert_eq!(h.next_id("item"), "BL-1");
+    assert!(h.db().is_file());
+    assert_eq!(h.next_id("item"), "BL-2");
+}
+
+#[test]
+fn a_counter_at_the_largest_number_gives_out_no_more() {
+    let h = Home::new("counter-limit");
+    h.save(Home::backlog_of(&[item("BL-9007199254740991", "", "Last")]));
+    let (code, answer, _) = h.run(&["next-id", "item"], "");
+    assert_eq!((code, &answer["reason"]), (1, &json!("counter-exhausted")));
+    says(&answer, "hint", &["nothing was changed"]);
+    let past = json!({"records": Home::backlog_of(&[item("BL-9007199254740992", "", "Past")])}).to_string();
+    let (code, answer, _) = h.run(&["save"], &past);
+    assert_eq!((code, &answer["reason"]), (1, &json!("invalid-record")));
+    says(&answer, "detail", &["9007199254740991"]);
+}

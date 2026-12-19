@@ -107,3 +107,26 @@ pub fn ensure_project(tx: &Transaction, folder: &str) -> Result<i64, Refusal> {
     tx.execute("INSERT INTO project (folder) VALUES (?1)", params![folder])?;
     Ok(tx.last_insert_rowid())
 }
+
+/// Raises the project's highest used number for a kind of ID to `number`; it never goes down.
+pub fn raise_counter(tx: &Transaction, project: i64, kind: &str, number: i64) -> Result<(), Refusal> {
+    tx.execute(
+        "INSERT INTO counter (project_id, kind, last) VALUES (?1, ?2, ?3) \
+         ON CONFLICT (project_id, kind) DO UPDATE SET last = max(last, excluded.last)",
+        params![project, kind, number],
+    )?;
+    Ok(())
+}
+
+/// The next number for a kind of ID, counted as used before the transaction ends; None when the counter can't go past `max`.
+pub fn take_next(tx: &Transaction, project: i64, kind: &str, max: i64) -> Result<Option<i64>, Refusal> {
+    let last: Option<i64> = tx
+        .query_row("SELECT last FROM counter WHERE project_id = ?1 AND kind = ?2", params![project, kind], |r| r.get(0))
+        .optional()?;
+    let last = last.unwrap_or(0);
+    if last >= max {
+        return Ok(None);
+    }
+    raise_counter(tx, project, kind, last + 1)?;
+    Ok(Some(last + 1))
+}

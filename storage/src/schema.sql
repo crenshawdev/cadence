@@ -37,3 +37,10 @@ CREATE TABLE IF NOT EXISTS backlog_entry (
   item_id INTEGER UNIQUE REFERENCES item(id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS backlog_entry_order ON backlog_entry (project_id, rank);
+-- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
+CREATE TABLE IF NOT EXISTS counter (
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  kind TEXT NOT NULL,
+  last INTEGER NOT NULL,
+  PRIMARY KEY (project_id, kind)
+) STRICT;
