@@ -49,10 +49,11 @@ pub fn database_folder() -> Result<Folder, Refusal> {
             &fix("give CADENCE_GLOBAL_CONFIG a full path, since a relative one would mean a different file in every folder"),
         ));
     }
-    // with no variable, nothing at all at the default path is no settings file; a link to nothing is not, since its drive may be unplugged
+    // with no variable, nothing at all at the default path is no settings file; a link to nothing is not, nor is a file in a folder that is one, since the drive may be unplugged
     if named.is_none() {
+        let in_dead_link = file.parent().is_some_and(|dir| fs::symlink_metadata(dir).is_ok_and(|m| m.is_symlink()) && fs::metadata(dir).is_err());
         match fs::symlink_metadata(&file) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return default(),
+            Err(e) if e.kind() == ErrorKind::NotFound && !in_dead_link => return default(),
             _ => {}
         }
     }

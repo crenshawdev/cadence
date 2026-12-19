@@ -5,17 +5,9 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
+use serde_json::json;
 
-use common::{Home, refusal, says};
-
-fn item(name: &str) -> Value {
-    json!({"kind": "item", "record": {"name": name, "epic": "", "done_when": [], "outcome": "", "requirements": [], "spine_decisions": []}})
-}
-
-fn item_names(backlog: &Value) -> Vec<&str> {
-    backlog["items"].as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap()).collect()
-}
+use common::{Home, item, item_names, refusal, says};
 
 impl Home {
     /// The home's own settings file, where the program looks when CADENCE_GLOBAL_CONFIG isn't set.
@@ -165,6 +157,20 @@ fn a_settings_file_that_cannot_be_used_is_refused_and_a_null_value_means_the_def
         says(&answer, "detail", &[file.to_str().unwrap(), "can't be read"]);
         assert!(!names_a_database(&h.home.join(".claude").join("cadence")));
         fs::remove_file(&file).unwrap();
+
+        // so is a default folder that is a link to a folder that isn't there: the save and the read are both refused
+        let cadence = h.home.join(".claude").join("cadence");
+        fs::remove_dir_all(&cadence).unwrap();
+        let gone = h.home.join("unplugged");
+        std::os::unix::fs::symlink(&gone, &cadence).unwrap();
+        for run in [h.run_in(&h.home, &["save"], &json!({"records": [item("x")]}).to_string()), h.ask_backlog_in(&h.home)] {
+            let answer = refusal(run);
+            assert_eq!(answer["reason"], "bad-settings");
+            says(&answer, "detail", &[file.to_str().unwrap(), "can't be read"]);
+            says(&answer, "hint", &["connect the drive"]);
+        }
+        assert!(!gone.exists());
+        fs::remove_file(&cadence).unwrap();
     }
 
     // no settings file at all, no setting, and nulls: the default folder

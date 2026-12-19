@@ -9,7 +9,7 @@ use std::process::Command;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use common::{Home, Run, refusal, says};
+use common::{Home, Run, item, item_names, refusal, says};
 
 /// What a test sends the program to see whether it asks about a moved folder.
 #[derive(Clone, Copy, Debug)]
@@ -108,14 +108,6 @@ fn canonical(dir: &Path) -> String {
 
 fn text(answer: &Value, field: &str) -> String {
     answer[field].as_str().unwrap().to_string()
-}
-
-fn item(name: &str) -> Value {
-    json!({"kind": "item", "record": {"name": name, "epic": "", "done_when": [], "outcome": "", "requirements": [], "spine_decisions": []}})
-}
-
-fn item_names(backlog: &Value) -> Vec<String> {
-    backlog["items"].as_array().unwrap().iter().map(|i| text(i, "name")).collect()
 }
 
 /// An epic, three items and an order that leaves one of the items out.

@@ -1,4 +1,4 @@
-// What both test files share: a fresh home, the built program started as a separate process, and the checks on its one line of JSON.
+// What the three test files share: a fresh home, the built program started as a separate process, and the checks on its one line of JSON.
 // HOME and USERPROFILE are set to the fresh folder, so nothing here touches the real ~/.claude
 // CADENCE_GLOBAL_CONFIG is the home's settings path when a test gave one, and is removed otherwise, so the machine's own never counts
 #![allow(dead_code)] // each test file uses only some of these helpers
@@ -95,6 +95,16 @@ impl Home {
         let of = |kind: &str| -> Vec<Value> { records.as_array().unwrap().iter().filter(|r| r["kind"] == kind).map(|r| r["record"].clone()).collect() };
         json!({"order": of("backlog")[0]["order"], "items": of("item")})
     }
+}
+
+/// A new item with this name and nothing else filled in.
+pub fn item(name: &str) -> Value {
+    json!({"kind": "item", "record": {"name": name, "epic": "", "done_when": [], "outcome": "", "requirements": [], "spine_decisions": []}})
+}
+
+/// The names of the items in a backlog as `Home::backlog_in` gives it.
+pub fn item_names(backlog: &Value) -> Vec<String> {
+    backlog["items"].as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap().to_string()).collect()
 }
 
 /// A read that works; gives back its records.
