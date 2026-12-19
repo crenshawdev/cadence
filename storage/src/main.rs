@@ -3,6 +3,7 @@ mod db;
 mod kinds;
 mod project;
 mod records;
+mod settings;
 mod store;
 
 use std::io::{Read, Write};

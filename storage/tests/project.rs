@@ -405,6 +405,7 @@ fn the_command_the_hint_prints_works_in_a_shell_for_a_folder_with_a_dollar_a_spa
     let out = Command::new("sh")
         .args(["-c", &command])
         .env("CADENCE_STORAGE", env!("CARGO_BIN_EXE_cadence-storage"))
+        .env_remove("CADENCE_GLOBAL_CONFIG")
         .env("HOME", &h.home)
         .env("USERPROFILE", &h.home)
         .output()

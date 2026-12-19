@@ -1,5 +1,7 @@
 // What both test files share: a fresh home, the built program started as a separate process, and the checks on its one line of JSON.
 // HOME and USERPROFILE are set to the fresh folder, so nothing here touches the real ~/.claude
+// CADENCE_GLOBAL_CONFIG is the home's settings path when a test gave one, and is removed otherwise, so the machine's own never counts
+#![allow(dead_code)] // each test file uses only some of these helpers
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -9,6 +11,8 @@ use serde_json::{Value, json};
 
 pub struct Home {
     pub home: PathBuf,
+    /// The settings file CADENCE_GLOBAL_CONFIG names in every run; None leaves the program its default one in the home.
+    pub settings: Option<PathBuf>,
 }
 
 /// What a run of the program gives back: its exit code, its stdout as one JSON object and its stderr.
@@ -20,7 +24,7 @@ impl Home {
         let _ = fs::remove_dir_all(&home);
         // a .git folder of its own, so these tests behave the same when this repository is itself checked out as a worktree
         fs::create_dir_all(home.join(".git")).unwrap();
-        Home { home }
+        Home { home, settings: None }
     }
 
     /// A folder in this home, made now.
@@ -35,7 +39,12 @@ impl Home {
     }
 
     pub fn run_in(&self, dir: &Path, args: &[&str], stdin: &str) -> Run {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_cadence-storage"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cadence-storage"));
+        match &self.settings {
+            Some(file) => command.env("CADENCE_GLOBAL_CONFIG", file),
+            None => command.env_remove("CADENCE_GLOBAL_CONFIG"),
+        };
+        let mut child = command
             .args(args)
             .current_dir(dir)
             .env("HOME", &self.home)
