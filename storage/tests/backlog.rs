@@ -1,69 +1,40 @@
 // Starts the built program as a separate process, with HOME and USERPROFILE set to a fresh folder, so nothing here touches the real ~/.claude
+mod common;
+
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
 
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-struct Home {
-    home: PathBuf,
-    project: PathBuf,
-}
+use common::{Home, Run, refusal, says};
 
 impl Home {
-    fn new(name: &str) -> Home {
-        let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-        let _ = fs::remove_dir_all(&home);
-        let project = home.join("project");
-        fs::create_dir_all(&project).unwrap();
-        // a .git folder of its own, so these tests behave the same when this repository is itself checked out as a worktree
-        fs::create_dir_all(home.join(".git")).unwrap();
-        Home { home, project }
+    fn project(&self) -> PathBuf {
+        self.folder("project")
     }
 
-    fn db(&self) -> PathBuf {
-        self.home.join(".claude").join("cadence").join("cadence.db")
-    }
-
-    /// Runs the program in the project folder; returns its exit code, its stdout as one JSON object and its stderr.
-    fn run_in(&self, dir: &Path, args: &[&str], stdin: &str) -> (i32, Value, String) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_cadence-storage"))
-            .args(args)
-            .current_dir(dir)
-            .env("HOME", &self.home)
-            .env("USERPROFILE", &self.home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
-        let stdout = String::from_utf8(out.stdout).unwrap();
-        let answer: Value = serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("stdout is not one JSON object ({e}): {stdout:?}"));
-        assert_eq!(stdout.matches('\n').count(), 1, "one line of output: {stdout:?}");
-        (out.status.code().unwrap(), answer, String::from_utf8(out.stderr).unwrap())
-    }
-
-    fn run(&self, args: &[&str], stdin: &str) -> (i32, Value, String) {
-        self.run_in(&self.project, args, stdin)
+    /// Runs the program in the project folder.
+    fn run(&self, args: &[&str], stdin: &str) -> Run {
+        self.run_in(&self.project(), args, stdin)
     }
 
     /// A save that works; gives back the ID of each record, null for the backlog.
     fn save(&self, records: Value) -> Value {
-        let (code, answer, stderr) = self.run(&["save"], &json!({"records": records}).to_string());
-        assert_eq!((code, &answer["ok"], stderr.as_str()), (0, &json!(true), ""), "{answer}");
-        assert_eq!(answer.as_object().unwrap().len(), 2, "only ok and ids: {answer}");
-        answer["ids"].clone()
+        self.save_in(&self.project(), records)
     }
 
-    fn read(&self, args: &[&str]) -> Value {
-        let (code, answer, _) = self.run(&[&["read"], args].concat(), "");
-        assert_eq!(code, 0, "{answer}");
-        assert_eq!(answer["ok"], true);
-        answer["record"].clone()
+    fn epic(&self, id: &str) -> Value {
+        self.epic_in(&self.project(), id)
+    }
+
+    fn backlog(&self) -> Value {
+        self.backlog_in(&self.project())
+    }
+
+    /// The epic isn't saved: asking for it is refused.
+    fn lacks_epic(&self, id: &str) {
+        assert_eq!(refusal(self.ask_epic_in(&self.project(), id))["reason"], "no-record");
     }
 }
 
@@ -91,9 +62,8 @@ fn an_epic_two_items_and_their_order_come_back_the_same_in_later_runs() {
     let h = Home::new("round-trip");
 
     // a read makes neither the folder nor the file, and an unknown project has an empty backlog
-    assert_eq!(h.read(&["backlog"]), json!({"order": [], "items": []}));
-    let (code, answer, _) = h.run(&["read", "epic", "E-02"], "");
-    assert_eq!((code, answer["ok"].clone(), answer["reason"].clone()), (1, json!(false), json!("no-record")));
+    assert_eq!(h.backlog(), json!({"order": [], "items": []}));
+    h.lacks_epic("E-02");
     assert!(!h.home.join(".claude").exists());
 
     let saved_epic = epic("E-02", "open");
@@ -111,14 +81,14 @@ fn an_epic_two_items_and_their_order_come_back_the_same_in_later_runs() {
         assert_eq!(fs::metadata(h.db()).unwrap().permissions().mode() & 0o777, 0o600, "the owner alone reads and writes the database");
     }
 
-    assert_eq!(h.read(&["epic", "E-02"]), saved_epic["record"]);
-    assert_eq!(h.read(&["backlog"]), backlog);
+    assert_eq!(h.epic("E-02"), saved_epic["record"]);
+    assert_eq!(h.backlog(), backlog);
 
     // a second save of the same records changes nothing
     let mut again = put(&["BL-2", "BL-1"], &items);
     again.insert(0, saved_epic.clone());
     h.save(json!(again));
-    assert_eq!(h.read(&["backlog"]), backlog);
+    assert_eq!(h.backlog(), backlog);
 }
 
 #[test]
@@ -159,8 +129,8 @@ fn a_database_with_a_table_and_columns_the_program_does_not_know_keeps_what_they
     records.push(epic("E-02", "done"));
     h.save(json!(records));
 
-    assert_eq!(h.read(&["backlog"]), changed);
-    assert_eq!(h.read(&["epic", "E-02"])["status"], "done");
+    assert_eq!(h.backlog(), changed);
+    assert_eq!(h.epic("E-02")["status"], "done");
     assert_eq!(ranked(), vec![(2, 1), (0, 2), (1, 3)]);
 
     let db = Connection::open(h.db()).unwrap();
@@ -176,11 +146,10 @@ fn a_database_that_cannot_be_reached_is_refused_and_not_read_as_empty() {
     let h = Home::new("unreadable");
     let db = h.db();
     fs::create_dir_all(&db).unwrap(); // cadence.db is a folder
-    for args in [&["read", "backlog"][..], &["read", "epic", "E-01"][..]] {
-        let (code, answer, _) = h.run(args, "");
-        assert_eq!((code, &answer["ok"], &answer["reason"]), (1, &json!(false), &json!("database-error")), "{args:?}: {answer}");
+    for asked in [h.ask_backlog_in(&h.project()), h.ask_epic_in(&h.project(), "E-01")] {
+        let answer = refusal(asked);
+        assert_eq!(answer["reason"], "database-error", "{answer}");
         says(&answer, "detail", &[db.to_str().unwrap(), "not a file"]);
-        assert!(answer["hint"].as_str().is_some_and(|s| !s.is_empty()), "{answer}");
     }
 }
 
@@ -227,30 +196,15 @@ fn bad_arguments_and_input_that_is_not_json_are_refused_whole() {
 }
 
 impl Home {
-    /// A save the program refuses: exit 1, and all four fields of a refusal.
+    /// A save the program refuses; gives back the refusal.
     fn refused(&self, records: Value) -> Value {
-        let (code, answer, stderr) = self.run(&["save"], &json!({"records": records}).to_string());
-        assert_eq!(code, 1, "{answer}");
-        assert_eq!(answer["ok"], false);
-        for field in ["reason", "detail", "hint"] {
-            assert!(answer[field].as_str().is_some_and(|s| !s.is_empty()), "lacks {field}: {answer}");
-        }
-        assert_eq!(stderr, "");
-        answer
+        refusal(self.run(&["save"], &json!({"records": records}).to_string()))
     }
 
     /// Nothing was saved: the epic isn't there and the backlog is empty.
     fn holds_nothing(&self, epic: &str) {
-        let (code, answer, _) = self.run(&["read", "epic", epic], "");
-        assert_eq!((code, &answer["reason"]), (1, &json!("no-record")));
-        assert_eq!(self.read(&["backlog"]), json!({"order": [], "items": []}));
-    }
-}
-
-fn says(answer: &Value, field: &str, parts: &[&str]) {
-    let text = answer[field].as_str().unwrap();
-    for part in parts {
-        assert!(text.contains(part), "{field} lacks {part:?}: {answer}");
+        self.lacks_epic(epic);
+        assert_eq!(self.backlog(), json!({"order": [], "items": []}));
     }
 }
 
@@ -321,9 +275,8 @@ fn an_order_naming_an_item_that_is_not_saved_refuses_the_whole_request() {
     assert_eq!(answer["reason"], "unknown-item");
     says(&answer, "detail", &["\"BL-2\"", "no item BL-2 is saved"]);
     says(&answer, "hint", &["save item BL-2", "take BL-2 out of the order", "nothing from this call was saved"]);
-    assert_eq!(h.read(&["backlog"]), json!({"order": ["BL-1"], "items": [item("BL-1", "", "First")]}));
-    let (code, answer, _) = h.run(&["read", "epic", "E-01"], "");
-    assert_eq!((code, &answer["reason"]), (1, &json!("no-record")));
+    assert_eq!(h.backlog(), json!({"order": ["BL-1"], "items": [item("BL-1", "", "First")]}));
+    h.lacks_epic("E-01");
 }
 
 #[test]
@@ -333,7 +286,7 @@ fn an_item_left_out_of_the_order_keeps_its_record() {
     h.save(json!(put(&["BL-1", "BL-2"], &[first.clone(), second.clone()])));
     // an order alone drops BL-1 from the backlog and leaves its record; a record alone places nothing
     h.save(json!([{"kind": "backlog", "record": {"order": ["BL-2"]}}, {"kind": "item", "record": third}]));
-    assert_eq!(h.read(&["backlog"]), json!({"order": ["BL-2"], "items": [first, second, third]}));
+    assert_eq!(h.backlog(), json!({"order": ["BL-2"], "items": [first, second, third]}));
 }
 
 impl Home {
@@ -369,11 +322,9 @@ fn two_projects_each_hold_their_own_first_item() {
     let (code, answer, _) = h.run(&["--dir", other_arg, "save"], &request);
     assert_eq!((code, answer), (0, json!({"ok": true, "ids": ["BL-1", null]})));
 
-    assert_eq!(h.read(&["backlog"])["items"][0]["name"], "In the first project");
+    assert_eq!(h.backlog()["items"][0]["name"], "In the first project");
     // the other project is named by the current folder this time
-    let (code, answer, _) = h.run_in(&other, &["read", "backlog"], "");
-    assert_eq!(code, 0);
-    assert_eq!(answer["record"]["items"][0]["name"], "In the other project");
+    assert_eq!(h.backlog_in(&other)["items"][0]["name"], "In the other project");
 
     // each project counts its own: the next new item in either is BL-2
     assert_eq!(h.save(json!([new_item_record("Second in the first project")])), json!(["BL-2"]));
@@ -392,8 +343,7 @@ fn a_counter_at_the_largest_number_gives_out_no_more() {
     says(&answer, "hint", &["nothing from this call was saved"]);
     // a new epic numbered before the refusal is given back with it
     h.refused(json!([new_epic_record("N"), new_item_record("One too many")]));
-    let (code, answer, _) = h.run(&["read", "epic", "E-01"], "");
-    assert_eq!((code, &answer["reason"]), (1, &json!("no-record")));
+    h.lacks_epic("E-01");
     let past = json!({"records": Home::backlog_of(&[item("BL-9007199254740992", "", "Past")])}).to_string();
     let (code, answer, _) = h.run(&["save"], &past);
     assert_eq!((code, &answer["reason"]), (1, &json!("invalid-record")));
@@ -409,7 +359,7 @@ fn new_item_record(name: &str) -> Value {
 }
 
 fn read_back(h: &Home) -> (Vec<Value>, Vec<Value>) {
-    let backlog = h.read(&["backlog"]);
+    let backlog = h.backlog();
     (backlog["order"].as_array().unwrap().clone(), backlog["items"].as_array().unwrap().clone())
 }
 
@@ -574,7 +524,7 @@ fn a_new_epic_and_the_new_items_naming_it_by_place_are_saved_with_its_real_id() 
     let (order, items) = read_back(&h);
     assert_eq!(order, vec![json!("BL-1"), json!("BL-2")]);
     assert_eq!(items.iter().map(|i| (i["name"].clone(), i["epic"].clone())).collect::<Vec<_>>(), vec![(json!("A"), json!("E-01")), (json!("B"), json!("E-01"))]);
-    assert_eq!(h.read(&["epic", "E-01"])["name"], "N");
+    assert_eq!(h.epic("E-01")["name"], "N");
 
     // the epic may come after the item that names it, and may be one that is saved under its own ID
     let ids = h.save(json!([new_item_in("C", json!({"record": 1})), epic("E-07", "open")]));
