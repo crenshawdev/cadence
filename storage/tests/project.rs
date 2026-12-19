@@ -371,7 +371,7 @@ fn every_folder_that_is_gone_is_named_and_a_known_folder_is_used_without_asking(
     let d = h.folder("d");
     let answer = h.refused_in(&d, &["read", "backlog"], "is-it-the-same-project");
     says(&answer, "detail", &[&a_text, &b_text, &canonical(&d)]);
-    says(&answer, "hint", &[&format!("project same \"{a_text}\""), &format!("project same \"{b_text}\""), "project new"]);
+    says(&answer, "hint", &[&format!("project same '{a_text}'"), &format!("project same '{b_text}'"), "project new"]);
 
     // the user says which: the other one is still gone, and still named
     h.answered_in(&d, &["project", "same", &b_text]);
@@ -403,4 +403,54 @@ fn a_second_clone_beside_the_first_is_asked_nothing_and_starts_its_own_count() {
         assert!(after.contains(row), "{row} is gone");
     }
     assert_eq!(h.folders(), [canonical(&main), canonical(&clone)]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_left_at_the_old_path_does_not_make_the_old_folder_still_there() {
+    let h = Home::new("symlink-left");
+    let old = h.folder("old");
+    fill(&h, &old);
+    let (epic, backlog) = (h.read_in(&old, &["epic", "E-02"]), h.read_in(&old, &["backlog"]));
+    let before = h.dump();
+    let old_text = canonical(&old);
+    let new = h.home.join("new");
+    fs::rename(&old, &new).unwrap();
+    std::os::unix::fs::symlink(&new, &old).unwrap();
+
+    // asked from the new folder and through the symlink alike, and nothing changes
+    for dir in [&new, &old] {
+        let answer = h.refused_in(dir, &["read", "backlog"], "is-it-the-same-project");
+        says(&answer, "detail", &[&old_text, &canonical(&new)]);
+        assert_eq!(h.dump(), before);
+    }
+
+    h.answered_in(&new, &["project", "same", &old_text]);
+    assert_eq!(h.folders(), [canonical(&new)]);
+    assert_eq!(h.read_in(&new, &["epic", "E-02"]), epic);
+    assert_eq!(h.read_in(&old, &["backlog"]), backlog);
+    assert_eq!(h.save_in(&new, json!([item("next")])), json!(["BL-4"]));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_command_the_hint_prints_works_in_a_shell_for_a_folder_with_a_dollar_a_space_and_a_quote() {
+    let h = Home::new("hint-quoting");
+    let old = h.folder("old $HOME 'q'");
+    h.save_in(&old, json!([item("kept")]));
+    let new = h.home.join("new $x 'y'");
+    fs::rename(&old, &new).unwrap();
+
+    let answer = h.refused_in(&new, &["read", "backlog"], "is-it-the-same-project");
+    let hint = text(&answer, "hint");
+    let command = hint.split('`').nth(1).unwrap().replacen("cadence-storage", "\"$CADENCE_STORAGE\"", 1);
+    let out = Command::new("sh")
+        .args(["-c", &command])
+        .env("CADENCE_STORAGE", env!("CARGO_BIN_EXE_cadence-storage"))
+        .env("HOME", &h.home)
+        .env("USERPROFILE", &h.home)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), r#"{"ok":true}"#, "{command}: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(item_names(&h.read_in(&new, &["backlog"])), ["kept"]);
 }

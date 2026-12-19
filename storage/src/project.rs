@@ -20,6 +20,16 @@ fn quoted(text: &str) -> String {
     format!("\"{text}\"")
 }
 
+/// A path as one argument of a command the user pastes into a shell: single quotes expand nothing, and a single quote inside is written '\''.
+fn shell_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// A stored folder is canonical, so a project's folder is still there only when it canonicalizes to itself, which a symlink left at the old path doesn't.
+fn still_there(folder: &str) -> bool {
+    fs::canonicalize(folder).is_ok_and(|p| p.to_str() == Some(folder) && p.is_dir())
+}
+
 fn read_text(file: &Path) -> std::io::Result<String> {
     let mut text = fs::read_to_string(file)?;
     // only the line ending goes: a folder name can end in a space
@@ -147,18 +157,19 @@ fn find_project(conn: &Connection, folder: &str) -> Result<Option<i64>, Refusal>
 fn ask_if_moved(conn: &Connection, folder: &Folder) -> Result<(), Refusal> {
     let mut stmt = conn.prepare("SELECT folder FROM project ORDER BY id")?;
     let known = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-    let gone: Vec<String> = known.into_iter().filter(|f| !Path::new(f).is_dir()).collect();
+    let gone: Vec<String> = known.into_iter().filter(|f| !still_there(f)).collect();
     if gone.is_empty() {
         return Ok(());
     }
     let (here, some) = (quoted(&folder.path), if gone.len() == 1 { "a known project's folder is" } else { "known projects' folders are" });
     let named = gone.iter().map(|g| quoted(g)).collect::<Vec<_>>().join(", ");
-    let yes = gone.iter().map(|g| format!("`cadence-storage --dir {here} project same {}`", quoted(g))).collect::<Vec<_>>().join(" or ");
+    let arg = shell_quoted(&folder.path);
+    let yes = gone.iter().map(|g| format!("`cadence-storage --dir {arg} project same {}`", shell_quoted(g))).collect::<Vec<_>>().join(" or ");
     Err(Refusal::new(
         "is-it-the-same-project",
         format!("{here} isn't a project this database knows, and {some} gone: {named}. Is it the same project, moved?"),
         format!(
-            "if it is, run {yes}, naming the folder it moved from; if it is a different project, run `cadence-storage --dir {here} project new`; then run the first command again; nothing was read or saved"
+            "if it is, run {yes}, naming the folder it moved from; if it is a different project, run `cadence-storage --dir {arg} project new`; then run the first command again; nothing was read or saved"
         ),
     ))
 }
@@ -207,7 +218,7 @@ pub fn same(dir: Option<&str>, old: &str) -> Result<Value, Refusal> {
             format!(
                 "name the folder exactly as the question printed it, or if {} is a different project run `cadence-storage --dir {} project new`; nothing was changed",
                 quoted(&folder.path),
-                quoted(&folder.path)
+                shell_quoted(&folder.path)
             ),
         )
     };
@@ -217,14 +228,14 @@ pub fn same(dir: Option<&str>, old: &str) -> Result<Value, Refusal> {
         return Err(already_known(&folder));
     }
     let Some(id) = find_project(&tx, old)? else { return Err(no_project()) };
-    if Path::new(old).is_dir() {
+    if still_there(old) {
         return Err(Refusal::new(
             "project-not-moved",
             format!("{} is still a folder, so that project hasn't moved", quoted(old)),
             format!(
                 "if {} is a different project, run `cadence-storage --dir {} project new`; nothing was changed",
                 quoted(&folder.path),
-                quoted(&folder.path)
+                shell_quoted(&folder.path)
             ),
         ));
     }
