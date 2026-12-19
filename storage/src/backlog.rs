@@ -187,11 +187,26 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch(db::SCHEMA)?;
     let project = db::ensure_project(&tx, &folder)?;
-    // the IDs the request spells out count as used before any new record is numbered, so none of them is given out
+    // the IDs the request spells out count as used before any new record is numbered, so none of them is given out;
+    // that includes the ones an order or an item's epic names, so a new record never lands on an ID that nothing holds
     for record in &request.records {
         match record {
             Record::Epic(Epic { number: Some(n), .. }) => db::raise_counter(&tx, project, "epic", *n)?,
-            Record::Item(Item { number: Some(n), .. }) => db::raise_counter(&tx, project, "item", *n)?,
+            Record::Item(i) => {
+                if let Some(n) = i.number {
+                    db::raise_counter(&tx, project, "item", n)?;
+                }
+                if let Some(Link::Id(n)) = i.epic {
+                    db::raise_counter(&tx, project, "epic", n)?;
+                }
+            }
+            Record::Backlog(b) => {
+                for link in &b.order {
+                    if let Link::Id(n) = link {
+                        db::raise_counter(&tx, project, "item", *n)?;
+                    }
+                }
+            }
             _ => {}
         }
     }

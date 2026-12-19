@@ -639,3 +639,22 @@ fn an_item_listed_in_the_order_by_id_and_by_place_counts_as_listed_twice() {
     says(&answer, "detail", &["{\"record\":0}", "twice"]);
     h.holds_nothing("E-01");
 }
+
+#[test]
+fn an_id_in_the_order_or_an_epic_that_nothing_holds_is_never_given_to_a_new_record() {
+    let h = Home::new("unheld-ids");
+    let order = |entries: Value| json!({"kind": "backlog", "record": {"order": entries}});
+    // each of these would have been numbered the very ID it names
+    let answer = h.refused(json!([new_item_record("New"), order(json!(["BL-1"]))]));
+    assert_eq!(answer["reason"], "unknown-item");
+    says(&answer, "detail", &["\"BL-1\"", "no item BL-1 is saved"]);
+    let answer = h.refused(json!([new_epic_record("N"), new_item_in("A", json!("E-01"))]));
+    assert_eq!(answer["reason"], "unknown-epic");
+    says(&answer, "detail", &["records[1], a new item", "\"E-01\""]);
+    // listed by ID and by place, the item is refused for the ID, not for the database's own check
+    let answer = h.refused(json!([new_item_record("New"), order(json!(["BL-1", {"record": 0}]))]));
+    assert_eq!(answer["reason"], "unknown-item");
+    h.holds_nothing("E-01");
+    // nothing was used up: the next new records get the first numbers
+    assert_eq!(h.save(json!([new_epic_record("N"), new_item_record("A")])), json!(["E-01", "BL-1"]));
+}
