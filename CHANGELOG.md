@@ -30,7 +30,7 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 - **The storage program's database can be in another folder.** One setting in your own settings file, `database.folder`,
   names it, and it can be on another drive. The program stops and says so when that folder isn't there, and never starts
   an empty database somewhere else. A project's settings can't set it. Moving an existing database is up to you: close
-  your other Claude Code sessions, move `cadence.db` and the files beside it, then change the setting.
+  your other Claude Code sessions, move `cadence.db` and any file beside it whose name starts with `cadence.db`, then change the setting.
 
 ## [6.0.2] - 2026-12-18
 
