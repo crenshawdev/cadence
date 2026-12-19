@@ -176,7 +176,7 @@ fn bad_arguments_and_input_that_is_not_json_are_refused_whole() {
         (vec!["save"], "{}", "bad-input"),
         (vec!["save"], "{\"records\": {}}", "bad-input"),
         (vec!["save", "--dir", file], "{\"records\": []}", "bad-dir"),
-        (vec!["read", "backlog", "--dir", missing.to_str().unwrap()], "", "bad-dir"),
+        (vec!["read", "--dir", missing.to_str().unwrap()], "{\"records\": []}", "bad-dir"),
     ];
     for (args, stdin, reason) in cases {
         let (code, answer, stderr) = h.run(&args, stdin);
@@ -684,4 +684,52 @@ fn an_item_with_an_id_that_is_not_saved_and_only_a_name_is_refused_with_the_fiel
     h.save(json!(put(&["BL-3"], &[item("BL-3", "", "Whole")])));
     h.save(json!([{"kind": "item", "record": {"id": "BL-3", "name": "Only a name"}}]));
     assert_eq!(h.backlog(), json!({"order": ["BL-3"], "items": [item("BL-3", "", "Only a name")]}));
+}
+
+#[test]
+fn everything_read_from_one_project_is_saved_unchanged_into_an_empty_one_and_reads_back_the_same() {
+    let h = Home::new("copy-over");
+    let item_record = |id: &str, epic: &str, name: &str| json!({"kind": "item", "record": item(id, epic, name)});
+    // two epics, items in and out of an epic, an order that isn't by number, and BL-4 left out of it
+    let mut records = vec![epic("E-03", "done"), epic("E-01", "open")];
+    records.extend([item_record("BL-1", "E-03", "One"), item_record("BL-2", "", "Two"), item_record("BL-3", "E-01", "Three"), item_record("BL-4", "", "Four")]);
+    records.push(json!({"kind": "backlog", "record": {"order": ["BL-3", "BL-1", "BL-2"]}}));
+    h.save(json!(records));
+
+    let everything = json!({"records": [{"kind": "epic"}, {"kind": "item"}, {"kind": "backlog"}]}).to_string();
+    let (code, read, _) = h.run(&["read"], &everything);
+    assert_eq!((code, &read["ok"]), (0, &json!(true)), "{read}");
+    let expected = json!([
+        epic("E-01", "open"), epic("E-03", "done"),
+        item_record("BL-1", "E-03", "One"), item_record("BL-2", "", "Two"), item_record("BL-3", "E-01", "Three"), item_record("BL-4", "", "Four"),
+        {"kind": "backlog", "record": {"order": ["BL-3", "BL-1", "BL-2"]}},
+    ]);
+    assert_eq!(read["records"], expected);
+
+    // the same answer, sent as it is to a project that holds nothing
+    let other = h.folder("other");
+    let (code, saved, _) = h.run_in(&other, &["save"], &json!({"records": read["records"]}).to_string());
+    assert_eq!((code, saved), (0, json!({"ok": true, "ids": ["E-01", "E-03", "BL-1", "BL-2", "BL-3", "BL-4", null]})));
+    let (code, again, _) = h.run_in(&other, &["read"], &everything);
+    assert_eq!(code, 0);
+    assert_eq!(again["records"], expected);
+}
+
+#[test]
+fn a_read_of_an_id_that_is_not_saved_or_of_a_type_nobody_knows_is_refused_by_name() {
+    let h = Home::new("read-refused");
+    h.save(json!([epic("E-01", "open")]));
+    let ask = |records: Value| refusal(h.run(&["read"], &json!({"records": records}).to_string()));
+
+    // every ID that isn't saved is named, and the one that is saved is not
+    let answer = ask(json!([{"kind": "epic", "id": "E-09"}, {"kind": "epic", "id": "E-01"}, {"kind": "item", "id": "BL-9"}]));
+    assert_eq!(answer["reason"], "no-record");
+    says(&answer, "detail", &["epic E-09 is not saved", "item BL-9 is not saved"]);
+    assert!(!answer["detail"].as_str().unwrap().contains("E-01"), "{answer}");
+    says(&answer, "hint", &["nothing was changed"]);
+
+    let answer = ask(json!([{"kind": "epic", "id": "E-01"}, {"kind": "story"}]));
+    assert_eq!(answer["reason"], "invalid-record");
+    says(&answer, "detail", &["records[1]", "\"story\"", "epic, item, backlog"]);
+    says(&answer, "hint", &["nothing was changed"]);
 }

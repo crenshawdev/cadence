@@ -9,6 +9,8 @@ pub const MAX_NUMBER: i64 = 9_007_199_254_740_991;
 
 pub const NOTHING_SAVED: &str = "nothing from this call was saved";
 
+pub const NOTHING_CHANGED: &str = "nothing was changed";
+
 /// Where a record names another one: by its ID, or by its place in the request, counted from 0.
 pub enum To {
     Id(i64),
@@ -386,4 +388,36 @@ pub fn parse_save(input: &str) -> Result<(Vec<Record>, Wrong), Refusal> {
         check_together(&records, &mut wrong);
     }
     Ok((records, wrong))
+}
+
+/// What a read asks for: a type, and the number of one record or None for all of them.
+pub fn parse_read(input: &str) -> Result<Vec<(&'static Kind, Option<i64>)>, Refusal> {
+    let first = &KINDS[0];
+    let example = format!("{{\"kind\": \"{}\", \"id\": \"{}\"}}", first.name, first.id.as_ref().map_or("", |form| form.example));
+    let entries = entries(input, &example, NOTHING_CHANGED)?;
+    let mut wrong = Wrong::default();
+    let mut asked = Vec::new();
+    for (at, entry) in entries.iter().enumerate() {
+        let place = format!("records[{at}]");
+        let Some(map) = object(entry, &place, &["kind"], &["id"], &mut wrong) else {
+            continue;
+        };
+        let Some(k) = map.get("kind").and_then(|name| kind_named(&place, name, &mut wrong)) else {
+            continue;
+        };
+        let Some(id) = map.get("id") else {
+            asked.push((k, None));
+            continue;
+        };
+        let parsed = match id.as_str() {
+            Some(text) => k.number_of(text),
+            None => Err("must be text".to_string()),
+        };
+        match parsed {
+            Ok(n) => asked.push((k, Some(n))),
+            Err(why) => wrong.value(&place, "id", id, &why),
+        }
+    }
+    wrong.refusal(NOTHING_CHANGED)?;
+    Ok(asked)
 }

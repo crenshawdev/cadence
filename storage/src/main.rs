@@ -1,5 +1,4 @@
 // cadence-storage - saves and reads Cadence's records in one SQLite database; every run prints one JSON object
-mod backlog;
 mod db;
 mod kinds;
 mod project;
@@ -39,10 +38,22 @@ impl From<rusqlite::Error> for Refusal {
     }
 }
 
-const USAGE: &str = "cadence-storage [--dir <folder>] save | read epic <E-NN> | read backlog | project same <old folder> | project new";
+const USAGE: &str = "cadence-storage [--dir <folder>] save | read | project same <old folder> | project new";
 
 fn bad_arguments(detail: String) -> Refusal {
     Refusal::new("bad-arguments", detail, format!("run one of: {USAGE}; nothing was saved"))
+}
+
+fn stdin() -> Result<String, Refusal> {
+    let mut input = String::new();
+    std::io::stdin().read_to_string(&mut input).map_err(|e| {
+        Refusal::new(
+            "bad-input",
+            format!("stdin can't be read as text: {e}"),
+            "send one JSON object on stdin; nothing was changed".to_string(),
+        )
+    })?;
+    Ok(input)
 }
 
 fn run(args: Vec<String>) -> Result<Value, Refusal> {
@@ -66,19 +77,8 @@ fn run(args: Vec<String>) -> Result<Value, Refusal> {
     let dir = dir.as_deref();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["save"] => {
-            let mut input = String::new();
-            std::io::stdin().read_to_string(&mut input).map_err(|e| {
-                Refusal::new(
-                    "bad-input",
-                    format!("stdin can't be read as text: {e}"),
-                    "send one JSON object on stdin; nothing was saved".to_string(),
-                )
-            })?;
-            store::save(dir, &input)
-        }
-        ["read", "epic", id] => backlog::read_epic(dir, id),
-        ["read", "backlog"] => backlog::read_backlog(dir),
+        ["save"] => store::save(dir, &stdin()?),
+        ["read"] => store::read(dir, &stdin()?),
         ["project", "same", old] => project::same(dir, old),
         ["project", "new"] => project::new_project(dir),
         [] => Err(bad_arguments("no command was given".to_string())),

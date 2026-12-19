@@ -44,7 +44,7 @@ A release carries the storage program built for five systems, so nothing is comp
 ```
 cargo build --release --locked --manifest-path storage/Cargo.toml
 mkdir -p storage/programs && cp storage/target/release/cadence-storage storage/programs/linux-x86_64
-node cadence-core/bin/storage.mjs read backlog
+echo '{"records":[{"kind":"backlog"}]}' | node cadence-core/bin/storage.mjs read
 ```
 
 To pack the plugin's zip, put all five copies in one folder and run `node storage/pack.mjs <that folder> <zip to write>`. It zips the files git tracks at the checkout's HEAD plus the five programs, and sets the run permission on the Linux and Mac ones. It needs `git`, `tar` and `zip`, and refuses by name when a copy is missing. The release workflow does this with what `.github/workflows/storage.yml` builds.

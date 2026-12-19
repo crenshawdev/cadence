@@ -1,13 +1,13 @@
-// store.rs - the one save; it works from a type's description and knows no type by name
+// store.rs - the one save and the one read; both work from a type's description and know no type by name
 use rusqlite::types::Value as Sql;
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter};
-use serde_json::{Value, json};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter};
+use serde_json::{Map, Value, json};
 
 use crate::Refusal;
 use crate::db;
-use crate::kinds::{KINDS, Kind, Rule};
+use crate::kinds::{KINDS, Kind, Rule, kind};
 use crate::project;
-use crate::records::{self, Held, Link, MAX_NUMBER, NOTHING_SAVED, Record, To, Wrong};
+use crate::records::{self, Held, Link, MAX_NUMBER, NOTHING_CHANGED, NOTHING_SAVED, Record, To, Wrong};
 
 /// The row of a saved record, if there is one.
 fn row(tx: &Transaction, project: i64, kind: &Kind, number: i64) -> Result<Option<i64>, Refusal> {
@@ -186,4 +186,98 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     tx.commit()?;
     let ids: Vec<Value> = request.iter().zip(&numbers).map(|(r, n)| n.map_or(Value::Null, |n| json!(r.kind.id_of(n)))).collect();
     Ok(json!({"ok": true, "ids": ids}))
+}
+
+/// The records of a type, or the one with this number, each built from its type's description.
+fn rows(conn: &Connection, project: i64, k: &Kind, number: Option<i64>) -> Result<Vec<Value>, Refusal> {
+    let mut columns = String::new();
+    for f in k.fields {
+        match f.rule {
+            Rule::Link(to) => columns.push_str(&format!(", (SELECT number FROM {to} WHERE id = t.{})", f.column)),
+            _ => columns.push_str(&format!(", {}", f.column)),
+        }
+    }
+    let sql = format!("SELECT number{columns} FROM {} t WHERE project_id = ?1 AND (?2 IS NULL OR number = ?2) ORDER BY number", k.name);
+    let mut stmt = conn.prepare(&sql)?;
+    let mut found = stmt.query(params![project, number])?;
+    let mut records = Vec::new();
+    while let Some(row) = found.next()? {
+        let id = k.id_of(row.get(0)?);
+        let mut record = Map::new();
+        record.insert("id".to_string(), json!(id));
+        for (at, f) in k.fields.iter().enumerate() {
+            let value = match f.rule {
+                Rule::Link(to) => {
+                    let number: Option<i64> = row.get(at + 1)?;
+                    json!(number.map_or(String::new(), |n| kind(to).expect("a described type").id_of(n)))
+                }
+                Rule::ListOf(..) => {
+                    let text: String = row.get(at + 1)?;
+                    serde_json::from_str(&text).map_err(|e| {
+                        Refusal::new(
+                            "invalid-record",
+                            format!("{} {id} holds text that isn't JSON: {e}", k.name),
+                            "correct that record in the database, or save it again; nothing was changed".to_string(),
+                        )
+                    })?
+                }
+                _ => json!(row.get::<_, Option<String>>(at + 1)?.unwrap_or_default()),
+            };
+            record.insert(f.name.to_string(), value);
+        }
+        records.push(Value::Object(record));
+    }
+    Ok(records)
+}
+
+/// The one record of a type that has no ID, as the save takes it: each order it holds, empty when no project is known.
+fn only(held: Option<(&Connection, i64)>, k: &Kind) -> Result<Value, Refusal> {
+    let mut record = Map::new();
+    for f in k.fields {
+        let Rule::Order(to) = f.rule else {
+            continue;
+        };
+        let of = kind(to).expect("a described type");
+        let mut ids = Vec::new();
+        if let Some((conn, project)) = held {
+            let sql = format!("SELECT i.number FROM backlog_entry b JOIN {} i ON i.id = b.item_id WHERE b.project_id = ?1 ORDER BY b.rank, b.id", of.name);
+            let mut stmt = conn.prepare(&sql)?;
+            for number in stmt.query_map(params![project], |r| r.get::<_, i64>(0))? {
+                ids.push(of.id_of(number?));
+            }
+        }
+        record.insert(f.name.to_string(), json!(ids));
+    }
+    Ok(Value::Object(record))
+}
+
+/// The save in reverse: answers the records asked for in the shape a save takes, all read at the same moment.
+pub fn read(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
+    let asked = records::parse_read(input)?;
+    let folder = project::project_folder(dir)?;
+    let conn = db::open_for_read()?;
+    // one transaction, so the project, the records and the order are read at the same moment
+    let tx = conn.as_ref().map(|c| c.unchecked_transaction()).transpose()?;
+    let project = project::read_project(tx.as_deref(), &folder)?;
+    let held = tx.as_deref().zip(project);
+    let mut found = Vec::new();
+    let mut wrong = Wrong::default();
+    for (k, number) in asked {
+        let records = match (k.id.is_some(), held) {
+            (true, Some((conn, project))) => rows(conn, project, k, number)?,
+            (true, None) => Vec::new(),
+            (false, _) => vec![only(held, k)?],
+        };
+        if let (Some(n), true) = (number, records.is_empty()) {
+            let id = k.id_of(n);
+            wrong.add(
+                "no-record",
+                format!("{} {id} is not saved for this project", k.name),
+                format!("save {} {id} first, or name one that is saved", k.name),
+            );
+        }
+        found.extend(records.into_iter().map(|r| json!({"kind": k.name, "record": r})));
+    }
+    wrong.refusal(NOTHING_CHANGED)?;
+    Ok(json!({"ok": true, "records": found}))
 }

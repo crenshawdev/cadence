@@ -61,29 +61,37 @@ impl Home {
         answer["ids"].clone()
     }
 
+    fn read_in(&self, dir: &Path, asked: Value) -> Run {
+        self.run_in(dir, &["read"], &json!({"records": asked}).to_string())
+    }
+
     /// Asks for the epic with this ID, whatever comes back.
     pub fn ask_epic_in(&self, dir: &Path, id: &str) -> Run {
-        self.run_in(dir, &["read", "epic", id], "")
+        self.read_in(dir, json!([{"kind": "epic", "id": id}]))
     }
 
-    /// Asks for the backlog, whatever comes back.
+    /// Asks for the items and the order, whatever comes back.
     pub fn ask_backlog_in(&self, dir: &Path) -> Run {
-        self.run_in(dir, &["read", "backlog"], "")
+        self.read_in(dir, json!([{"kind": "item"}, {"kind": "backlog"}]))
     }
 
-    /// A read that works; gives back the record.
+    /// A read that works; gives back the epic.
     pub fn epic_in(&self, dir: &Path, id: &str) -> Value {
-        worked(self.ask_epic_in(dir, id))
+        worked(self.ask_epic_in(dir, id))[0]["record"].clone()
     }
 
+    /// A read that works; gives back the order and the items together as {"order": [...], "items": [...]}.
     pub fn backlog_in(&self, dir: &Path) -> Value {
-        worked(self.ask_backlog_in(dir))
+        let records = worked(self.ask_backlog_in(dir));
+        let of = |kind: &str| -> Vec<Value> { records.as_array().unwrap().iter().filter(|r| r["kind"] == kind).map(|r| r["record"].clone()).collect() };
+        json!({"order": of("backlog")[0]["order"], "items": of("item")})
     }
 }
 
+/// A read that works; gives back its records.
 fn worked((code, answer, _): Run) -> Value {
     assert_eq!((code, &answer["ok"]), (0, &json!(true)), "{answer}");
-    answer["record"].clone()
+    answer["records"].clone()
 }
 
 /// The check that a run was refused: exit 1, and all four fields of a refusal. Gives back the answer.

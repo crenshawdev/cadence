@@ -80,11 +80,11 @@ jobs:
             echo "::error::the save was refused: $SAVED"; exit 1
           fi
           echo "save: $SAVED"
-          if ! READ="$(node cadence-core/bin/storage.mjs read backlog)"; then
+          if ! READ="$(printf '%s' '{"records":[{"kind":"item"}]}' | node cadence-core/bin/storage.mjs read)"; then
             echo "::error::the read was refused: $READ"; exit 1
           fi
           echo "read: $READ"
-          case "$READ" in *'"name":"CI start check"'*) ;; *) echo "::error::the backlog read back does not hold the saved item"; exit 1 ;; esac
+          case "$READ" in *'"name":"CI start check"'*) ;; *) echo "::error::the items read back do not hold the saved item"; exit 1 ;; esac
           set +e
           REFUSED="$(node cadence-core/bin/storage.mjs frobnicate)"
           CODE=$?
