@@ -1,4 +1,4 @@
-// db.rs - opens the database and finds the project; the one place that knows where the file is
+// db.rs - opens the database and counts the IDs; the one place that knows where the file is
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -89,50 +89,6 @@ pub fn open_for_read() -> Result<Option<Connection>, Refusal> {
         |r| r.get(0),
     )?;
     Ok((held == TABLES.len() as i64).then_some(conn))
-}
-
-/// The project's main folder as a canonical absolute path: the --dir folder, or the current one.
-pub fn project_folder(dir: Option<&str>) -> Result<String, Refusal> {
-    let given = match dir {
-        Some(d) => PathBuf::from(d),
-        None => std::env::current_dir().map_err(|e| {
-            Refusal::new(
-                "bad-dir",
-                format!("the current folder can't be read: {e}"),
-                "run the command from a folder that exists, or name the project's folder with --dir <folder>".to_string(),
-            )
-        })?,
-    };
-    let bad = |why: String| {
-        Refusal::new(
-            "bad-dir",
-            format!("{} {why}", given.display()),
-            "name the project's main folder with --dir <folder>, a folder that exists".to_string(),
-        )
-    };
-    let canonical = fs::canonicalize(&given).map_err(|e| bad(format!("can't be used as the project folder: {e}")))?;
-    if !canonical.is_dir() {
-        return Err(bad("is not a folder".to_string()));
-    }
-    canonical
-        .to_str()
-        .map(str::to_string)
-        .ok_or_else(|| bad("has a name that isn't text, so no project can be known by it".to_string()))
-}
-
-pub fn find_project(conn: &Connection, folder: &str) -> Result<Option<i64>, Refusal> {
-    Ok(conn
-        .query_row("SELECT id FROM project WHERE folder = ?1", params![folder], |r| r.get(0))
-        .optional()?)
-}
-
-/// The project's row, added the first time its folder is seen.
-pub fn ensure_project(tx: &Transaction, folder: &str) -> Result<i64, Refusal> {
-    if let Some(id) = find_project(tx, folder)? {
-        return Ok(id);
-    }
-    tx.execute("INSERT INTO project (folder) VALUES (?1)", params![folder])?;
-    Ok(tx.last_insert_rowid())
 }
 
 /// Raises the project's highest used number for a kind of ID to `number`; it never goes down.

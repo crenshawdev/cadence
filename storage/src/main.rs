@@ -1,6 +1,7 @@
 // cadence-storage - saves and reads Cadence's records in one SQLite database; every run prints one JSON object
 mod backlog;
 mod db;
+mod project;
 mod records;
 
 use std::io::{Read, Write};

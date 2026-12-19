@@ -18,6 +18,8 @@ impl Home {
         let _ = fs::remove_dir_all(&home);
         let project = home.join("project");
         fs::create_dir_all(&project).unwrap();
+        // a .git folder of its own, so these tests behave the same when this repository is itself checked out as a worktree
+        fs::create_dir_all(home.join(".git")).unwrap();
         Home { home, project }
     }
 

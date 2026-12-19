@@ -1,4 +1,4 @@
-// backlog.rs - saves and reads the epics, the items and the backlog's order; every statement of SQL in the program is in this file or db.rs
+// backlog.rs - saves and reads the epics, the items and the backlog's order; the SQL for them is here, the project's lookup in project.rs and the counters' in db.rs
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::Refusal;
 use crate::db;
+use crate::project;
 use crate::records::{self, Epic, Item, Link, Record};
 
 fn stored_json(text: &str, what: &str) -> Result<Value, Refusal> {
@@ -182,11 +183,11 @@ fn append_entry(tx: &Transaction, project: i64, item_row: i64) -> Result<(), Ref
 /// Saves one request whole, or nothing of it, and answers with the ID of each record, null for the backlog.
 pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     let request = records::parse_request(input)?;
-    let folder = db::project_folder(dir)?;
+    let folder = project::project_folder(dir)?;
     let mut conn = db::open_for_save()?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute_batch(db::SCHEMA)?;
-    let project = db::ensure_project(&tx, &folder)?;
+    let project = project::ensure_project(&tx, &folder)?;
     // the IDs the request spells out count as used before any new record is numbered, so none of them is given out;
     // that includes the ones an order or an item's epic names, so a new record never lands on an ID that nothing holds
     for record in &request.records {
@@ -275,9 +276,10 @@ pub fn read_epic(dir: Option<&str>, id: &str) -> Result<Value, Refusal> {
             format!("save epic {id} first, or name an epic that is saved; nothing was changed"),
         )
     };
-    let folder = db::project_folder(dir)?;
-    let Some(conn) = db::open_for_read()? else { return Err(no_record()) };
-    let Some(project) = db::find_project(&conn, &folder)? else { return Err(no_record()) };
+    let folder = project::project_folder(dir)?;
+    let conn = db::open_for_read()?;
+    let Some(project) = project::read_project(conn.as_ref(), &folder)? else { return Err(no_record()) };
+    let conn = conn.expect("a project was found in a database");
     let row: Option<(String, String, String, String, String, Option<String>)> = conn
         .query_row(
             "SELECT name, outcome, status, requirements, decisions, source FROM epic WHERE project_id = ?1 AND number = ?2",
@@ -326,9 +328,10 @@ fn read_items(conn: &Connection, project: i64) -> Result<Vec<Value>, Refusal> {
 
 pub fn read_backlog(dir: Option<&str>) -> Result<Value, Refusal> {
     let empty = json!({"ok": true, "record": {"order": [], "items": []}});
-    let folder = db::project_folder(dir)?;
-    let Some(conn) = db::open_for_read()? else { return Ok(empty) };
-    let Some(project) = db::find_project(&conn, &folder)? else { return Ok(empty) };
+    let folder = project::project_folder(dir)?;
+    let conn = db::open_for_read()?;
+    let Some(project) = project::read_project(conn.as_ref(), &folder)? else { return Ok(empty) };
+    let conn = conn.expect("a project was found in a database");
     // one transaction, so the items and the order are read at the same moment
     let tx = conn.unchecked_transaction()?;
     let items = read_items(&tx, project)?;
