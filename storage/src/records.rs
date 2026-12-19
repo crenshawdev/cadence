@@ -223,10 +223,16 @@ fn held(field: &'static Field, v: &Value, label: &str, wrong: &mut Wrong) -> Opt
             None => wrong.value(label, field.name, v, &format!("must be one of {}", words.join(", "))),
         },
         Rule::ListOf(ok, must) => match v.as_array() {
-            Some(entries) => match entries.iter().find(|e| !ok(e)) {
-                None => return Some(Held::Text(v.to_string())),
-                Some(bad) => wrong.value(label, field.name, bad, must),
-            },
+            Some(entries) => {
+                let mut sound = true;
+                for bad in entries.iter().filter(|e| !ok(e)) {
+                    wrong.value(label, field.name, bad, must);
+                    sound = false;
+                }
+                if sound {
+                    return Some(Held::Text(v.to_string()));
+                }
+            }
             None => wrong.value(label, field.name, v, "must be a list"),
         },
         Rule::Link(to) => {
@@ -326,9 +332,13 @@ fn record(at: usize, kind: &'static Kind, v: &Value, wrong: &mut Wrong) -> Recor
 }
 
 /// A place has to hold the type of record the field names; what is wrong comes back to follow "but it".
-fn check_place(records: &[Record], place: usize, want: &Kind) -> Result<(), String> {
-    let Some(held) = records.get(place) else {
-        return Err(format!("must name {} in this request, which holds places 0 to {}", want.a, records.len() - 1));
+/// A place whose entry couldn't be read passes, since nobody can say what it would have been.
+fn check_place(slots: &[Option<Record>], place: usize, want: &Kind) -> Result<(), String> {
+    let Some(held) = slots.get(place) else {
+        return Err(format!("must name {} in this request, which holds places 0 to {}", want.a, slots.len() - 1));
+    };
+    let Some(held) = held else {
+        return Ok(());
     };
     if held.kind.name == want.name {
         Ok(())
@@ -345,22 +355,22 @@ enum Meant {
     Place(usize),
 }
 
-/// The place has to be one `check_place` accepted.
-fn meant(records: &[Record], link: &Link) -> Meant {
+/// None for a place whose entry couldn't be read, since nobody can say what it would have been.
+fn meant(slots: &[Option<Record>], link: &Link) -> Option<Meant> {
     match link.to {
-        To::Id(n) => Meant::Number(n),
-        To::Place(p) => match records[p].number {
-            Some(n) => Meant::Number(n),
-            None => Meant::Place(p),
+        To::Id(n) => Some(Meant::Number(n)),
+        To::Place(p) => match slots.get(p)?.as_ref()?.number {
+            Some(n) => Some(Meant::Number(n)),
+            None => Some(Meant::Place(p)),
         },
     }
 }
 
 /// An entry can't be moved before or after itself, however its two ends are written.
-fn check_moves(records: &[Record], r: &Record, wrong: &mut Wrong) {
+fn check_moves(slots: &[Option<Record>], r: &Record, wrong: &mut Wrong) {
     let placed = |l: &Link| match l.to {
         To::Id(_) => true,
-        To::Place(p) => check_place(records, p, l.kind).is_ok(),
+        To::Place(p) => check_place(slots, p, l.kind).is_ok(),
     };
     for (field, held) in &r.values {
         let Held::Moves(moves) = held else {
@@ -372,7 +382,7 @@ fn check_moves(records: &[Record], r: &Record, wrong: &mut Wrong) {
                 Spot::After(other) => ("after", other),
                 _ => continue,
             };
-            if placed(what) && placed(other) && meant(records, what) == meant(records, other) {
+            if placed(what) && placed(other) && let (Some(a), Some(b)) = (meant(slots, what), meant(slots, other)) && a == b {
                 let (what, other) = (what.shown(), other.shown());
                 wrong.add(
                     "invalid-record",
@@ -385,23 +395,28 @@ fn check_moves(records: &[Record], r: &Record, wrong: &mut Wrong) {
 }
 
 /// What needs the whole request: nothing is sent or listed twice, and every place holds the type its field names.
-fn check_together(records: &[Record], wrong: &mut Wrong) {
-    for (at, r) in records.iter().enumerate() {
+fn check_together(slots: &[Option<Record>], wrong: &mut Wrong) {
+    for (at, slot) in slots.iter().enumerate() {
+        let Some(r) = slot else {
+            continue;
+        };
         let same = |e: &Record| e.kind.name == r.kind.name && e.number == r.number;
-        if (r.number.is_some() || r.kind.id.is_none()) && records[..at].iter().any(same) {
+        if (r.number.is_some() || r.kind.id.is_none()) && slots[..at].iter().flatten().any(same) {
             wrong.add("invalid-record", format!("the request holds {} twice", r.label), format!("send {} once", r.label));
         }
         let mut listed = Vec::new();
         for (field, l) in r.links() {
             if let To::Place(p) = l.to
-                && let Err(why) = check_place(records, p, l.kind)
+                && let Err(why) = check_place(slots, p, l.kind)
             {
                 wrong.value(&r.label, field.name, &l.shown(), &why);
                 continue;
             }
             // the same record named twice in an order, by ID, by place, or one of each
             if matches!(field.rule, Rule::Order(_)) {
-                let which = meant(records, l);
+                let Some(which) = meant(slots, l) else {
+                    continue;
+                };
                 if listed.contains(&which) {
                     wrong.add(
                         "invalid-record",
@@ -412,7 +427,7 @@ fn check_together(records: &[Record], wrong: &mut Wrong) {
                 listed.push(which);
             }
         }
-        check_moves(records, r, wrong);
+        check_moves(slots, r, wrong);
     }
 }
 
@@ -447,24 +462,23 @@ pub fn parse_save(input: &str) -> Result<(Vec<Record>, Wrong), Refusal> {
     let example = format!("{{\"kind\": \"{}\", \"record\": {{...}}}}", KINDS[0].name);
     let entries = entries(input, &example, NOTHING_SAVED)?;
     let mut wrong = Wrong::default();
-    let mut records = Vec::new();
+    // one slot for every entry sent, so a place keeps its number; an entry that couldn't be read leaves None
+    let mut slots: Vec<Option<Record>> = Vec::new();
     for (at, entry) in entries.iter().enumerate() {
         let place = format!("records[{at}]");
         let Some(map) = object(entry, &place, &["kind", "record"], &[], &mut wrong) else {
+            slots.push(None);
             continue;
         };
-        let (Some(name), Some(v)) = (map.get("kind"), map.get("record")) else {
-            continue;
-        };
-        if let Some(k) = kind_named(&place, name, &mut wrong) {
-            records.push(record(at, k, v, &mut wrong));
-        }
+        let k = map.get("kind").and_then(|name| kind_named(&place, name, &mut wrong));
+        slots.push(match (k, map.get("record")) {
+            (Some(k), Some(v)) => Some(record(at, k, v, &mut wrong)),
+            _ => None,
+        });
     }
-    // places count only when every entry was read
-    if records.len() == entries.len() {
-        check_together(&records, &mut wrong);
-    }
-    Ok((records, wrong))
+    check_together(&slots, &mut wrong);
+    // an entry that couldn't be read always means a refusal, so the save needs only the records that were
+    Ok((slots.into_iter().flatten().collect(), wrong))
 }
 
 /// What a read asks for: a type, and the number of one record or None for all of them.

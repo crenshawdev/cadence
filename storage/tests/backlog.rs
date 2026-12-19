@@ -630,6 +630,27 @@ fn one_request_with_mistakes_in_several_records_gets_one_error_that_names_all_of
     ]);
     says(&answer, "hint", &["nothing from this call was saved"]);
     h.holds_nothing("E-01");
+
+    // a list with two bad entries, and an entry of an unknown type that also lacks its record, beside an order that lists an item twice;
+    // the link to the entry that couldn't be read gets no error of its own, and a place past the end is still refused
+    let mut listed = epic("E-02", "open");
+    listed["record"]["requirements"] = json!([1, "STORE-01", false]);
+    let whole_item = json!({"kind": "item", "record": item("BL-1", "", "One")});
+    let order = json!({"kind": "backlog", "record": {"order": ["BL-1", "BL-1", {"record": 2}, {"record": 9}]}});
+    let answer = h.refused(json!([listed, whole_item, {"kind": "widget"}, order]));
+    assert_eq!(answer["reason"], "invalid-record");
+    let detail = answer["detail"].as_str().unwrap();
+    says(&answer, "detail", &[
+        "epic E-02 field requirements is 1, but it must be a requirement ID like STORE-01 or #41 in a list",
+        "epic E-02 field requirements is false, but it must be a requirement ID like STORE-01 or #41 in a list",
+        "records[2] field kind is \"widget\", but it must be one of",
+        "records[2] lacks the field record",
+        "lists \"BL-1\" twice",
+        "the backlog field order is {\"record\":9}, but it must name an item in this request, which holds places 0 to 3",
+    ]);
+    assert!(!detail.contains("{\"record\":2}"), "{detail}");
+    h.holds_nothing("E-02");
+
     // no number was used by the refused request
     assert_eq!(h.save(json!([new_item_record("First")])), json!(["BL-1"]));
 }
