@@ -33,14 +33,15 @@ pub struct Item {
     pub decisions: Value,
 }
 
+/// The backlog's order, by item number; the items are records of their own.
 pub struct Backlog {
     pub order: Vec<i64>,
-    pub items: Vec<Item>,
 }
 
-/// What a save carries: the epics, then the backlog, whatever their place in the request.
+/// What a save carries: the epics, then the items, then the order, whatever their place in the request.
 pub struct Request {
     pub epics: Vec<Epic>,
+    pub items: Vec<Item>,
     pub backlog: Option<Backlog>,
 }
 
@@ -233,21 +234,8 @@ fn parse_item(v: &Value) -> Result<Item, Refusal> {
 }
 
 fn parse_backlog(v: &Value) -> Result<Backlog, Refusal> {
-    let map = object(v, "the backlog", &["order", "items"])?;
-    let items = list(map, "the backlog", "items")?;
+    let map = object(v, "the backlog", &["order"])?;
     let order = list(map, "the backlog", "order")?;
-    let mut held = HashSet::new();
-    let mut parsed = Vec::new();
-    for it in &items {
-        let item = parse_item(it)?;
-        if !held.insert(item.number) {
-            return Err(invalid(
-                format!("the backlog lists {} twice in items", item_id(item.number)),
-                format!("keep one record of {} in items; {NOTHING_SAVED}", item_id(item.number)),
-            ));
-        }
-        parsed.push(item);
-    }
     let mut seen = HashSet::new();
     let mut numbers = Vec::new();
     for e in &order {
@@ -268,15 +256,9 @@ fn parse_backlog(v: &Value) -> Result<Backlog, Refusal> {
                 format!("list {entry} once in order; {NOTHING_SAVED}"),
             ));
         }
-        if !held.contains(&n) {
-            return Err(invalid(
-                format!("the backlog's order names {entry}, which no item in items holds"),
-                format!("add the record of {entry} to items, or take {entry} out of order; {NOTHING_SAVED}"),
-            ));
-        }
         numbers.push(n);
     }
-    Ok(Backlog { order: numbers, items: parsed })
+    Ok(Backlog { order: numbers })
 }
 
 /// The request a save reads from stdin.
@@ -298,7 +280,7 @@ pub fn parse_request(input: &str) -> Result<Request, Refusal> {
     let Some(Value::Array(entries)) = top.get("records") else {
         return Err(bad_input("the request lacks a records list".to_string()));
     };
-    let mut request = Request { epics: Vec::new(), backlog: None };
+    let mut request = Request { epics: Vec::new(), items: Vec::new(), backlog: None };
     for entry in entries {
         let map = object(entry, "a request record", &["kind", "record"])?;
         match map["kind"].as_str() {
@@ -312,6 +294,16 @@ pub fn parse_request(input: &str) -> Result<Request, Refusal> {
                 }
                 request.epics.push(epic);
             }
+            Some("item") => {
+                let item = parse_item(&map["record"])?;
+                if request.items.iter().any(|i| i.number == item.number) {
+                    return Err(invalid(
+                        format!("the request holds item {} twice", item_id(item.number)),
+                        format!("send each item once; {NOTHING_SAVED}"),
+                    ));
+                }
+                request.items.push(item);
+            }
             Some("backlog") if request.backlog.is_none() => request.backlog = Some(parse_backlog(&map["record"])?),
             Some("backlog") => {
                 return Err(invalid(
@@ -319,7 +311,7 @@ pub fn parse_request(input: &str) -> Result<Request, Refusal> {
                     format!("send the backlog once; {NOTHING_SAVED}"),
                 ));
             }
-            _ => return Err(wrong("a request record", "kind", &map["kind"], "must be epic or backlog")),
+            _ => return Err(wrong("a request record", "kind", &map["kind"], "must be epic, item or backlog")),
         }
     }
     Ok(request)

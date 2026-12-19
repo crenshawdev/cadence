@@ -75,6 +75,13 @@ fn item(id: &str, epic: &str, name: &str) -> Value {
     json!({"id": id, "name": name, "epic": epic, "done_when": ["it saves", "it reads"], "outcome": "", "requirements": ["STORE-01"], "spine_decisions": []})
 }
 
+/// The records a save needs for these items and this order: each item as a record of its own, then the order.
+fn put(order: &[&str], items: &[Value]) -> Vec<Value> {
+    let mut records: Vec<Value> = items.iter().map(|i| json!({"kind": "item", "record": i})).collect();
+    records.push(json!({"kind": "backlog", "record": {"order": order}}));
+    records
+}
+
 #[test]
 fn an_epic_two_items_and_their_order_come_back_the_same_in_later_runs() {
     let h = Home::new("round-trip");
@@ -86,9 +93,13 @@ fn an_epic_two_items_and_their_order_come_back_the_same_in_later_runs() {
     assert!(!h.home.join(".claude").exists());
 
     let saved_epic = epic("E-02", "open");
-    let backlog = json!({"order": ["BL-2", "BL-1"], "items": [item("BL-1", "E-02", "First"), item("BL-2", "", "Second")]});
-    // the backlog comes first in the request, and its item still finds the epic saved beside it
-    h.save(json!([{"kind": "backlog", "record": backlog}, saved_epic]));
+    let items = [item("BL-1", "E-02", "First"), item("BL-2", "", "Second")];
+    let backlog = json!({"order": ["BL-2", "BL-1"], "items": items});
+    // the order comes first in the request, and its items still find the epic saved beside them
+    let mut records = put(&["BL-2", "BL-1"], &items);
+    records.rotate_right(1);
+    records.push(saved_epic.clone());
+    h.save(json!(records));
     assert!(h.db().is_file());
     #[cfg(unix)]
     {
@@ -100,14 +111,19 @@ fn an_epic_two_items_and_their_order_come_back_the_same_in_later_runs() {
     assert_eq!(h.read(&["backlog"]), backlog);
 
     // a second save of the same records changes nothing
-    h.save(json!([saved_epic, {"kind": "backlog", "record": backlog}]));
+    let mut again = put(&["BL-2", "BL-1"], &items);
+    again.insert(0, saved_epic.clone());
+    h.save(json!(again));
     assert_eq!(h.read(&["backlog"]), backlog);
 }
 
 #[test]
 fn a_database_with_a_table_and_columns_the_program_does_not_know_keeps_what_they_hold() {
     let h = Home::new("unknown-parts");
-    h.save(json!([epic("E-02", "open"), {"kind": "backlog", "record": {"order": ["BL-1", "BL-2"], "items": [item("BL-1", "E-02", "First"), item("BL-2", "", "Second")]}}]));
+    let first_two = [item("BL-1", "E-02", "First"), item("BL-2", "", "Second")];
+    let mut start = put(&["BL-1", "BL-2"], &first_two);
+    start.insert(0, epic("E-02", "open"));
+    h.save(json!(start));
 
     let db = Connection::open(h.db()).unwrap();
     db.execute_batch(
@@ -130,11 +146,14 @@ fn a_database_with_a_table_and_columns_the_program_does_not_know_keeps_what_they
         stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap().map(|r| r.unwrap()).collect::<Vec<_>>()
     };
     assert_eq!(ranked(), vec![(1, 1), (0, 2), (2, 3)]);
-    h.save(json!([{"kind": "backlog", "record": {"order": ["BL-1", "BL-2"], "items": [item("BL-1", "E-02", "First"), item("BL-2", "", "Second")]}}]));
+    h.save(json!(put(&["BL-1", "BL-2"], &first_two)));
     assert_eq!(ranked(), vec![(1, 1), (0, 2), (2, 3)]);
 
-    let changed = json!({"order": ["BL-2", "BL-1"], "items": [item("BL-1", "E-02", "First, changed"), item("BL-2", "", "Second")]});
-    h.save(json!([{"kind": "backlog", "record": changed}, epic("E-02", "done")]));
+    let changed_items = [item("BL-1", "E-02", "First, changed"), item("BL-2", "", "Second")];
+    let changed = json!({"order": ["BL-2", "BL-1"], "items": changed_items});
+    let mut records = put(&["BL-2", "BL-1"], &changed_items);
+    records.push(epic("E-02", "done"));
+    h.save(json!(records));
 
     assert_eq!(h.read(&["backlog"]), changed);
     assert_eq!(h.read(&["epic", "E-02"])["status"], "done");
@@ -237,8 +256,9 @@ fn a_status_word_that_is_not_allowed_refuses_the_whole_request() {
 #[test]
 fn an_item_naming_an_epic_that_is_not_saved_refuses_the_whole_request() {
     let h = Home::new("unknown-epic");
-    let backlog = json!({"order": ["BL-1"], "items": [item("BL-1", "E-09", "First")]});
-    let answer = h.refused(json!([epic("E-01", "open"), {"kind": "backlog", "record": backlog}]));
+    let mut records = put(&["BL-1"], &[item("BL-1", "E-09", "First")]);
+    records.insert(0, epic("E-01", "open"));
+    let answer = h.refused(json!(records));
     assert_eq!(answer["reason"], "unknown-epic");
     says(&answer, "detail", &["item BL-1", "\"E-09\""]);
     says(&answer, "hint", &["save epic E-09", "correct the epic of item BL-1", "nothing from this call was saved"]);
@@ -258,21 +278,51 @@ fn records_that_break_a_rule_are_each_refused_with_what_was_wrong() {
         e["record"].as_object_mut().unwrap().remove(key);
         e
     };
-    let backlog = |order: Value| json!({"kind": "backlog", "record": {"order": order, "items": [item("BL-1", "", "First")]}});
+    let backlog = |order: Value| json!({"kind": "backlog", "record": {"order": order}});
+    let first = json!({"kind": "item", "record": item("BL-1", "", "First")});
     let cases = [
         ("extra field", with("colour", json!("red")), "invalid-record", "colour"),
         ("missing field", without("outcome"), "invalid-record", "outcome"),
-        ("order entry no item holds", backlog(json!(["BL-1", "BL-2"])), "invalid-record", "BL-2"),
+        ("order entry no item holds", backlog(json!(["BL-1", "BL-2"])), "unknown-item", "BL-2"),
         ("story ID in the order", backlog(json!(["BL-1", "ST-3"])), "unknown-story", "ST-3"),
+        ("order that lists an item twice", backlog(json!(["BL-1", "BL-1"])), "invalid-record", "BL-1"),
+        ("backlog that still carries its items", json!({"kind": "backlog", "record": {"order": [], "items": []}}), "invalid-record", "items"),
         ("epic ID that would read back differently", epic("E-001", "open"), "invalid-record", "E-01"),
     ];
     for (what, record, reason, named) in cases {
-        let answer = h.refused(json!([record]));
+        let answer = h.refused(json!([first, record]));
         assert_eq!(answer["reason"], reason, "{what}: {answer}");
         says(&answer, "detail", &[named]);
         says(&answer, "hint", &["nothing from this call was saved"]);
     }
+    let twice = h.refused(json!([first, first]));
+    assert_eq!(twice["reason"], "invalid-record");
+    says(&twice, "detail", &["BL-1", "twice"]);
     h.holds_nothing("E-01");
+}
+
+#[test]
+fn an_order_naming_an_item_that_is_not_saved_refuses_the_whole_request() {
+    let h = Home::new("unknown-item");
+    h.save(json!(put(&["BL-1"], &[item("BL-1", "", "First")])));
+    // BL-2 was never sent in any request, and the epic and BL-3 in the same package go with it
+    let answer = h.refused(json!([epic("E-01", "open"), {"kind": "item", "record": item("BL-3", "", "Third")}, {"kind": "backlog", "record": {"order": ["BL-3", "BL-2"]}}]));
+    assert_eq!(answer["reason"], "unknown-item");
+    says(&answer, "detail", &["\"BL-2\"", "no item BL-2 is saved"]);
+    says(&answer, "hint", &["save item BL-2", "take BL-2 out of the order", "nothing from this call was saved"]);
+    assert_eq!(h.read(&["backlog"]), json!({"order": ["BL-1"], "items": [item("BL-1", "", "First")]}));
+    let (code, answer, _) = h.run(&["read", "epic", "E-01"], "");
+    assert_eq!((code, &answer["reason"]), (1, &json!("no-record")));
+}
+
+#[test]
+fn an_item_left_out_of_the_order_keeps_its_record() {
+    let h = Home::new("left-out");
+    let (first, second, third) = (item("BL-1", "", "First"), item("BL-2", "", "Second"), item("BL-3", "", "Third"));
+    h.save(json!(put(&["BL-1", "BL-2"], &[first.clone(), second.clone()])));
+    // an order alone drops BL-1 from the backlog and leaves its record; a record alone places nothing
+    h.save(json!([{"kind": "backlog", "record": {"order": ["BL-2"]}}, {"kind": "item", "record": third}]));
+    assert_eq!(h.read(&["backlog"]), json!({"order": ["BL-2"], "items": [first, second, third]}));
 }
 
 impl Home {
@@ -283,8 +333,8 @@ impl Home {
     }
 
     fn backlog_of(items: &[Value]) -> Value {
-        let order: Vec<Value> = items.iter().map(|i| i["id"].clone()).collect();
-        json!([{"kind": "backlog", "record": {"order": order, "items": items}}])
+        let order: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
+        json!(put(&order, items))
     }
 }
 

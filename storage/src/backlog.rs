@@ -1,4 +1,4 @@
-// backlog.rs - saves and reads the epics, the backlog's items and its order; every statement of SQL in the program is in this file or db.rs
+// backlog.rs - saves and reads the epics, the items and the backlog's order; every statement of SQL in the program is in this file or db.rs
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -40,7 +40,7 @@ fn save_epic(tx: &Transaction, project: i64, e: &Epic) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn save_item(tx: &Transaction, project: i64, held: Option<i64>, item: &Item) -> Result<i64, Refusal> {
+fn save_item(tx: &Transaction, project: i64, item: &Item) -> Result<(), Refusal> {
     let epic_row = match item.epic {
         None => None,
         Some(n) => {
@@ -58,25 +58,33 @@ fn save_item(tx: &Transaction, project: i64, held: Option<i64>, item: &Item) -> 
             row
         }
     };
+    let held: Option<i64> = tx
+        .query_row("SELECT id FROM item WHERE project_id = ?1 AND number = ?2", params![project, item.number], |r| r.get(0))
+        .optional()?;
+    // an update names its columns, so a column a newer version added keeps what it holds
     match held {
-        Some(id) => {
-            tx.execute(
-                "UPDATE item SET epic_id = ?2, name = ?3, outcome = ?4, done_when = ?5, requirements = ?6, decisions = ?7 WHERE id = ?1",
-                params![id, epic_row, item.name, item.outcome, to_text(&item.done_when), to_text(&item.requirements), to_text(&item.decisions)],
-            )?;
-            Ok(id)
-        }
-        None => {
-            tx.execute(
-                "INSERT INTO item (project_id, number, epic_id, name, outcome, done_when, requirements, decisions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![project, item.number, epic_row, item.name, item.outcome, to_text(&item.done_when), to_text(&item.requirements), to_text(&item.decisions)],
-            )?;
-            Ok(tx.last_insert_rowid())
-        }
-    }
+        Some(id) => tx.execute(
+            "UPDATE item SET epic_id = ?2, name = ?3, outcome = ?4, done_when = ?5, requirements = ?6, decisions = ?7 WHERE id = ?1",
+            params![id, epic_row, item.name, item.outcome, to_text(&item.done_when), to_text(&item.requirements), to_text(&item.decisions)],
+        )?,
+        None => tx.execute(
+            "INSERT INTO item (project_id, number, epic_id, name, outcome, done_when, requirements, decisions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![project, item.number, epic_row, item.name, item.outcome, to_text(&item.done_when), to_text(&item.requirements), to_text(&item.decisions)],
+        )?,
+    };
+    Ok(())
 }
 
-/// The backlog is replaced whole: items and order entries that are gone are deleted, the rest are updated in place.
+fn unknown_item(entry: i64) -> Refusal {
+    let id = records::item_id(entry);
+    Refusal::new(
+        "unknown-item",
+        format!("the backlog field order holds \"{id}\", and no item {id} is saved for this project or in this request"),
+        format!("save item {id} in the same request, or take {id} out of the order; nothing from this call was saved"),
+    )
+}
+
+/// The order is replaced whole: entries of items it leaves out are deleted, the rest are updated in place. No item record is touched.
 fn save_backlog(tx: &Transaction, project: i64, b: &Backlog) -> Result<(), Refusal> {
     let mut rows: HashMap<i64, i64> = HashMap::new();
     {
@@ -86,7 +94,9 @@ fn save_backlog(tx: &Transaction, project: i64, b: &Backlog) -> Result<(), Refus
             rows.insert(number, id);
         }
     }
-    let kept: HashSet<i64> = b.items.iter().map(|i| i.number).collect();
+    if let Some(n) = b.order.iter().find(|n| !rows.contains_key(n)) {
+        return Err(unknown_item(*n));
+    }
     let listed: HashSet<i64> = b.order.iter().copied().collect();
     // an entry that holds no item, such as a story's, is not this version's to touch
     let mut held: Vec<(i64, i64)> = Vec::new();
@@ -103,15 +113,6 @@ fn save_backlog(tx: &Transaction, project: i64, b: &Backlog) -> Result<(), Refus
         } else {
             tx.execute("DELETE FROM backlog_entry WHERE id = ?1", params![id])?;
         }
-    }
-    for (number, id) in &rows {
-        if !kept.contains(number) {
-            tx.execute("DELETE FROM item WHERE id = ?1", params![id])?;
-        }
-    }
-    let mut item_rows: HashMap<i64, i64> = HashMap::new();
-    for item in &b.items {
-        item_rows.insert(item.number, save_item(tx, project, rows.get(&item.number).copied(), item)?);
     }
     // the kept entries' own ranks, handed out in the requested order, so an unchanged save moves nothing past an entry this version can't read
     let mut pool: Vec<i64> = Vec::new();
@@ -133,7 +134,7 @@ fn save_backlog(tx: &Transaction, project: i64, b: &Backlog) -> Result<(), Refus
             Some(id) => tx.execute("UPDATE backlog_entry SET rank = ?2 WHERE id = ?1", params![id, rank])?,
             None => tx.execute(
                 "INSERT INTO backlog_entry (project_id, rank, item_id) VALUES (?1, ?2, ?3)",
-                params![project, rank, item_rows[number]],
+                params![project, rank, rows[number]],
             )?,
         };
     }
@@ -152,11 +153,12 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
         save_epic(&tx, project, epic)?;
         db::raise_counter(&tx, project, "epic", epic.number)?;
     }
+    for item in &request.items {
+        save_item(&tx, project, item)?;
+        db::raise_counter(&tx, project, "item", item.number)?;
+    }
     if let Some(b) = &request.backlog {
         save_backlog(&tx, project, b)?;
-        if let Some(top) = b.items.iter().map(|i| i.number).max() {
-            db::raise_counter(&tx, project, "item", top)?;
-        }
     }
     tx.commit()?;
     Ok(json!({"ok": true}))
