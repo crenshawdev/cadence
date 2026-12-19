@@ -27,6 +27,10 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
   backlog's order is changed by moves (an item to the top, the bottom or out, or before or after another item), made to
   the order as it stands, so an item another session added meanwhile stays in it. `read` takes the types and IDs it is
   asked for on stdin and answers in the shape the save takes.
+- **The storage program's database can be in another folder.** One setting in your own settings file, `database.folder`,
+  names it, and it can be on another drive. The program stops and says so when that folder isn't there, and never starts
+  an empty database somewhere else. A project's settings can't set it. Moving an existing database is up to you: close
+  your other Claude Code sessions, move `cadence.db` and the files beside it, then change the setting.
 
 ## [6.0.2] - 2026-12-18
 
