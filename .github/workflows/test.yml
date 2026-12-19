@@ -265,12 +265,8 @@ jobs:
           echo "$OUT" | node -e "process.exit(JSON.parse(require('fs').readFileSync(0, 'utf8')).ok === true ? 0 : 1)"
 
   storage:
-    # The storage program's own tests, on the runner's stable Rust. The fetch needs the network; the tests then run offline
-    # against the locked crates. It needs neither the tests clone nor the docs clone. ST-45 adds Mac and Windows.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: cargo fetch --locked --manifest-path storage/Cargo.toml
-      - run: cargo test --offline --locked --manifest-path storage/Cargo.toml
+    # One build for all five systems, in storage.yml, which release.yml calls too, so a release ships what is tested here.
+    # Each leg runs the program's own tests and starts the built copy through the Node script.
+    # It needs neither the tests clone nor the docs clone.
+    name: storage program - builds it, runs its tests and starts it through the Node script on Linux, Mac and Windows
+    uses: ./.github/workflows/storage.yml

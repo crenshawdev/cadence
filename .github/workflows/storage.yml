@@ -1,0 +1,100 @@
+name: storage
+
+# The storage program's one build, called as a job by test.yml on every pull request and by release.yml at a tag,
+# so a release ships exactly what the pull requests test. Each leg builds the program for its own system, runs its
+# tests, then starts the built copy through cadence-core/bin/storage.mjs the way a user's machine will.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  program:
+    name: ${{ matrix.copy }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            copy: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            copy: linux-aarch64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            copy: macos-x86_64
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            copy: macos-aarch64
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            copy: windows-x86_64.exe
+    env:
+      TARGET: ${{ matrix.target }}
+      COPY: ${{ matrix.copy }}
+      # Linux links musl, so the copy runs on an older distribution or Alpine with nothing extra installed.
+      # musl-gcc (from musl-tools, installed below) is what builds the bundled SQLite for that target.
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
+      # Windows links its C runtime in, or the program would need a Visual C++ install on the user's machine.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Install musl-tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools
+      - run: rustup target add "$TARGET"
+      # The fetch needs the network; the tests and the build then run offline against the locked crates.
+      - run: cargo fetch --locked --target "$TARGET" --manifest-path storage/Cargo.toml
+      - run: cargo test --offline --locked --target "$TARGET" --manifest-path storage/Cargo.toml
+      - run: cargo build --release --offline --locked --target "$TARGET" --manifest-path storage/Cargo.toml
+      - name: Put the built program where the script looks
+        run: |
+          set -euo pipefail
+          EXE=""
+          case "$COPY" in *.exe) EXE=".exe" ;; esac
+          mkdir -p storage/programs
+          cp "storage/target/${TARGET}/release/cadence-storage${EXE}" "storage/programs/${COPY}"
+      - name: Start the program through the Node script
+        run: |
+          set -euo pipefail
+          # a scratch home, so the database a save makes is the job's own
+          export HOME="${RUNNER_TEMP}/storage-home" USERPROFILE="${RUNNER_TEMP}/storage-home"
+          mkdir -p "$HOME"
+          if ! SAVED="$(printf '%s' '{"records":[{"kind":"item","record":{"name":"CI start check","epic":"","done_when":[],"outcome":"","requirements":[],"spine_decisions":[]}}]}' | node cadence-core/bin/storage.mjs save)"; then
+            echo "::error::the save was refused: $SAVED"; exit 1
+          fi
+          echo "save: $SAVED"
+          if ! READ="$(node cadence-core/bin/storage.mjs read backlog)"; then
+            echo "::error::the read was refused: $READ"; exit 1
+          fi
+          echo "read: $READ"
+          case "$READ" in *'"name":"CI start check"'*) ;; *) echo "::error::the backlog read back does not hold the saved item"; exit 1 ;; esac
+          set +e
+          REFUSED="$(node cadence-core/bin/storage.mjs frobnicate)"
+          CODE=$?
+          set -e
+          echo "refusal ($CODE): $REFUSED"
+          if [ "$CODE" != 1 ]; then echo "::error::an unknown command exited $CODE, not 1"; exit 1; fi
+          case "$REFUSED" in *'"ok":false'*) ;; *) echo "::error::an unknown command was not refused"; exit 1 ;; esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: storage-program-${{ matrix.copy }}
+          path: storage/programs/${{ matrix.copy }}
+          if-no-files-found: error
+          retention-days: 1
