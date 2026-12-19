@@ -1,8 +1,10 @@
 // cadence-storage - saves and reads Cadence's records in one SQLite database; every run prints one JSON object
 mod backlog;
 mod db;
+mod kinds;
 mod project;
 mod records;
+mod store;
 
 use std::io::{Read, Write};
 use std::panic;
@@ -73,7 +75,7 @@ fn run(args: Vec<String>) -> Result<Value, Refusal> {
                     "send one JSON object on stdin; nothing was saved".to_string(),
                 )
             })?;
-            backlog::save(dir, &input)
+            store::save(dir, &input)
         }
         ["read", "epic", id] => backlog::read_epic(dir, id),
         ["read", "backlog"] => backlog::read_backlog(dir),

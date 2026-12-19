@@ -610,3 +610,78 @@ fn an_id_in_the_order_or_an_epic_that_nothing_holds_is_never_given_to_a_new_reco
     // nothing was used up: the next new records get the first numbers
     assert_eq!(h.save(json!([new_epic_record("N"), new_item_record("A")])), json!(["E-01", "BL-1"]));
 }
+
+#[test]
+fn one_request_with_mistakes_in_several_records_gets_one_error_that_names_all_of_them() {
+    let h = Home::new("all-mistakes");
+    let thin_item = json!({"kind": "item", "record": {"name": "Thin", "epic": ""}});
+    let mut paused_epic = epic("E-01", "paused");
+    paused_epic["record"]["colour"] = json!("red");
+    // an ID nothing holds is a new item, so it has to be whole, though its name is the only field it was sent with
+    let unsaved_item = json!({"kind": "item", "record": {"id": "BL-7", "name": 5}});
+    let answer = h.refused(json!([thin_item, paused_epic, unsaved_item]));
+    assert_eq!(answer["reason"], "invalid-record");
+    says(&answer, "detail", &[
+        "records[0], a new item lacks the fields done_when, outcome, requirements, spine_decisions",
+        "epic E-01 shouldn't have the field colour",
+        "epic E-01 field status is \"paused\", but it must be one of open, done",
+        "item BL-7 field name is 5, but it must be text",
+        "item BL-7 lacks the fields epic, done_when, outcome, requirements, spine_decisions",
+    ]);
+    says(&answer, "hint", &["nothing from this call was saved"]);
+    h.holds_nothing("E-01");
+    // no number was used by the refused request
+    assert_eq!(h.save(json!([new_item_record("First")])), json!(["BL-1"]));
+}
+
+#[test]
+fn two_sessions_that_read_the_same_item_each_keep_the_field_they_changed() {
+    let h = Home::new("two-sessions");
+    let mut start = put(&["BL-1"], &[item("BL-1", "E-02", "First")]);
+    start.insert(0, epic("E-02", "open"));
+    h.save(json!(start));
+    let read_by_one = h.backlog()["items"][0].clone();
+    let read_by_two = h.backlog()["items"][0].clone();
+    assert_eq!(read_by_one, read_by_two);
+
+    // each sends the item's ID and the one field it changes
+    let renamed = json!([{"kind": "item", "record": {"id": "BL-1", "name": "Renamed"}}]).to_string();
+    let reworded = json!([{"kind": "item", "record": {"id": "BL-1", "outcome": "Reworded"}}]).to_string();
+    let start = std::sync::Barrier::new(2);
+    let answers: Vec<(i32, Value)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = [renamed, reworded]
+            .into_iter()
+            .map(|records| {
+                let (h, start) = (&h, &start);
+                scope.spawn(move || {
+                    let request = format!("{{\"records\": {records}}}");
+                    start.wait();
+                    let (code, answer, _) = h.run(&["save"], &request);
+                    (code, answer)
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap()).collect()
+    });
+    for (code, answer) in &answers {
+        assert_eq!((*code, answer), (0, &json!({"ok": true, "ids": ["BL-1"]})));
+    }
+    let mut expected = read_by_one;
+    expected["name"] = json!("Renamed");
+    expected["outcome"] = json!("Reworded");
+    assert_eq!(h.backlog(), json!({"order": ["BL-1"], "items": [expected]}));
+}
+
+#[test]
+fn an_item_with_an_id_that_is_not_saved_and_only_a_name_is_refused_with_the_fields_it_lacks() {
+    let h = Home::new("unsaved-id");
+    let answer = h.refused(json!([{"kind": "item", "record": {"id": "BL-3", "name": "Only a name"}}]));
+    assert_eq!(answer["reason"], "invalid-record");
+    says(&answer, "detail", &["item BL-3 lacks the fields epic, done_when, outcome, requirements, spine_decisions"]);
+    says(&answer, "hint", &["add the fields epic, done_when, outcome, requirements, spine_decisions to item BL-3", "nothing from this call was saved"]);
+    h.holds_nothing("E-01");
+    // the same fields sent for an item that is saved change only that item's name
+    h.save(json!(put(&["BL-3"], &[item("BL-3", "", "Whole")])));
+    h.save(json!([{"kind": "item", "record": {"id": "BL-3", "name": "Only a name"}}]));
+    assert_eq!(h.backlog(), json!({"order": ["BL-3"], "items": [item("BL-3", "", "Only a name")]}));
+}
