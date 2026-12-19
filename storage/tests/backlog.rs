@@ -733,3 +733,82 @@ fn a_read_of_an_id_that_is_not_saved_or_of_a_type_nobody_knows_is_refused_by_nam
     says(&answer, "detail", &["records[1]", "\"story\"", "epic, item, backlog"]);
     says(&answer, "hint", &["nothing was changed"]);
 }
+
+fn moves(list: Value) -> Value {
+    json!({"kind": "backlog", "record": {"moves": list}})
+}
+
+fn order_of(h: &Home) -> Vec<Value> {
+    read_back(h).0
+}
+
+#[test]
+fn a_move_keeps_an_item_another_session_added_after_this_one_read_the_order() {
+    let h = Home::new("stale-order");
+    h.save(json!(put(&["BL-1", "BL-2", "BL-3"], &[item("BL-1", "", "One"), item("BL-2", "", "Two"), item("BL-3", "", "Three")])));
+    // this session reads the order, and another adds BL-4 before this one moves anything
+    assert_eq!(order_of(&h), vec![json!("BL-1"), json!("BL-2"), json!("BL-3")]);
+    assert_eq!(h.save(json!([new_item_record("Added meanwhile")])), json!(["BL-4"]));
+
+    // this one sends only the move, so the order it read isn't put back
+    h.save(json!([moves(json!([{"move": "BL-3", "to": "top"}]))]));
+    assert_eq!(order_of(&h), vec![json!("BL-3"), json!("BL-1"), json!("BL-2"), json!("BL-4")]);
+}
+
+#[test]
+fn each_kind_of_move_gives_the_order_as_it_stands_and_an_item_moved_out_keeps_its_record() {
+    let h = Home::new("moves");
+    let four = [item("BL-1", "", "One"), item("BL-2", "", "Two"), item("BL-3", "", "Three"), item("BL-4", "", "Four")];
+    h.save(json!(put(&["BL-1", "BL-2", "BL-3", "BL-4"], &four)));
+    let after_moves = |list: Value| {
+        h.save(json!([moves(list)]));
+        order_of(&h).iter().map(|id| id.as_str().unwrap().trim_start_matches("BL-").to_string()).collect::<Vec<_>>().join(" ")
+    };
+
+    assert_eq!(after_moves(json!([{"move": "BL-3", "to": "top"}])), "3 1 2 4");
+    assert_eq!(after_moves(json!([{"move": "BL-3", "to": "bottom"}])), "1 2 4 3");
+    assert_eq!(after_moves(json!([{"move": "BL-1", "before": "BL-3"}])), "2 4 1 3");
+    assert_eq!(after_moves(json!([{"move": "BL-2", "after": "BL-4"}])), "4 2 1 3");
+    assert_eq!(after_moves(json!([{"move": "BL-4", "to": "out"}])), "2 1 3");
+    // the item moved out is out of the order only
+    assert_eq!(read_back(&h).1, four);
+
+    // several moves in one request are made one after another, each to the order the one before left
+    assert_eq!(after_moves(json!([{"move": "BL-3", "to": "top"}, {"move": "BL-1", "after": "BL-3"}])), "3 1 2");
+    // an item that was out of the order comes back in when it is moved to a spot
+    assert_eq!(after_moves(json!([{"move": "BL-4", "after": "BL-2"}])), "3 1 2 4");
+
+    // a new item can be moved by its place in the request: it is numbered, goes to the bottom, and is then moved
+    let ids = h.save(json!([new_item_record("Five"), moves(json!([{"move": {"record": 0}, "to": "top"}]))]));
+    assert_eq!(ids, json!(["BL-5", null]));
+    assert_eq!(order_of(&h), vec![json!("BL-5"), json!("BL-3"), json!("BL-1"), json!("BL-2"), json!("BL-4")]);
+}
+
+#[test]
+fn a_move_beside_itself_or_beside_an_item_that_is_not_in_the_order_is_refused_and_the_order_stays() {
+    let h = Home::new("bad-moves");
+    h.save(json!(put(&["BL-1", "BL-2"], &[item("BL-1", "", "One"), item("BL-2", "", "Two"), item("BL-3", "", "Three")])));
+    let before = read_back(&h);
+    let one = json!({"kind": "item", "record": item("BL-1", "", "One")});
+
+    for (what, records) in [
+        ("both by ID", json!([moves(json!([{"move": "BL-1", "before": "BL-1"}]))])),
+        ("an ID and a place", json!([one, moves(json!([{"move": "BL-1", "after": {"record": 0}}]))])),
+        ("a place and an ID", json!([one, moves(json!([{"move": {"record": 0}, "before": "BL-1"}]))])),
+        ("both by place", json!([new_item_record("New"), moves(json!([{"move": {"record": 0}, "after": {"record": 0}}]))])),
+    ] {
+        let answer = h.refused(records);
+        assert_eq!(answer["reason"], "invalid-record", "{what}: {answer}");
+        says(&answer, "detail", &["the backlog field moves", "the same record", "beside itself"]);
+        says(&answer, "hint", &["nothing from this call was saved"]);
+        assert_eq!(read_back(&h), before, "{what}");
+    }
+
+    // BL-3 is saved but isn't in the order; the item added in the same request goes with the refusal
+    let answer = h.refused(json!([new_item_record("Not saved"), moves(json!([{"move": "BL-1", "after": "BL-3"}]))]));
+    assert_eq!(answer["reason"], "not-in-order");
+    says(&answer, "detail", &["the backlog field moves", "\"BL-3\"", "isn't in the order"]);
+    says(&answer, "hint", &["nothing from this call was saved"]);
+    assert_eq!(read_back(&h), before);
+    assert_eq!(h.save(json!([new_item_record("Saved now")])), json!(["BL-4"]));
+}

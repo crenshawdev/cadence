@@ -21,6 +21,12 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
   or remote. When a folder isn't known and a known project's folder is gone, it refuses with the question whether this
   is the same project, naming the old folder, and reads and saves nothing until you answer with `project same <old
   folder>` (the records come along with the same IDs) or `project new` (an empty project of its own).
+- **The storage program has one save and one read for every type of record.** Each type is described once, and the save
+  and the read work from that description. An update sends only the fields that changed, and a record that isn't saved
+  yet has to be whole. One error names everything missing, extra or wrong in a request, and nothing is saved. The
+  backlog's order is changed by moves (an item to the top, the bottom or out, or before or after another item), made to
+  the order as it stands, so an item another session added meanwhile stays in it. `read` takes the types and IDs it is
+  asked for on stdin and answers in the shape the save takes.
 
 ## [6.0.2] - 2026-12-18
 

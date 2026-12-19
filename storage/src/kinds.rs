@@ -18,6 +18,8 @@ pub enum Rule {
     Link(&'static str),
     /// The whole order of records of this type, kept in a table of its own.
     Order(&'static str),
+    /// Changes to that order, made to it as it stands when they are saved.
+    Moves(&'static str),
 }
 
 pub struct Field {
@@ -81,7 +83,7 @@ pub static KINDS: [Kind; 3] = [
         a: "the backlog",
         id: None,
         joins_backlog: false,
-        fields: &[field("order", "", Rule::Order("item"))],
+        fields: &[field("order", "", Rule::Order("item")), field("moves", "", Rule::Moves("item"))],
     },
 ];
 

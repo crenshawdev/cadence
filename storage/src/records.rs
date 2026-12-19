@@ -22,11 +22,21 @@ pub struct Link {
     pub to: To,
 }
 
+/// Where a move puts a record.
+pub enum Spot {
+    Top,
+    Bottom,
+    Out,
+    Before(Link),
+    After(Link),
+}
+
 /// A field's value once it passed its rule.
 pub enum Held {
     Text(String),
     Link(Option<Link>),
     Order(Vec<Link>),
+    Moves(Vec<(Link, Spot)>),
 }
 
 pub struct Record {
@@ -47,6 +57,13 @@ impl Record {
             let links: Vec<&Link> = match held {
                 Held::Link(link) => link.iter().collect(),
                 Held::Order(order) => order.iter().collect(),
+                Held::Moves(moves) => moves
+                    .iter()
+                    .flat_map(|(what, spot)| match spot {
+                        Spot::Before(other) | Spot::After(other) => vec![what, other],
+                        _ => vec![what],
+                    })
+                    .collect(),
                 Held::Text(_) => Vec::new(),
             };
             links.into_iter().map(move |link| (*field, link))
@@ -172,6 +189,22 @@ fn link(v: &Value, to: &'static Kind, form: &str) -> Result<Link, String> {
     Ok(Link { kind: to, to: at })
 }
 
+/// One change to the order: {"move": X} with one of "to": "top", "bottom" or "out", "before": Y, or "after": Y.
+fn one_move(v: &Value, of: &'static Kind) -> Result<(Link, Spot), String> {
+    let form = "must hold move, and one of to (top, bottom or out), before or after";
+    let map = v.as_object().filter(|m| m.len() == 2).ok_or(form)?;
+    let what = link(map.get("move").ok_or(form)?, of, form)?;
+    let spot = match (map.get("to").map(Value::as_str), map.get("before"), map.get("after")) {
+        (Some(Some("top")), ..) => Spot::Top,
+        (Some(Some("bottom")), ..) => Spot::Bottom,
+        (Some(Some("out")), ..) => Spot::Out,
+        (None, Some(y), _) => Spot::Before(link(y, of, form)?),
+        (None, _, Some(y)) => Spot::After(link(y, of, form)?),
+        _ => return Err(form.to_string()),
+    };
+    Ok((what, spot))
+}
+
 fn is_story_id(id: &str) -> bool {
     id.strip_prefix("ST-").is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit()) && !r.is_empty() && !r.starts_with('0'))
 }
@@ -230,6 +263,21 @@ fn held(field: &'static Field, v: &Value, label: &str, wrong: &mut Wrong) -> Opt
                 }
             }
             return Some(Held::Order(order));
+        }
+        Rule::Moves(to) => {
+            let to = kind(to).expect("a described type");
+            let Some(entries) = v.as_array() else {
+                wrong.value(label, field.name, v, "must be a list");
+                return None;
+            };
+            let mut moves = Vec::new();
+            for entry in entries {
+                match one_move(entry, to) {
+                    Ok(made) => moves.push(made),
+                    Err(why) => wrong.value(label, field.name, entry, &why),
+                }
+            }
+            return Some(Held::Moves(moves));
         }
     }
     None
@@ -308,6 +356,34 @@ fn meant(records: &[Record], link: &Link) -> Meant {
     }
 }
 
+/// An entry can't be moved before or after itself, however its two ends are written.
+fn check_moves(records: &[Record], r: &Record, wrong: &mut Wrong) {
+    let placed = |l: &Link| match l.to {
+        To::Id(_) => true,
+        To::Place(p) => check_place(records, p, l.kind).is_ok(),
+    };
+    for (field, held) in &r.values {
+        let Held::Moves(moves) = held else {
+            continue;
+        };
+        for (what, spot) in moves {
+            let (word, other) = match spot {
+                Spot::Before(other) => ("before", other),
+                Spot::After(other) => ("after", other),
+                _ => continue,
+            };
+            if placed(what) && placed(other) && meant(records, what) == meant(records, other) {
+                let (what, other) = (what.shown(), other.shown());
+                wrong.add(
+                    "invalid-record",
+                    format!("{} field {} moves {what} {word} {other}, but that is the same record, and a record can't be placed beside itself", r.label, field.name),
+                    format!("name another record to move {what} {word}, or use to"),
+                );
+            }
+        }
+    }
+}
+
 /// What needs the whole request: nothing is sent or listed twice, and every place holds the type its field names.
 fn check_together(records: &[Record], wrong: &mut Wrong) {
     for (at, r) in records.iter().enumerate() {
@@ -336,6 +412,7 @@ fn check_together(records: &[Record], wrong: &mut Wrong) {
                 listed.push(which);
             }
         }
+        check_moves(records, r, wrong);
     }
 }
 

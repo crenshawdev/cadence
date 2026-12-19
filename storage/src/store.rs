@@ -7,7 +7,7 @@ use crate::Refusal;
 use crate::db;
 use crate::kinds::{KINDS, Kind, Rule, kind};
 use crate::project;
-use crate::records::{self, Held, Link, MAX_NUMBER, NOTHING_CHANGED, NOTHING_SAVED, Record, To, Wrong};
+use crate::records::{self, Held, Link, MAX_NUMBER, NOTHING_CHANGED, NOTHING_SAVED, Record, Spot, To, Wrong};
 
 /// The row of a saved record, if there is one.
 fn row(tx: &Transaction, project: i64, kind: &Kind, number: i64) -> Result<Option<i64>, Refusal> {
@@ -58,7 +58,7 @@ fn write(tx: &Transaction, project: i64, r: &Record, number: i64, row_of: &dyn F
             Held::Text(text) => Sql::Text(text.clone()),
             Held::Link(None) => Sql::Null,
             Held::Link(Some(l)) => Sql::Integer(row_of(l)?),
-            Held::Order(_) => unreachable!("an order has a table of its own"),
+            Held::Order(_) | Held::Moves(_) => unreachable!("an order has a table of its own"),
         });
     }
     if let Some(id) = row(tx, project, r.kind, number)? {
@@ -107,6 +107,31 @@ fn write_order(tx: &Transaction, project: i64, rows: &[i64]) -> Result<(), Refus
             }
         }
     }
+    Ok(())
+}
+
+/// Puts `item` where the move says, in the order as it stands. `owner` names the field the move came from, for a refusal.
+fn apply(order: &mut Vec<i64>, item: i64, spot: &Spot, row_of: &dyn Fn(&Link) -> Result<i64, Refusal>, owner: &str) -> Result<(), Refusal> {
+    order.retain(|o| *o != item);
+    let beside = |l: &Link| -> Result<usize, Refusal> {
+        let other = row_of(l)?;
+        order.iter().position(|o| *o == other).ok_or_else(|| {
+            let id = l.shown();
+            Refusal::new(
+                "not-in-order",
+                format!("{owner} names {id}, which isn't in the order"),
+                format!("name one that is in the order, or use to; {NOTHING_SAVED}"),
+            )
+        })
+    };
+    let at = match spot {
+        Spot::Out => return Ok(()),
+        Spot::Top => 0,
+        Spot::Bottom => order.len(),
+        Spot::Before(l) => beside(l)?,
+        Spot::After(l) => beside(l)? + 1,
+    };
+    order.insert(at, item);
     Ok(())
 }
 
@@ -173,7 +198,7 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
             }
         }
     }
-    // an order in the request replaces the order, and a new item goes below it
+    // an order in the request replaces the order, a new item goes below it, and then the moves are made one after another
     let mut order: Vec<i64> = entries(&tx, project)?.iter().map(|e| e.0).collect();
     for (_, held) in request.iter().flat_map(|r| &r.values) {
         if let Held::Order(links) = held {
@@ -182,6 +207,15 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     }
     let below: Vec<i64> = fresh.into_iter().filter(|f| !order.contains(f)).collect();
     order.extend(below);
+    for r in &request {
+        for (field, held) in &r.values {
+            if let Held::Moves(moves) = held {
+                for (what, spot) in moves {
+                    apply(&mut order, row_of(what)?, spot, &row_of, &format!("{} field {}", r.label, field.name))?;
+                }
+            }
+        }
+    }
     write_order(&tx, project, &order)?;
     tx.commit()?;
     let ids: Vec<Value> = request.iter().zip(&numbers).map(|(r, n)| n.map_or(Value::Null, |n| json!(r.kind.id_of(n)))).collect();
