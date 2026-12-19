@@ -30,16 +30,22 @@ pub struct Item {
     /// How a refusal names this record.
     pub label: String,
     pub name: String,
-    pub epic: Option<i64>,
+    pub epic: Option<Link>,
     pub done_when: Value,
     pub outcome: String,
     pub requirements: Value,
     pub decisions: Value,
 }
 
-/// The backlog's order, by item number; the items are records of their own.
+/// Where a record names another one: by its ID, or by its place in the request, counted from 0.
+pub enum Link {
+    Id(i64),
+    Place(usize),
+}
+
+/// The backlog's order; the items are records of their own.
 pub struct Backlog {
-    pub order: Vec<i64>,
+    pub order: Vec<Link>,
 }
 
 pub enum Record {
@@ -209,12 +215,24 @@ fn decisions(map: &Map<String, Value>, record: &str) -> Result<Value, Refusal> {
     )
 }
 
-fn epic_ref(map: &Map<String, Value>, record: &str) -> Result<Option<i64>, Refusal> {
-    const FORM: &str = "must be an epic ID like E-02, or empty";
+/// A record named by its ID, or by its place in this request as {"record": N}. What is wrong comes back to follow "but it".
+/// Whether the place holds the right kind of record is checked once the whole request is read.
+fn reference(v: &Value, read_id: fn(&str) -> Result<i64, String>, form: &str) -> Result<Link, String> {
+    match v {
+        Value::String(id) => read_id(id).map(Link::Id),
+        Value::Object(m) => match (m.len(), m.get("record").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok())) {
+            (1, Some(place)) => Ok(Link::Place(place)),
+            _ => Err("must be {\"record\": N}, N being the place of a record in this request, a whole number counted from 0".to_string()),
+        },
+        _ => Err(form.to_string()),
+    }
+}
+
+fn epic_ref(map: &Map<String, Value>, record: &str) -> Result<Option<Link>, Refusal> {
+    const FORM: &str = "must be an epic ID like E-02, {\"record\": N} for an epic in this request, or empty";
     match &map["epic"] {
         Value::String(s) if s.is_empty() => Ok(None),
-        Value::String(s) => epic_number(s).map(Some).map_err(|e| wrong(record, "epic", &map["epic"], &e)),
-        v => Err(wrong(record, "epic", v, FORM)),
+        v => reference(v, epic_number, FORM).map(Some).map_err(|why| wrong(record, "epic", v, &why)),
     }
 }
 
@@ -254,31 +272,95 @@ fn parse_item(at: usize, v: &Value) -> Result<Item, Refusal> {
 }
 
 fn parse_backlog(v: &Value) -> Result<Backlog, Refusal> {
+    const FORM: &str = "must hold item IDs like BL-1, or {\"record\": N} for an item in this request";
     let map = object(v, "the backlog", &["order"], &[])?;
-    let order = list(map, "the backlog", "order")?;
-    let mut seen = HashSet::new();
-    let mut numbers = Vec::new();
-    for e in &order {
-        let Some(entry) = e.as_str() else {
-            return Err(wrong("the backlog", "order", e, "must hold item IDs like BL-1"));
-        };
-        if is_story_id(entry) {
+    let mut order = Vec::new();
+    for e in list(map, "the backlog", "order")? {
+        if let Some(entry) = e.as_str().filter(|s| is_story_id(s)) {
             return Err(Refusal::new(
                 "unknown-story",
-                format!("the backlog field order holds {}, a story, and this database holds no stories yet", shown(e)),
+                format!("the backlog field order holds {}, a story, and this database holds no stories yet", shown(&e)),
                 format!("take {entry} out of the order, since stories can't be saved here yet; {NOTHING_SAVED}"),
             ));
         }
-        let n = item_number(entry).map_err(|why| wrong("the backlog", "order", e, &why))?;
-        if !seen.insert(n) {
+        order.push(reference(&e, item_number, FORM).map_err(|why| wrong("the backlog", "order", &e, &why))?);
+    }
+    Ok(Backlog { order })
+}
+
+fn place_value(place: usize) -> Value {
+    serde_json::json!({"record": place})
+}
+
+fn kind_of(record: &Record) -> &'static str {
+    match record {
+        Record::Epic(_) => "an epic",
+        Record::Item(_) => "an item",
+        Record::Backlog(_) => "the backlog",
+    }
+}
+
+/// A place has to hold the kind of record the field names; what is wrong comes back to follow "but it".
+fn check_place(records: &[Record], place: usize, want: &str) -> Result<(), String> {
+    let Some(held) = records.get(place) else {
+        return Err(format!("must name {want} in this request, which holds places 0 to {}", records.len() - 1));
+    };
+    if kind_of(held) == want {
+        Ok(())
+    } else {
+        Err(format!("must name {want}, but records[{place}] holds {}", kind_of(held)))
+    }
+}
+
+/// The same item listed twice in the order, by ID, by place, or one of each, is refused.
+fn check_order(records: &[Record], order: &[Link]) -> Result<(), Refusal> {
+    #[derive(PartialEq, Eq, Hash)]
+    enum Which {
+        Number(i64),
+        Place(usize),
+    }
+    let mut seen = HashSet::new();
+    for link in order {
+        let which = match link {
+            Link::Id(n) => Which::Number(*n),
+            Link::Place(p) => match &records[*p] {
+                Record::Item(Item { number: Some(n), .. }) => Which::Number(*n),
+                _ => Which::Place(*p),
+            },
+        };
+        if !seen.insert(which) {
+            let entry = match link {
+                Link::Id(n) => item_id(*n),
+                Link::Place(p) => place_value(*p).to_string(),
+            };
             return Err(invalid(
                 format!("the backlog's order lists {entry} twice"),
                 format!("list {entry} once in order; {NOTHING_SAVED}"),
             ));
         }
-        numbers.push(n);
     }
-    Ok(Backlog { order: numbers })
+    Ok(())
+}
+
+/// What needs the whole request: every place holds the kind of record its field names, and no item is in the order twice.
+fn check_links(records: &[Record]) -> Result<(), Refusal> {
+    for record in records {
+        match record {
+            Record::Item(Item { epic: Some(Link::Place(p)), label, .. }) => {
+                check_place(records, *p, "an epic").map_err(|why| wrong(label, "epic", &place_value(*p), &why))?;
+            }
+            Record::Backlog(b) => {
+                for link in &b.order {
+                    if let Link::Place(p) = link {
+                        check_place(records, *p, "an item").map_err(|why| wrong("the backlog", "order", &place_value(*p), &why))?;
+                    }
+                }
+                check_order(records, &b.order)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// The request a save reads from stdin.
@@ -342,5 +424,6 @@ pub fn parse_request(input: &str) -> Result<Request, Refusal> {
         };
         records.push(record);
     }
+    check_links(&records)?;
     Ok(Request { records })
 }

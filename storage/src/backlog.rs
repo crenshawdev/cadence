@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::Refusal;
 use crate::db;
-use crate::records::{self, Backlog, Epic, Item, Record};
+use crate::records::{self, Epic, Item, Link, Record};
 
 fn stored_json(text: &str, what: &str) -> Result<Value, Refusal> {
     serde_json::from_str(text).map_err(|e| {
@@ -40,9 +40,9 @@ fn save_epic(tx: &Transaction, project: i64, number: i64, e: &Epic) -> Result<()
     Ok(())
 }
 
-/// Saves one item under `number` and gives back its row.
-fn save_item(tx: &Transaction, project: i64, number: i64, item: &Item) -> Result<i64, Refusal> {
-    let epic_row = match item.epic {
+/// Saves one item under `number`, in epic number `epic` when it has one, and gives back its row.
+fn save_item(tx: &Transaction, project: i64, number: i64, epic: Option<i64>, item: &Item) -> Result<i64, Refusal> {
+    let epic_row = match epic {
         None => None,
         Some(n) => {
             let row: Option<i64> = tx
@@ -91,7 +91,7 @@ fn unknown_item(entry: i64) -> Refusal {
 }
 
 /// The order is replaced whole: entries of items it leaves out are deleted, the rest are updated in place. No item record is touched.
-fn save_backlog(tx: &Transaction, project: i64, b: &Backlog) -> Result<(), Refusal> {
+fn save_backlog(tx: &Transaction, project: i64, order: &[i64]) -> Result<(), Refusal> {
     let mut rows: HashMap<i64, i64> = HashMap::new();
     {
         let mut stmt = tx.prepare("SELECT number, id FROM item WHERE project_id = ?1")?;
@@ -100,10 +100,10 @@ fn save_backlog(tx: &Transaction, project: i64, b: &Backlog) -> Result<(), Refus
             rows.insert(number, id);
         }
     }
-    if let Some(n) = b.order.iter().find(|n| !rows.contains_key(n)) {
+    if let Some(n) = order.iter().find(|n| !rows.contains_key(n)) {
         return Err(unknown_item(*n));
     }
-    let listed: HashSet<i64> = b.order.iter().copied().collect();
+    let listed: HashSet<i64> = order.iter().copied().collect();
     // an entry that holds no item, such as a story's, is not this version's to touch
     let mut held: Vec<(i64, i64)> = Vec::new();
     {
@@ -122,7 +122,7 @@ fn save_backlog(tx: &Transaction, project: i64, b: &Backlog) -> Result<(), Refus
     }
     // the kept entries' own ranks, handed out in the requested order, so an unchanged save moves nothing past an entry this version can't read
     let mut pool: Vec<i64> = Vec::new();
-    for number in &b.order {
+    for number in order {
         if let Some(id) = entries.get(number) {
             pool.push(tx.query_row("SELECT rank FROM backlog_entry WHERE id = ?1", params![id], |r| r.get(0))?);
         }
@@ -131,7 +131,7 @@ fn save_backlog(tx: &Transaction, project: i64, b: &Backlog) -> Result<(), Refus
     // extra entries go above every rank the project holds, the entries with no item included
     let top: i64 = tx.query_row("SELECT coalesce(max(rank), 0) FROM backlog_entry WHERE project_id = ?1", params![project], |r| r.get(0))?;
     let mut above = top;
-    for (at, number) in b.order.iter().enumerate() {
+    for (at, number) in order.iter().enumerate() {
         let rank = pool.get(at).copied().unwrap_or_else(|| {
             above += 1;
             above
@@ -159,6 +159,14 @@ fn number_for(tx: &Transaction, project: i64, kind: &str, own: Option<i64>) -> R
             format!("keep working with the {kind}s already numbered, or report it, since normal use never gets here; nothing from this call was saved"),
         )
     })
+}
+
+/// The number a link means: the ID it spells, or the number of the record at its place, which the request's check made sure is there.
+fn resolve(link: &Link, numbers: &[Option<i64>]) -> i64 {
+    match link {
+        Link::Id(n) => *n,
+        Link::Place(p) => numbers[*p].expect("a place holds a numbered record, as the request check saw"),
+    }
 }
 
 /// A new item goes below everything the backlog holds, the entries with no item included.
@@ -204,7 +212,7 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     let mut added: Vec<(i64, i64)> = Vec::new();
     for (record, number) in request.records.iter().zip(&numbers) {
         if let (Record::Item(i), Some(n)) = (record, number) {
-            let row = save_item(&tx, project, *n, i)?;
+            let row = save_item(&tx, project, *n, i.epic.as_ref().map(|e| resolve(e, &numbers)), i)?;
             if i.number.is_none() {
                 added.push((*n, row));
             }
@@ -213,8 +221,9 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     let mut listed: HashSet<i64> = HashSet::new();
     for record in &request.records {
         if let Record::Backlog(b) = record {
-            save_backlog(&tx, project, b)?;
-            listed.extend(b.order.iter().copied());
+            let order: Vec<i64> = b.order.iter().map(|l| resolve(l, &numbers)).collect();
+            save_backlog(&tx, project, &order)?;
+            listed.extend(order);
         }
     }
     for (number, row) in added {

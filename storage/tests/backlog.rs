@@ -576,3 +576,89 @@ fn eight_saves_at_the_same_time_all_work_and_each_new_item_gets_its_own_id() {
     assert_eq!(ids.len(), 8, "eight different IDs");
     assert_eq!(items.len(), 8);
 }
+
+fn new_epic_record(name: &str) -> Value {
+    json!({"kind": "epic", "record": {"name": name, "outcome": "O", "status": "open", "requirements": [], "spine_decisions": [], "source": ""}})
+}
+
+fn new_item_in(name: &str, epic: Value) -> Value {
+    let mut record = new_item(name);
+    record["epic"] = epic;
+    json!({"kind": "item", "record": record})
+}
+
+#[test]
+fn a_new_epic_and_the_new_items_naming_it_by_place_are_saved_with_its_real_id() {
+    let h = Home::new("places");
+    let ids = h.save(json!([new_epic_record("N"), new_item_in("A", json!({"record": 0})), new_item_in("B", json!({"record": 0}))]));
+    assert_eq!(ids, json!(["E-01", "BL-1", "BL-2"]));
+    let (order, items) = read_back(&h);
+    assert_eq!(order, vec![json!("BL-1"), json!("BL-2")]);
+    assert_eq!(items.iter().map(|i| (i["name"].clone(), i["epic"].clone())).collect::<Vec<_>>(), vec![(json!("A"), json!("E-01")), (json!("B"), json!("E-01"))]);
+    assert_eq!(h.read(&["epic", "E-01"])["name"], "N");
+
+    // the epic may come after the item that names it, and may be one that is saved under its own ID
+    let ids = h.save(json!([new_item_in("C", json!({"record": 1})), epic("E-07", "open")]));
+    assert_eq!(ids, json!(["BL-3", "E-07"]));
+    assert_eq!(read_back(&h).1[2]["epic"], "E-07");
+}
+
+#[test]
+fn an_order_can_put_a_new_item_at_the_top_by_its_place() {
+    let h = Home::new("top-by-place");
+    h.save(json!(put(&["BL-1", "BL-2"], &[item("BL-1", "", "First"), item("BL-2", "", "Second")])));
+    // the order comes first and names the new item that follows it; the item is placed there and not added again below
+    let ids = h.save(json!([{"kind": "backlog", "record": {"order": [{"record": 1}, "BL-1", "BL-2"]}}, new_item_record("Top")]));
+    assert_eq!(ids, json!([null, "BL-3"]));
+    assert_eq!(read_back(&h).0, vec![json!("BL-3"), json!("BL-1"), json!("BL-2")]);
+
+    // an item that has its own ID can be named by its place as well
+    let ids = h.save(json!([{"kind": "item", "record": item("BL-2", "", "Second, changed")}, {"kind": "backlog", "record": {"order": ["BL-3", {"record": 0}, "BL-1"]}}]));
+    assert_eq!(ids, json!(["BL-2", null]));
+    assert_eq!(read_back(&h).0, vec![json!("BL-3"), json!("BL-2"), json!("BL-1")]);
+}
+
+#[test]
+fn a_place_that_names_nothing_it_should_is_refused_with_the_record_that_names_it() {
+    let h = Home::new("bad-places");
+    let order = |entries: Value| json!({"kind": "backlog", "record": {"order": entries}});
+    let cases = [
+        ("an epic place past the end", json!([new_item_in("A", json!({"record": 5}))]), "records[0], a new item", "{\"record\":5}", "places 0 to 0"),
+        ("an epic that is an item", json!([new_epic_record("N"), new_item_in("A", json!({"record": 2})), new_item_in("B", json!({"record": 0}))]), "records[1], a new item", "{\"record\":2}", "records[2] holds an item"),
+        ("an epic that is the backlog", json!([new_item_in("A", json!({"record": 1})), order(json!([]))]), "records[0], a new item", "{\"record\":1}", "records[1] holds the backlog"),
+        ("an order place past the end", json!([new_item_record("A"), order(json!([{"record": 9}]))]), "the backlog", "{\"record\":9}", "places 0 to 1"),
+        ("an order place that is an epic", json!([new_epic_record("N"), order(json!([{"record": 0}]))]), "the backlog", "{\"record\":0}", "records[0] holds an epic"),
+        ("a place that is not a number", json!([new_item_in("A", json!({"record": "0"}))]), "records[0], a new item", "{\"record\":\"0\"}", "whole number"),
+        ("a place that is not whole", json!([new_item_in("A", json!({"record": 0.5}))]), "records[0], a new item", "{\"record\":0.5}", "whole number"),
+        ("a negative place", json!([new_item_record("A"), order(json!([{"record": -1}]))]), "the backlog", "{\"record\":-1}", "whole number"),
+        ("a place with more than a place in it", json!([new_item_in("A", json!({"record": 0, "x": 1}))]), "records[0], a new item", "\"x\":1", "whole number"),
+        ("an epic that is a number", json!([new_item_in("A", json!(3))]), "records[0], a new item", "field epic is 3", "{\"record\": N}"),
+    ];
+    for (what, records, label, value, wrong) in cases {
+        let answer = h.refused(records);
+        assert_eq!(answer["reason"], "invalid-record", "{what}: {answer}");
+        says(&answer, "detail", &[label, value]);
+        says(&answer, "detail", &[wrong]);
+        says(&answer, "hint", &["nothing from this call was saved"]);
+    }
+    h.holds_nothing("E-01");
+}
+
+#[test]
+fn an_item_listed_in_the_order_by_id_and_by_place_counts_as_listed_twice() {
+    let h = Home::new("twice-by-place");
+    let order = |entries: Value| json!({"kind": "backlog", "record": {"order": entries}});
+    let spelled = json!({"kind": "item", "record": item("BL-4", "", "Spelled out")});
+    for (what, entries) in [
+        ("by ID, then place", json!(["BL-4", {"record": 0}])),
+        ("by place, then ID", json!([{"record": 0}, "BL-4"])),
+        ("by place twice", json!([{"record": 0}, {"record": 0}])),
+    ] {
+        let answer = h.refused(json!([spelled, order(entries)]));
+        assert_eq!(answer["reason"], "invalid-record", "{what}: {answer}");
+        says(&answer, "detail", &["lists", "twice"]);
+    }
+    let answer = h.refused(json!([new_item_record("New"), order(json!([{"record": 0}, {"record": 0}]))]));
+    says(&answer, "detail", &["{\"record\":0}", "twice"]);
+    h.holds_nothing("E-01");
+}
