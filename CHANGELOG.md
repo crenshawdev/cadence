@@ -11,7 +11,11 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 ### Added
 
 - **Cadence's repository now holds the source of the storage program.** It is a Rust program in `storage/` that saves and
-  reads epics, backlog items and the backlog's order in one SQLite database. Nothing in Cadence uses it yet.
+  reads epics, backlog items and the backlog's order in one SQLite database. Each release now carries a zip of the
+  plugin with the program built for Linux (x86_64 and arm64), Mac (Intel and Apple silicon) and Windows (x86_64), and
+  `cadence-core/bin/storage.mjs` starts the copy that fits the machine, so nothing is compiled or downloaded on the
+  user's machine. A release isn't published when one of the five copies fails to build or start. Nothing in Cadence
+  uses the program yet.
 
 ## [6.0.2] - 2026-12-18
 

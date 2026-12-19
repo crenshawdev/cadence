@@ -91,8 +91,15 @@ jobs:
       - run: node tests/test.mjs
       - run: node cadence-core/bin/self-verify.mjs
 
-  publish:
+  storage:
+    # The same build the pull requests run, called after the guard, so a copy that fails to build, test or start stops the release.
+    # Its five programs are the artifacts publish packs into the zip.
+    name: storage program - builds it, runs its tests and starts it through the Node script on Linux, Mac and Windows
     needs: guard
+    uses: ./.github/workflows/storage.yml
+
+  publish:
+    needs: [guard, storage]
     runs-on: ubuntu-latest
     permissions:
       # Only this job writes; the workflow default stays read-only.
@@ -129,6 +136,22 @@ jobs:
           fi
           echo "wrote $(wc -l < RELEASE_NOTES.md) lines of notes"
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      # merge-multiple puts the five programs side by side in storage/programs/, which pack.mjs reads
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: storage-program-*
+          path: storage/programs
+          merge-multiple: true
+
+      - name: Pack the plugin's zip
+        run: |
+          set -euo pipefail
+          node storage/pack.mjs storage/programs "cadence-${GITHUB_REF_NAME#v}.zip"
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -140,4 +163,4 @@ jobs:
             *-rc.*|*-alpha*|*-beta*) FLAGS="--prerelease --latest=false" ;;
             *)                       FLAGS="--latest" ;;
           esac
-          gh release create "$TAG" --title "$TAG" --notes-file RELEASE_NOTES.md --verify-tag $FLAGS
+          gh release create "$TAG" "cadence-${TAG#v}.zip" --title "$TAG" --notes-file RELEASE_NOTES.md --verify-tag $FLAGS
