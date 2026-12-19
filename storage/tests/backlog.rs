@@ -165,3 +165,82 @@ fn bad_arguments_and_input_that_is_not_json_are_refused_whole() {
     }
     assert!(!h.home.join(".claude").exists(), "a refused call makes no database");
 }
+
+impl Home {
+    /// A save the program refuses: exit 1, and all four fields of a refusal.
+    fn refused(&self, records: Value) -> Value {
+        let (code, answer, stderr) = self.run(&["save"], &json!({"records": records}).to_string());
+        assert_eq!(code, 1, "{answer}");
+        assert_eq!(answer["ok"], false);
+        for field in ["reason", "detail", "hint"] {
+            assert!(answer[field].as_str().is_some_and(|s| !s.is_empty()), "lacks {field}: {answer}");
+        }
+        assert_eq!(stderr, "");
+        answer
+    }
+
+    /// Nothing was saved: the epic isn't there and the backlog is empty.
+    fn holds_nothing(&self, epic: &str) {
+        let (code, answer, _) = self.run(&["read", "epic", epic], "");
+        assert_eq!((code, &answer["reason"]), (1, &json!("no-record")));
+        assert_eq!(self.read(&["backlog"]), json!({"order": [], "items": []}));
+    }
+}
+
+fn says(answer: &Value, field: &str, parts: &[&str]) {
+    let text = answer[field].as_str().unwrap();
+    for part in parts {
+        assert!(text.contains(part), "{field} lacks {part:?}: {answer}");
+    }
+}
+
+#[test]
+fn a_status_word_that_is_not_allowed_refuses_the_whole_request() {
+    let h = Home::new("bad-status");
+    let answer = h.refused(json!([epic("E-01", "open"), epic("E-02", "paused")]));
+    assert_eq!(answer["reason"], "invalid-record");
+    says(&answer, "detail", &["epic E-02", "status", "\"paused\""]);
+    says(&answer, "hint", &["open", "done", "nothing from this call was saved"]);
+    h.holds_nothing("E-01");
+}
+
+#[test]
+fn an_item_naming_an_epic_that_is_not_saved_refuses_the_whole_request() {
+    let h = Home::new("unknown-epic");
+    let backlog = json!({"order": ["BL-1"], "items": [item("BL-1", "E-09", "First")]});
+    let answer = h.refused(json!([epic("E-01", "open"), {"kind": "backlog", "record": backlog}]));
+    assert_eq!(answer["reason"], "unknown-epic");
+    says(&answer, "detail", &["item BL-1", "\"E-09\""]);
+    says(&answer, "hint", &["save epic E-09", "correct the epic of item BL-1", "nothing from this call was saved"]);
+    h.holds_nothing("E-01");
+}
+
+#[test]
+fn records_that_break_a_rule_are_each_refused_with_what_was_wrong() {
+    let h = Home::new("record-rules");
+    let with = |key: &str, value: Value| {
+        let mut e = epic("E-01", "open");
+        e["record"][key] = value;
+        e
+    };
+    let without = |key: &str| {
+        let mut e = epic("E-01", "open");
+        e["record"].as_object_mut().unwrap().remove(key);
+        e
+    };
+    let backlog = |order: Value| json!({"kind": "backlog", "record": {"order": order, "items": [item("BL-1", "", "First")]}});
+    let cases = [
+        ("extra field", with("colour", json!("red")), "invalid-record", "colour"),
+        ("missing field", without("outcome"), "invalid-record", "outcome"),
+        ("order entry no item holds", backlog(json!(["BL-1", "BL-2"])), "invalid-record", "BL-2"),
+        ("story ID in the order", backlog(json!(["BL-1", "ST-3"])), "unknown-story", "ST-3"),
+        ("epic ID that would read back differently", epic("E-001", "open"), "invalid-record", "E-01"),
+    ];
+    for (what, record, reason, named) in cases {
+        let answer = h.refused(json!([record]));
+        assert_eq!(answer["reason"], reason, "{what}: {answer}");
+        says(&answer, "detail", &[named]);
+        says(&answer, "hint", &["nothing from this call was saved"]);
+    }
+    h.holds_nothing("E-01");
+}

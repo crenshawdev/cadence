@@ -145,13 +145,13 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
 }
 
 pub fn read_epic(dir: Option<&str>, id: &str) -> Result<Value, Refusal> {
-    let Some(number) = records::epic_number(id) else {
-        return Err(Refusal::new(
+    let number = records::epic_number(id).map_err(|why| {
+        Refusal::new(
             "bad-id",
-            format!("{id:?} is not an epic ID like E-02"),
+            format!("{id:?} {why}"),
             "name the epic by its ID, such as E-02; nothing was changed".to_string(),
-        ));
-    };
+        )
+    })?;
     let no_record = || {
         Refusal::new(
             "no-record",
