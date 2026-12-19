@@ -37,6 +37,18 @@ Some things are kept in a register, and self-verify says which one when you miss
 - **A call with more than about 10,000 bytes of output** goes to a file and reads back only what the step uses. `lib/bulk-output.mjs` lists those.
 - **A script that writes a planning file** does it through `lib/planning-store.mjs`. Any other write needs its reason in `lib/planning-writers.mjs`.
 
+## The storage program's copies
+
+A release carries the storage program built for five systems, so nothing is compiled on a user's machine. `cadence-core/bin/storage.mjs` starts the copy in `storage/programs/` that fits the machine, and git ignores that folder. To build one for your own machine, name it as `cadence-core/bin/lib/storage-program.mjs` lists, here for Linux on x86_64:
+
+```
+cargo build --release --locked --manifest-path storage/Cargo.toml
+mkdir -p storage/programs && cp storage/target/release/cadence-storage storage/programs/linux-x86_64
+node cadence-core/bin/storage.mjs read backlog
+```
+
+To pack the plugin's zip, put all five copies in one folder and run `node storage/pack.mjs <that folder> <zip to write>`. It zips the files git tracks at the checkout's HEAD plus the five programs, and sets the run permission on the Linux and Mac ones. It needs `git`, `tar` and `zip`, and refuses by name when a copy is missing. The release workflow does this with what `.github/workflows/storage.yml` builds.
+
 ## Writing tests
 
 A test has to earn its place, same as a feature. Before you write one, work out the outcomes and the realistic failures the change actually has, look at what the suite already covers, and add the smallest set of checks that proves the rest. If the fixtures or the setup outgrow the change, simplify the approach before you build it.
