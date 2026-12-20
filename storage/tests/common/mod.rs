@@ -193,3 +193,21 @@ pub fn says(answer: &Value, field: &str, parts: &[&str]) {
         assert!(text.contains(part), "{field} lacks {part:?}: {answer}");
     }
 }
+
+/// Free text with quotes, LF and CRLF line breaks, a backslash and letters that aren't English, led by a tag so two records differ.
+pub fn words(tag: &str) -> String {
+    format!("{tag}: It says \"saved\"\nand then\r\nreads it back, Grüße, 日本語, ñandú\\")
+}
+
+/// One line of text with quotes and letters that aren't English, led by a tag.
+pub fn line(tag: &str) -> String {
+    format!("{tag}: \"quoted\" Grüße, 日本語, ñandú")
+}
+
+/// The answer to the finding with this fingerprint, every field filled in; `tag` makes the text of two of them differ.
+pub fn answer(fingerprint: &str, tag: &str) -> Value {
+    json!({
+        "fingerprint": fingerprint, "answer": "filed", "provider": words(tag), "tracker": words(&format!("{tag} tracker")),
+        "title": line(tag), "date": "2026-12-19", "unconfirmed": true,
+    })
+}

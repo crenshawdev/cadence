@@ -179,6 +179,19 @@ CREATE TABLE IF NOT EXISTS landing (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS landing_sprint ON landing (project_id, number);
 CREATE UNIQUE INDEX IF NOT EXISTS landing_one_open ON landing (project_id, number) WHERE dropped = 0;
+-- the user's answer to a finding, known by the finding's fingerprint; a later answer to the same finding replaces it
+CREATE TABLE IF NOT EXISTS finding_answer (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  fingerprint TEXT NOT NULL,
+  answer TEXT NOT NULL CHECK (answer IN ('declined','filed')),
+  provider TEXT NOT NULL,
+  tracker TEXT NOT NULL,
+  title TEXT NOT NULL,
+  date TEXT NOT NULL,
+  unconfirmed INTEGER NOT NULL CHECK (unconfirmed IN (0,1)),
+  UNIQUE (project_id, fingerprint)
+) STRICT;
 -- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
 CREATE TABLE IF NOT EXISTS counter (
   project_id INTEGER NOT NULL REFERENCES project(id),

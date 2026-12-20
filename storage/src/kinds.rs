@@ -154,7 +154,7 @@ const NOTE: &[Field] = &[field("files", "body", Rule::Doc(document::is_files))];
 const WHOLE_TEXT: &[Field] = &[field("text", "body", Rule::Text)];
 
 /// In the order they are written: a type comes after the ones it points to.
-pub static KINDS: [Kind; 14] = [
+pub static KINDS: [Kind; 15] = [
     Kind {
         name: "epic",
         table: own("epic"),
@@ -339,6 +339,24 @@ pub static KINDS: [Kind; 14] = [
             field("dropped", "dropped", Rule::Flag),
         ],
         hooks: Hooks { check: Some(release::check_landing), history: Some(release::history), ..NO_HOOKS },
+    },
+    Kind {
+        name: "answer",
+        table: keyed("finding_answer", "fingerprint"),
+        a: "an answer",
+        id: Some(name_id("fingerprint", "3f9a0c1b2d4e5f60")),
+        of: None,
+        joins_backlog: false,
+        fields: &[
+            field("answer", "answer", Rule::OneOf(&["declined", "filed"])),
+            field("provider", "provider", Rule::Text),
+            field("tracker", "tracker", Rule::Text),
+            field("title", "title", Rule::Checked(is_one_line, "must be one line of text")),
+            field("date", "date", Rule::Checked(is_one_line, "must be one line of text")),
+            // an issue nobody could confirm was made
+            field("unconfirmed", "unconfirmed", Rule::Flag),
+        ],
+        hooks: NO_HOOKS,
     },
 ];
 
