@@ -255,3 +255,12 @@ pub fn review(tag: &str) -> Value {
         "outcome": "advisory", "outcome_note": words(tag), "authorization": words(tag), "at": "2026-12-19T10:00:00Z",
     })
 }
+
+/// The risk check of the build of story ST-1 in sprint 1, numbered 1, with every field filled in.
+pub fn risk_check(tag: &str) -> Value {
+    json!({
+        "number": 1, "sprint": 1, "story": "ST-1", "task": "", "repo": "vendor/lib", "at": "2026-12-19T10:00:00Z", "base": "main~3", "head": "HEAD",
+        "base_id": sha('1'), "head_id": sha('2'), "result": "checked", "categories": ["secrets", "auth"], "matches": [line(tag), "src/a.rs: +password"],
+        "inconclusive": true, "empty": false, "detail": words(tag),
+    })
+}

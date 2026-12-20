@@ -6,6 +6,7 @@ mod project;
 mod records;
 mod release;
 mod review;
+mod risk;
 mod settings;
 mod sprint;
 mod store;

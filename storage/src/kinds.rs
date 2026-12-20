@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use crate::Refusal;
 use crate::records::MAX_NUMBER;
 use crate::store::Ctx;
-use crate::{document, release, review, sprint, story};
+use crate::{document, release, review, risk, sprint, story};
 
 /// How an ID of a type is written: the prefix, the least digits, the first number and an example, and which field of a record holds it.
 pub struct IdForm {
@@ -179,7 +179,7 @@ const NOTE: &[Field] = &[field("files", "body", Rule::Doc(document::is_files))];
 const WHOLE_TEXT: &[Field] = &[field("text", "body", Rule::Text)];
 
 /// In the order they are written: a type comes after the ones it points to.
-pub static KINDS: [Kind; 16] = [
+pub static KINDS: [Kind; 17] = [
     Kind {
         name: "epic",
         table: own("epic"),
@@ -429,6 +429,35 @@ pub static KINDS: [Kind; 16] = [
             field("at", "at", Rule::Text),
         ],
         hooks: Hooks { check: Some(review::check), ..NO_HOOKS },
+    },
+    Kind {
+        name: "risk-check",
+        table: own("risk_check"),
+        a: "a risk check",
+        id: Some(number_id("number", true)),
+        of: None,
+        joins_backlog: false,
+        // a check is history as soon as it is saved: none of its fields changes, and another check is a new record
+        settled: Some(Settled { when: None, open: &[] }),
+        fields: &[
+            OWNER_SPRINT,
+            OWNER_STORY,
+            OWNER_TASK,
+            REPO_OR_EMPTY,
+            field("at", "at", Rule::Checked(is_one_line, "must be one line of text")),
+            BASE,
+            HEAD,
+            BASE_ID,
+            HEAD_ID,
+            // `failed` when the diff couldn't be read, `skipped` for a build with no commits
+            field("result", "result", Rule::OneOf(&["checked", "failed", "skipped"])),
+            field("categories", "categories", TEXTS),
+            field("matches", "matches", TEXTS),
+            field("inconclusive", "inconclusive", Rule::Flag),
+            field("empty", "empty", Rule::Flag),
+            field("detail", "detail", Rule::Text),
+        ],
+        hooks: Hooks { check: Some(risk::check), ..NO_HOOKS },
     },
 ];
 

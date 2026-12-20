@@ -223,6 +223,31 @@ CREATE TABLE IF NOT EXISTS review (
 CREATE INDEX IF NOT EXISTS review_sprint ON review (sprint_id);
 CREATE INDEX IF NOT EXISTS review_story ON review (story_id);
 CREATE INDEX IF NOT EXISTS review_document ON review (document_id);
+-- a check of a diff against the risk surfaces, as many for one build as were run; none is ever changed once it is saved
+CREATE TABLE IF NOT EXISTS risk_check (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  sprint_id INTEGER REFERENCES sprint(id),
+  story_id INTEGER REFERENCES story(id),
+  document_id INTEGER REFERENCES document(id),
+  repo TEXT NOT NULL,
+  at TEXT NOT NULL,
+  base TEXT NOT NULL,
+  head TEXT NOT NULL,
+  base_id TEXT NOT NULL,
+  head_id TEXT NOT NULL,
+  result TEXT NOT NULL CHECK (result IN ('checked','failed','skipped')),
+  categories TEXT NOT NULL CHECK (json_valid(categories)),
+  matches TEXT NOT NULL CHECK (json_valid(matches)),
+  inconclusive INTEGER NOT NULL CHECK (inconclusive IN (0,1)),
+  empty INTEGER NOT NULL CHECK (empty IN (0,1)),
+  detail TEXT NOT NULL,
+  UNIQUE (project_id, number)
+) STRICT;
+CREATE INDEX IF NOT EXISTS risk_check_sprint ON risk_check (sprint_id);
+CREATE INDEX IF NOT EXISTS risk_check_story ON risk_check (story_id);
+CREATE INDEX IF NOT EXISTS risk_check_document ON risk_check (document_id);
 -- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
 CREATE TABLE IF NOT EXISTS counter (
   project_id INTEGER NOT NULL REFERENCES project(id),
