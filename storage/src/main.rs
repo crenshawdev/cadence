@@ -1,8 +1,13 @@
 // cadence-storage - saves and reads Cadence's records in one SQLite database; every run prints one JSON object
 mod db;
+mod document;
 mod kinds;
 mod project;
 mod records;
+mod release;
+mod review;
+mod risk;
+mod snapshot;
 mod settings;
 mod sprint;
 mod store;

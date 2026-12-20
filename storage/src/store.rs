@@ -7,12 +7,12 @@ use crate::Refusal;
 use crate::db;
 use crate::kinds::{KINDS, Kind, LinkTable, Rule, kind};
 use crate::project;
-use crate::records::{self, Held, Link, MAX_NUMBER, NOTHING_CHANGED, NOTHING_SAVED, Record, To, Wrong};
+use crate::records::{self, Held, Key, Link, MAX_NUMBER, NOTHING_CHANGED, NOTHING_SAVED, Record, To, Wrong};
 
-/// A record of the request once it is written: its number and its row.
+/// A record of the request once it is written: its key and its row.
 pub struct Saved<'a> {
     pub record: &'a Record,
-    pub number: i64,
+    pub key: Key,
     pub row: i64,
 }
 
@@ -33,6 +33,14 @@ impl Saved<'_> {
     pub fn flag(&self, name: &str) -> Option<bool> {
         match self.held(name) {
             Some(Held::Flag(f)) => Some(*f),
+            _ => None,
+        }
+    }
+
+    /// The value of a whole-number field, if the request sent it.
+    pub fn whole(&self, name: &str) -> Option<i64> {
+        match self.held(name) {
+            Some(Held::Whole(n)) => Some(*n),
             _ => None,
         }
     }
@@ -59,26 +67,42 @@ impl Ctx<'_> {
     }
 }
 
+impl Key {
+    fn sql(&self) -> Sql {
+        match self {
+            Key::Number(number) => Sql::Integer(*number),
+            Key::Name(name) => Sql::Text(name.clone()),
+        }
+    }
+}
+
 /// The row of a saved record, if there is one.
-fn row(tx: &Connection, project: i64, kind: &Kind, number: i64) -> Result<Option<i64>, Refusal> {
-    let sql = format!("SELECT id FROM {} WHERE project_id = ?1 AND number = ?2", kind.name);
-    Ok(tx.query_row(&sql, params![project, number], |r| r.get(0)).optional()?)
+fn row(tx: &Connection, project: i64, kind: &Kind, key: &Key) -> Result<Option<i64>, Refusal> {
+    let table = kind.table();
+    // a type that keeps every save has no row to go to: each save is a new one
+    if table.append {
+        return Ok(None);
+    }
+    // a type with tries is saved to the open one; a try that is over is never changed again
+    let open = table.tries.map_or(String::new(), |over| format!(" AND {over} = 0"));
+    let sql = format!("SELECT id FROM {} WHERE project_id = ?1{}{open} AND {} = ?2", table.name, kind.mine(), table.key);
+    Ok(tx.query_row(&sql, params![project, key.sql()], |r| r.get(0)).optional()?)
 }
 
 /// What only the stored records can tell: a record that isn't saved yet has to be whole, and what a record points to has to be there.
 fn check_stored(tx: &Transaction, project: i64, request: &[Record], wrong: &mut Wrong) -> Result<(), Refusal> {
     for r in request {
-        if let Some(n) = r.number
+        if let Some(key) = &r.key
             && !r.missing.is_empty()
-            && row(tx, project, r.kind, n)?.is_none()
+            && row(tx, project, r.kind, key)?.is_none()
         {
             wrong.lacks(&r.label, &r.missing);
         }
-        if let (Some(parent), Some(n)) = (r.kind.of, r.number) {
+        if let (Some(parent), Some(key)) = (r.kind.of, &r.key) {
             let parent = kind(parent).expect("a described type");
-            let sent = request.iter().any(|o| o.kind.name == parent.name && o.number == Some(n));
-            if !sent && row(tx, project, parent, n)?.is_none() {
-                let (id, label) = (parent.id_of(n), &r.label);
+            let sent = request.iter().any(|o| o.kind.name == parent.name && o.key.as_ref() == Some(key));
+            if !sent && row(tx, project, parent, key)?.is_none() {
+                let (id, label) = (parent.id_of(key), &r.label);
                 wrong.add(
                     format!("unknown-{}", parent.name),
                     format!("{label} is of {} {id}, and no {} {id} is saved for this project or in this request", parent.a, parent.name),
@@ -87,14 +111,14 @@ fn check_stored(tx: &Transaction, project: i64, request: &[Record], wrong: &mut 
             }
         }
         for (field, l) in r.links() {
-            let To::Id(n) = l.to else {
+            let To::Id(key) = &l.to else {
                 continue;
             };
-            let sent = request.iter().any(|o| o.kind.name == l.kind.name && o.number == Some(n));
-            if sent || row(tx, project, l.kind, n)?.is_some() {
+            let sent = request.iter().any(|o| o.kind.name == l.kind.name && o.key.as_ref() == Some(key));
+            if sent || row(tx, project, l.kind, key)?.is_some() {
                 continue;
             }
-            let (name, id, label) = (l.kind.name, l.kind.id_of(n), &r.label);
+            let (name, id, label) = (l.kind.name, l.kind.id_of(key), &r.label);
             let (verb, fix) = match field.rule {
                 Rule::Link(_) => ("is", format!("correct the {} of {label}", field.name)),
                 _ => ("holds", format!("take {id} out of the {}", field.name)),
@@ -109,9 +133,62 @@ fn check_stored(tx: &Transaction, project: i64, request: &[Record], wrong: &mut 
     Ok(())
 }
 
+/// A record that is settled is never changed: a save sends it nothing but the fields its type leaves open, and is refused as a change of history.
+/// What settles a record is its saved state, so a save may bring the field that settles it.
+fn check_settled(tx: &Transaction, project: i64, request: &[Record], wrong: &mut Wrong) -> Result<(), Refusal> {
+    for r in request {
+        let (Some(settled), Some(key)) = (&r.kind.settled, &r.key) else {
+            continue;
+        };
+        let Some(saved) = row(tx, project, r.kind, key)? else {
+            continue;
+        };
+        if let Some((name, words)) = settled.when {
+            let column = r.kind.fields.iter().find(|f| f.name == name).expect("a field of the type").column;
+            let held: String = tx.query_row(&format!("SELECT {column} FROM {} WHERE id = ?1", r.kind.table().name), params![saved], |c| c.get(0))?;
+            if !words.contains(&held.as_str()) {
+                continue;
+            }
+        }
+        // a field that isn't open, and an open one whose document changes more than its rule lets through
+        let stands = rows(tx, project, r.kind, Some(key), false)?;
+        let mut sent: Vec<&str> = Vec::new();
+        let mut only: Vec<&str> = Vec::new();
+        for (field, held) in &r.values {
+            let Some(open) = settled.open.iter().find(|o| o.name == field.name) else {
+                sent.push(field.name);
+                continue;
+            };
+            let Some((may, words)) = open.only else {
+                continue;
+            };
+            let Held::Doc(new, _) = held else {
+                unreachable!("a rule of what may change is for a field that holds a document")
+            };
+            if !may(&stands[0].1[field.name], new) {
+                sent.push(field.name);
+                only.push(words);
+            }
+        }
+        if sent.is_empty() {
+            continue;
+        }
+        let (label, name) = (&r.label, r.kind.name);
+        let fields = sent.join(", ");
+        let may: Vec<&str> = settled.open.iter().map(|o| o.name).collect();
+        let mut hint = if may.is_empty() { String::new() } else { format!("send only {} to it, or ", may.join(", ")) };
+        hint.push_str(&format!("send it without a number to add another {name}"));
+        if !only.is_empty() {
+            hint = format!("{}; {hint}", only.join("; "));
+        }
+        wrong.add("history-changed", format!("{label} is settled, so its field{} {fields} can't be changed", if sent.len() == 1 { "" } else { "s" }), hint);
+    }
+    Ok(())
+}
+
 /// Writes one record: a new one whole, one already saved with only the columns it was sent with.
 /// An update names its columns, so a column a newer version added keeps what it holds.
-fn write(tx: &Transaction, project: i64, r: &Record, number: i64, row_of: &dyn Fn(&Link) -> Result<i64, Refusal>) -> Result<i64, Refusal> {
+fn write(tx: &Transaction, project: i64, r: &Record, key: &Key, row_of: &dyn Fn(&Link) -> Result<i64, Refusal>) -> Result<i64, Refusal> {
     let mut columns = Vec::new();
     let mut values = Vec::new();
     for (field, held) in r.values.iter().filter(|(f, _)| !f.column.is_empty()) {
@@ -119,24 +196,30 @@ fn write(tx: &Transaction, project: i64, r: &Record, number: i64, row_of: &dyn F
         values.push(match held {
             Held::Text(text) => Sql::Text(text.clone()),
             Held::Flag(flag) => Sql::Integer(i64::from(*flag)),
+            Held::Whole(n) => Sql::Integer(*n),
             Held::Doc(v, _) => Sql::Text(v.to_string()),
             Held::Link(None) => Sql::Null,
             Held::Link(Some(l)) => Sql::Integer(row_of(l)?),
             Held::Links(_) | Held::Order(_) | Held::Moves(_) => unreachable!("a list has a table of its own"),
         });
     }
-    if let Some(id) = row(tx, project, r.kind, number)? {
+    let table = r.kind.table();
+    if let Some(id) = row(tx, project, r.kind, key)? {
         if !columns.is_empty() {
             values.push(Sql::Integer(id));
             let sets = columns.iter().map(|c| format!("{c} = ?")).collect::<Vec<_>>().join(", ");
-            tx.execute(&format!("UPDATE {} SET {sets} WHERE id = ?", r.kind.name), params_from_iter(values))?;
+            tx.execute(&format!("UPDATE {} SET {sets} WHERE id = ?", table.name), params_from_iter(values))?;
         }
         return Ok(id);
     }
-    columns.extend(["project_id", "number"]);
-    values.extend([Sql::Integer(project), Sql::Integer(number)]);
+    columns.extend(["project_id", table.key]);
+    values.extend([Sql::Integer(project), key.sql()]);
+    if table.shared {
+        columns.push("kind");
+        values.push(Sql::Text(r.kind.name.to_string()));
+    }
     let marks = vec!["?"; columns.len()].join(", ");
-    tx.execute(&format!("INSERT INTO {} ({}) VALUES ({marks})", r.kind.name, columns.join(", ")), params_from_iter(values))?;
+    tx.execute(&format!("INSERT INTO {} ({}) VALUES ({marks})", table.name, columns.join(", ")), params_from_iter(values))?;
     Ok(tx.last_insert_rowid())
 }
 
@@ -240,74 +323,75 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     // a mistake the request itself shows is named before the question about the folder, so nobody answers it for a save that can't work
     let project = project::ensure_project(&tx, &folder).or_else(|question| wrong.refusal(NOTHING_SAVED).and(Err(question)))?;
     check_stored(&tx, project, &request, &mut wrong)?;
+    check_settled(&tx, project, &request, &mut wrong)?;
     wrong.refusal(NOTHING_SAVED)?;
     // the IDs the request spells out count as used before any new record is numbered, so none of them is given out;
     // that includes the ones a link names, so a new record never lands on an ID that nothing holds
     for r in &request {
-        if let Some(n) = r.number
+        if let Some(Key::Number(n)) = r.key
             && r.kind.id.as_ref().is_some_and(|form| form.given)
         {
             db::raise_counter(&tx, project, r.kind.name, n)?;
         }
         for (_, l) in r.links() {
-            if let To::Id(n) = l.to {
+            if let To::Id(Key::Number(n)) = l.to {
                 db::raise_counter(&tx, project, l.kind.name, n)?;
             }
         }
     }
     // the new records are numbered in the order they were sent
-    let mut numbers: Vec<Option<i64>> = Vec::new();
+    let mut keys: Vec<Option<Key>> = Vec::new();
     for r in &request {
-        let number = match (&r.kind.id, r.number) {
-            (None, _) => None,
-            (_, Some(n)) => Some(n),
+        let key = match (&r.kind.id, &r.key) {
+            (None, key) => key.clone(),
+            (_, Some(key)) => Some(key.clone()),
             _ => {
                 let name = r.kind.name;
                 let next = db::take_next(&tx, project, name, MAX_NUMBER)?;
-                Some(next.ok_or_else(|| {
+                Some(Key::Number(next.ok_or_else(|| {
                     Refusal::new(
                         "counter-exhausted",
                         format!("this project has already used {name} number {MAX_NUMBER}, the largest that can be counted exactly, so no new {name} can be numbered"),
                         format!("keep working with the {name}s already numbered, or report it, since normal use never gets here; {NOTHING_SAVED}"),
                     )
-                })?)
+                })?))
             }
         };
-        numbers.push(number);
+        keys.push(key);
     }
     // a link inside a JSON value is kept as the ID of the record it names, so a place becomes that record's ID
     for r in &mut request {
         for (_, held) in &mut r.values {
             if let Held::Doc(value, places) = held {
                 for (pointer, l) in places.drain(..) {
-                    let n = match l.to {
-                        To::Id(n) => n,
-                        To::Place(p) => numbers[p].expect("the request's check saw a numbered record there"),
+                    let key = match &l.to {
+                        To::Id(key) => key,
+                        To::Place(p) => keys[*p].as_ref().expect("the request's check saw a numbered record there"),
                     };
-                    *value.pointer_mut(&pointer).expect("the check named a place the value holds") = l.kind.id_value(n);
+                    *value.pointer_mut(&pointer).expect("the check named a place the value holds") = l.kind.id_value(key);
                 }
             }
         }
     }
     // the number a link means: the ID it spells, or the number of the record at its place, which the request's check made sure is there
     let row_of = |l: &Link| -> Result<i64, Refusal> {
-        let n = match l.to {
-            To::Id(n) => n,
-            To::Place(p) => numbers[p].expect("the request's check saw a numbered record there"),
+        let key = match &l.to {
+            To::Id(key) => key,
+            To::Place(p) => keys[*p].as_ref().expect("the request's check saw a numbered record there"),
         };
-        Ok(row(&tx, project, l.kind, n)?.expect("checked before anything is written, and written in the order of the types"))
+        Ok(row(&tx, project, l.kind, key)?.expect("checked before anything is written, and written in the order of the types"))
     };
     // the records that join the backlog, with where each was sent, so they go below the order as they were sent
     let mut fresh: Vec<(usize, Place)> = Vec::new();
     let mut saved = Vec::new();
     for k in &KINDS {
-        for (at, (r, number)) in request.iter().zip(&numbers).enumerate().filter(|(_, (r, _))| r.kind.name == k.name) {
-            let Some(n) = number else {
+        for (at, (r, key)) in request.iter().zip(&keys).enumerate().filter(|(_, (r, _))| r.kind.name == k.name) {
+            let Some(key) = key else {
                 continue;
             };
-            let written = write(&tx, project, r, *n, &row_of)?;
-            saved.push(Saved { record: r, number: *n, row: written });
-            if k.joins_backlog && r.number.is_none() {
+            let written = write(&tx, project, r, key, &row_of)?;
+            saved.push(Saved { record: r, key: key.clone(), row: written });
+            if k.joins_backlog && r.key.is_none() {
                 fresh.push((at, (k.name, written)));
             }
         }
@@ -349,51 +433,81 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     }
     write_order(&tx, project, &order)?;
     tx.commit()?;
-    let ids: Vec<Value> = request.iter().zip(&numbers).map(|(r, n)| n.map_or(Value::Null, |n| r.kind.id_value(n))).collect();
+    let ids: Vec<Value> = request.iter().zip(&keys).map(|(r, key)| key.as_ref().filter(|_| r.kind.id.is_some()).map_or(Value::Null, |key| r.kind.id_value(key))).collect();
     Ok(json!({"ok": true, "ids": ids}))
 }
 
 /// The text of a column that holds JSON, as the value it holds.
-fn json_of(text: &str, what: &str, id: &str) -> Result<Value, Refusal> {
+fn json_of(text: &str, what: &str) -> Result<Value, Refusal> {
     serde_json::from_str(text).map_err(|e| {
         Refusal::new(
             "invalid-record",
-            format!("{what} {id} holds text that isn't JSON: {e}"),
+            format!("{what} holds text that isn't JSON: {e}"),
             "correct that record in the database, or save it again; nothing was changed".to_string(),
         )
     })
 }
 
-/// The records of a type, or the one with this number, each built from its type's description, with the row each came from.
-fn rows(conn: &Connection, project: i64, k: &Kind, number: Option<i64>) -> Result<Vec<(i64, Value)>, Refusal> {
+/// The key a row holds in this column, as this type has it; None when the column is empty.
+fn key_at(row: &rusqlite::Row, at: usize, k: &Kind) -> rusqlite::Result<Option<Key>> {
+    // a type with no ID has its one record under the empty name
+    if k.id.as_ref().is_none_or(|form| form.named) {
+        Ok(row.get::<_, Option<String>>(at)?.map(Key::Name))
+    } else {
+        Ok(row.get::<_, Option<i64>>(at)?.map(Key::Number))
+    }
+}
+
+/// The records of a type, or the one with this key, each built from its type's description, with the row each came from.
+/// A type with tries gives the latest try of each record, or with `every` all of them, oldest first.
+pub fn rows(conn: &Connection, project: i64, k: &Kind, key: Option<&Key>, every: bool) -> Result<Vec<(i64, Value)>, Refusal> {
+    let table = k.table();
     let mut columns = String::new();
     for f in k.fields.iter().filter(|f| !f.column.is_empty()) {
         match f.rule {
-            Rule::Link(to) => columns.push_str(&format!(", (SELECT number FROM {to} WHERE id = t.{})", f.column)),
+            Rule::Link(to) => {
+                let target = kind(to).expect("a described type").table();
+                columns.push_str(&format!(", (SELECT {} FROM {} WHERE id = t.{})", target.key, target.name, f.column));
+            }
             _ => columns.push_str(&format!(", {}", f.column)),
         }
     }
-    let sql = format!("SELECT number, id{columns} FROM {} t WHERE project_id = ?1 AND (?2 IS NULL OR number = ?2) ORDER BY number", k.name);
+    let latest = if (table.tries.is_some() || table.append) && !every {
+        format!(" AND t.id = (SELECT max(id) FROM {1} WHERE project_id = t.project_id AND {0} = t.{0}{2})", table.key, table.name, k.mine())
+    } else {
+        String::new()
+    };
+    let sql = format!(
+        "SELECT {0}, id{columns} FROM {1} t WHERE project_id = ?1{2} AND (?2 IS NULL OR {0} = ?2){latest} ORDER BY {0}, id",
+        table.key,
+        table.name,
+        k.mine()
+    );
     let mut stmt = conn.prepare(&sql)?;
-    let mut found = stmt.query(params![project, number])?;
+    let mut found = stmt.query(params![project, key.map(Key::sql)])?;
     let mut records = Vec::new();
     while let Some(row) = found.next()? {
-        let id = k.id_of(row.get(0)?);
+        let key = key_at(row, 0, k)?.expect("a record's key is never empty");
+        let what = k.id.as_ref().map_or(k.name.to_string(), |_| format!("{} {}", k.name, k.id_of(&key)));
         let row_id: i64 = row.get(1)?;
         let mut record = Map::new();
-        let form = k.id.as_ref().expect("a numbered type");
-        record.insert(form.field.to_string(), k.id_value(row.get(0)?));
+        if let Some(form) = &k.id {
+            record.insert(form.field.to_string(), k.id_value(&key));
+        }
         let mut at = 1;
         for f in k.fields {
             if let Rule::Links(to, table) = &f.rule {
                 let of = kind(to).expect("a described type");
                 let sql = format!(
-                    "SELECT t.number FROM {0} n JOIN {to} t ON t.id = n.{1} WHERE n.{2} = ?1 ORDER BY n.position, n.id",
-                    table.table, table.target, table.owner
+                    "SELECT t.{3} FROM {0} n JOIN {to} t ON t.id = n.{1} WHERE n.{2} = ?1 ORDER BY n.position, n.id",
+                    table.table,
+                    table.target,
+                    table.owner,
+                    of.table().key
                 );
                 let mut stmt = conn.prepare(&sql)?;
-                let numbers = stmt.query_map(params![row_id], |r| r.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?;
-                record.insert(f.name.to_string(), json!(numbers.into_iter().map(|n| of.id_value(n)).collect::<Vec<_>>()));
+                let keys = stmt.query_map(params![row_id], |r| key_at(r, 0, of).map(|k| k.expect("a linked record has its key")))?.collect::<Result<Vec<_>, _>>()?;
+                record.insert(f.name.to_string(), json!(keys.iter().map(|k| of.id_value(k)).collect::<Vec<_>>()));
                 continue;
             }
             if f.column.is_empty() {
@@ -402,11 +516,12 @@ fn rows(conn: &Connection, project: i64, k: &Kind, number: Option<i64>) -> Resul
             at += 1;
             let value = match f.rule {
                 Rule::Link(to) => {
-                    let number: Option<i64> = row.get(at)?;
-                    number.map_or(json!(""), |n| kind(to).expect("a described type").id_value(n))
+                    let to = kind(to).expect("a described type");
+                    key_at(row, at, to)?.map_or(json!(""), |key| to.id_value(&key))
                 }
                 Rule::Flag => json!(row.get::<_, i64>(at)? != 0),
-                Rule::ListOf(..) | Rule::Doc(_) => json_of(&row.get::<_, String>(at)?, k.name, &id)?,
+                Rule::Whole => json!(row.get::<_, i64>(at)?),
+                Rule::ListOf(..) | Rule::Doc(_) => json_of(&row.get::<_, String>(at)?, &what)?,
                 _ => json!(row.get::<_, Option<String>>(at)?.unwrap_or_default()),
             };
             record.insert(f.name.to_string(), value);
@@ -436,7 +551,7 @@ fn only(held: Option<(&Connection, i64)>, k: &Kind) -> Result<Value, Refusal> {
             while let Some(row) = found.next()? {
                 for (at, t) in of.iter().enumerate() {
                     if let Some(number) = row.get::<_, Option<i64>>(at)? {
-                        ids.push(t.id_of(number));
+                        ids.push(t.id_of(&Key::Number(number)));
                         break;
                     }
                 }
@@ -458,14 +573,14 @@ pub fn read(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     let held = tx.as_deref().zip(project);
     let mut found = Vec::new();
     let mut wrong = Wrong::default();
-    for records::Ask { kind: k, number, history } in asked {
-        let records = match (k.id.is_some(), held) {
-            (true, Some((conn, project))) => rows(conn, project, k, number)?,
+    for records::Ask { kind: k, key, history } in asked {
+        let records = match (k.table.is_some(), held) {
+            (true, Some((conn, project))) => rows(conn, project, k, key.as_ref(), false)?,
             (true, None) => Vec::new(),
             (false, _) => vec![(0, only(held, k)?)],
         };
-        if let (Some(n), true) = (number, records.is_empty()) {
-            let id = k.id_of(n);
+        if let (Some(key), true) = (&key, records.is_empty()) {
+            let id = k.id_of(key);
             wrong.add(
                 "no-record",
                 format!("{} {id} is not saved for this project", k.name),

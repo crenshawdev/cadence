@@ -74,6 +74,41 @@ impl Home {
         self.run_in(dir, &["read"], &json!({"records": asked}).to_string())
     }
 
+    /// The folder a test's project lives in.
+    pub fn project(&self) -> PathBuf {
+        self.folder("project")
+    }
+
+    /// Runs the program in the project folder.
+    pub fn run(&self, args: &[&str], stdin: &str) -> Run {
+        self.run_in(&self.project(), args, stdin)
+    }
+
+    /// A save that works; gives back the ID of each record, null for one with none.
+    pub fn save(&self, records: Value) -> Value {
+        self.save_in(&self.project(), records)
+    }
+
+    /// A save the program refuses; gives back the refusal.
+    pub fn refused(&self, records: Value) -> Value {
+        refusal(self.run(&["save"], &json!({"records": records}).to_string()))
+    }
+
+    /// A read, whatever comes back.
+    pub fn ask(&self, asked: Value) -> Run {
+        self.read_in(&self.project(), asked)
+    }
+
+    /// The record of this type with this ID, as a read gives it.
+    pub fn record(&self, kind: &str, id: Value) -> Value {
+        worked(self.ask(json!([{"kind": kind, "id": id}])))[0]["record"].clone()
+    }
+
+    /// The epic isn't saved: asking for it is refused.
+    pub fn lacks_epic(&self, id: &str) {
+        assert_eq!(refusal(self.ask_epic_in(&self.project(), id))["reason"], "no-record");
+    }
+
     /// Asks for the epic with this ID, whatever comes back.
     pub fn ask_epic_in(&self, dir: &Path, id: &str) -> Run {
         self.read_in(dir, json!([{"kind": "epic", "id": id}]))
@@ -157,4 +192,87 @@ pub fn says(answer: &Value, field: &str, parts: &[&str]) {
     for part in parts {
         assert!(text.contains(part), "{field} lacks {part:?}: {answer}");
     }
+}
+
+/// Free text with quotes, LF and CRLF line breaks, a backslash and letters that aren't English, led by a tag so two records differ.
+pub fn words(tag: &str) -> String {
+    format!("{tag}: It says \"saved\"\nand then\r\nreads it back, Grüße, 日本語, ñandú\\")
+}
+
+/// One line of text with quotes and letters that aren't English, led by a tag.
+pub fn line(tag: &str) -> String {
+    format!("{tag}: \"quoted\" Grüße, 日本語, ñandú")
+}
+
+/// The answer to the finding with this fingerprint, every field filled in; `tag` makes the text of two of them differ.
+pub fn answer(fingerprint: &str, tag: &str) -> Value {
+    json!({
+        "fingerprint": fingerprint, "answer": "filed", "provider": words(tag), "tracker": words(&format!("{tag} tracker")),
+        "title": line(tag), "date": "2026-12-19", "unconfirmed": true,
+    })
+}
+
+/// A full commit ID made of one repeated digit, so each one in a test is told apart at a glance.
+pub fn sha(c: char) -> String {
+    c.to_string().repeat(40)
+}
+
+/// The settled-or-not review of the build of story ST-1 in sprint 1, numbered 1, with every field filled in: three voices' worth of findings, one
+/// survived, one downgraded, one refuted, one survived and overridden, and one survived with a file fixed, each with the keys that apply to it.
+pub fn review(tag: &str) -> Value {
+    let entry = |voice: &str, severity: &str, ruling: &str, more: Value| {
+        let mut made = json!({
+            "voice": voice, "model": "a-model", "file": "storage/src/store.rs", "line": 12, "severity": severity, "claim": words(tag),
+            "failure_scenario": words(&format!("{tag} scenario")), "ruling": ruling, "convergent": false, "base_id": sha('1'), "head_id": sha('2'),
+        });
+        made.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        made
+    };
+    let survivor = |severity: &str, more: Value| {
+        let mut made = json!({
+            "file": "storage/src/store.rs", "line": 12, "severity": severity, "voices": ["claude", "other"], "what_breaks": words(tag), "why_care": words(tag),
+            "what_triggers": words(tag), "what_proves": words(tag), "what_uncertain": words(tag), "recommendation": words(tag),
+        });
+        made.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        made
+    };
+    json!({
+        "number": 1, "sprint": 1, "story": "ST-1", "task": "", "repo": "vendor/lib", "trigger": "story", "discriminator": line(tag), "round": 2, "rearmed": true,
+        "base": "main~3", "head": "HEAD", "base_id": sha('1'), "head_id": sha('2'),
+        "voices": [{"voice": "claude", "model": "a-model"}, {"voice": "other", "model": "b-model"}],
+        "citations": {"checked": false, "reason": words(tag)},
+        "entries": [
+            entry("claude", "high", "survived", json!({"convergent": true, "fix_commit": "abc1234"})),
+            entry("other", "medium", "downgraded", json!({"citation_missing": true})),
+            entry("claude", "low", "refuted", json!({"counter_evidence": {"file": "storage/src/db.rs", "line": 3, "note": words(tag)}})),
+            entry("other", "blocker", "survived", json!({"overridden": true})),
+            entry("other", "high", "survived", json!({"fix_file": "docs/notes.md"})),
+        ],
+        "report": {"raised": 5, "survivors": [
+            survivor("high", json!({"root_cause": line(tag), "recheck": {"ruling": "proved", "found": words(tag)}})),
+            survivor("blocker", json!({})),
+        ]},
+        "outcome": "advisory", "outcome_note": words(tag), "authorization": words(tag), "at": "2026-12-19T10:00:00Z",
+    })
+}
+
+/// The risk check of the build of story ST-1 in sprint 1, numbered 1, with every field filled in.
+pub fn risk_check(tag: &str) -> Value {
+    json!({
+        "number": 1, "sprint": 1, "story": "ST-1", "task": "", "repo": "vendor/lib", "at": "2026-12-19T10:00:00Z", "base": "main~3", "head": "HEAD",
+        "base_id": sha('1'), "head_id": sha('2'), "result": "checked", "categories": ["secrets", "auth"], "matches": [line(tag), "src/a.rs: +password"],
+        "inconclusive": true, "empty": false, "detail": words(tag),
+    })
+}
+
+/// The snapshot of story ST-1's first try with every field filled in: a tracked path, an untracked one with a name in another language, and a deleted one.
+pub fn snapshot(tag: &str) -> Value {
+    json!({
+        "story": "ST-1", "try": 1,
+        "paths": [
+            {"path": "src/a.rs", "tracked": true, "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"},
+            {"path": format!("notes/{} Grüße \"日本語\".txt", line(tag)), "tracked": false, "hash": "link:../ñandú"},
+            {"path": "gone.md", "tracked": true, "hash": "deleted"},
+        ],
+    })
 }

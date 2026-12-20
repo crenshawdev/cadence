@@ -2,39 +2,19 @@
 mod common;
 
 use std::fs;
-use std::path::PathBuf;
 
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use common::{Home, Run, refusal, says, story};
+use common::{Home, refusal, says, story};
 
 impl Home {
-    fn project(&self) -> PathBuf {
-        self.folder("project")
-    }
-
-    /// Runs the program in the project folder.
-    fn run(&self, args: &[&str], stdin: &str) -> Run {
-        self.run_in(&self.project(), args, stdin)
-    }
-
-    /// A save that works; gives back the ID of each record, null for the backlog.
-    fn save(&self, records: Value) -> Value {
-        self.save_in(&self.project(), records)
-    }
-
     fn epic(&self, id: &str) -> Value {
         self.epic_in(&self.project(), id)
     }
 
     fn backlog(&self) -> Value {
         self.backlog_in(&self.project())
-    }
-
-    /// The epic isn't saved: asking for it is refused.
-    fn lacks_epic(&self, id: &str) {
-        assert_eq!(refusal(self.ask_epic_in(&self.project(), id))["reason"], "no-record");
     }
 }
 
@@ -196,11 +176,6 @@ fn bad_arguments_and_input_that_is_not_json_are_refused_whole() {
 }
 
 impl Home {
-    /// A save the program refuses; gives back the refusal.
-    fn refused(&self, records: Value) -> Value {
-        refusal(self.run(&["save"], &json!({"records": records}).to_string()))
-    }
-
     /// Nothing was saved: the epic isn't there and the backlog is empty.
     fn holds_nothing(&self, epic: &str) {
         self.lacks_epic(epic);
@@ -451,7 +426,7 @@ fn a_refusal_names_the_record_by_its_id_or_else_by_its_place_and_kind() {
         ("a missing field", json!([{"kind": "item", "record": no_name}]), "records[0], a new item", "name"),
         ("a missing field of an epic", json!([new_item_record("A"), new_epic_without_status]), "records[1], a new epic", "status"),
         ("an item with its ID", json!([{"kind": "item", "record": spelled}]), "item BL-4", "outcome"),
-        ("a kind nobody knows", json!([new_item_record("A"), {"kind": "release", "record": {}}]), "records[1]", "\"release\""),
+        ("a kind nobody knows", json!([new_item_record("A"), {"kind": "gizmo", "record": {}}]), "records[1]", "\"gizmo\""),
         ("a record that is not an object", json!([new_item_record("A"), 5]), "records[1]", "5"),
     ];
     for (what, records, label, said) in cases {
@@ -749,9 +724,9 @@ fn a_read_of_an_id_that_is_not_saved_or_of_a_type_nobody_knows_is_refused_by_nam
     assert!(!answer["detail"].as_str().unwrap().contains("E-01"), "{answer}");
     says(&answer, "hint", &["nothing was changed"]);
 
-    let answer = ask(json!([{"kind": "epic", "id": "E-01"}, {"kind": "release"}]));
+    let answer = ask(json!([{"kind": "epic", "id": "E-01"}, {"kind": "gizmo"}]));
     assert_eq!(answer["reason"], "invalid-record");
-    says(&answer, "detail", &["records[1]", "\"release\"", "epic, item, story, sprint, retro, backlog"]);
+    says(&answer, "detail", &["records[1]", "\"gizmo\"", "epic, item, story, sprint, retro, backlog"]);
     says(&answer, "hint", &["nothing was changed"]);
 }
 

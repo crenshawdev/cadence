@@ -138,6 +138,126 @@ CREATE TABLE IF NOT EXISTS check_line (
   UNIQUE (build_check_id, acceptance_line_id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS check_line_acceptance ON check_line (acceptance_line_id);
+-- the types that are a name and some text share this table, told apart by `kind`; `body` holds the text, or the list of files as JSON, or the rules as JSON
+CREATE TABLE IF NOT EXISTS document (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  body TEXT NOT NULL,
+  UNIQUE (project_id, kind, name)
+) STRICT;
+-- a release is known by its version; `epics` holds what it shipped as JSON, since nothing looks inside it
+CREATE TABLE IF NOT EXISTS release (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  version TEXT NOT NULL,
+  title TEXT NOT NULL,
+  cut_at TEXT NOT NULL,
+  epics TEXT NOT NULL CHECK (json_valid(epics)),
+  UNIQUE (project_id, version)
+) STRICT;
+-- one row for each try at landing a sprint, named by the sprint's number; the one that isn't dropped is the open try, and a sprint has at most one
+CREATE TABLE IF NOT EXISTS landing (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  release_branch TEXT NOT NULL,
+  landing_branch TEXT NOT NULL,
+  landing_base TEXT NOT NULL,
+  sprint_branch TEXT NOT NULL,
+  sprint_tip TEXT NOT NULL,
+  going_back TEXT NOT NULL CHECK (json_valid(going_back)),
+  accepted TEXT NOT NULL CHECK (json_valid(accepted)),
+  picked_tip TEXT NOT NULL,
+  passed TEXT NOT NULL,
+  failure TEXT NOT NULL CHECK (failure IN ('','suite-failed','suite-killed')),
+  not_moved TEXT NOT NULL CHECK (json_valid(not_moved)),
+  output TEXT NOT NULL,
+  dropped INTEGER NOT NULL CHECK (dropped IN (0,1)),
+  FOREIGN KEY (project_id, number) REFERENCES sprint (project_id, number)
+) STRICT;
+CREATE INDEX IF NOT EXISTS landing_sprint ON landing (project_id, number);
+CREATE UNIQUE INDEX IF NOT EXISTS landing_one_open ON landing (project_id, number) WHERE dropped = 0;
+-- the user's answer to a finding, known by the finding's fingerprint; a later answer to the same finding replaces it
+CREATE TABLE IF NOT EXISTS finding_answer (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  fingerprint TEXT NOT NULL,
+  answer TEXT NOT NULL CHECK (answer IN ('declined','filed')),
+  provider TEXT NOT NULL,
+  tracker TEXT NOT NULL,
+  title TEXT NOT NULL,
+  date TEXT NOT NULL,
+  unconfirmed INTEGER NOT NULL CHECK (unconfirmed IN (0,1)),
+  UNIQUE (project_id, fingerprint)
+) STRICT;
+-- a review of a sprint, of the build of a story in it, or of a task, as many as there were; the findings, the rulings and the write-up are kept whole as JSON,
+-- since nothing looks inside them; that it belongs to one of the three is checked by the program, so a refusal says why
+CREATE TABLE IF NOT EXISTS review (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  sprint_id INTEGER REFERENCES sprint(id),
+  story_id INTEGER REFERENCES story(id),
+  document_id INTEGER REFERENCES document(id),
+  repo TEXT NOT NULL,
+  trigger TEXT NOT NULL,
+  discriminator TEXT NOT NULL,
+  round INTEGER NOT NULL CHECK (round >= 1),
+  rearmed INTEGER NOT NULL CHECK (rearmed IN (0,1)),
+  base TEXT NOT NULL,
+  head TEXT NOT NULL,
+  base_id TEXT NOT NULL,
+  head_id TEXT NOT NULL,
+  voices TEXT NOT NULL CHECK (json_valid(voices)),
+  citations TEXT NOT NULL CHECK (json_valid(citations)),
+  entries TEXT NOT NULL CHECK (json_valid(entries)),
+  report TEXT NOT NULL CHECK (json_valid(report)),
+  outcome TEXT NOT NULL CHECK (outcome IN ('','advisory','passed','fixed','overridden')),
+  outcome_note TEXT NOT NULL,
+  authorization TEXT NOT NULL,
+  at TEXT NOT NULL,
+  UNIQUE (project_id, number)
+) STRICT;
+CREATE INDEX IF NOT EXISTS review_sprint ON review (sprint_id);
+CREATE INDEX IF NOT EXISTS review_story ON review (story_id);
+CREATE INDEX IF NOT EXISTS review_document ON review (document_id);
+-- a check of a diff against the risk surfaces, as many for one build as were run; none is ever changed once it is saved
+CREATE TABLE IF NOT EXISTS risk_check (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  sprint_id INTEGER REFERENCES sprint(id),
+  story_id INTEGER REFERENCES story(id),
+  document_id INTEGER REFERENCES document(id),
+  repo TEXT NOT NULL,
+  at TEXT NOT NULL,
+  base TEXT NOT NULL,
+  head TEXT NOT NULL,
+  base_id TEXT NOT NULL,
+  head_id TEXT NOT NULL,
+  result TEXT NOT NULL CHECK (result IN ('checked','failed','skipped')),
+  categories TEXT NOT NULL CHECK (json_valid(categories)),
+  matches TEXT NOT NULL CHECK (json_valid(matches)),
+  inconclusive INTEGER NOT NULL CHECK (inconclusive IN (0,1)),
+  empty INTEGER NOT NULL CHECK (empty IN (0,1)),
+  detail TEXT NOT NULL,
+  UNIQUE (project_id, number)
+) STRICT;
+CREATE INDEX IF NOT EXISTS risk_check_sprint ON risk_check (sprint_id);
+CREATE INDEX IF NOT EXISTS risk_check_story ON risk_check (story_id);
+CREATE INDEX IF NOT EXISTS risk_check_document ON risk_check (document_id);
+-- the working tree a story's build started on, named by the story's number; every save is a new row and none is ever changed, so each try keeps its own
+CREATE TABLE IF NOT EXISTS snapshot (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  attempt INTEGER NOT NULL CHECK (attempt >= 1),
+  paths TEXT NOT NULL CHECK (json_valid(paths)),
+  FOREIGN KEY (project_id, number) REFERENCES story (project_id, number)
+) STRICT;
+CREATE INDEX IF NOT EXISTS snapshot_story ON snapshot (project_id, number);
 -- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
 CREATE TABLE IF NOT EXISTS counter (
   project_id INTEGER NOT NULL REFERENCES project(id),

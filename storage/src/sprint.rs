@@ -3,7 +3,7 @@ use rusqlite::params;
 
 use crate::Refusal;
 use crate::kinds::kind;
-use crate::records::NOTHING_SAVED;
+use crate::records::{Key, NOTHING_SAVED};
 use crate::store::Ctx;
 
 /// A story is built in one sprint at a time, so no two sprints that aren't closed may list it. Checked for every sprint of the request,
@@ -22,7 +22,7 @@ pub fn check(ctx: &Ctx) -> Result<(), Refusal> {
     for s in ctx.of("sprint") {
         let found = stmt.query_map(params![s.row], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?.next().transpose()?;
         if let Some((id, mine, other)) = found {
-            let id = story.id_of(id);
+            let id = story.id_of(&Key::Number(id));
             return Err(Refusal::new(
                 "build-open",
                 format!("story {id} is listed by sprint {mine} and sprint {other}, and neither is closed, so it would have two open builds"),
