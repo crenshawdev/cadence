@@ -706,26 +706,6 @@ export function historyRanks(root, sha) {
   return { ok: true, rank: new Map(lines(got.stdout).map((c, i) => [c, i])) };
 }
 
-// A resumed landing must also see reviews that the checked-out branch already shares.
-export function sprintReviewsAt(root, tip, dir) {
-  const tree = merging(root, ['--literal-pathspecs', 'ls-tree', '-z', tip, '--', `${dir}/`]);
-  if (!tree.ok) return mergeFailed('list the sprint reviews', tree.timedOut);
-  const files = [];
-  for (const line of tree.stdout.split('\0')) {
-    const [meta, full] = line.split('\t');
-    if (!full?.startsWith(`${dir}/`)) continue;
-    const path = full.slice(dir.length + 1);
-    if (!/^(REVIEW|ADJUDICATION)-diff-/.test(path)) continue;
-    if (!meta.startsWith('100')) return failed(`read ${full} as a regular file`);
-    const blob = merging(root, ['cat-file', 'blob', meta.split(' ')[2]]);
-    if (!blob.ok) return mergeFailed(`read ${full}`, blob.timedOut);
-    const change = newestChange(root, tip, full);
-    if (change.ok === false) return change;
-    files.push({ path, text: blob.stdout, change: change.sha });
-  }
-  return { ok: true, files };
-}
-
 /** A glob metacharacter in a path is the path's, so it is escaped; the `*` of the sprint folder is the one thing left to match. @param {string} p */
 const exclusionOf = (p) => p.replace(/[\\?[\]]/g, '\\$&');
 
@@ -1168,134 +1148,10 @@ export function headCommit(root) {
 }
 
 /**
- * The files under `dir` that differ between two commits, each with its mode and blob ID after (the zero ID when the file is gone), paths relative to `dir`.
- * Nothing is read from a blob here. `dir` is from the project's folder, which may sit below the repository's top. @param {string} root @param {string} from @param {string} to @param {string} dir
- * @returns {{ok: true, changes: {path: string, mode: string, id: string, gone: boolean}[]} | GitRefusal}
- */
-function dirDiff(root, from, to, dir) {
-  const at = place(root);
-  if (at.ok === false) return at;
-  // the pathspec reads from the project's folder and --relative from the repository's top
-  const raw = merging(root, ['--literal-pathspecs', 'diff', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '-z', `--relative=${at.prefix}${dir}`, from, to, '--', dir]);
-  if (!raw.ok) return mergeFailed('list what the two branches changed', raw.timedOut);
-  const parts = raw.stdout.split('\0').filter((p) => p !== '');
-  /** @type {{path: string, mode: string, id: string, gone: boolean}[]} */
-  const changes = [];
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const [, mode, , id, status] = parts[i].split(' ');
-    changes.push({ path: parts[i + 1], mode, id, gone: status === 'D' });
-  }
-  return { ok: true, changes };
-}
-
-/**
- * The commit where `tip` left the branch `from` (HEAD unless a commit is named) is on. A history where the two have more than one best common ancestor (each merged
- * the other's side branch) has no one commit they left at, and the files each changed since depend on which is taken, so it is refused. @param {string} root @param {string} tip @param {string} [from]
- */
-function leftAt(root, tip, from = 'HEAD') {
-  const base = merging(root, ['merge-base', '--all', from, tip]);
-  if (!base.ok || base.stdout.trim() === '') return mergeFailed('find where the sprint\'s branch left the release branch', base.timedOut);
-  const bases = lines(base.stdout);
-  if (bases.length > 1) {
-    return { ok: /** @type {const} */ (false), reason: 'ambiguous-base', detail: `the sprint's branch and the release branch have ${bases.length} best common ancestors (${bases.map((b) => b.slice(0, 10)).join(', ')}), so there is no one commit the sprint's branch left at`,
-      hint: 'merge the release branch into the sprint\'s branch so the two share one, then re-run (a landing starts over); nothing was merged' };
-  }
-  return { ok: /** @type {const} */ (true), base: bases[0] };
-}
-
-/**
- * What a branch changed under one folder since it left the branch HEAD is on (D-30): every file that differs between the merge base of HEAD and `tip` and
- * `tip` itself, as `tip` holds it, with the paths relative to `dir`. A file `tip` no longer holds has `text` null. A file that is not a regular file there
- * (a link, a submodule), or that isn't UTF-8 text, is refused, since it can't be written back as the bytes it has. Nothing is written.
- * @param {string} root @param {{tip: string, dir: string}} what `dir` is the folder's path from `root`
- * @returns {{ok: true, base: string, files: {path: string, text: string | null}[]} | GitRefusal}
- */
-export function changedSince(root, { tip, dir }) {
-  const left = leftAt(root, tip);
-  if (left.ok === false) return left;
-  const diff = dirDiff(root, left.base, tip, dir);
-  if (diff.ok === false) return diff;
-  /** @type {{path: string, text: string | null}[]} */
-  const files = [];
-  /** @param {string} detail */
-  const refused = (detail) => /** @type {GitRefusal} */ ({ ok: false, reason: 'carry-unsupported', detail, hint: 'the landing carries regular UTF-8 files only; nothing was merged' });
-  for (const { path, mode, id, gone } of diff.changes) {
-    if (path.includes('\uFFFD')) return refused(`${dir} holds a path whose name isn't UTF-8 (${JSON.stringify(path)}), so it can't be carried`);
-    if (gone) { files.push({ path, text: null }); continue; }
-    if (mode !== '100644' && mode !== '100755') return refused(`${path} is not a regular file where the sprint's branch has it (mode ${mode}), so it can't be carried`);
-    const blob = merging(root, ['cat-file', 'blob', id]);
-    if (!blob.ok) return mergeFailed(`read ${path} as the sprint's branch holds it`, blob.timedOut);
-    if (blob.stdout.includes('\uFFFD')) return refused(`${path} isn't UTF-8 text, so it can't be carried byte for byte`);
-    files.push({ path, text: blob.stdout });
-  }
-  return { ok: true, base: left.base, files };
-}
-
-/**
- * The paths under `dir` that `tip` changed since it left the commit `release`, each with whether `tip` no longer holds it, and the commit it left at. Nothing is read from a blob.
- * @param {string} root @param {{release: string, tip: string, dir: string}} what `dir` is the folder's path from `root`
- * @returns {{ok: true, base: string, paths: {path: string, gone: boolean}[]} | GitRefusal}
- */
-export function changedPaths(root, { release, tip, dir }) {
-  const left = leftAt(root, tip, release);
-  if (left.ok === false) return left;
-  const diff = dirDiff(root, left.base, tip, dir);
-  if (diff.ok === false) return diff;
-  return { ok: true, base: left.base, paths: diff.changes.map(({ path, gone }) => ({ path, gone })) };
-}
-
-/**
- * One file's text as three commits hold it: the commit `tip` left `release` at, `release` itself (HEAD or a commit) and `tip`. A commit with no file there gives null.
- * Nothing is written. @param {string} root @param {{release: string, tip: string, path: string}} what `path` is from `root`
- * @returns {{ok: true, shas: {base: string, release: string, sprint: string}, texts: {base: string | null, release: string | null, sprint: string | null}} | GitRefusal}
- */
-export function copiesAt(root, { release, tip, path }) {
-  const left = leftAt(root, tip, release);
-  if (left.ok === false) return left;
-  const there = git(root, ['rev-parse', `${release}^{commit}`]);
-  if (!there.ok) return failed(there.timedOut ? 'answer in time' : `read ${release}`);
-  const shas = { base: left.base, release: there.stdout.trim(), sprint: tip };
-  const texts = { base: null, release: null, sprint: null };
-  for (const k of /** @type {const} */ (['base', 'release', 'sprint'])) {
-    const got = readFileAt(root, shas[k], path);
-    if (got.ok === false) return got;
-    texts[k] = got.text;
-  }
-  return { ok: true, shas, texts };
-}
-
-/**
- * The files under `dir` that both `tip` and HEAD changed since `tip` left the branch HEAD is on, and changed to different content (D-30): a change the
- * branch took back out, or made the same as `tip`'s, is no change. A path one side made that is a file where the other made a folder of the same name is listed too, both paths.
- * Paths relative to `dir`. Nothing is read from a blob and nothing is written.
- * @param {string} root @param {{tip: string, dir: string}} what
- * @returns {{ok: true, files: string[]} | GitRefusal}
- */
-export function changedByBoth(root, { tip, dir }) {
-  const left = leftAt(root, tip);
-  if (left.ok === false) return left;
-  const theirs = dirDiff(root, left.base, tip, dir);
-  if (theirs.ok === false) return theirs;
-  const mine = dirDiff(root, left.base, 'HEAD', dir);
-  if (mine.ok === false) return mine;
-  // a file one side made and a folder of the same name the other made can't both be written, so a path that is the other's parent collides too
-  const under = (/** @type {string} */ path, /** @type {string} */ parent) => path.startsWith(`${parent}/`);
-  const files = new Set();
-  for (const c of theirs.changes) {
-    for (const m of mine.changes) {
-      if (m.path === c.path ? m.id !== c.id : !m.gone && !c.gone && (under(c.path, m.path) || under(m.path, c.path))) { files.add(c.path); files.add(m.path); }
-    }
-  }
-  return { ok: true, files: [...files] };
-}
-
-
-/**
- * The files of a carry whose working copy under `dir` is neither what HEAD holds nor what the carry would write, so writing or removing them loses
- * what no commit has. A file the carry already wrote, as an earlier run of the finish did, is not one. Git says whether a file is what HEAD holds, so a
- * checkout's line-ending conversion is not a change; a link or other special file is one without being read. A folder where the carry writes or removes a file
- * is not judged here, since the carry's own removals may empty it (`carryBlocked` judges it).
- * @param {string} root @param {{dir: string, files: {path: string, text: string | null}[], skip: string[]}} what `skip` paths are ones the finish itself changes after the carry
+ * The files under `dir` whose working copy is neither what HEAD holds nor the text given for it (null: no file), so writing or removing them loses
+ * what no commit has. Git says whether a file is what HEAD holds, so a checkout's line-ending conversion is not a change; a link or other special file is one
+ * without being read. A folder at a path is not judged here.
+ * @param {string} root @param {{dir: string, files: {path: string, text: string | null}[], skip: string[]}} what `skip` paths are left out
  */
 export function unsavedAt(root, { dir, files, skip }) {
   const clash = [];
