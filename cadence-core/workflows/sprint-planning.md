@@ -9,7 +9,8 @@ Picks the stories of the next sprint with the user. A script makes every write.
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint ready
 ```
 
-On `ok:false`, print `detail` and `hint` and end. With no story, say none is ready and end.
+On `ok:false`, print `detail` and `hint` and end. With no story, say none is listed and end.
+The list stops at the first item that isn't split, so ready stories below it aren't shown.
 
 Show each one in backlog order: its ID, what it delivers, its size, its epic or that it has
 none, what it builds on, and its `problem` when it has one. A story with a problem waits on
@@ -37,8 +38,9 @@ with nothing written.
   - "Suggested set (recommended) - plan the sprint with these"
   - "Free pick - I'll say which stories, by their IDs"
 
-Test a free pick with the same call. On `ok:false`, say why and ask again. When the user
-picks none, end with nothing written.
+Test a free pick with the same call. It can name a ready story that isn't in the list, by its
+ID. The suggested set still comes from the list alone. On `ok:false`, say why and ask again.
+When the user picks none, end with nothing written.
 </step>
 
 <step name="write">

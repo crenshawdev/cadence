@@ -16,7 +16,9 @@ On `ok:false`, print `detail` and `hint` and end. From the top, these need refin
 - a story whose status is `backlog`;
 - a `ready` story with a reason in `held`: a build held it, or a sprint sent it back.
 
-Skip the other ready stories. With none to refine, say so and end.
+Skip the other ready stories. With none to refine, say so and end. When ready stories wait below
+the first item that isn't split, tell the user that sprint planning doesn't list them until it is
+split, and that `/cad-backlog <story> to top` moves one up so it can be planned first.
 </step>
 
 <step name="propose">
