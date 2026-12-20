@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use common::{Home, Run, refusal, says};
+use common::{Home, Run, refusal, says, story};
 
 impl Home {
     fn project(&self) -> PathBuf {
@@ -646,7 +646,7 @@ fn one_request_with_mistakes_in_several_records_gets_one_error_that_names_all_of
         "records[2] field kind is \"widget\", but it must be one of",
         "records[2] lacks the field record",
         "lists \"BL-1\" twice",
-        "the backlog field order is {\"record\":9}, but it must name an item in this request, which holds places 0 to 3",
+        "the backlog field order is {\"record\":9}, but it must name an item or a story in this request, which holds places 0 to 3",
     ]);
     assert!(!detail.contains("{\"record\":2}"), "{detail}");
     h.holds_nothing("E-02");
@@ -832,4 +832,104 @@ fn a_move_beside_itself_or_beside_an_item_that_is_not_in_the_order_is_refused_an
     says(&answer, "hint", &["nothing from this call was saved"]);
     assert_eq!(read_back(&h), before);
     assert_eq!(h.save(json!([new_item_record("Saved now")])), json!(["BL-4"]));
+}
+
+fn whole_story(id: &str) -> Value {
+    let mut made = story(&format!("Story {id}"), &["a line"]);
+    made["id"] = json!(id);
+    json!({"kind": "story", "record": made})
+}
+
+fn new_story_record() -> Value {
+    json!({"kind": "story", "record": story("A new story", &["a line"])})
+}
+
+/// Two items, two stories and an order that mixes them.
+fn four(h: &Home) {
+    let mut records = vec![json!({"kind": "item", "record": item("BL-1", "", "One")}), json!({"kind": "item", "record": item("BL-2", "", "Two")})];
+    records.extend([whole_story("ST-1"), whole_story("ST-2")]);
+    records.push(json!({"kind": "backlog", "record": {"order": ["BL-2", "ST-2", "BL-1", "ST-1"]}}));
+    h.save(json!(records));
+}
+
+#[test]
+fn an_order_of_two_items_and_two_stories_reads_back_the_same() {
+    let h = Home::new("order-stories");
+    four(&h);
+    assert_eq!(order_of(&h), vec![json!("BL-2"), json!("ST-2"), json!("BL-1"), json!("ST-1")]);
+
+    // an item and a story of the same number are two records, and a record of either type is told apart by its ID or by its place
+    h.save(json!([whole_story("ST-1"), {"kind": "backlog", "record": {"order": ["ST-1", "BL-1", "ST-2", "BL-2"]}}]));
+    assert_eq!(order_of(&h), vec![json!("ST-1"), json!("BL-1"), json!("ST-2"), json!("BL-2")]);
+    let answer = h.refused(json!([{"kind": "backlog", "record": {"order": ["ST-1", "BL-1", "ST-1"]}}]));
+    says(&answer, "detail", &["lists \"ST-1\" twice"]);
+    let ids = h.save(json!([new_story_record(), {"kind": "backlog", "record": {"order": [{"record": 0}, "BL-1", "ST-2"]}}]));
+    assert_eq!(ids, json!(["ST-3", null]));
+    assert_eq!(order_of(&h), vec![json!("ST-3"), json!("BL-1"), json!("ST-2")]);
+
+    // a story left out of the order keeps its record, and what is read can be sent back as it is
+    let everything = json!({"records": [{"kind": "item"}, {"kind": "story"}, {"kind": "backlog"}]}).to_string();
+    let (_, read, _) = h.run(&["read"], &everything);
+    assert_eq!(read["records"].as_array().unwrap().iter().filter(|r| r["kind"] == "story").count(), 3);
+    let other = h.folder("other");
+    let (code, saved, _) = h.run_in(&other, &["save"], &json!({"records": read["records"]}).to_string());
+    assert_eq!((code, &saved["ok"]), (0, &json!(true)), "{saved}");
+    let (_, again, _) = h.run_in(&other, &["read"], &everything);
+    assert_eq!(again["records"], read["records"]);
+}
+
+#[test]
+fn a_new_story_lands_at_the_bottom_like_a_new_item_and_stories_with_an_id_are_placed_only_by_the_order() {
+    let h = Home::new("bottom-stories");
+    four(&h);
+    assert_eq!(h.save(json!([new_story_record(), new_item_record("A new item")])), json!(["ST-3", "BL-3"]));
+    assert_eq!(order_of(&h), vec![json!("BL-2"), json!("ST-2"), json!("BL-1"), json!("ST-1"), json!("ST-3"), json!("BL-3")]);
+    // a story spelled out with its ID goes nowhere, and the order that leaves a story out leaves its record
+    h.save(json!([whole_story("ST-9")]));
+    assert_eq!(order_of(&h).len(), 6);
+    h.save(json!([{"kind": "backlog", "record": {"order": ["ST-9", "BL-1"]}}]));
+    assert_eq!(order_of(&h), vec![json!("ST-9"), json!("BL-1")]);
+    let (_, read, _) = h.run(&["read"], &json!({"records": [{"kind": "story", "id": "ST-2"}]}).to_string());
+    assert_eq!(read["records"][0]["record"]["delivers"], "Story ST-2");
+}
+
+#[test]
+fn a_new_story_moved_before_an_item_by_its_place_with_that_item_moved_out_takes_its_spot_in_the_stories_order() {
+    let h = Home::new("move-stories");
+    four(&h);
+    let list = json!([{"move": {"record": 0}, "before": "BL-1"}, {"move": "BL-1", "to": "out"}, {"move": "ST-2", "after": {"record": 0}}, {"move": "BL-2", "to": "bottom"}]);
+    let ids = h.save(json!([new_story_record(), moves(list)]));
+    assert_eq!(ids, json!(["ST-3", null]));
+    // BL-2 ST-2 BL-1 ST-1 + ST-3 below; ST-3 goes before BL-1, BL-1 leaves, ST-2 goes after ST-3, BL-2 goes to the bottom
+    assert_eq!(order_of(&h), vec![json!("ST-3"), json!("ST-2"), json!("ST-1"), json!("BL-2")]);
+    // a move names a story by its ID too, and the order a move makes is the order as it stands
+    h.save(json!([moves(json!([{"move": "ST-1", "to": "top"}]))]));
+    assert_eq!(order_of(&h)[0], json!("ST-1"));
+}
+
+#[test]
+fn a_story_that_is_not_saved_in_an_order_or_a_move_is_refused_and_the_order_of_stories_stays() {
+    let h = Home::new("missing-stories");
+    four(&h);
+    let before = order_of(&h);
+    for (what, records) in [
+        ("in the order", json!([{"kind": "backlog", "record": {"order": ["BL-1", "ST-9"]}}])),
+        ("moved", json!([moves(json!([{"move": "ST-9", "to": "top"}]))])),
+        ("moved before", json!([moves(json!([{"move": "BL-1", "before": "ST-9"}]))])),
+    ] {
+        let answer = h.refused(json!([new_item_record("Not saved"), new_story_record()].into_iter().chain(records.as_array().unwrap().clone()).collect::<Vec<_>>()));
+        assert_eq!(answer["reason"], "unknown-story", "{what}: {answer}");
+        says(&answer, "detail", &["\"ST-9\"", "no story ST-9 is saved"]);
+        says(&answer, "hint", &["save story ST-9", "nothing from this call was saved"]);
+        assert_eq!(order_of(&h), before, "{what}");
+    }
+    // the story ID of a story that is saved but not in the order is not "not in the order" for a move to the top, but it is for one beside it
+    h.save(json!([whole_story("ST-5")]));
+    let answer = h.refused(json!([moves(json!([{"move": "BL-1", "after": "ST-5"}]))]));
+    assert_eq!(answer["reason"], "not-in-order");
+    says(&answer, "detail", &["\"ST-5\"", "isn't in the order"]);
+    assert_eq!(order_of(&h), before);
+    // an entry that is neither an item nor a story
+    let answer = h.refused(json!([{"kind": "backlog", "record": {"order": ["E-01"]}}]));
+    says(&answer, "detail", &["item or story IDs like BL-1 or ST-1"]);
 }

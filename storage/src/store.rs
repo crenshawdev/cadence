@@ -7,7 +7,7 @@ use crate::Refusal;
 use crate::db;
 use crate::kinds::{KINDS, Kind, LinkTable, Rule, kind};
 use crate::project;
-use crate::records::{self, Held, Link, MAX_NUMBER, NOTHING_CHANGED, NOTHING_SAVED, Record, Spot, To, Wrong};
+use crate::records::{self, Held, Link, MAX_NUMBER, NOTHING_CHANGED, NOTHING_SAVED, Record, To, Wrong};
 
 /// A record of the request once it is written: its number and its row.
 pub struct Saved<'a> {
@@ -150,43 +150,64 @@ fn write_links(tx: &Connection, owner: i64, t: &LinkTable, list: &[Link], row_of
     Ok(())
 }
 
-/// The backlog's entries as they stand: the item's row, the entry's row and its rank.
-/// An entry that holds no item, such as a story's, is not this version's to touch.
-fn entries(tx: &Transaction, project: i64) -> Result<Vec<(i64, i64, i64)>, Refusal> {
-    let mut stmt = tx.prepare("SELECT item_id, id, rank FROM backlog_entry WHERE project_id = ?1 AND item_id IS NOT NULL ORDER BY rank, id")?;
-    let found = stmt.query_map(params![project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-    Ok(found.collect::<Result<Vec<_>, _>>()?)
+/// A place in the backlog's order: the type of the record and its row.
+type Place = (&'static str, i64);
+
+/// The types the backlog's order holds; an entry names its record in the column `<type>_id`.
+fn ordered() -> impl Iterator<Item = &'static Kind> {
+    KINDS.iter().filter(|k| k.joins_backlog)
 }
 
-/// Makes the backlog's order `rows`: entries of items it leaves out are deleted, the kept ones share out the ranks they had,
+/// The backlog's entries as they stand: the record's place, the entry's row and its rank.
+/// An entry that holds none of the types, such as one a later version made, is not this version's to touch.
+fn entries(tx: &Connection, project: i64) -> Result<Vec<(Place, i64, i64)>, Refusal> {
+    let kinds: Vec<&Kind> = ordered().collect();
+    let columns: Vec<String> = kinds.iter().map(|k| format!("{}_id", k.name)).collect();
+    let sql = format!("SELECT {}, id, rank FROM backlog_entry WHERE project_id = ?1 ORDER BY rank, id", columns.join(", "));
+    let mut stmt = tx.prepare(&sql)?;
+    let mut found = stmt.query(params![project])?;
+    let mut entries = Vec::new();
+    while let Some(row) = found.next()? {
+        for (at, k) in kinds.iter().enumerate() {
+            if let Some(held) = row.get::<_, Option<i64>>(at)? {
+                entries.push(((k.name, held), row.get(kinds.len())?, row.get(kinds.len() + 1)?));
+                break;
+            }
+        }
+    }
+    Ok(entries)
+}
+
+/// Makes the backlog's order `order`: entries of records it leaves out are deleted, the kept ones share out the ranks they had,
 /// so an unchanged save moves nothing past an entry this version can't read, and the rest go below every rank there is.
-fn write_order(tx: &Transaction, project: i64, rows: &[i64]) -> Result<(), Refusal> {
-    let (kept, gone): (Vec<_>, Vec<_>) = entries(tx, project)?.into_iter().partition(|h| rows.contains(&h.0));
+fn write_order(tx: &Connection, project: i64, order: &[Place]) -> Result<(), Refusal> {
+    let (kept, gone): (Vec<_>, Vec<_>) = entries(tx, project)?.into_iter().partition(|h| order.contains(&h.0));
     for (_, entry, _) in gone {
         tx.execute("DELETE FROM backlog_entry WHERE id = ?1", params![entry])?;
     }
     let mut ranks = kept.iter().map(|h| h.2);
-    for item in rows {
+    for place in order {
         let rank = match ranks.next() {
             Some(rank) => rank,
             None => tx.query_row("SELECT coalesce(max(rank), 0) + 1 FROM backlog_entry WHERE project_id = ?1", params![project], |r| r.get(0))?,
         };
-        match kept.iter().find(|h| h.0 == *item) {
+        match kept.iter().find(|h| h.0 == *place) {
             Some((_, _, held)) if *held == rank => {}
             Some((_, entry, _)) => {
                 tx.execute("UPDATE backlog_entry SET rank = ?2 WHERE id = ?1", params![entry, rank])?;
             }
             None => {
-                tx.execute("INSERT INTO backlog_entry (project_id, rank, item_id) VALUES (?1, ?2, ?3)", params![project, rank, item])?;
+                let sql = format!("INSERT INTO backlog_entry (project_id, rank, {}_id) VALUES (?1, ?2, ?3)", place.0);
+                tx.execute(&sql, params![project, rank, place.1])?;
             }
         }
     }
     Ok(())
 }
 
-/// Puts `item` where the move says, in the order as it stands. `owner` names the field the move came from, for a refusal.
-fn apply(order: &mut Vec<i64>, item: i64, spot: &Spot, row_of: &dyn Fn(&Link) -> Result<i64, Refusal>, owner: &str) -> Result<(), Refusal> {
-    order.retain(|o| *o != item);
+/// Puts `what` where the move says, in the order as it stands. `owner` names the field the move came from, for a refusal.
+fn apply(order: &mut Vec<Place>, what: Place, spot: &records::Spot, row_of: &dyn Fn(&Link) -> Result<Place, Refusal>, owner: &str) -> Result<(), Refusal> {
+    order.retain(|o| *o != what);
     let beside = |l: &Link| -> Result<usize, Refusal> {
         let other = row_of(l)?;
         order.iter().position(|o| *o == other).ok_or_else(|| {
@@ -199,13 +220,13 @@ fn apply(order: &mut Vec<i64>, item: i64, spot: &Spot, row_of: &dyn Fn(&Link) ->
         })
     };
     let at = match spot {
-        Spot::Out => return Ok(()),
-        Spot::Top => 0,
-        Spot::Bottom => order.len(),
-        Spot::Before(l) => beside(l)?,
-        Spot::After(l) => beside(l)? + 1,
+        records::Spot::Out => return Ok(()),
+        records::Spot::Top => 0,
+        records::Spot::Bottom => order.len(),
+        records::Spot::Before(l) => beside(l)?,
+        records::Spot::After(l) => beside(l)? + 1,
     };
-    order.insert(at, item);
+    order.insert(at, what);
     Ok(())
 }
 
@@ -276,20 +297,22 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
         };
         Ok(row(&tx, project, l.kind, n)?.expect("checked before anything is written, and written in the order of the types"))
     };
-    let mut fresh = Vec::new();
+    // the records that join the backlog, with where each was sent, so they go below the order as they were sent
+    let mut fresh: Vec<(usize, Place)> = Vec::new();
     let mut saved = Vec::new();
     for k in &KINDS {
-        for (r, number) in request.iter().zip(&numbers).filter(|(r, _)| r.kind.name == k.name) {
+        for (at, (r, number)) in request.iter().zip(&numbers).enumerate().filter(|(_, (r, _))| r.kind.name == k.name) {
             let Some(n) = number else {
                 continue;
             };
             let written = write(&tx, project, r, *n, &row_of)?;
             saved.push(Saved { record: r, number: *n, row: written });
             if k.joins_backlog && r.number.is_none() {
-                fresh.push(written);
+                fresh.push((at, (k.name, written)));
             }
         }
     }
+    fresh.sort_by_key(|f| f.0);
     // what is kept in other tables comes after every row, since a record may name one that is sent after it
     for s in &saved {
         for (f, held) in &s.record.values {
@@ -305,20 +328,21 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     for keep in KINDS.iter().filter_map(|k| k.hooks.keep) {
         keep(&ctx)?;
     }
-    // an order in the request replaces the order, a new item goes below it, and then the moves are made one after another
-    let mut order: Vec<i64> = entries(&tx, project)?.iter().map(|e| e.0).collect();
+    // an order in the request replaces the order, a new record goes below it, and then the moves are made one after another
+    let place_of = |l: &Link| -> Result<Place, Refusal> { Ok((l.kind.name, row_of(l)?)) };
+    let mut order: Vec<Place> = entries(&tx, project)?.iter().map(|e| e.0).collect();
     for (_, held) in request.iter().flat_map(|r| &r.values) {
         if let Held::Order(links) = held {
-            order = links.iter().map(&row_of).collect::<Result<_, _>>()?;
+            order = links.iter().map(&place_of).collect::<Result<_, _>>()?;
         }
     }
-    let below: Vec<i64> = fresh.into_iter().filter(|f| !order.contains(f)).collect();
+    let below: Vec<Place> = fresh.into_iter().map(|f| f.1).filter(|f| !order.contains(f)).collect();
     order.extend(below);
     for r in &request {
         for (field, held) in &r.values {
             if let Held::Moves(moves) = held {
                 for (what, spot) in moves {
-                    apply(&mut order, row_of(what)?, spot, &row_of, &format!("{} field {}", r.label, field.name))?;
+                    apply(&mut order, place_of(what)?, spot, &place_of, &format!("{} field {}", r.label, field.name))?;
                 }
             }
         }
@@ -399,16 +423,23 @@ fn rows(conn: &Connection, project: i64, k: &Kind, number: Option<i64>) -> Resul
 fn only(held: Option<(&Connection, i64)>, k: &Kind) -> Result<Value, Refusal> {
     let mut record = Map::new();
     for f in k.fields {
-        let Rule::Order(to) = f.rule else {
+        let Rule::Order(of) = f.rule else {
             continue;
         };
-        let of = kind(to).expect("a described type");
+        let of: Vec<&Kind> = of.iter().map(|n| kind(n).expect("a described type")).collect();
         let mut ids = Vec::new();
         if let Some((conn, project)) = held {
-            let sql = format!("SELECT i.number FROM backlog_entry b JOIN {} i ON i.id = b.item_id WHERE b.project_id = ?1 ORDER BY b.rank, b.id", of.name);
+            let numbers: Vec<String> = of.iter().map(|t| format!("(SELECT number FROM {0} WHERE id = b.{0}_id)", t.name)).collect();
+            let sql = format!("SELECT {} FROM backlog_entry b WHERE b.project_id = ?1 ORDER BY b.rank, b.id", numbers.join(", "));
             let mut stmt = conn.prepare(&sql)?;
-            for number in stmt.query_map(params![project], |r| r.get::<_, i64>(0))? {
-                ids.push(of.id_of(number?));
+            let mut found = stmt.query(params![project])?;
+            while let Some(row) = found.next()? {
+                for (at, t) in of.iter().enumerate() {
+                    if let Some(number) = row.get::<_, Option<i64>>(at)? {
+                        ids.push(t.id_of(number));
+                        break;
+                    }
+                }
             }
         }
         record.insert(f.name.to_string(), json!(ids));

@@ -212,24 +212,39 @@ fn link(v: &Value, to: &'static Kind, form: &str) -> Result<Link, String> {
     Ok(Link { kind: to, to: at })
 }
 
+/// An entry of an order or a move: the ID of one of these types, or a place in this request, whose type is settled once the whole request is read.
+fn link_among(v: &Value, of: &[&'static Kind], form: &str) -> Result<Link, String> {
+    let named = v.as_str().and_then(|id| of.iter().find(|k| k.id.as_ref().is_some_and(|f| id.starts_with(f.prefix))));
+    match (v, named) {
+        (Value::String(_), None) => Err(form.to_string()),
+        (_, Some(k)) => link(v, k, form),
+        _ => link(v, of[0], form),
+    }
+}
+
+/// The types of an order's or a move's entries, said as a refusal says them: "an item or a story".
+fn kinds_a(of: &[&Kind]) -> String {
+    of.iter().map(|k| k.a).collect::<Vec<_>>().join(" or ")
+}
+
+fn kinds_of(names: &[&str]) -> Vec<&'static Kind> {
+    names.iter().map(|n| kind(n).expect("a described type")).collect()
+}
+
 /// One change to the order: {"move": X} with one of "to": "top", "bottom" or "out", "before": Y, or "after": Y.
-fn one_move(v: &Value, of: &'static Kind) -> Result<(Link, Spot), String> {
+fn one_move(v: &Value, of: &[&'static Kind]) -> Result<(Link, Spot), String> {
     let form = "must hold move, and one of to (top, bottom or out), before or after";
     let map = v.as_object().filter(|m| m.len() == 2).ok_or(form)?;
-    let what = link(map.get("move").ok_or(form)?, of, form)?;
+    let what = link_among(map.get("move").ok_or(form)?, of, form)?;
     let spot = match (map.get("to").map(Value::as_str), map.get("before"), map.get("after")) {
         (Some(Some("top")), ..) => Spot::Top,
         (Some(Some("bottom")), ..) => Spot::Bottom,
         (Some(Some("out")), ..) => Spot::Out,
-        (None, Some(y), _) => Spot::Before(link(y, of, form)?),
-        (None, _, Some(y)) => Spot::After(link(y, of, form)?),
+        (None, Some(y), _) => Spot::Before(link_among(y, of, form)?),
+        (None, _, Some(y)) => Spot::After(link_among(y, of, form)?),
         _ => return Err(form.to_string()),
     };
     Ok((what, spot))
-}
-
-fn is_story_id(id: &str) -> bool {
-    id.strip_prefix("ST-").is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit()) && !r.is_empty() && !r.starts_with('0'))
 }
 
 /// The value of a field, or None with what is wrong with it added to `wrong`.
@@ -310,39 +325,33 @@ fn held(field: &'static Field, v: &Value, label: &str, wrong: &mut Wrong) -> Opt
             }
             return Some(Held::Links(list));
         }
-        Rule::Order(to) => {
-            let to = kind(to).expect("a described type");
+        Rule::Order(of) => {
+            let of = kinds_of(of);
             let Some(entries) = v.as_array() else {
                 wrong.value(label, field.name, v, "must be a list");
                 return None;
             };
-            let form = format!("must hold {} IDs like {}, or {}", to.name, example_of(to), place_of(to));
+            let names: Vec<&str> = of.iter().map(|k| k.name).collect();
+            let examples: Vec<&str> = of.iter().map(|k| example_of(k)).collect();
+            let form = format!("must hold {} IDs like {}, or {{\"record\": N}} for {} in this request", names.join(" or "), examples.join(" or "), kinds_a(&of));
             let mut order = Vec::new();
             for entry in entries {
-                if let Some(story) = entry.as_str().filter(|s| is_story_id(s)) {
-                    wrong.add(
-                        "unknown-story",
-                        format!("{label} field {} holds {entry}, a story, and this database holds no stories yet", field.name),
-                        format!("take {story} out of the {}, since stories can't be saved here yet", field.name),
-                    );
-                    continue;
-                }
-                match link(entry, to, &form) {
+                match link_among(entry, &of, &form) {
                     Ok(l) => order.push(l),
                     Err(why) => wrong.value(label, field.name, entry, &why),
                 }
             }
             return Some(Held::Order(order));
         }
-        Rule::Moves(to) => {
-            let to = kind(to).expect("a described type");
+        Rule::Moves(of) => {
+            let of = kinds_of(of);
             let Some(entries) = v.as_array() else {
                 wrong.value(label, field.name, v, "must be a list");
                 return None;
             };
             let mut moves = Vec::new();
             for entry in entries {
-                match one_move(entry, to) {
+                match one_move(entry, &of) {
                     Ok(made) => moves.push(made),
                     Err(why) => wrong.value(label, field.name, entry, &why),
                 }
@@ -396,19 +405,58 @@ fn record(at: usize, kind: &'static Kind, v: &Value, wrong: &mut Wrong) -> Recor
     made
 }
 
-/// A place has to hold the type of record the field names; what is wrong comes back to follow "but it".
+/// A place has to hold one of the types of record the field names; what is wrong comes back to follow "but it".
 /// A place whose entry couldn't be read passes, since nobody can say what it would have been.
-fn check_place(slots: &[Option<Record>], place: usize, want: &Kind) -> Result<(), String> {
+fn check_place(slots: &[Option<Record>], place: usize, want: &[&Kind]) -> Result<(), String> {
     let Some(held) = slots.get(place) else {
-        return Err(format!("must name {} in this request, which holds places 0 to {}", want.a, slots.len() - 1));
+        return Err(format!("must name {} in this request, which holds places 0 to {}", kinds_a(want), slots.len() - 1));
     };
     let Some(held) = held else {
         return Ok(());
     };
-    if held.kind.name == want.name {
+    if want.iter().any(|k| k.name == held.kind.name) {
         Ok(())
     } else {
-        Err(format!("must name {}, but records[{place}] holds {}", want.a, held.kind.a))
+        Err(format!("must name {}, but records[{place}] holds {}", kinds_a(want), held.kind.a))
+    }
+}
+
+/// The types of record a field's link may name: the ones its rule says, or the one the link was read as.
+fn wanted(field: &Field, l: &Link) -> Vec<&'static Kind> {
+    match field.rule {
+        Rule::Order(of) | Rule::Moves(of) => kinds_of(of),
+        _ => vec![l.kind],
+    }
+}
+
+/// A place in an order or a move is read as the first type the field names; once every record is read, it is the type of the record there.
+fn settle_places(slots: &mut [Option<Record>]) {
+    let kinds: Vec<Option<&'static Kind>> = slots.iter().map(|s| s.as_ref().map(|r| r.kind)).collect();
+    for r in slots.iter_mut().flatten() {
+        for (field, held) in &mut r.values {
+            let (Rule::Order(of) | Rule::Moves(of)) = field.rule else {
+                continue;
+            };
+            let links: Vec<&mut Link> = match held {
+                Held::Order(order) => order.iter_mut().collect(),
+                Held::Moves(moves) => moves
+                    .iter_mut()
+                    .flat_map(|(what, spot)| match spot {
+                        Spot::Before(other) | Spot::After(other) => vec![what, other],
+                        _ => vec![what],
+                    })
+                    .collect(),
+                _ => continue,
+            };
+            for l in links {
+                if let To::Place(p) = l.to
+                    && let Some(Some(k)) = kinds.get(p)
+                    && of.contains(&k.name)
+                {
+                    l.kind = k;
+                }
+            }
+        }
     }
 }
 
@@ -416,30 +464,33 @@ fn check_place(slots: &[Option<Record>], place: usize, want: &Kind) -> Result<()
 /// and for a new record at a place, that place.
 #[derive(PartialEq)]
 enum Meant {
-    Number(i64),
+    Number(&'static str, i64),
     Place(usize),
 }
 
 /// None for a place whose entry couldn't be read, since nobody can say what it would have been.
 fn meant(slots: &[Option<Record>], link: &Link) -> Option<Meant> {
     match link.to {
-        To::Id(n) => Some(Meant::Number(n)),
-        To::Place(p) => match slots.get(p)?.as_ref()?.number {
-            Some(n) => Some(Meant::Number(n)),
-            None => Some(Meant::Place(p)),
-        },
+        To::Id(n) => Some(Meant::Number(link.kind.name, n)),
+        To::Place(p) => {
+            let held = slots.get(p)?.as_ref()?;
+            match held.number {
+                Some(n) => Some(Meant::Number(held.kind.name, n)),
+                None => Some(Meant::Place(p)),
+            }
+        }
     }
 }
 
 /// An entry can't be moved before or after itself, however its two ends are written.
 fn check_moves(slots: &[Option<Record>], r: &Record, wrong: &mut Wrong) {
-    let placed = |l: &Link| match l.to {
-        To::Id(_) => true,
-        To::Place(p) => check_place(slots, p, l.kind).is_ok(),
-    };
     for (field, held) in &r.values {
         let Held::Moves(moves) = held else {
             continue;
+        };
+        let placed = |l: &Link| match l.to {
+            To::Id(_) => true,
+            To::Place(p) => check_place(slots, p, &wanted(field, l)).is_ok(),
         };
         for (what, spot) in moves {
             let (word, other) = match spot {
@@ -472,7 +523,7 @@ fn check_together(slots: &[Option<Record>], wrong: &mut Wrong) {
         let mut listed = Vec::new();
         for (field, l) in r.links() {
             if let To::Place(p) = l.to
-                && let Err(why) = check_place(slots, p, l.kind)
+                && let Err(why) = check_place(slots, p, &wanted(field, l))
             {
                 wrong.value(&r.label, field.name, &l.shown(), &why);
                 continue;
@@ -541,6 +592,7 @@ pub fn parse_save(input: &str) -> Result<(Vec<Record>, Wrong), Refusal> {
             _ => None,
         });
     }
+    settle_places(&mut slots);
     check_together(&slots, &mut wrong);
     // an entry that couldn't be read always means a refusal, so the save needs only the records that were
     Ok((slots.into_iter().flatten().collect(), wrong))

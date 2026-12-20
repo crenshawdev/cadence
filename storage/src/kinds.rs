@@ -51,10 +51,10 @@ pub enum Rule {
     /// A JSON value the check accepts, or says what is wrong with. Kept whole in its column, or by the type's own code when there is none.
     /// The check also says where the value names another record, as a JSON pointer and the type: those are checked as any link is.
     Doc(fn(&Value) -> Result<Places, String>),
-    /// The whole order of records of this type, kept in a table of its own.
-    Order(&'static str),
+    /// The whole order of records of these types, kept in a table of its own.
+    Order(&'static [&'static str]),
     /// Changes to that order, made to it as it stands when they are saved.
-    Moves(&'static str),
+    Moves(&'static [&'static str]),
 }
 
 pub struct Field {
@@ -92,7 +92,7 @@ pub struct Kind {
     pub id: Option<IdForm>,
     /// A record of this type is of the record of that type with the same number, which has to be saved or sent with it.
     pub of: Option<&'static str>,
-    /// A record of this type sent with no ID goes to the bottom of the backlog.
+    /// A record of this type sent with no ID goes to the bottom of the backlog, and the backlog's order can hold records of this type.
     pub joins_backlog: bool,
     pub fields: &'static [Field],
     pub hooks: Hooks,
@@ -149,7 +149,7 @@ pub static KINDS: [Kind; 6] = [
         a: "a story",
         id: Some(text_id("ST-", 1, 1, "ST-1")),
         of: None,
-        joins_backlog: false,
+        joins_backlog: true,
         fields: &[
             field("delivers", "delivers", Rule::Text),
             field("acceptance", "", Rule::Doc(is_texts)),
@@ -207,7 +207,7 @@ pub static KINDS: [Kind; 6] = [
         id: None,
         of: None,
         joins_backlog: false,
-        fields: &[field("order", "", Rule::Order("item")), field("moves", "", Rule::Moves("item"))],
+        fields: &[field("order", "", Rule::Order(&["item", "story"])), field("moves", "", Rule::Moves(&["item", "story"]))],
         hooks: NO_HOOKS,
     },
 ];
