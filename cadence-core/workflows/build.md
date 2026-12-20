@@ -1,6 +1,6 @@
 <purpose>
 Builds one wave of the sprint `/cad-next` names, written N below. A run either plans
-stories or builds them, commits the sprint's records, reports, and ends.
+stories or builds them, reports, and ends.
 
 Scripts decide what is next and make every write to the records. Act on what they
 answer, never on your own reading of the records. When one answers `ok:false`, print
@@ -27,7 +27,7 @@ On `release-version-unanswered`, a release was cut after this sprint was planned
 it says, and run this call again. On any other `ok:false`, end. When `on_branch` is false, run
 `git switch --no-overwrite-ignore '<branch>'`. The flag matters: without it git writes
 over an ignored local file that the branch tracks. When git refuses, print what it
-said and end with no commit.
+said and end.
 
 Then look for a merge somebody left open:
 
@@ -37,7 +37,7 @@ git rev-parse -q --verify MERGE_HEAD; git diff --name-only --diff-filter=U
 
 When either prints something, say a merge is open on the sprint's branch, list the
 paths, say to settle, stage and commit them and run `/cad-next` again, and end. Don't
-abort it, and commit nothing: a commit would finish it.
+abort it.
 </step>
 
 <step name="wave">
@@ -72,7 +72,7 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]
 The settings:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.triggers.diff.when planning.commit_docs
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.triggers.diff.when
 ```
 </step>
 
@@ -159,7 +159,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story range --id <story>
 On `range-open`, `detail` names another story whose range is open, and a build of it may
 still be running somewhere. Closing it would cut that build short, so say which story
 and ask (`references/seam-ask-user.md`) whether another session is building it. Unless
-the answer is a plain no, build nothing more: say so and end without a commit. On a no,
+the answer is a plain no, build nothing more: say so and end. On a no,
 close that story's range with the form below and the `--expect-first` and
 `--expect-token` the `hint` gives, then open this one again. On any other `ok:false`,
 send nobody: the story stays as it is and the report names it.
@@ -246,24 +246,11 @@ On a stop, the story stays `in-progress` and the report names it.
 
 <step name="records">
 Every run that got past the wave step ends here, except one that was told another
-session is building: that one ends with no commit, because the commit would fall inside
-the other build's open range.
+session is building: that one ends without it, so it closes no range of the other build.
 
 1. Close any range this run opened and didn't close, with the executor step's part 4.
-   If a close is refused, commit nothing, and end naming the story.
-2. Commit the records when `planning.commit_docs` isn't false and no merge is open (the
-   branch step's test). The protected-branch guard applies (`references/git-guard.md`,
-   rail 1):
-
-   ```
-   git add -- .planning/agile/sprints/<N>/ .planning/agile/stories/
-   git commit -m "docs: build sprint <N>" -- .planning/agile/sprints/<N>/ .planning/agile/stories/
-   ```
-
-   With nothing changed there, there is nothing to commit. When git refuses the commit,
-   print what it said and say the records are saved but not committed.
-3. When a plan review in this run had findings fixed in the plan, record them now, as
-   `build-plan.md` says, naming this commit only when it was made.
+   If a close is refused, end naming the story.
+2. Record any plan review of this run that isn't recorded yet, as `build-plan.md` says.
 </step>
 
 <step name="report">
@@ -278,7 +265,7 @@ In this order, leaving out what doesn't apply:
 - Each story left out, with its reason. A held story goes back to be split at the
   sprint's review. When what held it needs no split, say that
   `agile.mjs story unhold --id <story>` lifts the hold once it is fixed.
-- The commit, and that it is safe to `/clear`.
+- That it is safe to `/clear`.
 - What is next: `/cad-next` again. It builds while a story can still be built. When
   every story is done, or only held stories and the ones that build on them are left, it
   opens the sprint's review.

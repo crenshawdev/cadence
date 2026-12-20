@@ -97,8 +97,6 @@ it:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story edit --id <story> --payload <that file>
 ```
 
-**Recording it.** With no finding fixed in the plan, record the review as soon as it
-settles. A fix in the plan reaches git only with the run's records commit, so record
-that one in `build.md`'s records step, right after the commit. Name the commit as each
-fix's `fix_commit`. When no commit was made, name the story's file as `fix_file`.
+**Recording it.** Record the review as soon as it settles. A finding fixed in the plan,
+which no commit holds, names the story's file as `fix_file`.
 </step>

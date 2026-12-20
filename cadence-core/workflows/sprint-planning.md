@@ -55,21 +55,10 @@ and the stories in backlog order:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint add --payload <file>
 ```
 
-On `ok:false`, print `detail` and `hint` and end. `record.number` is the sprint, N. Then,
-unless `planning.commit_docs` is false, commit under the protected-branch guard
-(`references/git-guard.md`, rail 1):
+On `ok:false`, print `detail` and `hint` and end. `record.number` is the sprint, N.
 
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
-git add -- .planning/agile/backlog.json .planning/agile/sprints/
-git commit -m "docs: plan sprint <N>" -- .planning/agile/backlog.json .planning/agile/sprints/
-```
-
-When git refuses, print what it said, and say the sprint is saved but not committed and that
-those two commands commit it.
-
-Report the sprint's number, its stories with their sizes, the commit, and that `/cad-next`
-builds it. The run ends.
+Report the sprint's number, its stories with their sizes, and that `/cad-next` builds it. The
+run ends.
 </step>
 
 </process>

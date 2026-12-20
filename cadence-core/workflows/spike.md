@@ -44,16 +44,6 @@ and check the limit. At the limit, stop and go to the verdict with what you have
 Add to `SPIKE.md` the verdict, the result for each criterion, and what the plan
 should do about it. Delete the throwaway code you made, or say where it is.
 
-## 5. Save it
+## 5. Report
 
-Read `planning.commit_docs` with
-`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs`. Show each `warnings[]` entry once, on `ok:false` too.
-When it is true and `git check-ignore -q <path to SPIKE.md>` finds no rule, apply the
-protected-branch guard (`references/git-guard.md`, rail 1), then:
-
-```
-git add -- <path to SPIKE.md> && git commit -m "docs: spike <slug>" -- <path to SPIKE.md>
-```
-
-Otherwise say in one line that the record stays uncommitted. Report the verdict, the
-evidence for it and the record's path.
+Report the verdict, the evidence for it and the record's path.

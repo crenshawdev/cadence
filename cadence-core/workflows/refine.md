@@ -106,32 +106,12 @@ re-pointed:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" story move --id <story> --to ready
 ```
 
-On any `ok:false`, print `detail` and `hint`, commit what was written, and end.
-</step>
-
-<step name="commit">
-Unless `planning.commit_docs` is false, commit the records under the protected-branch guard
-(`references/git-guard.md`, rail 1). Take only the paths that exist: `sprints/` isn't there
-before the first sprint, and git refuses the whole commit over one missing path. When
-`git status --porcelain -- .planning/agile/backlog.md` prints a line with a `D`, an old list
-was moved into the backlog: run
-`git rm --cached --quiet --ignore-unmatch -- .planning/agile/backlog.md`, and add
-that path to the commit but not to `git add`, which refuses a file that is gone.
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
-git add -- .planning/agile/backlog.json .planning/agile/stories/ .planning/agile/sprints/
-git commit -m "docs: refine the backlog" -- .planning/agile/backlog.json .planning/agile/stories/ .planning/agile/sprints/
-```
-
-When git refuses, print what it said, and say the stories are saved but not committed and
-that those two commands commit them.
+On any `ok:false`, print `detail` and `hint`, and go to the report.
 </step>
 
 <step name="report">
 Run `agile.mjs step` once more. Report each story made ready, with its size, what it
-delivers and its item, then the commit, and the step that call names as the next. The run
-ends.
+delivers and its item, then the step that call names as the next. The run ends.
 </step>
 
 </process>

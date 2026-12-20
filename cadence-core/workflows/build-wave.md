@@ -26,7 +26,7 @@ Take the rows in this order, and within a row the stories in the wave's order.
 
 **A merge that conflicts** is left open. Name the story and the paths in `detail`, say
 that the user settles them, stages and commits them, and runs `/cad-next` again, and
-take no other row. The records step makes no commit while the merge is open.
+take no other row.
 
 **A merge git refused**, by a hook or a setting such as `merge.ff=only`, leaves nothing
 open. Print git's words from `detail` and take no other row. The story's branch stays,
