@@ -3,7 +3,7 @@ mod common;
 
 use serde_json::{Value, json};
 
-use common::{Home, record, refusal, says, worked};
+use common::{Home, record, refusal, says, sprint, worked};
 
 /// Text with quotes, LF and CRLF line breaks, a backslash, a tab and letters that aren't English.
 const TEXT: &str = "He said \"hi\" and left\nSecond line\r\nThird line, CRLF\r\nGrüße, 日本語, ñandú, Ελλάδα\tTab and \\ backslash\n";
@@ -22,10 +22,11 @@ fn epic() -> Value {
 }
 
 impl Home {
-    /// Nothing from a refused request was saved: the good epic sent beside it isn't there, and no note is.
+    /// Nothing from a refused request was saved: the good epic sent beside it isn't there, and no document or sprint is.
     fn holds_nothing(&self) {
         self.lacks_epic("E-02");
-        let all = worked(self.ask(json!([{"kind": "task-note"}, {"kind": "spike-note"}, {"kind": "debug-note"}])));
+        let kinds = ["task-note", "spike-note", "debug-note", "rules", "requirements", "project-note", "sprint"];
+        let all = worked(self.ask(json!(kinds.map(|kind| json!({"kind": kind})))));
         assert_eq!(all, json!([]));
     }
 }
@@ -121,4 +122,142 @@ fn a_debug_note_comes_back_the_same_and_a_note_with_no_name_a_slash_in_it_or_a_b
     assert_eq!(answer["reason"], "invalid-record");
     assert_eq!(h.record("debug-note", json!("kept")), saved);
     h.lacks_epic("E-02");
+}
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// A rule of this sprint's lesson, repeating lesson 1 of sprint 1.
+fn rule(text: &str, sprint: i64, lesson: i64) -> Value {
+    json!({"text": text, "sprint": sprint, "lesson": lesson, "repeats": {"sprint": 1, "lesson": 1}, "commit": COMMIT})
+}
+
+fn planned(number: i64) -> Value {
+    record("sprint", &sprint(json!(number), &[], "planned"))
+}
+
+/// The one record of a type that has no ID, as a read gives it.
+fn only(h: &Home, kind: &str) -> Value {
+    let found = worked(h.ask(json!([{"kind": kind}])));
+    assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+    found[0]["record"].clone()
+}
+
+/// A project's one document of this type holding text: nothing before it is saved, and a second save replaces it.
+fn whole_text(kind: &str) {
+    let h = Home::new(&format!("{kind}-whole"));
+    assert_eq!(worked(h.ask(json!([{"kind": kind}]))), json!([]));
+    let first = json!({"text": format!("# Title\n\n- **STORE-01**: \"quoted\"\r\n- {TEXT}")});
+    assert_eq!(h.save(json!([record(kind, &first)])), json!([null]));
+    assert_eq!(worked(h.ask(json!([{"kind": kind}]))), json!([record(kind, &first)]));
+
+    // a second save replaces it, and a read still gives one
+    let second = json!({"text": ""});
+    assert_eq!(h.save(json!([record(kind, &second)])), json!([null]));
+    assert_eq!(worked(h.ask(json!([{"kind": kind}]))), json!([record(kind, &second)]));
+    // an update that sends no field changes nothing
+    h.save(json!([record(kind, &first)]));
+    h.save(json!([record(kind, &json!({}))]));
+    assert_eq!(only(&h, kind), first);
+
+    // it has no ID to ask for, and it can't be sent twice
+    let answer = refusal(h.ask(json!([{"kind": kind, "id": "x"}])));
+    says(&answer, "detail", &["has no ID"]);
+    let answer = h.refused(json!([record(kind, &first), record(kind, &second)]));
+    says(&answer, "detail", &["twice"]);
+    assert_eq!(worked(h.ask(json!([{"kind": kind}]))), json!([record(kind, &first)]));
+
+    // one that was never saved can't be updated from nothing
+    let other = Home::new(&format!("{kind}-lacks"));
+    says(&other.refused(json!([epic(), record(kind, &json!({}))])), "detail", &["lacks the field text"]);
+    other.holds_nothing();
+}
+
+#[test]
+fn requirements_are_saved_whole_and_a_second_save_replaces_them() {
+    whole_text("requirements");
+}
+
+#[test]
+fn a_project_note_is_saved_whole_and_a_second_save_replaces_it() {
+    whole_text("project-note");
+}
+
+#[test]
+fn rules_come_back_the_same_and_a_second_save_replaces_them() {
+    let h = Home::new("rules-round-trip");
+    assert_eq!(worked(h.ask(json!([{"kind": "rules"}]))), json!([]));
+    let mut nested = rule("Never skip \"the check\"\r\nGrüße, 日本語\n", 2, 3);
+    nested["repo"] = json!("vendor/lib");
+    let mut third = rule("", 3, 1);
+    third["text"] = json!(TEXT);
+    let rules = json!({"rules": [rule("First", 1, 1), nested, third]});
+    h.save(json!([planned(1), planned(2), planned(3)]));
+    assert_eq!(h.save(json!([record("rules", &rules)])), json!([null]));
+    assert_eq!(worked(h.ask(json!([{"kind": "rules"}]))), json!([record("rules", &rules)]));
+
+    // a second save replaces them, and a read still gives one
+    let fewer = json!({"rules": [rule("Only", 2, 1)]});
+    h.save(json!([record("rules", &fewer)]));
+    assert_eq!(worked(h.ask(json!([{"kind": "rules"}]))), json!([record("rules", &fewer)]));
+    let none = json!({"rules": []});
+    h.save(json!([record("rules", &none)]));
+    assert_eq!(only(&h, "rules"), none);
+
+    // the sprint of a rule and the sprint it repeats may be sent in the same request, by their places
+    let other = Home::new("rules-by-place");
+    let mut placed = rule("By place", 1, 1);
+    placed["sprint"] = json!({"record": 1});
+    placed["repeats"] = json!({"sprint": {"record": 2}, "lesson": 4});
+    assert_eq!(other.save(json!([record("rules", &json!({"rules": [placed]})), planned(5), planned(6)])), json!([null, 5, 6]));
+    let mut read = rule("By place", 5, 1);
+    read["repeats"] = json!({"sprint": 6, "lesson": 4});
+    assert_eq!(only(&other, "rules"), json!({"rules": [read]}));
+}
+
+#[test]
+fn rules_that_name_no_sprint_a_second_rule_for_one_lesson_or_no_text_are_refused_and_nothing_is_saved() {
+    let h = Home::new("rules-refused");
+    let one = json!({"rules": [rule("First", 1, 1)]});
+    let answer = h.refused(json!([epic(), record("rules", &one)]));
+    assert_eq!(answer["reason"], "unknown-sprint");
+    says(&answer, "detail", &["the standing rules", "rules", "\"1\""]);
+    says(&answer, "hint", &["nothing from this call was saved"]);
+    h.holds_nothing();
+
+    // the sprint the rule repeats has to be there as well
+    h.save(json!([planned(2)]));
+    let mut lonely = rule("Lonely", 2, 1);
+    lonely["repeats"] = json!({"sprint": 7, "lesson": 1});
+    let answer = h.refused(json!([epic(), record("rules", &json!({"rules": [lonely]}))]));
+    assert_eq!(answer["reason"], "unknown-sprint");
+    says(&answer, "detail", &["\"7\""]);
+
+    h.save(json!([planned(1)]));
+    let mut no_text = rule("   ", 1, 1);
+    no_text["text"] = json!("  \n ");
+    for (what, rules, said) in [
+        ("a second rule for the same sprint and lesson", vec![rule("A", 1, 1), rule("B", 1, 1)], "rule 2 is a second one for sprint 1 lesson 1"),
+        ("a rule with no text", vec![rule("A", 1, 1), no_text], "must hold text in rule 2"),
+        ("a lesson of 0", vec![rule("A", 1, 0)], "lesson that is a whole number from 1"),
+        ("a short commit", vec![json!({"text": "A", "sprint": 1, "lesson": 1, "repeats": {"sprint": 1, "lesson": 1}, "commit": "abc123"})], "full commit ID"),
+        ("no commit", vec![json!({"text": "A", "sprint": 1, "lesson": 1, "repeats": {"sprint": 1, "lesson": 1}})], "rule 1 doesn't"),
+        ("a repo that climbs out", vec![json!({"text": "A", "sprint": 1, "lesson": 1, "repeats": {"sprint": 1, "lesson": 1}, "commit": COMMIT, "repo": "../x"})], "directory"),
+        ("an extra field", vec![json!({"text": "A", "sprint": 1, "lesson": 1, "repeats": {"sprint": 1, "lesson": 1}, "commit": COMMIT, "more": 1})], "rule 1 doesn't"),
+        ("a repeats link with an extra field", vec![json!({"text": "A", "sprint": 1, "lesson": 1, "repeats": {"sprint": 1, "lesson": 1, "x": 1}, "commit": COMMIT})], "link to the lesson it repeats"),
+    ] {
+        let answer = h.refused(json!([epic(), record("rules", &json!({"rules": rules}))]));
+        assert_eq!(answer["reason"], "invalid-record", "{what}: {answer}");
+        says(&answer, "detail", &[said]);
+        says(&answer, "hint", &["nothing from this call was saved"]);
+        h.lacks_epic("E-02");
+        assert_eq!(worked(h.ask(json!([{"kind": "rules"}]))), json!([]), "{what}");
+    }
+    // a list that isn't one
+    let answer = h.refused(json!([epic(), record("rules", &json!({"rules": "all of them"}))]));
+    says(&answer, "detail", &["must be a list of rules"]);
+
+    // refused beside rules that were saved, they stay as they were
+    h.save(json!([record("rules", &one)]));
+    h.refused(json!([epic(), record("rules", &json!({"rules": [rule("A", 1, 1), rule("B", 1, 1)]}))]));
+    assert_eq!(only(&h, "rules"), one);
 }

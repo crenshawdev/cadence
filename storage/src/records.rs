@@ -53,7 +53,7 @@ pub struct Record {
     pub kind: &'static Kind,
     /// How a refusal names this record.
     pub label: String,
-    /// The ID the request spelled out, or None for a new record.
+    /// The ID the request spelled out, or None for a new record; the empty name for the one record of a type kept in a table that has no ID.
     pub key: Option<Key>,
     pub values: Vec<(&'static Field, Held)>,
     /// The fields it wasn't sent with: fine for a record that is already saved, refused for one that isn't.
@@ -408,6 +408,9 @@ fn record(at: usize, kind: &'static Kind, v: &Value, wrong: &mut Wrong) -> Recor
         _ => format!("records[{at}], {}", kind.a),
     };
     let mut made = Record { kind, label, key: None, values: Vec::new(), missing: Vec::new() };
+    if kind.id.is_none() && kind.table.is_some() {
+        made.key = Some(Key::Name(String::new()));
+    }
     let fields: Vec<&str> = kind.fields.iter().map(|f| f.name).collect();
     let mut allowed = fields.clone();
     if kind.id.is_some() {

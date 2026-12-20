@@ -140,9 +140,11 @@ const FILES: Rule = Rule::ListOf(is_repo_path, "must be a list of repository-rel
 
 /// What a task, a spike and a debugging session each keep: the files of the folder they have today.
 const NOTE: &[Field] = &[field("files", "body", Rule::Doc(document::is_files))];
+/// What a project has one of: the text of a file, kept whole.
+const WHOLE_TEXT: &[Field] = &[field("text", "body", Rule::Text)];
 
 /// In the order they are written: a type comes after the ones it points to.
-pub static KINDS: [Kind; 9] = [
+pub static KINDS: [Kind; 12] = [
     Kind {
         name: "epic",
         table: own("epic"),
@@ -277,6 +279,18 @@ pub static KINDS: [Kind; 9] = [
         fields: NOTE,
         hooks: NO_HOOKS,
     },
+    Kind {
+        name: "rules",
+        table: document(),
+        a: "the standing rules",
+        id: None,
+        of: None,
+        joins_backlog: false,
+        fields: &[field("rules", "body", Rule::Doc(document::is_rules))],
+        hooks: NO_HOOKS,
+    },
+    Kind { name: "requirements", table: document(), a: "the requirements", id: None, of: None, joins_backlog: false, fields: WHOLE_TEXT, hooks: NO_HOOKS },
+    Kind { name: "project-note", table: document(), a: "the project note", id: None, of: None, joins_backlog: false, fields: WHOLE_TEXT, hooks: NO_HOOKS },
 ];
 
 pub fn kind(name: &str) -> Option<&'static Kind> {
@@ -357,6 +371,16 @@ fn is_done_when(v: &Value) -> Result<Places, String> {
     Ok(places)
 }
 
+/// The position of a lesson in a retrospective: a whole number from 1.
+pub fn is_lesson(v: &Value) -> bool {
+    v.as_u64().is_some_and(|n| (1..=MAX_NUMBER as u64).contains(&n))
+}
+
+/// A `repeats` link to a lesson of a sprint, `{sprint, lesson}`; the sprint is a link, which the type's rules check as any other.
+pub fn is_repeats(v: &Value) -> bool {
+    v.as_object().is_some_and(|o| o.len() == 2 && o.contains_key("sprint")) && v.get("lesson").is_some_and(is_lesson)
+}
+
 /// A retrospective's `change_next`: each entry a line of text, the item made from it, and at most a link to the lesson it repeats.
 fn is_change_next(v: &Value) -> Result<Places, String> {
     let shape = "must be a list of {line, item}, a line of text and the item made from it, and at most the repeats link, {sprint, lesson}";
@@ -371,8 +395,7 @@ fn is_change_next(v: &Value) -> Result<Places, String> {
         }
         places.push((format!("/{at}/item"), "item"));
         if let Some(repeats) = entry.get("repeats") {
-            let lesson = repeats.get("lesson").and_then(Value::as_u64).filter(|n| (1..=MAX_NUMBER as u64).contains(n));
-            if repeats.as_object().is_none_or(|o| o.len() != 2 || !o.contains_key("sprint")) || lesson.is_none() {
+            if !is_repeats(repeats) {
                 return Err(shape.to_string());
             }
             places.push((format!("/{at}/repeats/sprint"), "sprint"));
@@ -384,12 +407,12 @@ fn is_change_next(v: &Value) -> Result<Places, String> {
 const OBJECT_ID_LENGTHS: [usize; 2] = [40, 64];
 
 /// A full git object ID: 40 hex characters, or 64 under sha256.
-fn is_object_id(v: &Value) -> bool {
+pub fn is_object_id(v: &Value) -> bool {
     v.as_str().is_some_and(|id| OBJECT_ID_LENGTHS.contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// A nested repository's directory as a range names it: forward-slashed segments, none empty, `.` or `..`.
-fn is_repo_dir(v: &Value) -> bool {
+pub fn is_repo_dir(v: &Value) -> bool {
     v.as_str().is_some_and(|dir| dir.split('/').all(|s| !s.is_empty() && s != "." && s != ".."))
 }
 

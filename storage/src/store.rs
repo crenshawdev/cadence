@@ -274,7 +274,7 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     let mut keys: Vec<Option<Key>> = Vec::new();
     for r in &request {
         let key = match (&r.kind.id, &r.key) {
-            (None, _) => None,
+            (None, key) => key.clone(),
             (_, Some(key)) => Some(key.clone()),
             _ => {
                 let name = r.kind.name;
@@ -381,7 +381,8 @@ fn json_of(text: &str, what: &str) -> Result<Value, Refusal> {
 
 /// The key a row holds in this column, as this type has it; None when the column is empty.
 fn key_at(row: &rusqlite::Row, at: usize, k: &Kind) -> rusqlite::Result<Option<Key>> {
-    if k.id.as_ref().is_some_and(|form| form.named) {
+    // a type with no ID has its one record under the empty name
+    if k.id.as_ref().is_none_or(|form| form.named) {
         Ok(row.get::<_, Option<String>>(at)?.map(Key::Name))
     } else {
         Ok(row.get::<_, Option<i64>>(at)?.map(Key::Number))
@@ -412,11 +413,12 @@ fn rows(conn: &Connection, project: i64, k: &Kind, key: Option<&Key>) -> Result<
     let mut records = Vec::new();
     while let Some(row) = found.next()? {
         let key = key_at(row, 0, k)?.expect("a record's key is never empty");
-        let id = k.id_of(&key);
+        let what = k.id.as_ref().map_or(k.name.to_string(), |_| format!("{} {}", k.name, k.id_of(&key)));
         let row_id: i64 = row.get(1)?;
         let mut record = Map::new();
-        let form = k.id.as_ref().expect("a type with an ID");
-        record.insert(form.field.to_string(), k.id_value(&key));
+        if let Some(form) = &k.id {
+            record.insert(form.field.to_string(), k.id_value(&key));
+        }
         let mut at = 1;
         for f in k.fields {
             if let Rule::Links(to, table) = &f.rule {
@@ -443,7 +445,7 @@ fn rows(conn: &Connection, project: i64, k: &Kind, key: Option<&Key>) -> Result<
                     key_at(row, at, to)?.map_or(json!(""), |key| to.id_value(&key))
                 }
                 Rule::Flag => json!(row.get::<_, i64>(at)? != 0),
-                Rule::ListOf(..) | Rule::Doc(_) => json_of(&row.get::<_, String>(at)?, &format!("{} {id}", k.name))?,
+                Rule::ListOf(..) | Rule::Doc(_) => json_of(&row.get::<_, String>(at)?, &what)?,
                 _ => json!(row.get::<_, Option<String>>(at)?.unwrap_or_default()),
             };
             record.insert(f.name.to_string(), value);
