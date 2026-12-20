@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use crate::Refusal;
 use crate::records::MAX_NUMBER;
 use crate::store::Ctx;
-use crate::{sprint, story};
+use crate::{document, sprint, story};
 
 /// How an ID of a type is written: the prefix, the least digits, the first number and an example, and which field of a record holds it.
 pub struct IdForm {
@@ -18,16 +18,42 @@ pub struct IdForm {
     pub bare: bool,
     /// The program gives out new numbers; for a type that doesn't, a record is always sent with its number.
     pub given: bool,
+    /// A name that follows the rule of a version git takes as a tag, not a number; the program never gives one out.
+    pub named: bool,
 }
 
 /// An ID written as text, such as ST-1, in the field `id`, with new ones given out.
 const fn text_id(prefix: &'static str, digits: usize, first: i64, example: &'static str) -> IdForm {
-    IdForm { prefix, digits, first, example, field: "id", bare: false, given: true }
+    IdForm { prefix, digits, first, example, field: "id", bare: false, given: true, named: false }
 }
 
 /// An ID that is a plain number, held in `field`.
 const fn number_id(field: &'static str, given: bool) -> IdForm {
-    IdForm { prefix: "", digits: 1, first: 1, example: "1", field, bare: true, given }
+    IdForm { prefix: "", digits: 1, first: 1, example: "1", field, bare: true, given, named: false }
+}
+
+/// An ID that is a name, held in `field`; a record is always sent with its name.
+const fn name_id(field: &'static str, example: &'static str) -> IdForm {
+    IdForm { prefix: "", digits: 1, first: 0, example, field, bare: false, given: false, named: true }
+}
+
+/// The table that holds the rows of a type.
+pub struct Table {
+    pub name: &'static str,
+    /// The column that holds a record's number or name.
+    pub key: &'static str,
+    /// Types that share the table are told apart by its column `kind`, which holds the type's name.
+    pub shared: bool,
+}
+
+/// A table of a type's own, with its records' numbers in the column `number`.
+const fn own(name: &'static str) -> Option<Table> {
+    Some(Table { name, key: "number", shared: false })
+}
+
+/// The table `document`, shared by the types that are a name and some text.
+const fn document() -> Option<Table> {
+    Some(Table { name: "document", key: "name", shared: true })
 }
 
 /// The table that holds a list of links in order: one row for each entry, `owner` being the record and `target` the one it names.
@@ -65,7 +91,7 @@ pub struct Field {
 }
 
 /// Where a JSON value names another record: a JSON pointer and the type.
-type Places = Vec<(String, &'static str)>;
+pub type Places = Vec<(String, &'static str)>;
 type Keep = fn(&Ctx) -> Result<(), Refusal>;
 type Fill = fn(&Connection, i64, &mut Map<String, Value>) -> Result<(), Refusal>;
 type Past = fn(&Connection, i64) -> Result<Value, Refusal>;
@@ -88,6 +114,8 @@ pub struct Kind {
     pub name: &'static str,
     /// How a refusal says it: "an epic".
     pub a: &'static str,
+    /// The table that holds its rows; none for a type kept in the tables of its fields, as the backlog's order is.
+    pub table: Option<Table>,
     /// None for a type that has one record and no ID.
     pub id: Option<IdForm>,
     /// A record of this type is of the record of that type with the same number, which has to be saved or sent with it.
@@ -110,10 +138,14 @@ const STORY_BUILDS_ON: Rule = Rule::Links("story", LinkTable { table: "story_nee
 const SPRINT_STORIES: Rule = Rule::Links("story", LinkTable { table: "sprint_story", owner: "sprint_id", target: "story_id" });
 const FILES: Rule = Rule::ListOf(is_repo_path, "must be a list of repository-relative paths");
 
+/// What a task, a spike and a debugging session each keep: the files of the folder they have today.
+const NOTE: &[Field] = &[field("files", "body", Rule::Doc(document::is_files))];
+
 /// In the order they are written: a type comes after the ones it points to.
-pub static KINDS: [Kind; 6] = [
+pub static KINDS: [Kind; 9] = [
     Kind {
         name: "epic",
+        table: own("epic"),
         a: "an epic",
         id: Some(text_id("E-", 2, 0, "E-02")),
         of: None,
@@ -130,6 +162,7 @@ pub static KINDS: [Kind; 6] = [
     },
     Kind {
         name: "item",
+        table: own("item"),
         a: "an item",
         id: Some(text_id("BL-", 1, 1, "BL-1")),
         of: None,
@@ -146,6 +179,7 @@ pub static KINDS: [Kind; 6] = [
     },
     Kind {
         name: "story",
+        table: own("story"),
         a: "a story",
         id: Some(text_id("ST-", 1, 1, "ST-1")),
         of: None,
@@ -173,6 +207,7 @@ pub static KINDS: [Kind; 6] = [
     },
     Kind {
         name: "sprint",
+        table: own("sprint"),
         a: "a sprint",
         id: Some(number_id("number", true)),
         of: None,
@@ -189,6 +224,7 @@ pub static KINDS: [Kind; 6] = [
     },
     Kind {
         name: "retro",
+        table: own("retro"),
         a: "a retrospective",
         id: Some(number_id("sprint", false)),
         of: Some("sprint"),
@@ -203,6 +239,7 @@ pub static KINDS: [Kind; 6] = [
     },
     Kind {
         name: "backlog",
+        table: None,
         a: "the backlog",
         id: None,
         of: None,
@@ -210,10 +247,51 @@ pub static KINDS: [Kind; 6] = [
         fields: &[field("order", "", Rule::Order(&["item", "story"])), field("moves", "", Rule::Moves(&["item", "story"]))],
         hooks: NO_HOOKS,
     },
+    Kind {
+        name: "task-note",
+        table: document(),
+        a: "a task note",
+        id: Some(name_id("name", "E-01-1")),
+        of: None,
+        joins_backlog: false,
+        fields: NOTE,
+        hooks: NO_HOOKS,
+    },
+    Kind {
+        name: "spike-note",
+        table: document(),
+        a: "a spike note",
+        id: Some(name_id("name", "auth-spike")),
+        of: None,
+        joins_backlog: false,
+        fields: NOTE,
+        hooks: NO_HOOKS,
+    },
+    Kind {
+        name: "debug-note",
+        table: document(),
+        a: "a debug note",
+        id: Some(name_id("name", "login-bug")),
+        of: None,
+        joins_backlog: false,
+        fields: NOTE,
+        hooks: NO_HOOKS,
+    },
 ];
 
 pub fn kind(name: &str) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.name == name)
+}
+
+impl Kind {
+    pub fn table(&self) -> &Table {
+        self.table.as_ref().expect("a type kept in a table")
+    }
+
+    /// What narrows its table to this type's rows: types that share a table are told apart by `kind`.
+    pub fn mine(&self) -> String {
+        if self.table().shared { format!(" AND kind = '{}'", self.name) } else { String::new() }
+    }
 }
 
 /// A requirement ID as the scripts spell one: PREFIX-N with a prefix of 2 to 8 capitals and digits holding a capital, or #N.
@@ -240,7 +318,7 @@ fn is_decision(v: &Value) -> bool {
 }
 
 /// A path a record names is inside the repository: not rooted, no `..` step, no control character.
-fn is_repo_path(v: &Value) -> bool {
+pub fn is_repo_path(v: &Value) -> bool {
     let Some(p) = v.as_str() else {
         return false;
     };

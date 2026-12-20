@@ -105,7 +105,7 @@ fn show(tx: &Connection, build: i64, story: i64, text: &str, judged: bool) -> Re
 }
 
 fn history_changed(s: &Saved, detail: String) -> Refusal {
-    let id = kind("story").expect("a described type").id_of(s.number);
+    let id = kind("story").expect("a described type").id_of(&s.key);
     Refusal::new(
         "history-changed",
         format!("{id}: {detail}"),
@@ -128,7 +128,7 @@ fn sprint_of_new_try(ctx: &Ctx, s: &Saved) -> Result<i64, Refusal> {
         )
         .optional()?;
     found.ok_or_else(|| {
-        let id = kind("story").expect("a described type").id_of(s.number);
+        let id = kind("story").expect("a described type").id_of(&s.key);
         Refusal::new(
             "no-sprint",
             format!("{id} holds a build, and no sprint lists {id}, so there is no sprint the build is in"),
@@ -150,7 +150,7 @@ fn wrong_sprint(ctx: &Ctx, s: &Saved, open: &Open) -> Result<(), Refusal> {
     let Some(now) = now else {
         return Ok(());
     };
-    let id = kind("story").expect("a described type").id_of(s.number);
+    let id = kind("story").expect("a described type").id_of(&s.key);
     Err(Refusal::new(
         "build-open",
         format!("{id} has an open build from sprint {}, and sprint {now}, which isn't closed, lists it now, so the build sent would go into the old one", open.sprint),

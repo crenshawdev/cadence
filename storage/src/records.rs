@@ -11,9 +11,16 @@ pub const NOTHING_SAVED: &str = "nothing from this call was saved";
 
 pub const NOTHING_CHANGED: &str = "nothing was changed";
 
+/// What a record is known by: the number of a type whose IDs are numbers, or the name of one known by a name.
+#[derive(Clone, PartialEq)]
+pub enum Key {
+    Number(i64),
+    Name(String),
+}
+
 /// Where a record names another one: by its ID, or by its place in the request, counted from 0.
 pub enum To {
-    Id(i64),
+    Id(Key),
     Place(usize),
 }
 
@@ -47,7 +54,7 @@ pub struct Record {
     /// How a refusal names this record.
     pub label: String,
     /// The ID the request spelled out, or None for a new record.
-    pub number: Option<i64>,
+    pub key: Option<Key>,
     pub values: Vec<(&'static Field, Held)>,
     /// The fields it wasn't sent with: fine for a record that is already saved, refused for one that isn't.
     pub missing: Vec<&'static str>,
@@ -77,40 +84,59 @@ impl Record {
 
 impl Link {
     pub fn shown(&self) -> Value {
-        match self.to {
-            To::Id(n) => self.kind.id_value(n),
+        match &self.to {
+            To::Id(key) => self.kind.id_value(key),
             To::Place(p) => json!({"record": p}),
         }
     }
 }
 
 impl Kind {
-    pub fn id_of(&self, number: i64) -> String {
-        let form = self.id.as_ref().expect("only a numbered type has IDs");
-        format!("{}{number:0width$}", form.prefix, width = form.digits)
-    }
-
-    /// An ID as a record holds it: text, or a plain number for a type whose IDs are numbers.
-    pub fn id_value(&self, number: i64) -> Value {
-        match &self.id {
-            Some(form) if form.bare => json!(number),
-            _ => json!(self.id_of(number)),
+    /// An ID as text: the prefix and the number, or the name as it is.
+    pub fn id_of(&self, key: &Key) -> String {
+        match key {
+            Key::Name(name) => name.clone(),
+            Key::Number(number) => {
+                let form = self.id.as_ref().expect("only a numbered type has IDs");
+                format!("{}{number:0width$}", form.prefix, width = form.digits)
+            }
         }
     }
 
-    /// How a refusal says what an ID of this type must be: "a sprint number like 1", "an epic ID like E-02".
-    pub fn id_form(&self) -> String {
-        let form = self.id.as_ref().expect("only a numbered type has IDs");
-        format!("{} {} like {}", self.a, if form.bare { "number" } else { "ID" }, form.example)
+    /// An ID as a record holds it: text, or a plain number for a type whose IDs are numbers.
+    pub fn id_value(&self, key: &Key) -> Value {
+        match (&self.id, key) {
+            (Some(form), Key::Number(number)) if form.bare => json!(number),
+            _ => json!(self.id_of(key)),
+        }
     }
 
-    /// The number an ID carries, or what is wrong with it, said to follow "but it": the form, a number too large to count exactly,
+    /// How a refusal says what an ID of this type must be: "a sprint number like 1", "an epic ID like E-02", "a release version like 7.0.0".
+    pub fn id_form(&self) -> String {
+        let form = self.id.as_ref().expect("only a numbered type has IDs");
+        let word = if form.bare {
+            "number"
+        } else if form.named {
+            form.field
+        } else {
+            "ID"
+        };
+        format!("{} {word} like {}", self.a, form.example)
+    }
+
+    /// The key an ID carries, or what is wrong with it, said to follow "but it": the form, a number too large to count exactly,
     /// or a spelling that would read back as different text (E-001 reads back as E-01).
-    pub fn number_of(&self, id: &Value) -> Result<i64, String> {
+    pub fn key_of(&self, id: &Value) -> Result<Key, String> {
         let Some(form) = &self.id else {
             return Err(format!("can't be given: {} has no ID", self.a));
         };
         let wrong_form = || format!("must be {}", self.id_form());
+        if form.named {
+            return match id.as_str().filter(|name| is_name(name)) {
+                Some(name) => Ok(Key::Name(name.to_string())),
+                None => Err(format!("{}: 1 to 64 letters, digits, . _ + or -, starting with a letter or digit, holding no .. and not ending in . or .lock", wrong_form())),
+            };
+        }
         let digits = if form.bare {
             id.as_u64().map(|n| n.to_string())
         } else {
@@ -125,13 +151,19 @@ impl Kind {
         if n < form.first {
             return Err(wrong_form());
         }
-        let canonical = self.id_of(n);
+        let canonical = self.id_of(&Key::Number(n));
         if form.bare || id.as_str() == Some(&canonical) {
-            Ok(n)
+            Ok(Key::Number(n))
         } else {
             Err(format!("would read back as {canonical}, so it must be written {canonical}"))
         }
     }
+}
+
+/// A name is a folder name and a tag, so it holds nothing a path or git would read as more, nor what git refuses in a tag: the rule of `tagSafeVersion`.
+fn is_name(name: &str) -> bool {
+    let first = name.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric());
+    first && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b)) && !name.contains("..") && !name.ends_with('.') && !name.ends_with(".lock")
 }
 
 /// Everything found wrong, so one refusal names it all.
@@ -201,8 +233,8 @@ fn object<'a>(v: &'a Value, what: &str, required: &[&str], optional: &[&str], wr
 /// Whether the place holds the right type of record is checked once the whole request is read.
 fn link(v: &Value, to: &'static Kind, form: &str) -> Result<Link, String> {
     let at = match v {
-        Value::String(_) => To::Id(to.number_of(v)?),
-        Value::Number(_) if to.id.as_ref().is_some_and(|f| f.bare) => To::Id(to.number_of(v)?),
+        Value::String(_) => To::Id(to.key_of(v)?),
+        Value::Number(_) if to.id.as_ref().is_some_and(|f| f.bare) => To::Id(to.key_of(v)?),
         Value::Object(m) => match (m.len(), m.get("record").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok())) {
             (1, Some(place)) => To::Place(place),
             _ => return Err("must be {\"record\": N}, N being the place of a record in this request, a whole number counted from 0".to_string()),
@@ -368,14 +400,14 @@ fn record(at: usize, kind: &'static Kind, v: &Value, wrong: &mut Wrong) -> Recor
     // a number it is about to get is never used, because after a refusal nobody has it
     let id_field = kind.id.as_ref().map_or("id", |form| form.field);
     let id = v.as_object().map(|m| m.get(id_field));
-    let spelled = id.flatten().and_then(|given| kind.number_of(given).ok());
+    let spelled = id.flatten().and_then(|given| kind.key_of(given).ok());
     let label = match (&kind.id, id, spelled) {
         (None, ..) => kind.a.to_string(),
-        (_, _, Some(n)) => format!("{} {}", kind.name, kind.id_of(n)),
+        (_, _, Some(key)) => format!("{} {}", kind.name, kind.id_of(&key)),
         (_, Some(None), _) => format!("records[{at}], a new {}", kind.name),
         _ => format!("records[{at}], {}", kind.a),
     };
-    let mut made = Record { kind, label, number: None, values: Vec::new(), missing: Vec::new() };
+    let mut made = Record { kind, label, key: None, values: Vec::new(), missing: Vec::new() };
     let fields: Vec<&str> = kind.fields.iter().map(|f| f.name).collect();
     let mut allowed = fields.clone();
     if kind.id.is_some() {
@@ -392,8 +424,8 @@ fn record(at: usize, kind: &'static Kind, v: &Value, wrong: &mut Wrong) -> Recor
     }
     made.missing = kind.fields.iter().map(|f| f.name).filter(|n| !map.contains_key(*n)).collect();
     if let Some(id) = map.get(id_field) {
-        match kind.number_of(id) {
-            Ok(n) => made.number = Some(n),
+        match kind.key_of(id) {
+            Ok(key) => made.key = Some(key),
             Err(why) => wrong.value(&made.label, id_field, id, &why),
         }
     }
@@ -464,19 +496,19 @@ fn settle_places(slots: &mut [Option<Record>]) {
 /// and for a new record at a place, that place.
 #[derive(PartialEq)]
 enum Meant {
-    Number(&'static str, i64),
+    Key(&'static str, Key),
     Place(usize),
 }
 
 /// None for a place whose entry couldn't be read, since nobody can say what it would have been.
 fn meant(slots: &[Option<Record>], link: &Link) -> Option<Meant> {
-    match link.to {
-        To::Id(n) => Some(Meant::Number(link.kind.name, n)),
+    match &link.to {
+        To::Id(key) => Some(Meant::Key(link.kind.name, key.clone())),
         To::Place(p) => {
-            let held = slots.get(p)?.as_ref()?;
-            match held.number {
-                Some(n) => Some(Meant::Number(held.kind.name, n)),
-                None => Some(Meant::Place(p)),
+            let held = slots.get(*p)?.as_ref()?;
+            match &held.key {
+                Some(key) => Some(Meant::Key(held.kind.name, key.clone())),
+                None => Some(Meant::Place(*p)),
             }
         }
     }
@@ -516,8 +548,8 @@ fn check_together(slots: &[Option<Record>], wrong: &mut Wrong) {
         let Some(r) = slot else {
             continue;
         };
-        let same = |e: &Record| e.kind.name == r.kind.name && e.number == r.number;
-        if (r.number.is_some() || r.kind.id.is_none()) && slots[..at].iter().flatten().any(same) {
+        let same = |e: &Record| e.kind.name == r.kind.name && e.key == r.key;
+        if (r.key.is_some() || r.kind.id.is_none()) && slots[..at].iter().flatten().any(same) {
             wrong.add("invalid-record", format!("the request holds {} twice", r.label), format!("send {} once", r.label));
         }
         let mut listed = Vec::new();
@@ -561,10 +593,10 @@ fn check_again(slots: &[Option<Record>], r: &Record, wrong: &mut Wrong) {
             if let To::Place(p) = l.to
                 && let Some(Some(there)) = slots.get(p)
                 && there.kind.name == l.kind.name
-                && let Some(n) = there.number
+                && let Some(key) = &there.key
                 && let Some(at) = spelled.pointer_mut(pointer)
             {
-                *at = l.kind.id_value(n);
+                *at = l.kind.id_value(key);
                 changed = true;
             }
         }
@@ -625,10 +657,10 @@ pub fn parse_save(input: &str) -> Result<(Vec<Record>, Wrong), Refusal> {
     Ok((slots.into_iter().flatten().collect(), wrong))
 }
 
-/// What a read asks for: a type, the number of one record or None for all of them, and whether its past is wanted too.
+/// What a read asks for: a type, the key of one record or None for all of them, and whether its past is wanted too.
 pub struct Ask {
     pub kind: &'static Kind,
-    pub number: Option<i64>,
+    pub key: Option<Key>,
     pub history: bool,
 }
 
@@ -662,11 +694,11 @@ pub fn parse_read(input: &str) -> Result<Vec<Ask>, Refusal> {
             );
         }
         let Some(id) = map.get("id") else {
-            asked.push(Ask { kind: k, number: None, history });
+            asked.push(Ask { kind: k, key: None, history });
             continue;
         };
-        match k.number_of(id) {
-            Ok(n) => asked.push(Ask { kind: k, number: Some(n), history }),
+        match k.key_of(id) {
+            Ok(key) => asked.push(Ask { kind: k, key: Some(key), history }),
             Err(why) => wrong.value(&place, "id", id, &why),
         }
     }

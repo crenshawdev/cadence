@@ -1,36 +1,11 @@
 // Starts the built program as a separate process, with HOME and USERPROFILE set to a fresh folder, so nothing here touches the real ~/.claude
 mod common;
 
-use std::path::PathBuf;
-
 use serde_json::{Value, json};
 
-use common::{Home, Run, item, record, refusal, retro, says, sprint, story, worked};
+use common::{Home, item, record, refusal, retro, says, sprint, story, worked};
 
 impl Home {
-    fn project(&self) -> PathBuf {
-        self.folder("project")
-    }
-
-    /// A save that works; gives back the ID of each record.
-    fn save(&self, records: Value) -> Value {
-        self.save_in(&self.project(), records)
-    }
-
-    /// A save the program refuses; gives back the refusal.
-    fn refused(&self, records: Value) -> Value {
-        refusal(self.run_in(&self.project(), &["save"], &json!({"records": records}).to_string()))
-    }
-
-    fn ask(&self, asked: Value) -> Run {
-        self.read_in(&self.project(), asked)
-    }
-
-    /// The record of this type with this ID, as a read gives it.
-    fn record(&self, kind: &str, id: Value) -> Value {
-        worked(self.ask(json!([{"kind": kind, "id": id}])))[0]["record"].clone()
-    }
-
     /// Nothing from a refused request was saved: no sprint, no retrospective, no story, no item.
     fn holds_nothing(&self) {
         let all = worked(self.ask(json!([{"kind": "sprint"}, {"kind": "retro"}, {"kind": "story"}, {"kind": "item"}])));

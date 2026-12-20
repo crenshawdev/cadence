@@ -1,35 +1,11 @@
 // Starts the built program as a separate process, with HOME and USERPROFILE set to a fresh folder, so nothing here touches the real ~/.claude
 mod common;
 
-use std::path::PathBuf;
-
 use serde_json::{Value, json};
 
-use common::{Home, Run, record, refusal, retro, says, sprint, story, worked};
+use common::{Home, record, refusal, retro, says, sprint, story, worked};
 
 impl Home {
-    fn project(&self) -> PathBuf {
-        self.folder("project")
-    }
-
-    fn run(&self, args: &[&str], stdin: &str) -> Run {
-        self.run_in(&self.project(), args, stdin)
-    }
-
-    /// A save that works; gives back the ID of each record.
-    fn save(&self, records: Value) -> Value {
-        self.save_in(&self.project(), records)
-    }
-
-    /// A save the program refuses; gives back the refusal.
-    fn refused(&self, records: Value) -> Value {
-        refusal(self.run(&["save"], &json!({"records": records}).to_string()))
-    }
-
-    fn ask(&self, asked: Value) -> Run {
-        self.read_in(&self.project(), asked)
-    }
-
     /// The story as a read gives it.
     fn story(&self, id: &str) -> Value {
         worked(self.ask(json!([{"kind": "story", "id": id}])))[0]["record"].clone()

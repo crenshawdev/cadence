@@ -138,6 +138,15 @@ CREATE TABLE IF NOT EXISTS check_line (
   UNIQUE (build_check_id, acceptance_line_id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS check_line_acceptance ON check_line (acceptance_line_id);
+-- the types that are a name and some text share this table, told apart by `kind`; `body` holds the text, or the list of files as JSON, or the rules as JSON
+CREATE TABLE IF NOT EXISTS document (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  body TEXT NOT NULL,
+  UNIQUE (project_id, kind, name)
+) STRICT;
 -- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
 CREATE TABLE IF NOT EXISTS counter (
   project_id INTEGER NOT NULL REFERENCES project(id),

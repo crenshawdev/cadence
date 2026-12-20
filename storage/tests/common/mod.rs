@@ -74,6 +74,41 @@ impl Home {
         self.run_in(dir, &["read"], &json!({"records": asked}).to_string())
     }
 
+    /// The folder a test's project lives in.
+    pub fn project(&self) -> PathBuf {
+        self.folder("project")
+    }
+
+    /// Runs the program in the project folder.
+    pub fn run(&self, args: &[&str], stdin: &str) -> Run {
+        self.run_in(&self.project(), args, stdin)
+    }
+
+    /// A save that works; gives back the ID of each record, null for one with none.
+    pub fn save(&self, records: Value) -> Value {
+        self.save_in(&self.project(), records)
+    }
+
+    /// A save the program refuses; gives back the refusal.
+    pub fn refused(&self, records: Value) -> Value {
+        refusal(self.run(&["save"], &json!({"records": records}).to_string()))
+    }
+
+    /// A read, whatever comes back.
+    pub fn ask(&self, asked: Value) -> Run {
+        self.read_in(&self.project(), asked)
+    }
+
+    /// The record of this type with this ID, as a read gives it.
+    pub fn record(&self, kind: &str, id: Value) -> Value {
+        worked(self.ask(json!([{"kind": kind, "id": id}])))[0]["record"].clone()
+    }
+
+    /// The epic isn't saved: asking for it is refused.
+    pub fn lacks_epic(&self, id: &str) {
+        assert_eq!(refusal(self.ask_epic_in(&self.project(), id))["reason"], "no-record");
+    }
+
     /// Asks for the epic with this ID, whatever comes back.
     pub fn ask_epic_in(&self, dir: &Path, id: &str) -> Run {
         self.read_in(dir, json!([{"kind": "epic", "id": id}]))

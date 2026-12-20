@@ -2,39 +2,19 @@
 mod common;
 
 use std::fs;
-use std::path::PathBuf;
 
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use common::{Home, Run, refusal, says, story};
+use common::{Home, refusal, says, story};
 
 impl Home {
-    fn project(&self) -> PathBuf {
-        self.folder("project")
-    }
-
-    /// Runs the program in the project folder.
-    fn run(&self, args: &[&str], stdin: &str) -> Run {
-        self.run_in(&self.project(), args, stdin)
-    }
-
-    /// A save that works; gives back the ID of each record, null for the backlog.
-    fn save(&self, records: Value) -> Value {
-        self.save_in(&self.project(), records)
-    }
-
     fn epic(&self, id: &str) -> Value {
         self.epic_in(&self.project(), id)
     }
 
     fn backlog(&self) -> Value {
         self.backlog_in(&self.project())
-    }
-
-    /// The epic isn't saved: asking for it is refused.
-    fn lacks_epic(&self, id: &str) {
-        assert_eq!(refusal(self.ask_epic_in(&self.project(), id))["reason"], "no-record");
     }
 }
 
@@ -196,11 +176,6 @@ fn bad_arguments_and_input_that_is_not_json_are_refused_whole() {
 }
 
 impl Home {
-    /// A save the program refuses; gives back the refusal.
-    fn refused(&self, records: Value) -> Value {
-        refusal(self.run(&["save"], &json!({"records": records}).to_string()))
-    }
-
     /// Nothing was saved: the epic isn't there and the backlog is empty.
     fn holds_nothing(&self, epic: &str) {
         self.lacks_epic(epic);
