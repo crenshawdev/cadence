@@ -1,33 +1,88 @@
 // kinds.rs - what each type of record is: its name, its ID, its fields and what it points to; a new type is added here
-use serde_json::Value;
+use rusqlite::Connection;
+use serde_json::{Map, Value};
 
-/// How an ID of a type is written: the prefix, the least digits, the first number and an example.
+use crate::Refusal;
+use crate::records::MAX_NUMBER;
+use crate::store::Ctx;
+use crate::{sprint, story};
+
+/// How an ID of a type is written: the prefix, the least digits, the first number and an example, and which field of a record holds it.
 pub struct IdForm {
     pub prefix: &'static str,
     pub digits: usize,
     pub first: i64,
     pub example: &'static str,
+    pub field: &'static str,
+    /// A plain JSON number, not text with a prefix.
+    pub bare: bool,
+    /// The program gives out new numbers; for a type that doesn't, a record is always sent with its number.
+    pub given: bool,
+}
+
+/// An ID written as text, such as ST-1, in the field `id`, with new ones given out.
+const fn text_id(prefix: &'static str, digits: usize, first: i64, example: &'static str) -> IdForm {
+    IdForm { prefix, digits, first, example, field: "id", bare: false, given: true }
+}
+
+/// An ID that is a plain number, held in `field`.
+const fn number_id(field: &'static str, given: bool) -> IdForm {
+    IdForm { prefix: "", digits: 1, first: 1, example: "1", field, bare: true, given }
+}
+
+/// The table that holds a list of links in order: one row for each entry, `owner` being the record and `target` the one it names.
+pub struct LinkTable {
+    pub table: &'static str,
+    pub owner: &'static str,
+    pub target: &'static str,
 }
 
 pub enum Rule {
     Text,
+    /// True or false, kept as 0 or 1.
+    Flag,
     OneOf(&'static [&'static str]),
     /// A list whose every entry passes the check; the text says what a failing entry must be.
     ListOf(fn(&Value) -> bool, &'static str),
     /// Points to one record of this type, or is empty.
     Link(&'static str),
-    /// The whole order of records of this type, kept in a table of its own.
-    Order(&'static str),
+    /// A list of links to records of this type: no entry twice, kept in order in a table of its own.
+    Links(&'static str, LinkTable),
+    /// A JSON value the check accepts, or says what is wrong with. Kept whole in its column, or by the type's own code when there is none.
+    /// The check also says where the value names another record, as a JSON pointer and the type: those are checked as any link is.
+    Doc(fn(&Value) -> Result<Places, String>),
+    /// The whole order of records of these types, kept in a table of its own.
+    Order(&'static [&'static str]),
     /// Changes to that order, made to it as it stands when they are saved.
-    Moves(&'static str),
+    Moves(&'static [&'static str]),
 }
 
 pub struct Field {
     pub name: &'static str,
-    /// The column that holds it; none for a field that is kept in a table of its own.
+    /// The column that holds it; none for a field that is kept in a table of its own or by the type's own code.
     pub column: &'static str,
     pub rule: Rule,
 }
+
+/// Where a JSON value names another record: a JSON pointer and the type.
+type Places = Vec<(String, &'static str)>;
+type Keep = fn(&Ctx) -> Result<(), Refusal>;
+type Fill = fn(&Connection, i64, &mut Map<String, Value>) -> Result<(), Refusal>;
+type Past = fn(&Connection, i64) -> Result<Value, Refusal>;
+
+/// What a type needs beyond plain columns, each step run by the one save and the one read.
+pub struct Hooks {
+    /// After every row and every list is written, before any `keep`: refuses a save the lists make wrong.
+    pub check: Option<Keep>,
+    /// After every row and every list is written: writes what the type keeps in tables of its own.
+    pub keep: Option<Keep>,
+    /// Puts the fields the type keeps in tables of its own into a record being read; the row is the record's.
+    pub read: Option<Fill>,
+    /// What the type keeps of its past, for a read that asks for it.
+    pub history: Option<Past>,
+}
+
+const NO_HOOKS: Hooks = Hooks { check: None, keep: None, read: None, history: None };
 
 pub struct Kind {
     pub name: &'static str,
@@ -35,9 +90,12 @@ pub struct Kind {
     pub a: &'static str,
     /// None for a type that has one record and no ID.
     pub id: Option<IdForm>,
-    /// A record of this type sent with no ID goes to the bottom of the backlog.
+    /// A record of this type is of the record of that type with the same number, which has to be saved or sent with it.
+    pub of: Option<&'static str>,
+    /// A record of this type sent with no ID goes to the bottom of the backlog, and the backlog's order can hold records of this type.
     pub joins_backlog: bool,
     pub fields: &'static [Field],
+    pub hooks: Hooks,
 }
 
 const fn field(name: &'static str, column: &'static str, rule: Rule) -> Field {
@@ -48,12 +106,17 @@ const REQUIREMENTS: Rule = Rule::ListOf(is_requirement, "must be a requirement I
 const DECISIONS: Rule = Rule::ListOf(is_decision, "must be a list of decisions, each holding exactly id, title, kind and text as text");
 const TEXTS: Rule = Rule::ListOf(Value::is_string, "must be a list of text");
 
+const STORY_BUILDS_ON: Rule = Rule::Links("story", LinkTable { table: "story_need", owner: "story_id", target: "needs_story_id" });
+const SPRINT_STORIES: Rule = Rule::Links("story", LinkTable { table: "sprint_story", owner: "sprint_id", target: "story_id" });
+const FILES: Rule = Rule::ListOf(is_repo_path, "must be a list of repository-relative paths");
+
 /// In the order they are written: a type comes after the ones it points to.
-pub static KINDS: [Kind; 3] = [
+pub static KINDS: [Kind; 6] = [
     Kind {
         name: "epic",
         a: "an epic",
-        id: Some(IdForm { prefix: "E-", digits: 2, first: 0, example: "E-02" }),
+        id: Some(text_id("E-", 2, 0, "E-02")),
+        of: None,
         joins_backlog: false,
         fields: &[
             field("name", "name", Rule::Text),
@@ -63,11 +126,13 @@ pub static KINDS: [Kind; 3] = [
             field("spine_decisions", "decisions", DECISIONS),
             field("source", "source", Rule::Text),
         ],
+        hooks: NO_HOOKS,
     },
     Kind {
         name: "item",
         a: "an item",
-        id: Some(IdForm { prefix: "BL-", digits: 1, first: 1, example: "BL-1" }),
+        id: Some(text_id("BL-", 1, 1, "BL-1")),
+        of: None,
         joins_backlog: true,
         fields: &[
             field("name", "name", Rule::Text),
@@ -77,13 +142,73 @@ pub static KINDS: [Kind; 3] = [
             field("requirements", "requirements", REQUIREMENTS),
             field("spine_decisions", "decisions", DECISIONS),
         ],
+        hooks: NO_HOOKS,
+    },
+    Kind {
+        name: "story",
+        a: "a story",
+        id: Some(text_id("ST-", 1, 1, "ST-1")),
+        of: None,
+        joins_backlog: true,
+        fields: &[
+            field("delivers", "delivers", Rule::Text),
+            field("acceptance", "", Rule::Doc(is_texts)),
+            field("files", "files", FILES),
+            field("builds_on", "", STORY_BUILDS_ON),
+            field("epic", "epic_id", Rule::Link("epic")),
+            field("size", "size", Rule::OneOf(&["", "S", "M", "L"])),
+            field("item", "item_id", Rule::Link("item")),
+            field("plan", "plan", Rule::Text),
+            field("planned", "planned", Rule::Flag),
+            field("status", "status", Rule::OneOf(&["backlog", "ready", "in-progress", "review", "done"])),
+            field("held", "held", Rule::Text),
+            field("requirements", "requirements", REQUIREMENTS),
+            // read from the story's tries at a build, so none of them is a column of the story
+            field("range", "", Rule::Doc(is_ranges)),
+            field("no_commit", "", Rule::Flag),
+            field("result", "", Rule::Text),
+            field("went_back", "", Rule::Doc(is_went_back)),
+        ],
+        hooks: Hooks { check: None, keep: Some(story::keep), read: Some(story::read), history: Some(story::history) },
+    },
+    Kind {
+        name: "sprint",
+        a: "a sprint",
+        id: Some(number_id("number", true)),
+        of: None,
+        joins_backlog: false,
+        fields: &[
+            field("epic", "epic_id", Rule::Link("epic")),
+            field("stories", "", SPRINT_STORIES),
+            field("status", "status", Rule::OneOf(&["planned", "building", "in-review", "closed"])),
+            field("review", "review", Rule::OneOf(&["", "accepted", "sent-back"])),
+            field("branch", "branch", Rule::Text),
+            field("done_when", "done_when", Rule::Doc(is_done_when)),
+        ],
+        hooks: Hooks { check: Some(sprint::check), ..NO_HOOKS },
+    },
+    Kind {
+        name: "retro",
+        a: "a retrospective",
+        id: Some(number_id("sprint", false)),
+        of: Some("sprint"),
+        joins_backlog: false,
+        fields: &[
+            field("evidence", "evidence", Rule::Doc(is_object)),
+            field("went_well", "went_well", TEXTS),
+            field("do_better", "do_better", TEXTS),
+            field("change_next", "change_next", Rule::Doc(is_change_next)),
+        ],
+        hooks: NO_HOOKS,
     },
     Kind {
         name: "backlog",
         a: "the backlog",
         id: None,
+        of: None,
         joins_backlog: false,
-        fields: &[field("order", "", Rule::Order("item")), field("moves", "", Rule::Moves("item"))],
+        fields: &[field("order", "", Rule::Order(&["item", "story"])), field("moves", "", Rule::Moves(&["item", "story"]))],
+        hooks: NO_HOOKS,
     },
 ];
 
@@ -112,4 +237,137 @@ fn is_requirement(v: &Value) -> bool {
 fn is_decision(v: &Value) -> bool {
     const FIELDS: [&str; 4] = ["id", "title", "kind", "text"];
     v.as_object().is_some_and(|d| d.len() == FIELDS.len() && FIELDS.iter().all(|k| d.get(*k).is_some_and(Value::is_string)))
+}
+
+/// A path a record names is inside the repository: not rooted, no `..` step, no control character.
+fn is_repo_path(v: &Value) -> bool {
+    let Some(p) = v.as_str() else {
+        return false;
+    };
+    let drive = p.as_bytes().get(1) == Some(&b':') && p.as_bytes()[0].is_ascii_alphabetic();
+    let rooted = p.starts_with(['/', '\\']) || drive;
+    !p.is_empty() && !rooted && !p.chars().any(|c| c < ' ') && !p.split(['/', '\\']).any(|s| s == "..")
+}
+
+fn is_texts(v: &Value) -> Result<Places, String> {
+    match v.as_array() {
+        Some(entries) if entries.iter().all(Value::is_string) => Ok(Vec::new()),
+        _ => Err("must be a list of text".to_string()),
+    }
+}
+
+fn is_object(v: &Value) -> Result<Places, String> {
+    if v.is_object() { Ok(Vec::new()) } else { Err("must be a JSON object".to_string()) }
+}
+
+/// A sprint's `done_when`: one {item, lines} for each item, no item twice, the lines as text.
+fn is_done_when(v: &Value) -> Result<Places, String> {
+    let shape = "must be a list of {item, lines}, an item ID like BL-1 and its lines as text";
+    let entries = v.as_array().ok_or(shape)?;
+    let mut places = Vec::new();
+    for (at, e) in entries.iter().enumerate() {
+        let lines = e.get("lines").and_then(Value::as_array);
+        if e.as_object().is_none_or(|o| o.len() != 2 || !o.contains_key("item")) || !lines.is_some_and(|l| l.iter().all(Value::is_string)) {
+            return Err(shape.to_string());
+        }
+        places.push((format!("/{at}/item"), "item"));
+    }
+    let items: Vec<&Value> = entries.iter().map(|e| &e["item"]).collect();
+    if items.iter().enumerate().any(|(at, i)| items[..at].contains(i)) {
+        return Err("names an item twice".to_string());
+    }
+    Ok(places)
+}
+
+/// A retrospective's `change_next`: each entry a line of text, the item made from it, and at most a link to the lesson it repeats.
+fn is_change_next(v: &Value) -> Result<Places, String> {
+    let shape = "must be a list of {line, item}, a line of text and the item made from it, and at most the repeats link, {sprint, lesson}";
+    let entries = v.as_array().ok_or(shape)?;
+    let mut places = Vec::new();
+    for (at, e) in entries.iter().enumerate() {
+        let Some(entry) = e.as_object().filter(|o| o.contains_key("item") && o.keys().all(|k| ["line", "item", "repeats"].contains(&k.as_str()))) else {
+            return Err(shape.to_string());
+        };
+        if entry.get("line").and_then(Value::as_str).is_none_or(|l| l.trim().is_empty()) {
+            return Err(shape.to_string());
+        }
+        places.push((format!("/{at}/item"), "item"));
+        if let Some(repeats) = entry.get("repeats") {
+            let lesson = repeats.get("lesson").and_then(Value::as_u64).filter(|n| (1..=MAX_NUMBER as u64).contains(n));
+            if repeats.as_object().is_none_or(|o| o.len() != 2 || !o.contains_key("sprint")) || lesson.is_none() {
+                return Err(shape.to_string());
+            }
+            places.push((format!("/{at}/repeats/sprint"), "sprint"));
+        }
+    }
+    Ok(places)
+}
+
+const OBJECT_ID_LENGTHS: [usize; 2] = [40, 64];
+
+/// A full git object ID: 40 hex characters, or 64 under sha256.
+fn is_object_id(v: &Value) -> bool {
+    v.as_str().is_some_and(|id| OBJECT_ID_LENGTHS.contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A nested repository's directory as a range names it: forward-slashed segments, none empty, `.` or `..`.
+fn is_repo_dir(v: &Value) -> bool {
+    v.as_str().is_some_and(|dir| dir.split('/').all(|s| !s.is_empty() && s != "." && s != ".."))
+}
+
+/// A story's list of commit ranges: each `{first, last}` of two full commit IDs, an open range (empty `last`) only at the list's end and one for each
+/// repository at most, an open range perhaps holding a `token` of 16 hex characters, and a nested repository's entry also its `repo` directory.
+fn is_ranges(v: &Value) -> Result<Places, String> {
+    let shape = "must be a list of {first, last}, two commit IDs each, and a nested repository's entry also its repo directory";
+    let ids = "must hold full commit IDs (40 or 64 hex characters), and only the ranges at its end may be open";
+    let mut open: Vec<Option<&Value>> = Vec::new();
+    for e in v.as_array().ok_or(shape)? {
+        let Some(entry) = e.as_object() else {
+            return Err(shape.to_string());
+        };
+        let (token, repo) = (entry.get("token"), entry.get("repo"));
+        let wanted = 2 + usize::from(token.is_some()) + usize::from(repo.is_some());
+        if entry.len() != wanted || !entry.contains_key("first") || !entry.contains_key("last") {
+            return Err(shape.to_string());
+        }
+        if repo.is_some_and(|r| !is_repo_dir(r)) {
+            return Err("must name a repository by its directory, forward-slashed with no empty, . or .. segment".to_string());
+        }
+        let (first, last) = (&entry["first"], &entry["last"]);
+        let hex16 = |t: &Value| t.as_str().is_some_and(|t| t.len() == 16 && t.bytes().all(|b| b.is_ascii_hexdigit()));
+        if token.is_some_and(|t| last != "" || !hex16(t)) {
+            return Err("must hold a token of 16 hex characters only on its open range".to_string());
+        }
+        if !is_object_id(first) {
+            return Err("must hold full commit IDs (40 or 64 hex characters), and a range has a first".to_string());
+        }
+        if last == "" {
+            if open.contains(&repo) {
+                return Err("must hold at most one open range for each repository".to_string());
+            }
+            open.push(repo);
+        } else if !is_object_id(last) || !open.is_empty() {
+            return Err(ids.to_string());
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// A story's `went_back`: one `{sprint, range, no_commit, result}` for each time a send-back cleared a build off the story.
+fn is_went_back(v: &Value) -> Result<Places, String> {
+    let shape = "must be a list of {sprint, range, no_commit, result}";
+    let mut places = Vec::new();
+    for (at, e) in v.as_array().ok_or(shape)?.iter().enumerate() {
+        let Some(entry) = e.as_object().filter(|o| o.len() == 4 && ["sprint", "range", "no_commit", "result"].iter().all(|k| o.contains_key(*k))) else {
+            return Err(shape.to_string());
+        };
+        if let Err(bad) = is_ranges(&entry["range"]) {
+            return Err(format!("{shape}, and an entry's range {bad}"));
+        }
+        if !entry["no_commit"].is_boolean() || !entry["result"].is_string() {
+            return Err(format!("{shape}, and an entry's no_commit must be true or false and its result text"));
+        }
+        places.push((format!("/{at}/sprint"), "sprint"));
+    }
+    Ok(places)
 }

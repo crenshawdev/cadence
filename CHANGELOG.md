@@ -11,11 +11,11 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 ### Added
 
 - **Cadence's repository now holds the source of the storage program.** It is a Rust program in `storage/` that saves and
-  reads epics, backlog items and the backlog's order in one SQLite database. Each release now carries a zip of the
-  plugin with the program built for Linux (x86_64 and arm64), Mac (Intel and Apple silicon) and Windows (x86_64), and
-  `cadence-core/bin/storage.mjs` starts the copy that fits the machine, so nothing is compiled or downloaded on the
-  user's machine. A release isn't published when one of the five copies fails to build or start. Nothing in Cadence
-  uses the program yet.
+  reads epics, backlog items, stories, sprints, retrospectives and the backlog's order in one SQLite database. Each
+  release now carries a zip of the plugin with the program built for Linux (x86_64 and arm64), Mac (Intel and Apple
+  silicon) and Windows (x86_64), and `cadence-core/bin/storage.mjs` starts the copy that fits the machine, so nothing is
+  compiled or downloaded on the user's machine. A release isn't published when one of the five copies fails to build or
+  start. Nothing in Cadence uses the program yet.
 - **The storage program knows a project by its main folder.** A command run in a git worktree uses the main checkout's
   records, so side-by-side builds share one set of them, and a folder it doesn't know is never matched by name, history
   or remote. When a folder isn't known and a known project's folder is gone, it refuses with the question whether this
@@ -24,9 +24,16 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 - **The storage program has one save and one read for every type of record.** Each type is described once, and the save
   and the read work from that description. An update sends only the fields that changed, and a record that isn't saved
   yet has to be whole. One error names everything missing, extra or wrong in a request, and nothing is saved. The
-  backlog's order is changed by moves (an item to the top, the bottom or out, or before or after another item), made to
-  the order as it stands, so an item another session added meanwhile stays in it. `read` takes the types and IDs it is
-  asked for on stdin and answers in the shape the save takes.
+  backlog's order holds items and stories together and is changed by moves (an item or a story to the top, the bottom
+  or out, or before or after another), made to the order as it stands, so a record another session added meanwhile stays
+  in it. `read` takes the types and IDs it is asked for on stdin and answers in the shape the save takes.
+- **The storage program saves stories, sprints and retrospectives, and keeps what happened to a story.** They are saved
+  in the shape Cadence's files hold today and read back the same. Past checks, tries at a build and acceptance lines are
+  kept, and `read` with `"history": true` gives them beside the record. A changed acceptance line becomes the next
+  version and the old one stays, a check is kept whole with its time and the versions of the lines it judged, and a story
+  sent back and built again has both tries. A story that builds on one that isn't saved, one that two sprints which
+  aren't closed both list, and a status word that isn't allowed are each refused, and nothing from that request is saved.
+  A new story goes to the bottom of the backlog's order, as a new item does.
 - **The storage program's database can be in another folder.** One setting in your own settings file, `database.folder`,
   names it, and it can be on another drive. The program stops and says so when that folder isn't there, and never starts
   an empty database somewhere else. A project's settings can't set it. Moving an existing database is up to you: close

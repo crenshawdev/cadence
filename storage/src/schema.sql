@@ -1,6 +1,6 @@
 -- Follows .planning/drafts/storage-design/schema.sql, with only the tables and columns the program uses so far.
 -- Every statement is IF NOT EXISTS: a save runs this inside its transaction, over a database that may hold more than this.
--- backlog_entry.item_id stays nullable: a later version adds a story column beside it, and SQLite can't relax a NOT NULL.
+-- backlog_entry holds one record of any type the order takes, in the column of its type; an entry with none of them is left alone, since a later version may add a type.
 CREATE TABLE IF NOT EXISTS project (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   folder TEXT NOT NULL UNIQUE
@@ -34,9 +34,110 @@ CREATE TABLE IF NOT EXISTS backlog_entry (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   project_id INTEGER NOT NULL REFERENCES project(id),
   rank INTEGER NOT NULL,
-  item_id INTEGER UNIQUE REFERENCES item(id)
+  item_id INTEGER UNIQUE REFERENCES item(id),
+  story_id INTEGER UNIQUE REFERENCES story(id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS backlog_entry_order ON backlog_entry (project_id, rank);
+CREATE TABLE IF NOT EXISTS story (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  epic_id INTEGER REFERENCES epic(id),
+  item_id INTEGER REFERENCES item(id),
+  status TEXT NOT NULL CHECK (status IN ('backlog','ready','in-progress','review','done')),
+  size TEXT NOT NULL CHECK (size IN ('','S','M','L')),
+  held TEXT NOT NULL,
+  planned INTEGER NOT NULL CHECK (planned IN (0,1)),
+  delivers TEXT NOT NULL,
+  plan TEXT NOT NULL,
+  files TEXT NOT NULL CHECK (json_valid(files)),
+  requirements TEXT NOT NULL CHECK (json_valid(requirements)),
+  UNIQUE (project_id, number)
+) STRICT;
+CREATE INDEX IF NOT EXISTS story_epic ON story (epic_id);
+CREATE INDEX IF NOT EXISTS story_item ON story (item_id);
+-- what a story builds on, in the order it was sent
+CREATE TABLE IF NOT EXISTS story_need (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  story_id INTEGER NOT NULL REFERENCES story(id),
+  position INTEGER NOT NULL,
+  needs_story_id INTEGER NOT NULL REFERENCES story(id),
+  UNIQUE (story_id, needs_story_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS story_need_needs ON story_need (needs_story_id);
+-- one row for each version of each acceptance line: a changed line is retired and its new text is the next version, so no row is ever rewritten or deleted
+CREATE TABLE IF NOT EXISTS acceptance_line (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  story_id INTEGER NOT NULL REFERENCES story(id),
+  position INTEGER NOT NULL,
+  version INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  retired_at TEXT,
+  UNIQUE (story_id, position, version)
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS acceptance_line_in_use ON acceptance_line (story_id, position) WHERE retired_at IS NULL;
+CREATE TABLE IF NOT EXISTS sprint (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  epic_id INTEGER REFERENCES epic(id),
+  status TEXT NOT NULL CHECK (status IN ('planned','building','in-review','closed')),
+  review TEXT NOT NULL CHECK (review IN ('','accepted','sent-back')),
+  branch TEXT NOT NULL,
+  done_when TEXT NOT NULL CHECK (json_valid(done_when)),
+  UNIQUE (project_id, number)
+) STRICT;
+CREATE INDEX IF NOT EXISTS sprint_epic ON sprint (epic_id);
+-- the stories a sprint lists, in the order it was sent
+CREATE TABLE IF NOT EXISTS sprint_story (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sprint_id INTEGER NOT NULL REFERENCES sprint(id),
+  position INTEGER NOT NULL,
+  story_id INTEGER NOT NULL REFERENCES story(id),
+  UNIQUE (sprint_id, story_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS sprint_story_story ON sprint_story (story_id);
+-- a retrospective has the number of its sprint, which is how the two are joined
+CREATE TABLE IF NOT EXISTS retro (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  evidence TEXT NOT NULL CHECK (json_valid(evidence)),
+  went_well TEXT NOT NULL CHECK (json_valid(went_well)),
+  do_better TEXT NOT NULL CHECK (json_valid(do_better)),
+  change_next TEXT NOT NULL CHECK (json_valid(change_next)),
+  UNIQUE (project_id, number),
+  FOREIGN KEY (project_id, number) REFERENCES sprint (project_id, number)
+) STRICT;
+-- one row for each try at building a story; the one that is still open has no outcome, and a story has at most one
+CREATE TABLE IF NOT EXISTS build (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  story_id INTEGER NOT NULL REFERENCES story(id),
+  sprint_id INTEGER NOT NULL REFERENCES sprint(id),
+  range TEXT NOT NULL CHECK (json_valid(range)),
+  no_commit INTEGER NOT NULL CHECK (no_commit IN (0,1)),
+  shown INTEGER NOT NULL CHECK (shown IN (0,1)),
+  outcome TEXT CHECK (outcome IN ('sent-back','dropped'))
+) STRICT;
+CREATE INDEX IF NOT EXISTS build_story ON build (story_id);
+CREATE INDEX IF NOT EXISTS build_sprint ON build (sprint_id);
+CREATE UNIQUE INDEX IF NOT EXISTS build_one_open ON build (story_id) WHERE outcome IS NULL;
+-- every check of a try, kept whole as sent, and never rewritten
+CREATE TABLE IF NOT EXISTS build_check (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  build_id INTEGER NOT NULL REFERENCES build(id),
+  at TEXT NOT NULL,
+  result TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS build_check_build ON build_check (build_id);
+-- the versions of the acceptance lines a check judged
+CREATE TABLE IF NOT EXISTS check_line (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  build_check_id INTEGER NOT NULL REFERENCES build_check(id),
+  acceptance_line_id INTEGER NOT NULL REFERENCES acceptance_line(id),
+  UNIQUE (build_check_id, acceptance_line_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS check_line_acceptance ON check_line (acceptance_line_id);
 -- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
 CREATE TABLE IF NOT EXISTS counter (
   project_id INTEGER NOT NULL REFERENCES project(id),
