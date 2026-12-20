@@ -34,7 +34,10 @@ pub enum Spot {
 /// A field's value once it passed its rule.
 pub enum Held {
     Text(String),
+    Flag(bool),
     Link(Option<Link>),
+    Links(Vec<Link>),
+    Doc(Value),
     Order(Vec<Link>),
     Moves(Vec<(Link, Spot)>),
 }
@@ -56,7 +59,7 @@ impl Record {
         self.values.iter().flat_map(|(field, held)| {
             let links: Vec<&Link> = match held {
                 Held::Link(link) => link.iter().collect(),
-                Held::Order(order) => order.iter().collect(),
+                Held::Links(list) | Held::Order(list) => list.iter().collect(),
                 Held::Moves(moves) => moves
                     .iter()
                     .flat_map(|(what, spot)| match spot {
@@ -64,7 +67,7 @@ impl Record {
                         _ => vec![what],
                     })
                     .collect(),
-                Held::Text(_) => Vec::new(),
+                Held::Text(_) | Held::Flag(_) | Held::Doc(_) => Vec::new(),
             };
             links.into_iter().map(move |link| (*field, link))
         })
@@ -218,6 +221,14 @@ fn held(field: &'static Field, v: &Value, label: &str, wrong: &mut Wrong) -> Opt
             Some(text) => return Some(Held::Text(text.to_string())),
             None => wrong.value(label, field.name, v, "must be text"),
         },
+        Rule::Flag => match v.as_bool() {
+            Some(flag) => return Some(Held::Flag(flag)),
+            None => wrong.value(label, field.name, v, "must be true or false"),
+        },
+        Rule::Doc(check) => match check(v) {
+            Ok(()) => return Some(Held::Doc(v.clone())),
+            Err(must) => wrong.value(label, field.name, v, &must),
+        },
         Rule::OneOf(words) => match v.as_str().filter(|s| words.contains(s)) {
             Some(word) => return Some(Held::Text(word.to_string())),
             None => wrong.value(label, field.name, v, &format!("must be one of {}", words.join(", "))),
@@ -245,6 +256,22 @@ fn held(field: &'static Field, v: &Value, label: &str, wrong: &mut Wrong) -> Opt
                 Ok(l) => return Some(Held::Link(Some(l))),
                 Err(why) => wrong.value(label, field.name, v, &why),
             }
+        }
+        Rule::Links(to, _) => {
+            let to = kind(to).expect("a described type");
+            let Some(entries) = v.as_array() else {
+                wrong.value(label, field.name, v, "must be a list");
+                return None;
+            };
+            let form = format!("must hold {} IDs like {}, or {}", to.name, example_of(to), place_of(to));
+            let mut list = Vec::new();
+            for entry in entries {
+                match link(entry, to, &form) {
+                    Ok(l) => list.push(l),
+                    Err(why) => wrong.value(label, field.name, entry, &why),
+                }
+            }
+            return Some(Held::Links(list));
         }
         Rule::Order(to) => {
             let to = kind(to).expect("a described type");
@@ -413,7 +440,7 @@ fn check_together(slots: &[Option<Record>], wrong: &mut Wrong) {
                 continue;
             }
             // the same record named twice in an order, by ID, by place, or one of each
-            if matches!(field.rule, Rule::Order(_)) {
+            if matches!(field.rule, Rule::Order(_) | Rule::Links(..)) {
                 let Some(which) = meant(slots, l) else {
                     continue;
                 };
@@ -481,8 +508,14 @@ pub fn parse_save(input: &str) -> Result<(Vec<Record>, Wrong), Refusal> {
     Ok((slots.into_iter().flatten().collect(), wrong))
 }
 
-/// What a read asks for: a type, and the number of one record or None for all of them.
-pub fn parse_read(input: &str) -> Result<Vec<(&'static Kind, Option<i64>)>, Refusal> {
+/// What a read asks for: a type, the number of one record or None for all of them, and whether its past is wanted too.
+pub struct Ask {
+    pub kind: &'static Kind,
+    pub number: Option<i64>,
+    pub history: bool,
+}
+
+pub fn parse_read(input: &str) -> Result<Vec<Ask>, Refusal> {
     let first = &KINDS[0];
     let example = format!("{{\"kind\": \"{}\", \"id\": \"{}\"}}", first.name, first.id.as_ref().map_or("", |form| form.example));
     let entries = entries(input, &example, NOTHING_CHANGED)?;
@@ -490,14 +523,29 @@ pub fn parse_read(input: &str) -> Result<Vec<(&'static Kind, Option<i64>)>, Refu
     let mut asked = Vec::new();
     for (at, entry) in entries.iter().enumerate() {
         let place = format!("records[{at}]");
-        let Some(map) = object(entry, &place, &["kind"], &["id"], &mut wrong) else {
+        let Some(map) = object(entry, &place, &["kind"], &["id", "history"], &mut wrong) else {
             continue;
         };
         let Some(k) = map.get("kind").and_then(|name| kind_named(&place, name, &mut wrong)) else {
             continue;
         };
+        let history = match map.get("history").map(|h| h.as_bool().ok_or(h)) {
+            None => false,
+            Some(Ok(wanted)) => wanted,
+            Some(Err(other)) => {
+                wrong.value(&place, "history", other, "must be true or false");
+                false
+            }
+        };
+        if history && k.hooks.history.is_none() {
+            wrong.add(
+                "no-history",
+                format!("{place} asks for the history of {}, and {} keeps none", k.name, k.a),
+                format!("leave history out of the request for {}; {NOTHING_CHANGED}", k.name),
+            );
+        }
         let Some(id) = map.get("id") else {
-            asked.push((k, None));
+            asked.push(Ask { kind: k, number: None, history });
             continue;
         };
         let parsed = match id.as_str() {
@@ -505,7 +553,7 @@ pub fn parse_read(input: &str) -> Result<Vec<(&'static Kind, Option<i64>)>, Refu
             None => Err("must be text".to_string()),
         };
         match parsed {
-            Ok(n) => asked.push((k, Some(n))),
+            Ok(n) => asked.push(Ask { kind: k, number: Some(n), history }),
             Err(why) => wrong.value(&place, "id", id, &why),
         }
     }

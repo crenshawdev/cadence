@@ -11,7 +11,7 @@ use crate::settings::database_folder;
 pub const SCHEMA: &str = include_str!("schema.sql");
 
 /// Every table a read needs; with any of them missing, nothing was ever saved.
-const TABLES: [&str; 4] = ["project", "epic", "item", "backlog_entry"];
+const TABLES: [&str; 7] = ["project", "epic", "item", "backlog_entry", "story", "story_need", "acceptance_line"];
 
 fn open(path: &Path, flags: OpenFlags) -> Result<Connection, Refusal> {
     let conn = Connection::open_with_flags(path, flags)?;

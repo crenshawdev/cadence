@@ -5,6 +5,7 @@ mod project;
 mod records;
 mod settings;
 mod store;
+mod story;
 
 use std::io::{Read, Write};
 use std::panic;

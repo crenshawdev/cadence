@@ -5,12 +5,44 @@ use serde_json::{Map, Value, json};
 
 use crate::Refusal;
 use crate::db;
-use crate::kinds::{KINDS, Kind, Rule, kind};
+use crate::kinds::{KINDS, Kind, LinkTable, Rule, kind};
 use crate::project;
 use crate::records::{self, Held, Link, MAX_NUMBER, NOTHING_CHANGED, NOTHING_SAVED, Record, Spot, To, Wrong};
 
+/// A record of the request once it is written: its number and its row.
+pub struct Saved<'a> {
+    pub record: &'a Record,
+    pub row: i64,
+}
+
+impl Saved<'_> {
+    fn held(&self, name: &str) -> Option<&Held> {
+        self.record.values.iter().find(|(f, _)| f.name == name).map(|(_, h)| h)
+    }
+
+    /// The value of a JSON field, if the request sent it.
+    pub fn doc(&self, name: &str) -> Option<&Value> {
+        match self.held(name) {
+            Some(Held::Doc(v)) => Some(v),
+            _ => None,
+        }
+    }
+}
+
+/// What a type's own code is given once every row and every list of the request is written.
+pub struct Ctx<'a> {
+    pub tx: &'a Connection,
+    pub saved: Vec<Saved<'a>>,
+}
+
+impl Ctx<'_> {
+    pub fn of<'s>(&'s self, kind: &'s str) -> impl Iterator<Item = &'s Saved<'s>> {
+        self.saved.iter().filter(move |s| s.record.kind.name == kind)
+    }
+}
+
 /// The row of a saved record, if there is one.
-fn row(tx: &Transaction, project: i64, kind: &Kind, number: i64) -> Result<Option<i64>, Refusal> {
+fn row(tx: &Connection, project: i64, kind: &Kind, number: i64) -> Result<Option<i64>, Refusal> {
     let sql = format!("SELECT id FROM {} WHERE project_id = ?1 AND number = ?2", kind.name);
     Ok(tx.query_row(&sql, params![project, number], |r| r.get(0)).optional()?)
 }
@@ -52,13 +84,15 @@ fn check_stored(tx: &Transaction, project: i64, request: &[Record], wrong: &mut 
 fn write(tx: &Transaction, project: i64, r: &Record, number: i64, row_of: &dyn Fn(&Link) -> Result<i64, Refusal>) -> Result<i64, Refusal> {
     let mut columns = Vec::new();
     let mut values = Vec::new();
-    for (field, held) in &r.values {
+    for (field, held) in r.values.iter().filter(|(f, _)| !f.column.is_empty()) {
         columns.push(field.column);
         values.push(match held {
             Held::Text(text) => Sql::Text(text.clone()),
+            Held::Flag(flag) => Sql::Integer(i64::from(*flag)),
+            Held::Doc(v) => Sql::Text(v.to_string()),
             Held::Link(None) => Sql::Null,
             Held::Link(Some(l)) => Sql::Integer(row_of(l)?),
-            Held::Order(_) | Held::Moves(_) => unreachable!("an order has a table of its own"),
+            Held::Links(_) | Held::Order(_) | Held::Moves(_) => unreachable!("a list has a table of its own"),
         });
     }
     if let Some(id) = row(tx, project, r.kind, number)? {
@@ -74,6 +108,16 @@ fn write(tx: &Transaction, project: i64, r: &Record, number: i64, row_of: &dyn F
     let marks = vec!["?"; columns.len()].join(", ");
     tx.execute(&format!("INSERT INTO {} ({}) VALUES ({marks})", r.kind.name, columns.join(", ")), params_from_iter(values))?;
     Ok(tx.last_insert_rowid())
+}
+
+/// Makes a record's list of links what the request says, in its order.
+fn write_links(tx: &Connection, owner: i64, t: &LinkTable, list: &[Link], row_of: &dyn Fn(&Link) -> Result<i64, Refusal>) -> Result<(), Refusal> {
+    tx.execute(&format!("DELETE FROM {} WHERE {} = ?1", t.table, t.owner), params![owner])?;
+    for (position, l) in list.iter().enumerate() {
+        let sql = format!("INSERT INTO {} ({}, position, {}) VALUES (?1, ?2, ?3)", t.table, t.owner, t.target);
+        tx.execute(&sql, params![owner, position as i64, row_of(l)?])?;
+    }
+    Ok(())
 }
 
 /// The backlog's entries as they stand: the item's row, the entry's row and its rank.
@@ -187,15 +231,31 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
         Ok(row(&tx, project, l.kind, n)?.expect("checked before anything is written, and written in the order of the types"))
     };
     let mut fresh = Vec::new();
+    let mut saved = Vec::new();
     for k in &KINDS {
         for (r, number) in request.iter().zip(&numbers).filter(|(r, _)| r.kind.name == k.name) {
             let Some(n) = number else {
                 continue;
             };
             let written = write(&tx, project, r, *n, &row_of)?;
+            saved.push(Saved { record: r, row: written });
             if k.joins_backlog && r.number.is_none() {
                 fresh.push(written);
             }
+        }
+    }
+    // what is kept in other tables comes after every row, since a record may name one that is sent after it
+    for s in &saved {
+        for (f, held) in &s.record.values {
+            if let (Rule::Links(_, table), Held::Links(list)) = (&f.rule, held) {
+                write_links(&tx, s.row, table, list, &row_of)?;
+            }
+        }
+    }
+    let ctx = Ctx { tx: &tx, saved };
+    for k in &KINDS {
+        if let Some(keep) = k.hooks.keep {
+            keep(&ctx)?;
         }
     }
     // an order in the request replaces the order, a new item goes below it, and then the moves are made one after another
@@ -222,44 +282,67 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     Ok(json!({"ok": true, "ids": ids}))
 }
 
-/// The records of a type, or the one with this number, each built from its type's description.
-fn rows(conn: &Connection, project: i64, k: &Kind, number: Option<i64>) -> Result<Vec<Value>, Refusal> {
+/// The text of a column that holds JSON, as the value it holds.
+fn json_of(text: &str, what: &str, id: &str) -> Result<Value, Refusal> {
+    serde_json::from_str(text).map_err(|e| {
+        Refusal::new(
+            "invalid-record",
+            format!("{what} {id} holds text that isn't JSON: {e}"),
+            "correct that record in the database, or save it again; nothing was changed".to_string(),
+        )
+    })
+}
+
+/// The records of a type, or the one with this number, each built from its type's description, with the row each came from.
+fn rows(conn: &Connection, project: i64, k: &Kind, number: Option<i64>) -> Result<Vec<(i64, Value)>, Refusal> {
     let mut columns = String::new();
-    for f in k.fields {
+    for f in k.fields.iter().filter(|f| !f.column.is_empty()) {
         match f.rule {
             Rule::Link(to) => columns.push_str(&format!(", (SELECT number FROM {to} WHERE id = t.{})", f.column)),
             _ => columns.push_str(&format!(", {}", f.column)),
         }
     }
-    let sql = format!("SELECT number{columns} FROM {} t WHERE project_id = ?1 AND (?2 IS NULL OR number = ?2) ORDER BY number", k.name);
+    let sql = format!("SELECT number, id{columns} FROM {} t WHERE project_id = ?1 AND (?2 IS NULL OR number = ?2) ORDER BY number", k.name);
     let mut stmt = conn.prepare(&sql)?;
     let mut found = stmt.query(params![project, number])?;
     let mut records = Vec::new();
     while let Some(row) = found.next()? {
         let id = k.id_of(row.get(0)?);
+        let row_id: i64 = row.get(1)?;
         let mut record = Map::new();
         record.insert("id".to_string(), json!(id));
-        for (at, f) in k.fields.iter().enumerate() {
+        let mut at = 1;
+        for f in k.fields {
+            if let Rule::Links(to, table) = &f.rule {
+                let of = kind(to).expect("a described type");
+                let sql = format!(
+                    "SELECT t.number FROM {0} n JOIN {to} t ON t.id = n.{1} WHERE n.{2} = ?1 ORDER BY n.position, n.id",
+                    table.table, table.target, table.owner
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let numbers = stmt.query_map(params![row_id], |r| r.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?;
+                record.insert(f.name.to_string(), json!(numbers.into_iter().map(|n| of.id_of(n)).collect::<Vec<_>>()));
+                continue;
+            }
+            if f.column.is_empty() {
+                continue;
+            }
+            at += 1;
             let value = match f.rule {
                 Rule::Link(to) => {
-                    let number: Option<i64> = row.get(at + 1)?;
+                    let number: Option<i64> = row.get(at)?;
                     json!(number.map_or(String::new(), |n| kind(to).expect("a described type").id_of(n)))
                 }
-                Rule::ListOf(..) => {
-                    let text: String = row.get(at + 1)?;
-                    serde_json::from_str(&text).map_err(|e| {
-                        Refusal::new(
-                            "invalid-record",
-                            format!("{} {id} holds text that isn't JSON: {e}", k.name),
-                            "correct that record in the database, or save it again; nothing was changed".to_string(),
-                        )
-                    })?
-                }
-                _ => json!(row.get::<_, Option<String>>(at + 1)?.unwrap_or_default()),
+                Rule::Flag => json!(row.get::<_, i64>(at)? != 0),
+                Rule::ListOf(..) | Rule::Doc(_) => json_of(&row.get::<_, String>(at)?, k.name, &id)?,
+                _ => json!(row.get::<_, Option<String>>(at)?.unwrap_or_default()),
             };
             record.insert(f.name.to_string(), value);
         }
-        records.push(Value::Object(record));
+        if let Some(fill) = k.hooks.read {
+            fill(conn, row_id, &mut record)?;
+        }
+        records.push((row_id, Value::Object(record)));
     }
     Ok(records)
 }
@@ -296,11 +379,11 @@ pub fn read(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     let held = tx.as_deref().zip(project);
     let mut found = Vec::new();
     let mut wrong = Wrong::default();
-    for (k, number) in asked {
+    for records::Ask { kind: k, number, history } in asked {
         let records = match (k.id.is_some(), held) {
             (true, Some((conn, project))) => rows(conn, project, k, number)?,
             (true, None) => Vec::new(),
-            (false, _) => vec![only(held, k)?],
+            (false, _) => vec![(0, only(held, k)?)],
         };
         if let (Some(n), true) = (number, records.is_empty()) {
             let id = k.id_of(n);
@@ -310,7 +393,13 @@ pub fn read(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
                 format!("save {} {id} first, or name one that is saved", k.name),
             );
         }
-        found.extend(records.into_iter().map(|r| json!({"kind": k.name, "record": r})));
+        for (row, record) in records {
+            let mut entry = json!({"kind": k.name, "record": record});
+            if let (true, Some(past), Some((conn, _))) = (history, k.hooks.history, held) {
+                entry["history"] = past(conn, row)?;
+            }
+            found.push(entry);
+        }
     }
     wrong.refusal(NOTHING_CHANGED)?;
     Ok(json!({"ok": true, "records": found}))

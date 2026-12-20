@@ -70,7 +70,7 @@ impl Home {
         answer["ids"].clone()
     }
 
-    fn read_in(&self, dir: &Path, asked: Value) -> Run {
+    pub fn read_in(&self, dir: &Path, asked: Value) -> Run {
         self.run_in(dir, &["read"], &json!({"records": asked}).to_string())
     }
 
@@ -102,13 +102,21 @@ pub fn item(name: &str) -> Value {
     json!({"kind": "item", "record": {"name": name, "epic": "", "done_when": [], "outcome": "", "requirements": [], "spine_decisions": []}})
 }
 
+/// A new story whose fields are all filled in with these values; `acceptance` is its lines.
+pub fn story(delivers: &str, acceptance: &[&str]) -> Value {
+    json!({
+        "delivers": delivers, "acceptance": acceptance, "files": ["src/a.rs", "tests/a.rs"], "builds_on": [], "epic": "", "size": "M", "item": "",
+        "plan": "A plan", "planned": false, "status": "backlog", "held": "", "requirements": ["STORE-01"],
+    })
+}
+
 /// The names of the items in a backlog as `Home::backlog_in` gives it.
 pub fn item_names(backlog: &Value) -> Vec<String> {
     backlog["items"].as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap().to_string()).collect()
 }
 
 /// A read that works; gives back its records.
-fn worked((code, answer, _): Run) -> Value {
+pub fn worked((code, answer, _): Run) -> Value {
     assert_eq!((code, &answer["ok"]), (0, &json!(true)), "{answer}");
     answer["records"].clone()
 }
