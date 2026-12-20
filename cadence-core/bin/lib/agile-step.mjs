@@ -3,37 +3,35 @@
 // else sprint planning when a ready story above the first item that isn't split can be planned, else refinement when that item, a backlog story or a ready story that can't be planned waits (D-34: it is held, or builds on a story that isn't done or plannable), else nothing
 // it reads under the agile lock as `story show` does, so a half-finished write is finished first; it never moves the old capture file in
 // D-26: a sprint with an outcome answers review until its review has finished, and `reviewStanding` is the one rule that says so, for `step` and for `sprint standing`; this file runs no git child, so agile.mjs hands the git reads over
+// S-12: the record it judges is the saved one; no commit's copy of a record is read
 'use strict';
 
 import { lstatSync } from 'node:fs';
 import { oldCaptureFile } from './agile-paths.mjs';
 import { readOrder } from './agile-ready.mjs';
-import { copyOf, readLanding, readSprint, reviewBlockers, sprintNumbers, underAgileLock } from './agile-records.mjs';
+import { readLanding, readSprint, reviewBlockers, sprintNumbers, underAgileLock } from './agile-records.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
 /** @typedef {{ok: true, step: 'build' | 'review' | 'retrospective', sprint: number} | {ok: true, step: 'sprint-planning' | 'refinement' | 'nothing'}} Step */
 
 /**
  * The git reads D-26's rule makes, handed over by agile.mjs. Each answers its value or a refusal, and none writes.
- * `releaseTip` is null when the release branch has no local ref. `tip` is a branch's commit or null, `copyAt` the text of sprint `n`'s record as a commit holds it or null, `holds` whether the release branch holds a commit.
- * `onBranch` is whether HEAD is on a branch, `mergedBack` whether the release branch took the sprint's branch in a merge-back that holds the commit, and `owed` whether git would commit sprint `n`'s record.
+ * `releaseTip` is null when the release branch has no local ref. `tip` is a branch's commit or null, `holds` whether the release branch holds a commit,
+ * and `mergedBack` whether the release branch took the sprint's branch in a merge-back that holds the commit.
  * @typedef {{release: string, releaseTip: string | null, commitDocs: boolean,
  *   tip: (name: string) => {ok: true, sha: string | null} | Refused,
- *   copyAt: (sha: string, n: number) => {ok: true, text: string | null} | Refused,
  *   holds: (sha: string) => {ok: true, held: boolean} | Refused,
- *   onBranch: (name: string) => boolean,
- *   mergedBack: (branch: string, sha: string) => {ok: true, merged: boolean} | Refused,
- *   owed: (n: number) => {ok: true, owed: boolean} | Refused}} ReviewGit
+ *   mergedBack: (branch: string, sha: string) => {ok: true, merged: boolean} | Refused}} ReviewGit
  */
 
 /** @typedef {{ok: true, outcome: string, branch: string, tip: string | null, standing: 'no-outcome' | 'accepted-not-merged' | 'sent-back-not-landed' | 'finished'}} Standing */
 
 /**
  * Where a sprint's review stands, the one rule `step` and `sprint standing` share (D-26). Read from git and stored nowhere.
- * The outcome is the working record's, else the one the sprint's branch committed (D-10), read only while HEAD is off that branch: on it, the working record is the branch's own with what isn't committed yet, so an empty outcome there is one the user cleared.
+ * The outcome is the `review` of the record it is given, the saved one.
  * The sprint's branch is the one the record names, else cadence/sprint-<n>.
  * A closed sprint has finished, answered before any git read. An accepted sprint has finished when the release branch holds the branch's tip, or took the branch in a merge-back whose commit the branch's tip still holds (a commit added since stays unmerged), or the branch doesn't exist.
- * A sent-back sprint has finished when its branch is gone and, with the records committed, a copy at the release branch's tip reads in review and sent back (D-33), or no copy is there and git has no record of the sprint to commit.
+ * A sent-back sprint has finished once its branch is gone (D-33).
  * @param {number} n @param {Record<string, any>} rec the working record @param {() => ReviewGit | null | Refused} gitFor null when no branch can be found
  * @returns {Standing | Refused}
  */
@@ -45,17 +43,11 @@ export function reviewStanding(n, rec, gitFor) {
   const reads = /** @type {ReviewGit | null} */ (git);
   /** @type {string | null} */
   let tip = null;
-  let outcome = rec.review;
+  const outcome = rec.review;
   if (reads !== null) {
     const at = reads.tip(branch);
     if (at.ok === false) return at;
     tip = at.sha;
-    if (outcome === '' && tip !== null && !reads.onBranch(branch)) {
-      const text = reads.copyAt(tip, n);
-      if (text.ok === false) return text;
-      const held = text.text === null ? null : copyOf(text.text, n);
-      if (held && held.branch === branch) outcome = held.review;
-    }
   }
   /** @param {Standing['standing']} standing @returns {Standing} */
   const answer = (standing) => ({ ok: true, outcome, branch, tip, standing });
@@ -68,17 +60,7 @@ export function reviewStanding(n, rec, gitFor) {
     const taken = reads.mergedBack(branch, tip);
     return taken.ok === false ? taken : answer(taken.merged ? 'finished' : 'accepted-not-merged');
   }
-  if (reads === null) return answer('finished');
-  if (tip !== null) return answer('sent-back-not-landed');
-  if (!reads.commitDocs || reads.releaseTip === null) return answer('finished');
-  const text = reads.copyAt(reads.releaseTip, n);
-  if (text.ok === false) return text;
-  if (text.text === null) {
-    const owed = reads.owed(n);
-    return owed.ok === false ? owed : answer(owed.owed ? 'sent-back-not-landed' : 'finished');
-  }
-  const held = copyOf(text.text, n);
-  return answer(held && held.status === 'in-review' && held.review === 'sent-back' ? 'finished' : 'sent-back-not-landed');
+  return answer(reads !== null && tip !== null ? 'sent-back-not-landed' : 'finished');
 }
 
 /** The step of the sprint that's open, the lowest number when several are. @param {string} agile @param {() => ReviewGit | null | Refused} gitFor @returns {Step | Refused | null} null when every sprint is closed */
@@ -116,7 +98,6 @@ export function sprintStanding(agile, id, gitFor) {
     if (held.standing !== 'sent-back-not-landed') return { ok: true, ...held, next: null, landing: null };
     /** @param {string} next @param {Record<string, any> | null} landing */
     const named = (next, landing) => ({ ok: /** @type {const} */ (true), ...held, next, landing });
-    if (held.tip === null) return named('records-commit', null);
     const file = readLanding(agile, n);
     if (file.ok === false) return file.reason === 'no-record' ? named('landing-start', null) : file;
     const rec = file.record;

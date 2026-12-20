@@ -23,7 +23,6 @@ answered, and reads `landing_branch`, `landing_base`, `going_back` and `accepted
 | `landing-suite` | **The tests**, on the landing's branch |
 | `suite-failed`, `suite-killed` | **The tests didn't pass**, on the landing's branch, with its `output_file` |
 | `landing-finish` | **The merge** |
-| `records-commit` | **The records**, then report what was committed |
 
 ## Which stories
 
@@ -184,8 +183,6 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-finish --
 
   For either, do **Dropping it**, and say where `saved_branch` keeps the commits. Then start
   again, or go to **Choosing again**.
-- **`records-collision`:** both branches changed the same record. Print `files`, `detail` and
-  `hint` and end.
 
 ## The records
 
@@ -199,9 +196,8 @@ git commit -m "docs: send sprint <N> back" -- .planning/agile/
 
 **Report** the stories that landed and the merge commit; the stories that went back, which
 wait at the top of the backlog as ready, with each held one and that refinement settles its
-hold; `not_moved`, by repository and story; each `renumbered` item as
-`BL-<old> is now BL-<new>`; that the sprint's branch is gone; and that the retrospective is
-next. The run ends.
+hold; `not_moved`, by repository and story; that the sprint's branch is gone; and that the
+retrospective is next. The run ends.
 
 ## Dropping it
 

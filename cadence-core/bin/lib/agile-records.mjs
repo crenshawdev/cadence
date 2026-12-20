@@ -1366,10 +1366,9 @@ export function recordSprintOutcome(agile, number, to) {
 /**
  * A planned or building sprint's branch (D-15), under the agile lock. `step` gets the branch name the record holds, '' when none, and
  * answers the branch to hold or a refusal; the git work lives in `step`, so this file runs no git child. A record that already names
- * that branch is left as it is, and any other is written with it, except when `step` answers `keep`: the branch is the sprint's own (D-26),
- * the answer names it and nothing is written, because the build's switch to it brings the record that names it.
+ * that branch is left as it is, and any other is written with it.
  * @param {string} agile @param {string | number} number
- * @param {(recorded: string) => {ok: true, branch: string, created: boolean, keep?: boolean} | Refused} step
+ * @param {(recorded: string) => {ok: true, branch: string, created: boolean} | Refused} step
  * @returns {{ok: true, record: AgileRecord, created?: boolean} | Refused}
  */
 export function recordSprintBranch(agile, number, step) {
@@ -1385,7 +1384,6 @@ export function recordSprintBranch(agile, number, step) {
     const got = step(rec.branch);
     if (got.ok === false) return got;
     if (rec.branch === got.branch) return { ok: true, record: rec, created: false };
-    if (got.keep) return { ok: true, record: { ...rec, branch: got.branch }, created: false };
     writeRecord(sprintFile(agile, number), { ...rec, branch: got.branch });
     const now = readSprint(agile, number);
     return now.ok ? { ...now, created: got.created } : now;

@@ -40,7 +40,7 @@
 //        agile.mjs sprint lessons --id <sprint number>   (the lessons of every other sprint's retrospective, each with its sprint and its position, from the stored copies; read-only)
 //        agile.mjs sprint promote --id <sprint number> --lesson <position> --commit <commit> [--repo <directory>]   (D-14, D-15: writes a standing rule to .planning/agile/rules.json only when the lesson's link names a lesson in another sprint's retrospective and the commit is one of the sprint's stories' own commits; a refusal names which test failed)
 //        agile.mjs sprint standing --id <sprint number>   (where the sprint's review stands, and for a sent-back sprint whose landing hasn't finished, the call that comes next; read-only)
-//        agile.mjs sprint catch-up --id <sprint number>   (D-37: with HEAD on an accepted sprint's branch, brings the release branch in as a merge commit, the backlog combined by the script; files git can't merge stay for the user in an open merge, never the backlog)
+//        agile.mjs sprint catch-up --id <sprint number>   (D-37: with HEAD on an accepted sprint's branch, brings the release branch in as a merge commit; files git can't merge stay for the user in an open merge)
 //        agile.mjs sprint landing-suite --id <sprint number> [--retry]   (a recorded failure requires an explicit retry)
 //        agile.mjs sprint landing-drop --id <sprint number>   (D-35: removes a started landing's branch and its working files and saves a moved sprint branch under another name. Refused once the landing's merge is made)
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
@@ -84,14 +84,14 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { OLD_PATH_ARCHIVED, tagSafeVersion, agileDeclinedFile, agileDir, agileFiledFile, backlogFile, closingVersion, convertArchive, epicFile, epicsDir, landingFile, landingGlob, landingOutFile, landingOutGlob, oldPathArchive, projectFile, releaseRecord, releasesDir, requirementsFile, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { OLD_PATH_ARCHIVED, tagSafeVersion, agileDeclinedFile, agileDir, agileFiledFile, backlogFile, closingVersion, convertArchive, epicFile, epicsDir, landingGlob, landingOutFile, landingOutGlob, oldPathArchive, projectFile, releaseRecord, releasesDir, requirementsFile, sprintFile, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
 import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { closeFiles, finishConverted, runConversion } from './lib/agile-convert.mjs';
 import { COPIED, hasHighest, readCarry, unruledItem } from './lib/agile-carry.mjs';
 import { addItem, captureItem } from './lib/agile-backlog.mjs';
 import { nextStep, reviewStanding, sprintStanding } from './lib/agile-step.mjs';
 import { readSprintReview } from './lib/agile-review.mjs';
-import { blockingFinding, committedDiffs } from './lib/agile-read.mjs';
+import { blockingFinding } from './lib/agile-read.mjs';
 import { sprintLessons, sprintRetro } from './lib/agile-retro.mjs';
 import { promoteLesson, writeRetro } from './lib/agile-retro-write.mjs';
 import { releaseGather, releaseNotes } from './lib/agile-release.mjs';
@@ -108,7 +108,7 @@ import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
 import { byCodeUnit, isPlainObject } from './lib/text-util.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
-import { releaseLayers, setReleaseBranch, appliedOutside, changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, branchRemote, commitHolds, deleteBranchAt, deleteLocalBranch, deleteRemoteBranch, hasCommit, dropLandingBranch, sprintChanges, headCommit, historyRanks, sprintReviewsAt, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readRemoteBranch, readTag, readTagState, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside, dirtyOutside, commonGitDir } from './lib/agile-git.mjs';
+import { releaseLayers, setReleaseBranch, appliedOutside, changedOnlyUnder, checkRepo, commitsPast, dirtyTracked, ensureReleaseBranch, branchHolds, branchRemote, commitHolds, deleteBranchAt, deleteLocalBranch, deleteRemoteBranch, hasCommit, dropLandingBranch, sprintChanges, headCommit, historyRanks, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readRemoteBranch, readTag, readTagState, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside, dirtyOutside, commonGitDir } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { isQueueName } from './lib/deferred-queue.mjs';
 import { RELEASE_PREFIX, answeredReleaseBranch, openQuestions, releaseVersionOf, releaseVersionOk, setupFiles, setupRecords, unusableReleaseBranch } from './lib/agile-setup.mjs';
@@ -117,7 +117,7 @@ import { saveProjectSettings } from './lib/project-section.mjs';
 import { convertFor } from './lib/config-convert.mjs';
 import { isBranchName } from './lib/config-value.mjs';
 import { readDesignFolder } from './planning/design-read.mjs';
-import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropBacklogItem, editBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, unholdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropBacklogItem, editBacklogItem, addStoryToSprint, makeFixStory, buildOrder, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, unholdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
@@ -1084,21 +1084,6 @@ function tookInMerge(root, release, releaseTip, branch, sha) {
 }
 
 /**
- * Whether git would commit a file on the release branch: tracked with a change, staged, or untracked and not ignored. An ignored or absent file has nothing to commit.
- * The answer is the checkout's, so it is made only with HEAD on the release branch, where that is the release branch's own; anywhere else it is refused.
- * @param {string} root @param {string} release @param {string} rel the path from the project's folder
- */
-function wouldCommit(root, release, rel) {
-  const on = readCurrentBranch(root);
-  if (on !== release) {
-    return { ok: /** @type {const} */ (false), reason: 'wrong-branch', detail: `HEAD is on ${on || 'no branch'}, and whether the sprint's record has a commit owed is read from ${release}'s checkout`,
-      hint: `run git switch --no-overwrite-ignore ${release}, then re-run; nothing was written` };
-  }
-  const got = boundedRun('git', ['--no-optional-locks', '--literal-pathspecs', 'status', '--porcelain', '--untracked-files=all', '--', rel], { cwd: root, timeout: CHILD_TIMEOUT_MS });
-  return got.ok ? { ok: /** @type {const} */ (true), owed: got.stdout.trim() !== '' } : readFailed('ask git whether the sprint\'s record has a commit owed');
-}
-
-/**
  * The git reads that say where a release stands (D-18), one rule for the gather and the three calls. `pin` is the release's commit: with the records committed, the newest commit that changed the record on the
  * release branch's commit (or main's, once the merge has brought it there) when the release branch holds it and it holds the record's `cut_at`, else the record's `cut_at`. `accept` judges a commit a lookup already found,
  * the same way. `standing` asks main and the version's tag about it.
@@ -1181,14 +1166,10 @@ function reviewReads(dir) {
     const standing = releaseStandingReads(root, agile, { release: name, main, commitDocs });
     return (made = { release: name, releaseTip, commitDocs, main, standing: standing.standing, pin: (/** @type {string} */ version, /** @type {string | null} */ cutAt) => standing.pin(version, cutAt, releaseTip),
       tip: (/** @type {string} */ branch) => readBranch(root, branch),
-      copyAt: (/** @type {string} */ sha, /** @type {number} */ n) => readFileAt(root, sha, fromRoot(root, resolve(sprintFile(agile, n)))),
       // asked of the captured tip, not the live ref, so a gather that read the branch once keeps asking about that one commit
       // a release branch with no local ref holds nothing, so an accepted sprint's branch still reads as not merged
       holds: (/** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), held: false } : commitHolds(root, releaseTip, sha),
-      // on the sprint's own branch the working record is that branch's with what isn't committed yet, so it is the newer of the two
-      onBranch: (/** @type {string} */ branch) => readCurrentBranch(root) === branch,
-      mergedBack: (/** @type {string} */ branch, /** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), merged: false } : tookInMerge(root, name, releaseTip, branch, sha),
-      owed: (/** @type {number} */ n) => wouldCommit(root, name, fromRoot(root, resolve(sprintFile(agile, n)))) });
+      mergedBack: (/** @type {string} */ branch, /** @type {string} */ sha) => releaseTip === null ? { ok: /** @type {const} */ (true), merged: false } : tookInMerge(root, name, releaseTip, branch, sha) });
   };
   return { gitFor, release: name };
 }
@@ -1751,17 +1732,7 @@ function sprintBranchCall(dir, id) {
         hint: `restore ${recorded} from a backup or a reflog, or clear the sprint's branch field by hand, then re-run; nothing was written` }
         : { ok: true, branch: recorded, created: false };
     }
-    if (had.sha !== null) {
-      // D-26: the branch's own copy of the record names it, so it is the sprint's wherever the release branch's tip is, and nothing is written
-      const copy = readFileAt(root, had.sha, fromRoot(root, resolve(sprintFile(agileDir(dir), id))));
-      if (copy.ok === false) return copy;
-      if (copy.text !== null && copyBranchOf(copy.text, id) === sprintBranch) return { ok: true, branch: sprintBranch, created: false, keep: true };
-      if (had.sha === base.sha) return { ok: true, branch: sprintBranch, created: false };
-      // the release branch may be the only one that committed the name (the branch was made, the record written and committed there): its tip's copy is the third place to look
-      const above = readFileAt(root, String(base.sha), fromRoot(root, resolve(sprintFile(agileDir(dir), id))));
-      if (above.ok === false) return above;
-      return above.text !== null && copyBranchOf(above.text, id) === sprintBranch ? { ok: true, branch: sprintBranch, created: false } : taken(had.sha);
-    }
+    if (had.sha !== null) return had.sha === base.sha ? { ok: true, branch: sprintBranch, created: false } : taken(had.sha);
     const made = makeBranch(root, sprintBranch, String(base.sha));
     if (made.ok === false) return made;
     return made.sha === base.sha ? { ok: true, branch: sprintBranch, created: made.created } : taken(made.sha);
@@ -1787,62 +1758,6 @@ function releaseTip(root, release) {
   return at;
 }
 
-/**
- * D-32: the backlog combined when the release branch and the sprint's branch both changed it since the sprint's branch left it. Each copy is the one a commit holds, never
- * the working file. `text` is null when only one changed it. @param {string} root @param {string} agile
- * @param {{release: string, tip: string, releaseName: string, sprintName: string}} at `release` is a commit or HEAD
- */
-function backlogCombine(root, agile, { release, tip, releaseName, sprintName }) {
-  const path = fromRoot(root, resolve(backlogFile(agile)));
-  const got = copiesAt(root, { release, tip, path });
-  if (got.ok === false) return got;
-  const [b, r, s] = [got.shas.base, got.shas.release, got.shas.sprint].map((x) => x.slice(0, 10));
-  const done = combineCopies(got.texts, path, { base: `${b}, where ${sprintName} left ${releaseName}`, release: `${releaseName} at ${r}`, sprint: `${sprintName} at ${s}` });
-  if (done.ok === false) return { ...done, hint: `fix ${path} on the branch that holds it wrong and commit it there, then re-run; nothing was merged` };
-  // a sprint that deleted the backlog holds no order to combine with release's, and a combine would carry on as if it had emptied it
-  if (done.text !== null && got.texts.sprint === null) {
-    return { ok: /** @type {const} */ (false), reason: 'records-collision', files: [path], detail: `${sprintName} deleted ${path} and ${releaseName} changed it since ${sprintName} left ${releaseName}, so there is no backlog on ${sprintName} to combine with`,
-      hint: `put ${path} back on ${sprintName} and commit it there, then re-run; nothing was merged` };
-  }
-  return done;
-}
-
-/**
- * D-32: what an accept's merge settles itself when both branches changed the backlog: the combined backlog, and each record of the sprint's branch that names a renumbered
- * item, written naming its new number. A record the release branch changed as well can't be: git's merge would keep the old number in it, so the call is refused. The answer
- * always names `at`, so a release branch that moves before the merge is refused even when nothing was settled. @param {string} root @param {string} agile
- * @param {{release: string, tip: string, releaseName: string, sprintName: string}} at `release` is the release branch's commit
- */
-function backlogSettle(root, agile, at) {
-  const combined = backlogCombine(root, agile, at);
-  if (combined.ok === false) return combined;
-  if (combined.text === null) return { ok: /** @type {const} */ (true), settled: { at: at.release, files: [] }, renumbered: [] };
-  const dir = fromRoot(root, resolve(agile));
-  const files = [{ path: fromRoot(root, resolve(backlogFile(agile))), text: combined.text }];
-  /** @type {string[]} */
-  const stale = [];
-  if (combined.renumbered.length > 0) {
-    const diff = changedPaths(root, { release: at.release, tip: at.tip, dir });
-    if (diff.ok === false) return diff;
-    for (const p of diff.paths.filter((x) => !x.gone && recordKind(agile, x.path) !== null)) {
-      const [mine, was, theirs] = [at.tip, diff.base, at.release].map((sha) => readFileAt(root, sha, `${dir}/${p.path}`));
-      if (mine.ok === false) return mine;
-      if (was.ok === false) return was;
-      if (theirs.ok === false) return theirs;
-      if (mine.text === null) continue;
-      const text = followRenumbering(agile, p.path, mine.text, combined.renumbered);
-      if (text === mine.text) continue;
-      if (was.text !== theirs.text) stale.push(`${dir}/${p.path}`);
-      else files.push({ path: `${dir}/${p.path}`, text });
-    }
-  }
-  if (stale.length > 0) {
-    return { ok: /** @type {const} */ (false), reason: 'records-collision', files: stale, detail: `${at.sprintName} and ${at.releaseName} both changed ${stale.join(', ')} since ${at.sprintName} left ${at.releaseName}, and ${at.sprintName}'s copy names a backlog item the merge renumbers, which git's own merge would leave under its old number`,
-      hint: `${at.releaseName} holds its own change to ${stale.length === 1 ? 'that file' : 'those files'}: take it out of ${at.releaseName} (git revert), then re-run; nothing was merged` };
-  }
-  return { ok: /** @type {const} */ (true), settled: { at: at.release, files }, renumbered: combined.renumbered };
-}
-
 /** The sprint number merge-back and catch-up take, or the refusal. @param {string | undefined} id @param {string} call */
 function mergeId(id, call) {
   if (id === undefined) return { reason: 'missing-flag', detail: `sprint ${call} needs --id`, hint: 'add --id with a sprint number, then re-run; nothing was merged' };
@@ -1851,7 +1766,7 @@ function mergeId(id, call) {
 }
 
 /**
- * What merge-back and catch-up read first: the accepted sprint and the two branches' tips, or the refusal as `{ refusal }`.
+ * What merge-back and catch-up read first: the accepted sprint, as its saved record reads, and the two branches' tips, or the refusal as `{ refusal }`.
  * @param {string} dir @param {string} id
  */
 function acceptedSprint(dir, id) {
@@ -1859,27 +1774,13 @@ function acceptedSprint(dir, id) {
   if ('refusal' in ground) return { refusal: ground.refusal };
   const { release, root, warnings } = ground;
   const read = readSprint(agileDir(dir), id);
-  /** @param {any} r the refusal readSprint answered */
-  const unread = (r) => ({ refusal: { reason: r.reason, detail: r.detail, hint: r.hint || RECORD_HINTS[r.reason] || 'fix what the detail names, then re-run; nothing was merged' } });
-  // a record that isn't in this worktree may be on the sprint's branch alone, so only that one refusal waits for the branch's copy
-  if (read.ok === false && read.reason !== 'no-record') return unread(read);
-  // D-10: with the records committed, the outcome is written on the sprint's branch, so the branch's own copy of the record is judged, not the working one
-  let sprint = read.ok ? read.record : null;
-  const named = sprint?.branch || `cadence/sprint-${Number(id)}`;
-  const from = readBranch(root, named);
+  if (read.ok === false) return { refusal: { reason: read.reason, detail: read.detail, hint: read.hint || RECORD_HINTS[read.reason] || 'fix what the detail names, then re-run; nothing was merged' } };
+  const sprint = read.record;
+  const from = readBranch(root, sprint.branch || `cadence/sprint-${Number(id)}`);
   if (from.ok === false) return { refusal: from };
-  let committed = false;
-  if (from.sha !== null) {
-    const copy = readFileAt(root, from.sha, fromRoot(root, resolve(sprintFile(agileDir(dir), id))));
-    if (copy.ok === false) return { refusal: copy };
-    const held = copy.text === null ? null : copyOf(copy.text, id);
-    if (held && held.branch === named) { sprint = held; committed = true; }
-  }
-  if (sprint === null) return unread(read);
   if (sprint.status !== 'in-review' || sprint.review !== 'accepted') {
-    return { refusal: { reason: 'not-accepted', detail: `sprint ${id} is ${sprint.status} with review ${sprint.review === '' ? 'none' : sprint.review}${committed ? ` on ${named}` : ''}, and only a sprint in review that was accepted merges back`,
-      hint: committed ? `record the outcome with agile.mjs sprint outcome on ${named}, commit it there, then re-run; nothing was merged`
-        : 'merge back after the user accepts the sprint in its review; nothing was merged' } };
+    return { refusal: { reason: 'not-accepted', detail: `sprint ${id} is ${sprint.status} with review ${sprint.review === '' ? 'none' : sprint.review}, and only a sprint in review that was accepted merges back`,
+      hint: 'merge back after the user accepts the sprint in its review; nothing was merged' } };
   }
   if (sprint.branch === '') {
     return { refusal: { reason: 'no-sprint-branch', detail: `sprint ${id}'s record names no branch`,
@@ -1891,7 +1792,7 @@ function acceptedSprint(dir, id) {
     return { refusal: { reason: 'branch-gone', detail: `sprint ${id}'s record names the branch ${sprint.branch}, which doesn't exist`,
       hint: `restore ${sprint.branch} from a backup or a reflog, then re-run; nothing was merged` } };
   }
-  return { release, root, warnings, sprint, committed, at: at.sha, tip: from.sha };
+  return { release, root, warnings, sprint, at: at.sha, tip: from.sha };
 }
 
 function mergeBackCall(dir, id) {
@@ -1899,39 +1800,30 @@ function mergeBackCall(dir, id) {
   if (bad) return refuse(bad);
   const got = acceptedSprint(dir, String(id));
   if ('refusal' in got) return refuse(got.refusal);
-  const { release, root, warnings, sprint, committed, at, tip } = got;
-  // D-32: with the records committed and both branches having changed the backlog, the merge commit holds the combined one; the texts are for the release branch's commit read here
-  const agile = agileDir(dir);
-  const combined = committed ? backlogSettle(root, agile, { release: at, tip, releaseName: release, sprintName: sprint.branch }) : { ok: /** @type {const} */ (true), settled: undefined, renumbered: [] };
-  if (combined.ok === false) return refuse(combined);
-  const done = mergeInto(root, { into: release, sha: tip, name: sprint.branch, settled: combined.settled });
-  // D-37: the collision is settled on the sprint's branch, where catch-up brings the release branch in with the backlog combined
+  const { release, root, warnings, sprint, tip } = got;
+  const done = mergeInto(root, { into: release, sha: tip, name: sprint.branch });
+  // D-37: the collision is settled on the sprint's branch, where catch-up brings the release branch in
   if (done.ok === false && done.reason === 'collision') {
-    return refuse({ ...done, hint: `with HEAD on ${sprint.branch}, run agile.mjs sprint catch-up --id ${Number(id)}, which brings ${release} in with the backlog combined and leaves only the other files to settle; nothing was merged` });
+    return refuse({ ...done, hint: `with HEAD on ${sprint.branch}, run agile.mjs sprint catch-up --id ${Number(id)}, which brings ${release} in and leaves the files git can't merge open for you to settle; nothing was merged` });
   }
-  mergeAnswer(done, { sprint: Number(id), branch: sprint.branch, release_branch: release, renumbered: combined.renumbered }, warnings);
+  mergeAnswer(done, { sprint: Number(id), branch: sprint.branch, release_branch: release }, warnings);
 }
 
 /**
- * D-37: brings the release branch into the sprint's branch, HEAD on it, with the backlog and the records that name a renumbered item worked out as merge-back works them out.
- * Files git can't merge stay for the user, in an open merge: the backlog is never among them.
+ * D-37: brings the release branch into the sprint's branch, HEAD on it.
+ * Files git can't merge stay for the user, in an open merge.
  */
 function catchUpCall(dir, id) {
   const bad = mergeId(id, 'catch-up');
   if (bad) return refuse(bad);
   const got = acceptedSprint(dir, String(id));
   if ('refusal' in got) return refuse(got.refusal);
-  const { release, root, warnings, sprint, committed, at, tip } = got;
-  const agile = agileDir(dir);
-  const combined = committed ? backlogSettle(root, agile, { release: at, tip, releaseName: release, sprintName: sprint.branch }) : { ok: /** @type {const} */ (true), settled: undefined, renumbered: [] };
-  if (combined.ok === false) return refuse(combined);
-  // the texts are for the sprint's tip, which is what HEAD must be at here
-  const settled = combined.settled && { ...combined.settled, at: tip };
-  const done = mergeInto(root, { into: sprint.branch, sha: at, name: release, settled, open: true });
+  const { release, root, warnings, sprint, at } = got;
+  const done = mergeInto(root, { into: sprint.branch, sha: at, name: release, open: true });
   if (done.ok === false) return refuse(done);
   const open = done.open === true;
   emit({ ok: true, sprint: Number(id), branch: sprint.branch, release_branch: release, merged: done.merged, commit: done.commit, open, files: done.files ?? [],
-    ...(done.merged || open ? {} : { detail: `${sprint.branch} already holds ${release}'s tip, so there was nothing to bring in` }), renumbered: combined.renumbered, warnings });
+    ...(done.merged || open ? {} : { detail: `${sprint.branch} already holds ${release}'s tip, so there was nothing to bring in` }), warnings });
 }
 
 
@@ -1967,35 +1859,6 @@ function landingAnswer(rec, warnings) {
 }
 
 /**
- * D-10: the sprint's record as the commit holds it, when that copy names `branch`; null when the commit holds no such copy, and the caller reads the working record.
- * @param {string} root @param {string} agile @param {string | number} id @param {string} branch @param {string} sha
- */
-function sprintAt(root, agile, id, branch, sha) {
-  const copy = readFileAt(root, sha, fromRoot(root, resolve(sprintFile(agile, id))));
-  if (copy.ok === false) return copy;
-  if (copy.text === null) return { ok: /** @type {const} */ (true), held: null };
-  // a record that is there and doesn't read is refused, not taken for no record: the landing would judge the wrong stories on the working copy
-  const read = copyRead(copy.text, id);
-  if (read.problem !== undefined) {
-    return { ok: false, reason: 'invalid-record', detail: `${branch} holds ${fromRoot(root, resolve(sprintFile(agile, id)))} at ${sha.slice(0, 10)}, and it ${read.problem}`,
-      hint: `fix that record on ${branch} and commit it there, then re-run; nothing was written` };
-  }
-  return { ok: /** @type {const} */ (true), held: read.record.branch === branch ? read.record : null };
-}
-
-/** A story's record as the commit holds it, or the refusal that says the branch committed none. @param {string} root @param {string} agile @param {string} sha @param {string} branch @param {string} story */
-function storyAt(root, agile, sha, branch, story) {
-  const copy = readFileAt(root, sha, fromRoot(root, resolve(storyRecord(agile, story))));
-  if (copy.ok === false) return copy;
-  const held = copy.text === null ? null : copyStoryOf(copy.text, story);
-  if (held === null) {
-    return { ok: false, reason: 'no-record', detail: `${branch} holds no valid record of ${story}, which its sprint lists`,
-      hint: `commit the sprint's records on ${branch}, then re-run; nothing was written` };
-  }
-  return { ok: /** @type {const} */ (true), record: held };
-}
-
-/**
  * The finish force-deletes the sprint's branch, so a landing takes only the one Cadence makes for it, `cadence/sprint-<n>` as sprintBranchCall spells it, and never a protected branch.
  * @param {string | number} id @param {string} name @param {string[]} protectedNames @param {string} when what the call has not done yet
  */
@@ -2005,27 +1868,11 @@ function ownBranchRefusal(id, name, protectedNames, when) {
     hint: `fix the branch the sprint's record names, or remove the landing, then re-run; nothing was ${when}` };
 }
 
-function landingFindings(agile, id, root, tip, branch, accepted, byId) {
+/** The sprint's own review, as saved, judged for a finding that blocks a story from landing. @param {string} agile @param {string} id @param {string[]} accepted @param {Record<string, any>} byId */
+function landingFindings(agile, id, accepted, byId) {
   if (!accepted.length) return null;
-  if (tip && readCurrentBranch(root) !== branch) {
-    const dir = fromRoot(root, resolve(storyRecordsDir(sprintFile(agile, id))));
-    const stored = sprintReviewsAt(root, tip, dir);
-    if (!stored.ok) return stored;
-    if (stored.files.length) {
-      const history = historyRanks(root, tip);
-      if (!history.ok) return history;
-      stored.files.sort((a, b) => history.rank.get(a.change) - history.rank.get(b.change));
-      const heads = [...history.rank.keys()];
-      const ranges = Object.values(byId).flatMap((s) => s.range);
-      const found = committedDiffs(stored.files, (head, repo) => repo
-        ? ranges.reduce((order, r, i) => r.repo === repo && r.last.startsWith(head) ? i : order, -1)
-        : heads.findIndex((sha) => sha.startsWith(head)));
-      if (!found.ok) return found;
-      if (found.fires.length) return blockingFinding(found.fires, accepted, byId);
-    }
-  }
   const review = readSprintReview(agile, id);
-  if (review.ok === false) return tip && review.reason === 'no-record' ? null : review;
+  if (review.ok === false) return review;
   const bad = review.unreadable.find((r) => !r.story && (r.path.endsWith('sprint.json.records') || /(?:REVIEW|ADJUDICATION)-diff-[a-f0-9]{7,}-[a-f0-9]{7,}/i.test(r.path)));
   if (bad) return { ok: false, reason: 'invalid-record', detail: `${bad.path} ${bad.detail}`, hint: 'repair the sprint review before landing' };
   return blockingFinding(review.sprint_fires, accepted, byId);
@@ -2034,23 +1881,15 @@ function landingFindings(agile, id, root, tip, branch, accepted, byId) {
 /** @param {{id: string, named: string[], root: string, release: string, relTip: string, agile: string, protectedNames: string[]}} c @param {Record<string, any> | null} had */
 function landingStart(c, had) {
   const { id, named, root, release, relTip, agile, protectedNames } = c;
-  // a record that isn't in this worktree may be on the sprint's branch alone, so only that one refusal waits for the branch's copy
   const read = readSprint(agile, id);
-  if (read.ok === false && read.reason !== 'no-record') return read;
-  const branch = (read.ok && read.record.branch) || `cadence/sprint-${Number(id)}`;
+  if (read.ok === false) return read;
+  const rec = read.record;
+  const branch = rec.branch || `cadence/sprint-${Number(id)}`;
   const from = readBranch(root, branch);
   if (from.ok === false) return from;
-  let rec = read.ok ? read.record : null;
-  let committed = false;
-  if (from.sha !== null) {
-    const got = sprintAt(root, agile, id, branch, from.sha);
-    if (got.ok === false) return got;
-    if (got.held) { rec = got.held; committed = true; }
-  }
-  if (rec === null) return read;
   for (const story of named) {
     const refused = sentBackRefusal(rec, story);
-    if (refused) return committed ? { ...refused, hint: `record the outcome with agile.mjs sprint outcome on ${branch} and commit it there first, then re-run; nothing was written` } : refused;
+    if (refused) return refused;
   }
   if (rec.branch === '') return { ok: false, reason: 'no-sprint-branch', detail: `sprint ${id}'s record names no branch`, hint: 'run agile.mjs sprint branch --id, then re-run; nothing was written' };
   const foreign = ownBranchRefusal(id, rec.branch, protectedNames, 'written');
@@ -2062,14 +1901,14 @@ function landingStart(c, had) {
   /** @type {Record<string, any>} */
   const byId = {};
   for (const story of rec.stories) {
-    const got = committed ? storyAt(root, agile, from.sha, branch, story) : readStory(agile, story);
+    const got = readStory(agile, story);
     if (got.ok === false) return got;
     byId[story] = got.record;
   }
   const held = rec.stories.filter((story) => byId[story].held && byId[story].status !== 'done');
   const back = storiesGoingBack(byId, [...named, ...held]);
   const accepted = rec.stories.filter((/** @type {string} */ s) => !back.includes(s));
-  const blocked = landingFindings(agile, id, root, committed ? from.sha : null, branch, accepted, byId);
+  const blocked = landingFindings(agile, id, accepted, byId);
   if (blocked) return blocked;
   const clones = nestedCommits(root, Object.values(byId));
   if (!clones.ok) return clones;
@@ -2415,68 +2254,15 @@ function finishWriting(dir, id, ground) {
     if (foreign) return foreign;
     const on = readCurrentBranch(root);
     if (on !== release) return stop('wrong-branch', `HEAD is on ${on || 'no branch'}, and the landing's finish runs on ${release}`, `run git switch --no-overwrite-ignore ${release}, then re-run`);
-    // the finish reads the commit the start pinned, so a fix made on the sprint's branch since is seen only by a landing started again
-    const pinned = (/** @type {any} */ r) => ({ ...r, hint: `the finish reads ${had.sprint_branch} at ${had.sprint_tip.slice(0, 10)}, where the start pinned it, so a commit made there since isn't seen: fix it on ${had.sprint_branch}, then start the landing over by removing ${landingFile(agile, sprint)}${had.landing_branch === '' ? '' : ` and the branch ${had.landing_branch}`} and running agile.mjs sprint landing-start --id ${sprint} --back ${had.going_back.join(',')}; nothing was merged` });
-    // D-10: when the commit the start read holds the sprint's own copy of its record, that copy is what the finish judges and carries (D-30)
-    const copy = sprintAt(root, agile, sprint, had.sprint_branch, had.sprint_tip);
-    if (copy.ok === false) return copy.reason === 'invalid-record' ? pinned(copy) : copy;
-    const carry = copy.held !== null;
-    const listed = copy.held ? { ok: true, record: copy.held } : readSprint(agile, sprint);
+    const listed = readSprint(agile, sprint);
     if (listed.ok === false) return listed;
     // the stories move back through a call that makes this check, so a landing whose stories it couldn't move is never merged
     for (const story of had.going_back) {
-      const refused = copy.held ? sentBackRefusal(copy.held, story) : sendBackRefusal(agile, story, sprint);
+      const refused = sendBackRefusal(agile, story, sprint);
       if (refused) return { ...refused, hint: refused.hint || 'a sprint in review with the outcome sent-back is what a landing finishes, so put the sprint back, then re-run; nothing was merged' };
     }
     const stories = listed.record.stories;
-    // D-30: the checks on the carry, all before the merge and before anything is written, so a refusal never leaves the merge made
-    const inAgile = (/** @type {string} */ file) => relative(resolve(agile), resolve(file)).split(sep).join('/');
-    const open = (/** @type {string | null} */ sha) => {
-      if (!carry) return { ok: true, was: had, sha, stories, carry, changed: null, renumbered: [] };
-      const both = changedByBoth(root, { tip: had.sprint_tip, dir: agileFrom });
-      if (both.ok === false) return both;
-      // D-32: the backlog is the one file both branches may have changed; any other is D-30's stop
-      const backlogPath = inAgile(backlogFile(agile));
-      const others = both.files.filter((f) => f !== backlogPath);
-      if (others.length > 0) {
-        const files = others.map((f) => join(agileFrom, f));
-        return { ok: false, reason: 'records-collision', files, detail: `${had.sprint_branch} and ${release} both changed ${files.join(', ')} since ${had.sprint_branch} left ${release}, and the landing would write over ${release}'s change`,
-          hint: `${release} holds its own change to ${files.length === 1 ? 'that file' : 'those files'}: take it out of ${release} (git revert), then re-run, which goes on once ${release} no longer does; nothing was merged` };
-      }
-      const combined = both.files.includes(backlogPath) ? backlogCombine(root, agile, { release: 'HEAD', tip: had.sprint_tip, releaseName: release, sprintName: had.sprint_branch }) : { ok: /** @type {const} */ (true), text: null, renumbered: [] };
-      if (combined.ok === false) return combined;
-      const read = changedSince(root, { tip: had.sprint_tip, dir: agileFrom });
-      if (read.ok === false) return pinned(read);
-      // what the carry writes: the combined backlog in place of the sprint's copy of it, and each record naming a renumbered item naming its new number
-      const changed = { ...read, files: read.files.map((f) => (f.text === null ? f : { ...f, text: f.path === backlogPath && combined.text !== null ? combined.text : followRenumbering(agile, f.path, f.text, combined.renumbered) })) };
-      const reserved = carryReserved(changed.files);
-      if (reserved) return pinned(reserved);
-      const unwritable = carryUnwritable(agile, changed.files);
-      if (unwritable) return pinned(unwritable);
-      const sprintPath = inAgile(sprintFile(agile, sprint));
-      const theirs = changed.files.find((f) => f.path === sprintPath);
-      // the stories move on the working record of the sprint: when the carry leaves it as it is, that is the record the send-back is judged on
-      if (!theirs) {
-        for (const story of had.going_back) {
-          const refused = sendBackRefusal(agile, story, sprint);
-          if (refused) return { ...refused, hint: `${release} holds its own record of sprint ${sprint}, which the carry leaves as it is: take its change out of ${release}, then re-run; nothing was merged` };
-        }
-      }
-      // the finish moves the going-back stories and their order after the carry, so once the carry has run, those files are no longer the carry's own: the working sprint record holding the carry's text says it has
-      let ran = false;
-      if (theirs && theirs.text !== null) { try { ran = readFileSync(sprintFile(agile, sprint), 'utf8') === theirs.text; } catch { /* not carried yet */ } }
-      const skip = ran ? [...had.going_back.map((s) => inAgile(storyRecord(agile, s))), inAgile(backlogFile(agile))] : [];
-      const unsaved = unsavedAt(root, { dir: agileFrom, files: changed.files, skip });
-      if (unsaved.ok === false) return unsaved;
-      if (unsaved.files.length > 0) {
-        const files = unsaved.files.map((f) => join(agileFrom, f));
-        return { ok: false, reason: 'unsaved-records', files, detail: `${files.join(', ')} in ${release}'s working tree hold what no commit has, and the landing would write over it`,
-          hint: `commit ${files.length === 1 ? 'that file' : 'those files'} on ${release} or move ${files.length === 1 ? 'it' : 'them'} out of the way, then re-run; nothing was merged` };
-      }
-      const blocked = carryBlocked(agile, changed.files);
-      if (blocked) return { ...blocked, files: (blocked.files ?? []).map((f) => join(agileFrom, f)) };
-      return { ok: true, was: had, sha, stories, carry, changed, kept: skip, renumbered: combined.renumbered };
-    };
+    const opened = (/** @type {string | null} */ sha) => ({ ok: true, was: had, sha, stories });
     // the sprint's branch is judged before the release branch: a commit made on it since the start is work the review never showed, review.md asks the user about it, and a release-moved restarts without asking
     const again = `drop the landing with agile.mjs sprint landing-drop --id ${sprint} and start it again with agile.mjs sprint landing-start --id ${sprint} --back ${had.going_back.join(',')}`;
     const sprintMoved = (/** @type {boolean} */ goneIsFine) => {
@@ -2488,7 +2274,7 @@ function finishWriting(dir, id, ground) {
       if (!changes.ok) return changes;
       return { ...stop('sprint-branch-moved', `${had.sprint_branch} is at ${String(sp.sha).slice(0, 10)}, and the landing read it at ${had.sprint_tip.slice(0, 10)}`, `${again}, which reads ${had.sprint_branch} again`), commits: changes.commits };
     };
-    if (had.landing_branch === '') return sprintMoved(true) ?? open(null);
+    if (had.landing_branch === '') return sprintMoved(true) ?? opened(null);
     const at = readBranch(root, had.landing_branch);
     if (at.ok === false) return at;
     if (at.sha === null) return stop('landing-gone', `the start made ${had.landing_branch}, which doesn't exist`, `restore ${had.landing_branch} from a backup or a reflog, or start the landing again`);
@@ -2498,11 +2284,8 @@ function finishWriting(dir, id, ground) {
     if (had.passed !== had.picked_tip || at.sha !== had.passed) {
       return stop('pass-stale', `${had.landing_branch} is at ${at.sha.slice(0, 10)}, the pick left it at ${had.picked_tip.slice(0, 10)} and the suite passed on ${had.passed.slice(0, 10)}`, redo);
     }
-    // the tip is read before the carry is, so the backlog the carry combines against is that tip's or a newer one, and the merge refuses a newer one once it holds the merge lock
+    // the tip is read here, and the merge refuses a newer one once it holds the merge lock
     const rel = readBranch(root, release);
-    // the carry's own checks come first, so a record both branches changed is still answered as that; this one answers last, with nothing written
-    const opened = open(had.passed);
-    if (opened.ok === false) return opened;
     // the suite proved the picks on the release tip the start read: a merge made while either branch has moved lands what no suite ran
     const held = branchHolds(root, release, had.passed);
     if (held.ok === false) return held;
@@ -2513,7 +2296,7 @@ function finishWriting(dir, id, ground) {
       releaseAt = String(rel.sha);
       const movedSprint = sprintMoved(false);
       if (movedSprint) return movedSprint;
-      // a release branch that only changed records since the start (a revert the records-collision hint asks for) holds nothing a suite ran against
+      // a release branch that only changed records since the start holds nothing a suite ran against
       const records = rel.sha === had.landing_base ? { ok: true, only: true } : changedOnlyUnder(root, { from: had.landing_base, to: String(rel.sha), dir: agileFrom });
       if (records.ok === false) return records;
       // the merge is three-way from where the two branches really meet: a release branch that took a commit of the landing and undid it differs from the start by nothing
@@ -2523,7 +2306,7 @@ function finishWriting(dir, id, ground) {
         return stop('release-moved', `${release} is at ${String(rel.sha).slice(0, 10)}, and the suite ran on picks made at ${had.landing_base.slice(0, 10)}`, `${again}, which picks and runs the suite on ${release}'s new tip`);
       }
     }
-    return { ...opened, releaseAt };
+    return { ...opened(had.passed), releaseAt };
   });
   if (!gate.ok && gate.reason === 'sprint-branch-moved') return emit(gate);
   if (gate.ok === false) return refuse({ reason: gate.reason, detail: gate.detail, ...(gate.files ? { files: gate.files } : {}), hint: gate.hint || RECORD_HINTS[gate.reason] || 'fix what the detail names, then re-run; nothing was merged' });
@@ -2553,13 +2336,7 @@ function finishWriting(dir, id, ground) {
   // the release branch is proved by its own ref, so HEAD is read again here: the records change on the branch the merge went into
   const onRelease = onLandingBranch(root, release, 'finish', 'moved');
   if (onRelease.ok === false) return refuse(onRelease);
-  // the only writes to tracked records the landing makes: after the merge, with HEAD on the release branch; the caller commits them
-  if (gate.carry) {
-    // D-30: every agile file the sprint's branch changed since it left the release branch comes as that branch committed it, before any story moves on those records
-    // a run again leaves what the first run's story moves changed as the working tree has it: a backlog change made since is not written over
-    const carried = carryFiles(agile, gate.changed.files.filter((/** @type {{path: string}} */ f) => !gate.kept.includes(f.path)));
-    if (carried.ok === false) return refuse({ reason: carried.reason, detail: carried.detail, hint: carried.hint || RECORD_HINTS[carried.reason] || 'the merge is made; fix what the detail names, then re-run, which finishes the rest' });
-  }
+  // the stories go back after the merge, with HEAD on the release branch
   /** @type {string[]} */
   const moved = [];
   for (const story of gate.stories.filter((/** @type {string} */ s) => gate.was.going_back.includes(s))) {
@@ -2576,7 +2353,7 @@ function finishWriting(dir, id, ground) {
   // last: the sprint's branch holds the commits of the stories that went back, and they leave with it (D-06)
   const gone = deleteBranchAt(root, gate.was.sprint_branch, gate.was.sprint_tip);
   if (gone.ok === false) return refuse(gone);
-  emit({ ok: true, ...landingAnswer(gate.was, warnings), merged, commit, moved, renumbered: gate.renumbered, sprint_branch: gate.was.sprint_branch, sprint_branch_deleted: gone.deleted });
+  emit({ ok: true, ...landingAnswer(gate.was, warnings), merged, commit, moved, sprint_branch: gate.was.sprint_branch, sprint_branch_deleted: gone.deleted });
 }
 
 /**

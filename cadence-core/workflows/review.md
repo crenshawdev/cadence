@@ -148,26 +148,21 @@ In the first two, go to the not-right step. Otherwise ask, with none recommended
    ```
 
 **`collision`:** both branches changed the same lines. Print `files`. They are settled on the
-sprint's branch, where the script combines the backlog itself. Switch there, then:
+sprint's branch. Switch there, then:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint catch-up --id <N>
 ```
 
-With `open: true`, the merge is open and each path in its `files` is for the user. Report each
-`renumbered` item now, as below, because the merge that follows won't know it. Say to
-settle them, stage them and commit, not to touch the backlog, which is settled and staged,
-and then to run `/cad-next`. With `merged: true`, nothing else clashed, so make the switch and
-the `merge-back` call once more.
-
-**`records-collision`:** both branches changed the same record differently, such as an item's
-done-when lines. Print `detail` and `hint`. The user says which side is right.
+With `open: true`, the merge is open and each path in its `files` is for the user. Say to
+settle them, stage them and commit, and then to run `/cad-next`. With `merged: true`, nothing
+else clashed, so make the switch and the `merge-back` call once more.
 
 When any of this stops, abort nothing. `/cad-next` goes on from here once what was named is
 settled.
 
 **Report** that sprint N is accepted, the merge commit, or that there was nothing left to
-merge, and each `renumbered` item as `BL-<old> is now BL-<new>`. When the answer to the show
+merge. When the answer to the show
 step had `ranges`, say that the commits in those repositories stay on the branch they are on
 there, with the repository and the stories. The sprint's branch is kept, and the
 retrospective is next. The run ends.
