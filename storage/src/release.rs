@@ -106,10 +106,16 @@ pub fn check_landing(ctx: &Ctx) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Every try of the record this row belongs to, for a type that keeps its tries, oldest first, each as the type reads.
+pub fn tries(conn: &Connection, name: &str, row: i64) -> Result<Value, Refusal> {
+    let k = kind(name).expect("a described type");
+    let table = k.table();
+    let (project, number): (i64, i64) = conn.query_row(&format!("SELECT project_id, {} FROM {} WHERE id = ?1", table.key, table.name), params![row], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let tries = store::rows(conn, project, k, Some(&Key::Number(number)), true)?;
+    Ok(json!({"tries": tries.into_iter().map(|(_, record)| record).collect::<Vec<_>>()}))
+}
+
 /// Every try at landing the sprint of this row, oldest first, each as the landing reads.
 pub fn history(conn: &Connection, row: i64) -> Result<Value, Refusal> {
-    let (project, number): (i64, i64) = conn.query_row("SELECT project_id, number FROM landing WHERE id = ?1", params![row], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let landing = kind("landing").expect("a described type");
-    let tries = store::rows(conn, project, landing, Some(&Key::Number(number)), true)?;
-    Ok(json!({"tries": tries.into_iter().map(|(_, record)| record).collect::<Vec<_>>()}))
+    tries(conn, "landing", row)
 }

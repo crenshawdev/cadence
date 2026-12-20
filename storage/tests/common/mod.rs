@@ -264,3 +264,15 @@ pub fn risk_check(tag: &str) -> Value {
         "inconclusive": true, "empty": false, "detail": words(tag),
     })
 }
+
+/// The snapshot of story ST-1's first try with every field filled in: a tracked path, an untracked one with a name in another language, and a deleted one.
+pub fn snapshot(tag: &str) -> Value {
+    json!({
+        "story": "ST-1", "try": 1,
+        "paths": [
+            {"path": "src/a.rs", "tracked": true, "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"},
+            {"path": format!("notes/{} Grüße \"日本語\".txt", line(tag)), "tracked": false, "hash": "link:../ñandú"},
+            {"path": "gone.md", "tracked": true, "hash": "deleted"},
+        ],
+    })
+}

@@ -11,9 +11,9 @@ use crate::settings::database_folder;
 pub const SCHEMA: &str = include_str!("schema.sql");
 
 /// Every table a read needs; with any of them missing, nothing was ever saved.
-const TABLES: [&str; 19] = [
+const TABLES: [&str; 20] = [
     "project", "epic", "item", "backlog_entry", "story", "story_need", "acceptance_line", "sprint", "sprint_story", "retro", "build", "build_check",
-    "check_line", "document", "release", "landing", "finding_answer", "review", "risk_check",
+    "check_line", "document", "release", "landing", "finding_answer", "review", "risk_check", "snapshot",
 ];
 
 fn open(path: &Path, flags: OpenFlags) -> Result<Connection, Refusal> {

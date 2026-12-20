@@ -10,13 +10,14 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 ### Added
 
-- **Cadence's repository now holds the source of the storage program.** It is a Rust program in `storage/` that saves and
-  reads epics, backlog items, stories, sprints, retrospectives, the backlog's order, the standing rules, the
-  requirements, the project note, releases, landings and the notes of tasks, spikes and debugging in one SQLite
-  database. Each release now carries a zip of the plugin with the program built for Linux (x86_64 and arm64), Mac
-  (Intel and Apple silicon) and Windows (x86_64), and `cadence-core/bin/storage.mjs` starts the copy that fits the
-  machine, so nothing is compiled or downloaded on the user's machine. A release isn't published when one of the five
-  copies fails to build or start. Nothing in Cadence uses the program yet.
+- **Cadence's repository now holds the source of the storage program.** It is a Rust program in `storage/` that saves
+  and reads epics, backlog items, stories, sprints, retrospectives, the backlog's order, the standing rules, the
+  requirements, the project note, releases, landings, reviews, the answers to findings, risk checks, the snapshots of a
+  build and the notes of tasks, spikes and debugging in one SQLite database. Each release now carries a zip of the
+  plugin with the program built for Linux (x86_64 and arm64), Mac (Intel and Apple silicon) and Windows (x86_64), and
+  `cadence-core/bin/storage.mjs` starts the copy that fits the machine, so nothing is compiled or downloaded on the
+  user's machine. A release isn't published when one of the five copies fails to build or start. Nothing in Cadence uses
+  the program yet.
 - **The storage program knows a project by its main folder.** A command run in a git worktree uses the main checkout's
   records, so side-by-side builds share one set of them, and a folder it doesn't know is never matched by name, history
   or remote. When a folder isn't known and a known project's folder is gone, it refuses with the question whether this
@@ -42,6 +43,14 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
   again keeps both tries: reading it gives the new one, and `"history": true` gives every try with its own output. A
   landing for a sprint that isn't saved, a release naming a story that isn't saved and a rule for a sprint that isn't
   saved are each refused, and nothing from that request is saved.
+- **The storage program saves reviews, the answers to findings, risk checks and the snapshots of a build.** They are saved
+  in the shape Cadence's files hold today and read back the same, so it now holds every type of record a project has. A
+  review keeps its findings, the ruling on each and its write-up, and a second review and a second risk check of the
+  same build are kept beside the first ones. A risk check is never changed once it is saved, and neither are the findings
+  and rulings of a review that passed, was fixed or was overridden. Each try at a build keeps its own snapshot, and
+  `"history": true` gives all of them with the number of each try. A risk check that belongs to no sprint, build or task,
+  a finding with a severity that isn't allowed and a snapshot of a try the story hasn't reached are each refused, and
+  nothing from that request is saved.
 - **The storage program's database can be in another folder.** One setting in your own settings file, `database.folder`,
   names it, and it can be on another drive. The program stops and says so when that folder isn't there, and never starts
   an empty database somewhere else. A project's settings can't set it. Moving an existing database is up to you: close

@@ -37,6 +37,14 @@ impl Saved<'_> {
         }
     }
 
+    /// The value of a whole-number field, if the request sent it.
+    pub fn whole(&self, name: &str) -> Option<i64> {
+        match self.held(name) {
+            Some(Held::Whole(n)) => Some(*n),
+            _ => None,
+        }
+    }
+
     /// The value of a JSON field, if the request sent it.
     pub fn doc(&self, name: &str) -> Option<&Value> {
         match self.held(name) {
@@ -71,6 +79,10 @@ impl Key {
 /// The row of a saved record, if there is one.
 fn row(tx: &Connection, project: i64, kind: &Kind, key: &Key) -> Result<Option<i64>, Refusal> {
     let table = kind.table();
+    // a type that keeps every save has no row to go to: each save is a new one
+    if table.append {
+        return Ok(None);
+    }
     // a type with tries is saved to the open one; a try that is over is never changed again
     let open = table.tries.map_or(String::new(), |over| format!(" AND {over} = 0"));
     let sql = format!("SELECT id FROM {} WHERE project_id = ?1{}{open} AND {} = ?2", table.name, kind.mine(), table.key);
@@ -440,7 +452,7 @@ pub fn rows(conn: &Connection, project: i64, k: &Kind, key: Option<&Key>, every:
             _ => columns.push_str(&format!(", {}", f.column)),
         }
     }
-    let latest = if table.tries.is_some() && !every {
+    let latest = if (table.tries.is_some() || table.append) && !every {
         format!(" AND t.id = (SELECT max(id) FROM {1} WHERE project_id = t.project_id AND {0} = t.{0}{2})", table.key, table.name, k.mine())
     } else {
         String::new()

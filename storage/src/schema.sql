@@ -248,6 +248,16 @@ CREATE TABLE IF NOT EXISTS risk_check (
 CREATE INDEX IF NOT EXISTS risk_check_sprint ON risk_check (sprint_id);
 CREATE INDEX IF NOT EXISTS risk_check_story ON risk_check (story_id);
 CREATE INDEX IF NOT EXISTS risk_check_document ON risk_check (document_id);
+-- the working tree a story's build started on, named by the story's number; every save is a new row and none is ever changed, so each try keeps its own
+CREATE TABLE IF NOT EXISTS snapshot (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  attempt INTEGER NOT NULL CHECK (attempt >= 1),
+  paths TEXT NOT NULL CHECK (json_valid(paths)),
+  FOREIGN KEY (project_id, number) REFERENCES story (project_id, number)
+) STRICT;
+CREATE INDEX IF NOT EXISTS snapshot_story ON snapshot (project_id, number);
 -- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
 CREATE TABLE IF NOT EXISTS counter (
   project_id INTEGER NOT NULL REFERENCES project(id),

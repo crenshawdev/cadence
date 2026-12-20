@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use crate::Refusal;
 use crate::records::MAX_NUMBER;
 use crate::store::Ctx;
-use crate::{document, release, review, risk, sprint, story};
+use crate::{document, release, review, risk, snapshot, sprint, story};
 
 /// How an ID of a type is written: the prefix, the least digits, the first number and an example, and which field of a record holds it.
 pub struct IdForm {
@@ -37,6 +37,11 @@ const fn name_id(field: &'static str, example: &'static str) -> IdForm {
     IdForm { prefix: "", digits: 1, first: 0, example, field, bare: false, given: false, named: true }
 }
 
+/// An ID that is the ID of the record of another type, held in `field`: `form` is that type's, and a record is always sent with it.
+const fn known_by(field: &'static str, form: IdForm) -> IdForm {
+    IdForm { field, given: false, ..form }
+}
+
 /// The table that holds the rows of a type.
 pub struct Table {
     pub name: &'static str,
@@ -46,21 +51,23 @@ pub struct Table {
     pub shared: bool,
     /// For a type whose record may have several rows, one for each try: the column that is 1 once a try is over, so the one that is still 0 is the open try.
     pub tries: Option<&'static str>,
+    /// Every save is a new row and no saved row is changed, so each record may have many; a read gives the one saved last.
+    pub append: bool,
 }
 
 /// A table of a type's own, with its records' numbers in the column `number`.
 const fn own(name: &'static str) -> Option<Table> {
-    Some(Table { name, key: "number", shared: false, tries: None })
+    Some(Table { name, key: "number", shared: false, tries: None, append: false })
 }
 
 /// A table of a type's own, with its records' names in the column `key`.
 const fn keyed(name: &'static str, key: &'static str) -> Option<Table> {
-    Some(Table { name, key, shared: false, tries: None })
+    Some(Table { name, key, shared: false, tries: None, append: false })
 }
 
 /// The table `document`, shared by the types that are a name and some text.
 const fn document() -> Option<Table> {
-    Some(Table { name: "document", key: "name", shared: true, tries: None })
+    Some(Table { name: "document", key: "name", shared: true, tries: None, append: false })
 }
 
 /// The table that holds a list of links in order: one row for each entry, `owner` being the record and `target` the one it names.
@@ -179,7 +186,7 @@ const NOTE: &[Field] = &[field("files", "body", Rule::Doc(document::is_files))];
 const WHOLE_TEXT: &[Field] = &[field("text", "body", Rule::Text)];
 
 /// In the order they are written: a type comes after the ones it points to.
-pub static KINDS: [Kind; 17] = [
+pub static KINDS: [Kind; 18] = [
     Kind {
         name: "epic",
         table: own("epic"),
@@ -353,7 +360,7 @@ pub static KINDS: [Kind; 17] = [
     },
     Kind {
         name: "landing",
-        table: Some(Table { name: "landing", key: "number", shared: false, tries: Some("dropped") }),
+        table: Some(Table { name: "landing", key: "number", shared: false, tries: Some("dropped"), append: false }),
         a: "a landing",
         id: Some(number_id("sprint", false)),
         of: Some("sprint"),
@@ -458,6 +465,18 @@ pub static KINDS: [Kind; 17] = [
             field("detail", "detail", Rule::Text),
         ],
         hooks: Hooks { check: Some(risk::check), ..NO_HOOKS },
+    },
+    Kind {
+        name: "snapshot",
+        table: Some(Table { name: "snapshot", key: "number", shared: false, tries: None, append: true }),
+        a: "a snapshot",
+        // known by the story it was taken for, kept in the column `number` as a landing keeps its sprint's
+        id: Some(known_by("story", text_id("ST-", 1, 1, "ST-1"))),
+        of: Some("story"),
+        joins_backlog: false,
+        settled: None,
+        fields: &[field("try", "attempt", Rule::Whole), field("paths", "paths", Rule::Doc(snapshot::is_paths))],
+        hooks: Hooks { keep: Some(snapshot::keep), history: Some(snapshot::history), ..NO_HOOKS },
     },
 ];
 
