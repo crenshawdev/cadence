@@ -751,7 +751,7 @@ fn a_read_of_an_id_that_is_not_saved_or_of_a_type_nobody_knows_is_refused_by_nam
 
     let answer = ask(json!([{"kind": "epic", "id": "E-01"}, {"kind": "release"}]));
     assert_eq!(answer["reason"], "invalid-record");
-    says(&answer, "detail", &["records[1]", "\"release\"", "epic, item, story, backlog"]);
+    says(&answer, "detail", &["records[1]", "\"release\"", "epic, item, story, sprint, retro, backlog"]);
     says(&answer, "hint", &["nothing was changed"]);
 }
 

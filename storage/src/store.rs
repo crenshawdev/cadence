@@ -23,7 +23,7 @@ impl Saved<'_> {
     /// The value of a JSON field, if the request sent it.
     pub fn doc(&self, name: &str) -> Option<&Value> {
         match self.held(name) {
-            Some(Held::Doc(v)) => Some(v),
+            Some(Held::Doc(v, _)) => Some(v),
             _ => None,
         }
     }
@@ -55,6 +55,18 @@ fn check_stored(tx: &Transaction, project: i64, request: &[Record], wrong: &mut 
             && row(tx, project, r.kind, n)?.is_none()
         {
             wrong.lacks(&r.label, &r.missing);
+        }
+        if let (Some(parent), Some(n)) = (r.kind.of, r.number) {
+            let parent = kind(parent).expect("a described type");
+            let sent = request.iter().any(|o| o.kind.name == parent.name && o.number == Some(n));
+            if !sent && row(tx, project, parent, n)?.is_none() {
+                let (id, label) = (parent.id_of(n), &r.label);
+                wrong.add(
+                    format!("unknown-{}", parent.name),
+                    format!("{label} is of {} {id}, and no {} {id} is saved for this project or in this request", parent.a, parent.name),
+                    format!("save {} {id} in the same request, or correct the number of {label}", parent.name),
+                );
+            }
         }
         for (field, l) in r.links() {
             let To::Id(n) = l.to else {
@@ -89,7 +101,7 @@ fn write(tx: &Transaction, project: i64, r: &Record, number: i64, row_of: &dyn F
         values.push(match held {
             Held::Text(text) => Sql::Text(text.clone()),
             Held::Flag(flag) => Sql::Integer(i64::from(*flag)),
-            Held::Doc(v) => Sql::Text(v.to_string()),
+            Held::Doc(v, _) => Sql::Text(v.to_string()),
             Held::Link(None) => Sql::Null,
             Held::Link(Some(l)) => Sql::Integer(row_of(l)?),
             Held::Links(_) | Held::Order(_) | Held::Moves(_) => unreachable!("a list has a table of its own"),
@@ -181,7 +193,7 @@ fn apply(order: &mut Vec<i64>, item: i64, spot: &Spot, row_of: &dyn Fn(&Link) ->
 
 /// Saves one request whole, or nothing of it, and answers with the ID of each record, null for one with none.
 pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
-    let (request, mut wrong) = records::parse_save(input)?;
+    let (mut request, mut wrong) = records::parse_save(input)?;
     let folder = project::project_folder(dir)?;
     let mut conn = db::open_for_save()?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -193,7 +205,9 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     // the IDs the request spells out count as used before any new record is numbered, so none of them is given out;
     // that includes the ones a link names, so a new record never lands on an ID that nothing holds
     for r in &request {
-        if let Some(n) = r.number {
+        if let Some(n) = r.number
+            && r.kind.id.as_ref().is_some_and(|form| form.given)
+        {
             db::raise_counter(&tx, project, r.kind.name, n)?;
         }
         for (_, l) in r.links() {
@@ -221,6 +235,20 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
             }
         };
         numbers.push(number);
+    }
+    // a link inside a JSON value is kept as the ID of the record it names, so a place becomes that record's ID
+    for r in &mut request {
+        for (_, held) in &mut r.values {
+            if let Held::Doc(value, places) = held {
+                for (pointer, l) in places.drain(..) {
+                    let n = match l.to {
+                        To::Id(n) => n,
+                        To::Place(p) => numbers[p].expect("the request's check saw a numbered record there"),
+                    };
+                    *value.pointer_mut(&pointer).expect("the check named a place the value holds") = l.kind.id_value(n);
+                }
+            }
+        }
     }
     // the number a link means: the ID it spells, or the number of the record at its place, which the request's check made sure is there
     let row_of = |l: &Link| -> Result<i64, Refusal> {
@@ -253,10 +281,11 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
         }
     }
     let ctx = Ctx { tx: &tx, saved };
-    for k in &KINDS {
-        if let Some(keep) = k.hooks.keep {
-            keep(&ctx)?;
-        }
+    for check in KINDS.iter().filter_map(|k| k.hooks.check) {
+        check(&ctx)?;
+    }
+    for keep in KINDS.iter().filter_map(|k| k.hooks.keep) {
+        keep(&ctx)?;
     }
     // an order in the request replaces the order, a new item goes below it, and then the moves are made one after another
     let mut order: Vec<i64> = entries(&tx, project)?.iter().map(|e| e.0).collect();
@@ -278,7 +307,7 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     }
     write_order(&tx, project, &order)?;
     tx.commit()?;
-    let ids: Vec<Value> = request.iter().zip(&numbers).map(|(r, n)| n.map_or(Value::Null, |n| json!(r.kind.id_of(n)))).collect();
+    let ids: Vec<Value> = request.iter().zip(&numbers).map(|(r, n)| n.map_or(Value::Null, |n| r.kind.id_value(n))).collect();
     Ok(json!({"ok": true, "ids": ids}))
 }
 
@@ -310,7 +339,8 @@ fn rows(conn: &Connection, project: i64, k: &Kind, number: Option<i64>) -> Resul
         let id = k.id_of(row.get(0)?);
         let row_id: i64 = row.get(1)?;
         let mut record = Map::new();
-        record.insert("id".to_string(), json!(id));
+        let form = k.id.as_ref().expect("a numbered type");
+        record.insert(form.field.to_string(), k.id_value(row.get(0)?));
         let mut at = 1;
         for f in k.fields {
             if let Rule::Links(to, table) = &f.rule {
@@ -321,7 +351,7 @@ fn rows(conn: &Connection, project: i64, k: &Kind, number: Option<i64>) -> Resul
                 );
                 let mut stmt = conn.prepare(&sql)?;
                 let numbers = stmt.query_map(params![row_id], |r| r.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?;
-                record.insert(f.name.to_string(), json!(numbers.into_iter().map(|n| of.id_of(n)).collect::<Vec<_>>()));
+                record.insert(f.name.to_string(), json!(numbers.into_iter().map(|n| of.id_value(n)).collect::<Vec<_>>()));
                 continue;
             }
             if f.column.is_empty() {
@@ -331,7 +361,7 @@ fn rows(conn: &Connection, project: i64, k: &Kind, number: Option<i64>) -> Resul
             let value = match f.rule {
                 Rule::Link(to) => {
                     let number: Option<i64> = row.get(at)?;
-                    json!(number.map_or(String::new(), |n| kind(to).expect("a described type").id_of(n)))
+                    number.map_or(json!(""), |n| kind(to).expect("a described type").id_value(n))
                 }
                 Rule::Flag => json!(row.get::<_, i64>(at)? != 0),
                 Rule::ListOf(..) | Rule::Doc(_) => json_of(&row.get::<_, String>(at)?, k.name, &id)?,

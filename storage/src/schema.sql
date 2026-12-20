@@ -75,6 +75,39 @@ CREATE TABLE IF NOT EXISTS acceptance_line (
   UNIQUE (story_id, position, version)
 ) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS acceptance_line_in_use ON acceptance_line (story_id, position) WHERE retired_at IS NULL;
+CREATE TABLE IF NOT EXISTS sprint (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  epic_id INTEGER REFERENCES epic(id),
+  status TEXT NOT NULL CHECK (status IN ('planned','building','in-review','closed')),
+  review TEXT NOT NULL CHECK (review IN ('','accepted','sent-back')),
+  branch TEXT NOT NULL,
+  done_when TEXT NOT NULL CHECK (json_valid(done_when)),
+  UNIQUE (project_id, number)
+) STRICT;
+CREATE INDEX IF NOT EXISTS sprint_epic ON sprint (epic_id);
+-- the stories a sprint lists, in the order it was sent
+CREATE TABLE IF NOT EXISTS sprint_story (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sprint_id INTEGER NOT NULL REFERENCES sprint(id),
+  position INTEGER NOT NULL,
+  story_id INTEGER NOT NULL REFERENCES story(id),
+  UNIQUE (sprint_id, story_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS sprint_story_story ON sprint_story (story_id);
+-- a retrospective has the number of its sprint, which is how the two are joined
+CREATE TABLE IF NOT EXISTS retro (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  evidence TEXT NOT NULL CHECK (json_valid(evidence)),
+  went_well TEXT NOT NULL CHECK (json_valid(went_well)),
+  do_better TEXT NOT NULL CHECK (json_valid(do_better)),
+  change_next TEXT NOT NULL CHECK (json_valid(change_next)),
+  UNIQUE (project_id, number),
+  FOREIGN KEY (project_id, number) REFERENCES sprint (project_id, number)
+) STRICT;
 -- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
 CREATE TABLE IF NOT EXISTS counter (
   project_id INTEGER NOT NULL REFERENCES project(id),
