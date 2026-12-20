@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use crate::Refusal;
 use crate::records::MAX_NUMBER;
 use crate::store::Ctx;
-use crate::{document, release, sprint, story};
+use crate::{document, release, review, sprint, story};
 
 /// How an ID of a type is written: the prefix, the least digits, the first number and an example, and which field of a record holds it.
 pub struct IdForm {
@@ -76,6 +76,8 @@ pub enum Rule {
     Checked(fn(&Value) -> bool, &'static str),
     /// True or false, kept as 0 or 1.
     Flag,
+    /// A whole number from 1, kept as a number.
+    Whole,
     OneOf(&'static [&'static str]),
     /// A list whose every entry passes the check; the text says what a failing entry must be.
     ListOf(fn(&Value) -> bool, &'static str),
@@ -119,6 +121,13 @@ pub struct Hooks {
 
 const NO_HOOKS: Hooks = Hooks { check: None, keep: None, read: None, history: None };
 
+/// When a saved record of a type is settled, and the fields a save may still send it then; any other field is refused as a change of history.
+pub struct Settled {
+    /// A field and the words it holds once the record is settled; none for a type settled as soon as it is saved.
+    pub when: Option<(&'static str, &'static [&'static str])>,
+    pub open: &'static [&'static str],
+}
+
 pub struct Kind {
     pub name: &'static str,
     /// How a refusal says it: "an epic".
@@ -131,6 +140,8 @@ pub struct Kind {
     pub of: Option<&'static str>,
     /// A record of this type sent with no ID goes to the bottom of the backlog, and the backlog's order can hold records of this type.
     pub joins_backlog: bool,
+    /// None for a type whose saved records may always change.
+    pub settled: Option<Settled>,
     pub fields: &'static [Field],
     pub hooks: Hooks,
 }
@@ -148,13 +159,27 @@ const SPRINT_STORIES: Rule = Rule::Links("story", LinkTable { table: "sprint_sto
 const COMMIT_OR_EMPTY: Rule = Rule::Checked(is_commit_or_empty, "must be a full commit ID (40 or 64 hex characters), or empty");
 const FILES: Rule = Rule::ListOf(is_repo_path, "must be a list of repository-relative paths");
 
+/// The severities a finding may be raised at, and a survivor of a review holds; the one list of them.
+pub const SEVERITIES: [&str; 4] = ["blocker", "high", "medium", "low"];
+
+/// What a review and a risk check each say they belong to: a sprint, a story of it, or a task's note, and the nested repository it was run in.
+const OWNER_SPRINT: Field = field("sprint", "sprint_id", Rule::Link("sprint"));
+const OWNER_STORY: Field = field("story", "story_id", Rule::Link("story"));
+const OWNER_TASK: Field = field("task", "document_id", Rule::Link("task-note"));
+const REPO_OR_EMPTY: Field = field("repo", "repo", Rule::Checked(is_repo_dir_or_empty, "must be a nested repository's directory, or empty"));
+/// The range a review or a risk check judged: both ends as the caller typed them, and as full commit IDs.
+const BASE: Field = field("base", "base", Rule::Text);
+const HEAD: Field = field("head", "head", Rule::Text);
+const BASE_ID: Field = field("base_id", "base_id", COMMIT_OR_EMPTY);
+const HEAD_ID: Field = field("head_id", "head_id", COMMIT_OR_EMPTY);
+
 /// What a task, a spike and a debugging session each keep: the files of the folder they have today.
 const NOTE: &[Field] = &[field("files", "body", Rule::Doc(document::is_files))];
 /// What a project has one of: the text of a file, kept whole.
 const WHOLE_TEXT: &[Field] = &[field("text", "body", Rule::Text)];
 
 /// In the order they are written: a type comes after the ones it points to.
-pub static KINDS: [Kind; 15] = [
+pub static KINDS: [Kind; 16] = [
     Kind {
         name: "epic",
         table: own("epic"),
@@ -162,6 +187,7 @@ pub static KINDS: [Kind; 15] = [
         id: Some(text_id("E-", 2, 0, "E-02")),
         of: None,
         joins_backlog: false,
+        settled: None,
         fields: &[
             field("name", "name", Rule::Text),
             field("outcome", "outcome", Rule::Text),
@@ -179,6 +205,7 @@ pub static KINDS: [Kind; 15] = [
         id: Some(text_id("BL-", 1, 1, "BL-1")),
         of: None,
         joins_backlog: true,
+        settled: None,
         fields: &[
             field("name", "name", Rule::Text),
             field("epic", "epic_id", Rule::Link("epic")),
@@ -196,6 +223,7 @@ pub static KINDS: [Kind; 15] = [
         id: Some(text_id("ST-", 1, 1, "ST-1")),
         of: None,
         joins_backlog: true,
+        settled: None,
         fields: &[
             field("delivers", "delivers", Rule::Text),
             field("acceptance", "", Rule::Doc(is_texts)),
@@ -224,6 +252,7 @@ pub static KINDS: [Kind; 15] = [
         id: Some(number_id("number", true)),
         of: None,
         joins_backlog: false,
+        settled: None,
         fields: &[
             field("epic", "epic_id", Rule::Link("epic")),
             field("stories", "", SPRINT_STORIES),
@@ -241,6 +270,7 @@ pub static KINDS: [Kind; 15] = [
         id: Some(number_id("sprint", false)),
         of: Some("sprint"),
         joins_backlog: false,
+        settled: None,
         fields: &[
             field("evidence", "evidence", Rule::Doc(is_object)),
             field("went_well", "went_well", TEXTS),
@@ -256,6 +286,7 @@ pub static KINDS: [Kind; 15] = [
         id: None,
         of: None,
         joins_backlog: false,
+        settled: None,
         fields: &[field("order", "", Rule::Order(&["item", "story"])), field("moves", "", Rule::Moves(&["item", "story"]))],
         hooks: NO_HOOKS,
     },
@@ -266,6 +297,7 @@ pub static KINDS: [Kind; 15] = [
         id: Some(name_id("name", "E-01-1")),
         of: None,
         joins_backlog: false,
+        settled: None,
         fields: NOTE,
         hooks: NO_HOOKS,
     },
@@ -276,6 +308,7 @@ pub static KINDS: [Kind; 15] = [
         id: Some(name_id("name", "auth-spike")),
         of: None,
         joins_backlog: false,
+        settled: None,
         fields: NOTE,
         hooks: NO_HOOKS,
     },
@@ -286,6 +319,7 @@ pub static KINDS: [Kind; 15] = [
         id: Some(name_id("name", "login-bug")),
         of: None,
         joins_backlog: false,
+        settled: None,
         fields: NOTE,
         hooks: NO_HOOKS,
     },
@@ -296,11 +330,12 @@ pub static KINDS: [Kind; 15] = [
         id: None,
         of: None,
         joins_backlog: false,
+        settled: None,
         fields: &[field("rules", "body", Rule::Doc(document::is_rules))],
         hooks: NO_HOOKS,
     },
-    Kind { name: "requirements", table: document(), a: "the requirements", id: None, of: None, joins_backlog: false, fields: WHOLE_TEXT, hooks: NO_HOOKS },
-    Kind { name: "project-note", table: document(), a: "the project note", id: None, of: None, joins_backlog: false, fields: WHOLE_TEXT, hooks: NO_HOOKS },
+    Kind { name: "requirements", table: document(), a: "the requirements", id: None, of: None, joins_backlog: false, settled: None, fields: WHOLE_TEXT, hooks: NO_HOOKS },
+    Kind { name: "project-note", table: document(), a: "the project note", id: None, of: None, joins_backlog: false, settled: None, fields: WHOLE_TEXT, hooks: NO_HOOKS },
     Kind {
         name: "release",
         table: keyed("release", "version"),
@@ -308,6 +343,7 @@ pub static KINDS: [Kind; 15] = [
         id: Some(name_id("version", "7.0.0")),
         of: None,
         joins_backlog: false,
+        settled: None,
         fields: &[
             field("title", "title", Rule::Checked(is_one_line, "must be one line of text")),
             field("cut_at", "cut_at", Rule::Checked(is_object_id, "must be a full commit ID (40 or 64 hex characters)")),
@@ -322,6 +358,7 @@ pub static KINDS: [Kind; 15] = [
         id: Some(number_id("sprint", false)),
         of: Some("sprint"),
         joins_backlog: false,
+        settled: None,
         fields: &[
             field("release_branch", "release_branch", Rule::Text),
             field("landing_branch", "landing_branch", Rule::Text),
@@ -347,6 +384,7 @@ pub static KINDS: [Kind; 15] = [
         id: Some(name_id("fingerprint", "3f9a0c1b2d4e5f60")),
         of: None,
         joins_backlog: false,
+        settled: None,
         fields: &[
             field("answer", "answer", Rule::OneOf(&["declined", "filed"])),
             field("provider", "provider", Rule::Text),
@@ -357,6 +395,40 @@ pub static KINDS: [Kind; 15] = [
             field("unconfirmed", "unconfirmed", Rule::Flag),
         ],
         hooks: NO_HOOKS,
+    },
+    Kind {
+        name: "review",
+        table: own("review"),
+        a: "a review",
+        id: Some(number_id("number", true)),
+        of: None,
+        joins_backlog: false,
+        // the rulings and the write-up come after a review is saved; once it passed, was fixed or was overridden only a later check's mark may be added to the report
+        settled: Some(Settled { when: Some(("outcome", &["passed", "fixed", "overridden"])), open: &["report"] }),
+        fields: &[
+            OWNER_SPRINT,
+            OWNER_STORY,
+            OWNER_TASK,
+            REPO_OR_EMPTY,
+            field("trigger", "trigger", Rule::Checked(is_one_line, "must be one line of text")),
+            field("discriminator", "discriminator", Rule::Checked(is_one_line, "must be one line of text")),
+            field("round", "round", Rule::Whole),
+            // a fix gets one second review; true on the first once it has been used
+            field("rearmed", "rearmed", Rule::Flag),
+            BASE,
+            HEAD,
+            BASE_ID,
+            HEAD_ID,
+            field("voices", "voices", Rule::Doc(review::is_voices)),
+            field("citations", "citations", Rule::Doc(review::is_citations)),
+            field("entries", "entries", Rule::Doc(review::is_entries)),
+            field("report", "report", Rule::Doc(review::is_report)),
+            field("outcome", "outcome", Rule::OneOf(&["", "advisory", "passed", "fixed", "overridden"])),
+            field("outcome_note", "outcome_note", Rule::Text),
+            field("authorization", "authorization", Rule::Text),
+            field("at", "at", Rule::Text),
+        ],
+        hooks: Hooks { check: Some(review::check), ..NO_HOOKS },
     },
 ];
 
@@ -443,9 +515,14 @@ fn is_done_when(v: &Value) -> Result<Places, String> {
     Ok(places)
 }
 
+/// A whole number from 1, as a position, a line or a count is.
+pub fn is_whole(v: &Value) -> bool {
+    v.as_u64().is_some_and(|n| (1..=MAX_NUMBER as u64).contains(&n))
+}
+
 /// The position of a lesson in a retrospective: a whole number from 1.
 pub fn is_lesson(v: &Value) -> bool {
-    v.as_u64().is_some_and(|n| (1..=MAX_NUMBER as u64).contains(&n))
+    is_whole(v)
 }
 
 /// A `repeats` link to a lesson of a sprint, `{sprint, lesson}`; the sprint is a link, which the type's rules check as any other.
@@ -484,8 +561,18 @@ pub fn is_object_id(v: &Value) -> bool {
 }
 
 /// A full commit ID, or nothing yet.
-fn is_commit_or_empty(v: &Value) -> bool {
+pub fn is_commit_or_empty(v: &Value) -> bool {
     v == "" || is_object_id(v)
+}
+
+/// The object holds all of these keys and no key besides them and the ones that may be left out.
+pub fn exactly<'a>(v: &'a Value, keys: &[&str], optional: &[&str]) -> Option<&'a Map<String, Value>> {
+    v.as_object().filter(|o| keys.iter().all(|k| o.contains_key(*k)) && o.keys().all(|k| keys.contains(&k.as_str()) || optional.contains(&k.as_str())))
+}
+
+/// A nested repository's directory, or empty for the project's own.
+fn is_repo_dir_or_empty(v: &Value) -> bool {
+    v == "" || is_repo_dir(v)
 }
 
 /// A nested repository's directory as a range names it: forward-slashed segments, none empty, `.` or `..`.

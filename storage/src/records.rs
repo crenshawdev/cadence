@@ -2,7 +2,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::Refusal;
-use crate::kinds::{Field, IdForm, KINDS, Kind, Rule, kind};
+use crate::kinds::{Field, IdForm, KINDS, Kind, Rule, is_whole, kind};
 
 /// The largest number an ID may carry: the largest whole number the scripts' JSON numbers hold exactly.
 pub const MAX_NUMBER: i64 = 9_007_199_254_740_991;
@@ -42,6 +42,7 @@ pub enum Spot {
 pub enum Held {
     Text(String),
     Flag(bool),
+    Whole(i64),
     Link(Option<Link>),
     Links(Vec<Link>),
     Doc(Value, Vec<(String, Link)>),
@@ -75,7 +76,7 @@ impl Record {
                         _ => vec![what],
                     })
                     .collect(),
-                Held::Text(_) | Held::Flag(_) => Vec::new(),
+                Held::Text(_) | Held::Flag(_) | Held::Whole(_) => Vec::new(),
             };
             links.into_iter().map(move |link| (*field, link))
         })
@@ -295,6 +296,10 @@ fn held(field: &'static Field, v: &Value, label: &str, wrong: &mut Wrong) -> Opt
         Rule::Flag => match v.as_bool() {
             Some(flag) => return Some(Held::Flag(flag)),
             None => wrong.value(label, field.name, v, "must be true or false"),
+        },
+        Rule::Whole => match v.as_i64().filter(|_| is_whole(v)) {
+            Some(n) => return Some(Held::Whole(n)),
+            None => wrong.value(label, field.name, v, "must be a whole number from 1"),
         },
         Rule::Doc(check) => match check(v) {
             Ok(names) => {

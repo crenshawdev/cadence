@@ -1,16 +1,11 @@
 // release.rs - what a release and a landing need on their own: the rules of what a release shipped, and what has to fit across the fields of a landing
 use rusqlite::{Connection, params};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::Refusal;
-use crate::kinds::{Places, is_object_id, is_repo_dir, is_requirement, kind};
+use crate::kinds::{Places, exactly, is_object_id, is_repo_dir, is_requirement, kind};
 use crate::records::{Key, NOTHING_SAVED};
 use crate::store::{self, Ctx};
-
-/// The object holds exactly these keys.
-fn exactly<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a Map<String, Value>> {
-    v.as_object().filter(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)))
-}
 
 /// A release's `epics`: one `{id, name, stories}` for each epic, an empty id and name for the stories that belong to none, each story `{id, delivers, requirements}`.
 /// The IDs of the epics and stories are links, as they are anywhere a record names another one.
@@ -19,13 +14,13 @@ pub fn is_epics(v: &Value) -> Result<Places, String> {
     let story = "must be a list of {id, name, stories}, each story {id, delivers, requirements}, an ID, text, and a list of requirement IDs like STORE-01";
     let mut places = Vec::new();
     for (at, e) in v.as_array().ok_or(shape)?.iter().enumerate() {
-        let epic = exactly(e, &["id", "name", "stories"]).filter(|o| o["name"].is_string()).ok_or(shape)?;
+        let epic = exactly(e, &["id", "name", "stories"], &[]).filter(|o| o["name"].is_string()).ok_or(shape)?;
         let stories = epic["stories"].as_array().ok_or(shape)?;
         if epic["id"] != "" {
             places.push((format!("/{at}/id"), "epic"));
         }
         for (n, s) in stories.iter().enumerate() {
-            let held = exactly(s, &["id", "delivers", "requirements"]).filter(|o| o["delivers"].is_string());
+            let held = exactly(s, &["id", "delivers", "requirements"], &[]).filter(|o| o["delivers"].is_string());
             if !held.is_some_and(|o| o["requirements"].as_array().is_some_and(|r| r.iter().all(is_requirement))) {
                 return Err(story.to_string());
             }
@@ -46,7 +41,7 @@ pub fn is_accepted(v: &Value) -> Result<Places, String> {
     let shape = "must be a list of {story, picks}, a story ID like ST-1 and the full commit IDs picked for it";
     let mut places = Vec::new();
     for (at, e) in v.as_array().ok_or(shape)?.iter().enumerate() {
-        if !exactly(e, &["story", "picks"]).is_some_and(|o| o["picks"].as_array().is_some_and(|p| p.iter().all(is_object_id))) {
+        if !exactly(e, &["story", "picks"], &[]).is_some_and(|o| o["picks"].as_array().is_some_and(|p| p.iter().all(is_object_id))) {
             return Err(shape.to_string());
         }
         places.push((format!("/{at}/story"), "story"));
@@ -59,7 +54,7 @@ pub fn is_not_moved(v: &Value) -> Result<Places, String> {
     let shape = "must be a list of {repo, story, commits}, the repository's directory, a story ID like ST-1 and the full commit IDs not moved";
     let mut places = Vec::new();
     for (at, e) in v.as_array().ok_or(shape)?.iter().enumerate() {
-        let held = exactly(e, &["repo", "story", "commits"]);
+        let held = exactly(e, &["repo", "story", "commits"], &[]);
         if !held.is_some_and(|o| is_repo_dir(&o["repo"]) && o["commits"].as_array().is_some_and(|c| c.iter().all(is_object_id))) {
             return Err(shape.to_string());
         }

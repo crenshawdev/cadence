@@ -192,6 +192,37 @@ CREATE TABLE IF NOT EXISTS finding_answer (
   unconfirmed INTEGER NOT NULL CHECK (unconfirmed IN (0,1)),
   UNIQUE (project_id, fingerprint)
 ) STRICT;
+-- a review of a sprint, of the build of a story in it, or of a task, as many as there were; the findings, the rulings and the write-up are kept whole as JSON,
+-- since nothing looks inside them; that it belongs to one of the three is checked by the program, so a refusal says why
+CREATE TABLE IF NOT EXISTS review (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  sprint_id INTEGER REFERENCES sprint(id),
+  story_id INTEGER REFERENCES story(id),
+  document_id INTEGER REFERENCES document(id),
+  repo TEXT NOT NULL,
+  trigger TEXT NOT NULL,
+  discriminator TEXT NOT NULL,
+  round INTEGER NOT NULL CHECK (round >= 1),
+  rearmed INTEGER NOT NULL CHECK (rearmed IN (0,1)),
+  base TEXT NOT NULL,
+  head TEXT NOT NULL,
+  base_id TEXT NOT NULL,
+  head_id TEXT NOT NULL,
+  voices TEXT NOT NULL CHECK (json_valid(voices)),
+  citations TEXT NOT NULL CHECK (json_valid(citations)),
+  entries TEXT NOT NULL CHECK (json_valid(entries)),
+  report TEXT NOT NULL CHECK (json_valid(report)),
+  outcome TEXT NOT NULL CHECK (outcome IN ('','advisory','passed','fixed','overridden')),
+  outcome_note TEXT NOT NULL,
+  authorization TEXT NOT NULL,
+  at TEXT NOT NULL,
+  UNIQUE (project_id, number)
+) STRICT;
+CREATE INDEX IF NOT EXISTS review_sprint ON review (sprint_id);
+CREATE INDEX IF NOT EXISTS review_story ON review (story_id);
+CREATE INDEX IF NOT EXISTS review_document ON review (document_id);
 -- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
 CREATE TABLE IF NOT EXISTS counter (
   project_id INTEGER NOT NULL REFERENCES project(id),

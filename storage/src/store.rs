@@ -121,6 +121,39 @@ fn check_stored(tx: &Transaction, project: i64, request: &[Record], wrong: &mut 
     Ok(())
 }
 
+/// A record that is settled is never changed: a save sends it nothing but the fields its type leaves open, and is refused as a change of history.
+/// What settles a record is its saved state, so a save may bring the field that settles it.
+fn check_settled(tx: &Transaction, project: i64, request: &[Record], wrong: &mut Wrong) -> Result<(), Refusal> {
+    for r in request {
+        let (Some(settled), Some(key)) = (&r.kind.settled, &r.key) else {
+            continue;
+        };
+        let Some(saved) = row(tx, project, r.kind, key)? else {
+            continue;
+        };
+        if let Some((name, words)) = settled.when {
+            let column = r.kind.fields.iter().find(|f| f.name == name).expect("a field of the type").column;
+            let held: String = tx.query_row(&format!("SELECT {column} FROM {} WHERE id = ?1", r.kind.table().name), params![saved], |c| c.get(0))?;
+            if !words.contains(&held.as_str()) {
+                continue;
+            }
+        }
+        let sent: Vec<&str> = r.values.iter().map(|(f, _)| f.name).filter(|n| !settled.open.contains(n)).collect();
+        if sent.is_empty() {
+            continue;
+        }
+        let (label, name) = (&r.label, r.kind.name);
+        let (fields, may) = (sent.join(", "), settled.open.join(", "));
+        let only = if may.is_empty() { String::new() } else { format!("send only {may} to it, or ") };
+        wrong.add(
+            "history-changed",
+            format!("{label} is settled, so its field{} {fields} can't be changed", if sent.len() == 1 { "" } else { "s" }),
+            format!("{only}send it without a number to add another {name}"),
+        );
+    }
+    Ok(())
+}
+
 /// Writes one record: a new one whole, one already saved with only the columns it was sent with.
 /// An update names its columns, so a column a newer version added keeps what it holds.
 fn write(tx: &Transaction, project: i64, r: &Record, key: &Key, row_of: &dyn Fn(&Link) -> Result<i64, Refusal>) -> Result<i64, Refusal> {
@@ -131,6 +164,7 @@ fn write(tx: &Transaction, project: i64, r: &Record, key: &Key, row_of: &dyn Fn(
         values.push(match held {
             Held::Text(text) => Sql::Text(text.clone()),
             Held::Flag(flag) => Sql::Integer(i64::from(*flag)),
+            Held::Whole(n) => Sql::Integer(*n),
             Held::Doc(v, _) => Sql::Text(v.to_string()),
             Held::Link(None) => Sql::Null,
             Held::Link(Some(l)) => Sql::Integer(row_of(l)?),
@@ -257,6 +291,7 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     // a mistake the request itself shows is named before the question about the folder, so nobody answers it for a save that can't work
     let project = project::ensure_project(&tx, &folder).or_else(|question| wrong.refusal(NOTHING_SAVED).and(Err(question)))?;
     check_stored(&tx, project, &request, &mut wrong)?;
+    check_settled(&tx, project, &request, &mut wrong)?;
     wrong.refusal(NOTHING_SAVED)?;
     // the IDs the request spells out count as used before any new record is numbered, so none of them is given out;
     // that includes the ones a link names, so a new record never lands on an ID that nothing holds
@@ -453,6 +488,7 @@ pub fn rows(conn: &Connection, project: i64, k: &Kind, key: Option<&Key>, every:
                     key_at(row, at, to)?.map_or(json!(""), |key| to.id_value(&key))
                 }
                 Rule::Flag => json!(row.get::<_, i64>(at)? != 0),
+                Rule::Whole => json!(row.get::<_, i64>(at)?),
                 Rule::ListOf(..) | Rule::Doc(_) => json_of(&row.get::<_, String>(at)?, &what)?,
                 _ => json!(row.get::<_, Option<String>>(at)?.unwrap_or_default()),
             };

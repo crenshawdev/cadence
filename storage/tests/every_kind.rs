@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use common::{Home, answer, line, record, refusal, retro, sprint, story, words, worked};
+use common::{Home, answer, line, record, refusal, retro, review, sprint, story, words, worked};
 
 const COMMIT: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
@@ -52,6 +52,7 @@ fn everything(tag: &str) -> Vec<(&'static str, Value)> {
         ("release", release),
         ("landing", landing),
         ("answer", answer("3f9a0c1b2d4e5f60", tag)),
+        ("review", review(tag)),
     ]
 }
 

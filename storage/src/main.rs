@@ -5,6 +5,7 @@ mod kinds;
 mod project;
 mod records;
 mod release;
+mod review;
 mod settings;
 mod sprint;
 mod store;

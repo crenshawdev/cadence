@@ -211,3 +211,47 @@ pub fn answer(fingerprint: &str, tag: &str) -> Value {
         "title": line(tag), "date": "2026-12-19", "unconfirmed": true,
     })
 }
+
+/// A full commit ID made of one repeated digit, so each one in a test is told apart at a glance.
+pub fn sha(c: char) -> String {
+    c.to_string().repeat(40)
+}
+
+/// The settled-or-not review of the build of story ST-1 in sprint 1, numbered 1, with every field filled in: three voices' worth of findings, one
+/// survived, one downgraded, one refuted, one survived and overridden, and one survived with a file fixed, each with the keys that apply to it.
+pub fn review(tag: &str) -> Value {
+    let entry = |voice: &str, severity: &str, ruling: &str, more: Value| {
+        let mut made = json!({
+            "voice": voice, "model": "a-model", "file": "storage/src/store.rs", "line": 12, "severity": severity, "claim": words(tag),
+            "failure_scenario": words(&format!("{tag} scenario")), "ruling": ruling, "convergent": false, "base_id": sha('1'), "head_id": sha('2'),
+        });
+        made.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        made
+    };
+    let survivor = |severity: &str, more: Value| {
+        let mut made = json!({
+            "file": "storage/src/store.rs", "line": 12, "severity": severity, "voices": ["claude", "other"], "what_breaks": words(tag), "why_care": words(tag),
+            "what_triggers": words(tag), "what_proves": words(tag), "what_uncertain": words(tag), "recommendation": words(tag),
+        });
+        made.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        made
+    };
+    json!({
+        "number": 1, "sprint": 1, "story": "ST-1", "task": "", "repo": "vendor/lib", "trigger": "story", "discriminator": line(tag), "round": 2, "rearmed": true,
+        "base": "main~3", "head": "HEAD", "base_id": sha('1'), "head_id": sha('2'),
+        "voices": [{"voice": "claude", "model": "a-model"}, {"voice": "other", "model": "b-model"}],
+        "citations": {"checked": false, "reason": words(tag)},
+        "entries": [
+            entry("claude", "high", "survived", json!({"convergent": true, "fix_commit": "abc1234"})),
+            entry("other", "medium", "downgraded", json!({"citation_missing": true})),
+            entry("claude", "low", "refuted", json!({"counter_evidence": {"file": "storage/src/db.rs", "line": 3, "note": words(tag)}})),
+            entry("other", "blocker", "survived", json!({"overridden": true})),
+            entry("other", "high", "survived", json!({"fix_file": "docs/notes.md"})),
+        ],
+        "report": {"raised": 5, "survivors": [
+            survivor("high", json!({"root_cause": line(tag), "recheck": {"ruling": "proved", "found": words(tag)}})),
+            survivor("blocker", json!({})),
+        ]},
+        "outcome": "advisory", "outcome_note": words(tag), "authorization": words(tag), "at": "2026-12-19T10:00:00Z",
+    })
+}
