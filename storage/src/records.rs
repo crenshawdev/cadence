@@ -544,6 +544,33 @@ fn check_together(slots: &[Option<Record>], wrong: &mut Wrong) {
             }
         }
         check_moves(slots, r, wrong);
+        check_again(slots, r, wrong);
+    }
+}
+
+/// A document that names records is checked by its own rule once more with every place that holds a saved record written as that record's ID,
+/// so a rule such as "no item twice" sees an ID and a place that mean one record.
+fn check_again(slots: &[Option<Record>], r: &Record, wrong: &mut Wrong) {
+    for (field, held) in &r.values {
+        let (Rule::Doc(check), Held::Doc(value, places)) = (&field.rule, held) else {
+            continue;
+        };
+        let mut spelled = value.clone();
+        let mut changed = false;
+        for (pointer, l) in places {
+            if let To::Place(p) = l.to
+                && let Some(Some(there)) = slots.get(p)
+                && there.kind.name == l.kind.name
+                && let Some(n) = there.number
+                && let Some(at) = spelled.pointer_mut(pointer)
+            {
+                *at = l.kind.id_value(n);
+                changed = true;
+            }
+        }
+        if changed && let Err(must) = check(&spelled) {
+            wrong.value(&r.label, field.name, value, &must);
+        }
     }
 }
 

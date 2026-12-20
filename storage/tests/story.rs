@@ -458,3 +458,26 @@ fn a_build_on_a_story_no_sprint_lists_is_refused_and_a_try_goes_to_the_open_spri
     h.save(json!([change("ST-2", json!({"range": [closed(A, B)], "result": "1. pass: x - ok", "status": "done"}))]));
     assert_eq!(tries_of(&h, "ST-2")[0]["sprint"], 3);
 }
+
+#[test]
+fn a_build_sent_to_an_open_try_of_a_sprint_that_no_longer_holds_the_story_is_refused_until_the_build_is_emptied() {
+    let h = start("old-try");
+    h.save(json!([change("ST-1", json!({"range": [open(A)]}))]));
+    // sprint 1 closes, and sprint 2 takes the story
+    h.save(json!([record("sprint", &json!({"number": 1, "status": "closed"})), record("sprint", &sprint(json!(2), &["ST-1"], "building"))]));
+    let before = (h.story("ST-1"), h.history("ST-1"));
+
+    let build = json!({"range": [closed(B, C)], "result": "1. pass: one - ok\n2. pass: two - ok"});
+    let answer = h.refused(json!([change("ST-1", build.clone())]));
+    assert_eq!(answer["reason"], "build-open");
+    says(&answer, "detail", &["ST-1", "sprint 1", "sprint 2"]);
+    says(&answer, "hint", &["range", "no_commit", "result", "nothing from this call was saved"]);
+    assert_eq!((h.story("ST-1"), h.history("ST-1")), before);
+
+    // emptying the build and clearing the result still work, and then the same save does
+    h.save(json!([change("ST-1", json!({"range": [], "no_commit": false, "result": ""}))]));
+    h.save(json!([change("ST-1", build)]));
+    let tries = tries_of(&h, "ST-1");
+    assert_eq!(tries.iter().map(|t| (t["sprint"].clone(), t["outcome"].clone())).collect::<Vec<_>>(), vec![(json!(1), json!("dropped")), (json!(2), json!(""))]);
+    assert_eq!(tries[1]["range"], json!([closed(B, C)]));
+}

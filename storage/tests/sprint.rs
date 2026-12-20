@@ -237,3 +237,24 @@ fn a_story_listed_by_two_sprints_that_are_not_closed_is_refused_and_it_is_allowe
     // a sprint that is closed may list what an open one lists
     h.save(json!([record("sprint", &json!({"number": 3, "stories": ["ST-2"], "status": "closed"}))]));
 }
+
+#[test]
+fn a_done_when_naming_an_item_by_its_id_and_by_its_place_is_refused_and_a_change_next_may_name_one_twice() {
+    let h = Home::new("done-when-twice");
+    h.save(json!([record("item", &whole_item("BL-1"))]));
+    let renamed = record("item", &json!({"id": "BL-1", "name": "Renamed"}));
+    let both = with(sprint(json!(1), &[], "planned"), "done_when", json!([{"item": "BL-1", "lines": []}, {"item": {"record": 1}, "lines": ["x"]}]));
+    let answer = h.refused(json!([record("sprint", &both), renamed]));
+    assert_eq!(answer["reason"], "invalid-record");
+    says(&answer, "detail", &["sprint 1", "done_when", "names an item twice"]);
+    says(&answer, "hint", &["nothing from this call was saved"]);
+    assert_eq!(worked(h.ask(json!([{"kind": "sprint"}]))), json!([]));
+    assert_eq!(h.record("item", json!("BL-1")), whole_item("BL-1"));
+
+    // a retrospective may name one item in two lines, by its ID and by its place
+    h.save(json!([record("sprint", &sprint(json!(1), &[], "in-review"))]));
+    let mut lesson = retro(1);
+    lesson["change_next"] = json!([{"line": "One", "item": "BL-1"}, {"line": "Two", "item": {"record": 1}}]);
+    h.save(json!([record("retro", &lesson), renamed]));
+    assert_eq!(h.record("retro", json!(1))["change_next"], json!([{"line": "One", "item": "BL-1"}, {"line": "Two", "item": "BL-1"}]));
+}

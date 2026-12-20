@@ -137,6 +137,27 @@ fn sprint_of_new_try(ctx: &Ctx, s: &Saved) -> Result<i64, Refusal> {
     })
 }
 
+/// A build sent for a story whose open try is of a sprint that doesn't hold the story now would go into that old try, so it is refused.
+fn wrong_sprint(ctx: &Ctx, s: &Saved, open: &Open) -> Result<(), Refusal> {
+    let now = ctx
+        .tx
+        .query_row(
+            "SELECT s.number FROM sprint s JOIN sprint_story ss ON ss.sprint_id = s.id WHERE ss.story_id = ?1 AND s.status <> 'closed' AND s.number <> ?2 ORDER BY s.number LIMIT 1",
+            params![s.row, open.sprint],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?;
+    let Some(now) = now else {
+        return Ok(());
+    };
+    let id = kind("story").expect("a described type").id_of(s.number);
+    Err(Refusal::new(
+        "build-open",
+        format!("{id} has an open build from sprint {}, and sprint {now}, which isn't closed, lists it now, so the build sent would go into the old one", open.sprint),
+        format!("send range [], no_commit false and result \"\" for {id} first, then the build again; {NOTHING_SAVED}"),
+    ))
+}
+
 /// Makes the story's tries what the request says: the entries of `went_back` it adds end tries as sent back, and a build left empty ends the open try as dropped.
 fn tries(ctx: &Ctx, s: &Saved) -> Result<(), Refusal> {
     let tx = ctx.tx;
@@ -189,6 +210,10 @@ fn tries(ctx: &Ctx, s: &Saved) -> Result<(), Refusal> {
             tx.execute("UPDATE build SET outcome = 'dropped', shown = 0 WHERE id = ?1", params![o.id])?;
         }
         return Ok(());
+    }
+    let sends_build = sent_range.is_some_and(|r| r != &json!([])) || sent_commit == Some(true) || sent_result.is_some_and(|t| !t.is_empty());
+    if let (true, Some(o)) = (sends_build, &open) {
+        wrong_sprint(ctx, s, o)?;
     }
     let build = match open {
         Some(o) => o.id,
