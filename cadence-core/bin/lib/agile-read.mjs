@@ -3,37 +3,8 @@
 'use strict';
 
 import { sectionSpan } from './planning-files.mjs';
-import { openReview } from './review-file.mjs';
-import { fixFileIssue, HALTING_SEVERITIES } from './adjudication-record.mjs';
-import { usableFixCommit } from './filing-decision.mjs';
+import { HALTING_SEVERITIES } from './adjudication-record.mjs';
 import { covers } from './lease-grammar.mjs';
-
-// A restart on the release branch may have only the sprint commit's copy of these files.
-export function committedDiffs(files, rank) {
-  const latest = new Map();
-  for (const { path, text } of files) {
-    const name = /^(REVIEW|ADJUDICATION)-(diff-([a-f0-9]{7,64})-([a-f0-9]{7,64}))\.(md|json)$/i.exec(path);
-    if (!name || text === null) continue;
-    const [, kind, stem, , head] = name;
-    const ruled = kind === 'ADJUDICATION';
-    if (!ruled && files.some((f) => f.path === `ADJUDICATION-${stem}.json` && f.text !== null)) continue;
-    let data;
-    try { data = JSON.parse(text); } catch { data = openReview(text, stem); }
-    const rows = ruled ? data?.entries : data?.findings;
-    if (!Array.isArray(rows) || rows.some((f) => !f || typeof f.file !== 'string' || (ruled && typeof f.ruling !== 'string'))) {
-      return { ok: false, reason: 'invalid-record', detail: `cannot read the sprint review ${path}`, hint: 'repair the review on the sprint branch before landing' };
-    }
-    const repo = data.repo || '';
-    const order = rank(head, repo);
-    if (latest.has(repo) && latest.get(repo).order > order) continue;
-    const findings = rows.filter((f) => {
-      if (ruled) return f.ruling === 'survived' && !usableFixCommit(f.fix_commit) && fixFileIssue(f.fix_file) !== '';
-      return data.gate !== 'advisory' && data.open !== false && !f.refuted;
-    }).map((f) => ({ ...f, mark: 'open' }));
-    latest.set(repo, { repo, order, trigger: 'diff', discriminator: stem.slice(5), findings });
-  }
-  return { ok: true, fires: [...latest.values()] };
-}
 
 export function blockingFinding(fires, accepted, byId) {
   for (const fire of fires) {

@@ -56,6 +56,19 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
   an empty database somewhere else. A project's settings can't set it. Moving an existing database is up to you: close
   your other Claude Code sessions, move `cadence.db` and any file beside it whose name starts with `cadence.db`, then change the setting.
 
+### Changed
+
+- **`/cad-next` goes from the top of the backlog.** When no ready story above the first item that isn't split into
+  stories can be planned, the next step is refining that item, and sprint planning lists only the ready stories above
+  it. A ready story further down can still be picked by its ID.
+- **A plan is saved only for a story in an open sprint.** Sending a plan for a story that isn't in a sprint, or whose
+  only sprint is closed, is refused, and the refusal says to put the story in a sprint first. That holds for `story
+  edit`, `story add`, `backlog cut` and `story split`; the same calls without a plan are saved as before.
+- **Cadence no longer commits planning records from refinement to the end of a sprint's review and retrospective, and
+  in capture, backlog, spike and task runs.** It reads them only as saved, never from a commit or from another branch,
+  so a sprint is accepted or sent back, and its next step named, from the records as they stand. The code of a sprint
+  is still committed, merged and picked as before.
+
 ## [6.0.2] - 2026-12-18
 
 ### Fixed

@@ -67,8 +67,8 @@ reviewer that ran, also for one that raised nothing:
 - A `survived` `blocker` or `high` needs one of these, and any other finding that was
   fixed takes the first or second too:
   - `fix_commit`: the commit that fixed it.
-  - `fix_file`: the file's path from the repository's root, when git doesn't track it and
-    there is no commit, such as a plan in an ignored `.planning/`.
+  - `fix_file`: the file's path from the repository's root, for a fix no commit holds, such
+    as one in a plan.
   - `"overridden": true`: the user let it stand. The reason goes on the receipt.
 - A `survived` `medium` or `low` that wasn't fixed takes none of them.
 - `counter_evidence` is required on `refuted`, with `file` and, when they help, `line`

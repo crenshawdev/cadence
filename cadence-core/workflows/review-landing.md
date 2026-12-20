@@ -23,7 +23,6 @@ answered, and reads `landing_branch`, `landing_base`, `going_back` and `accepted
 | `landing-suite` | **The tests**, on the landing's branch |
 | `suite-failed`, `suite-killed` | **The tests didn't pass**, on the landing's branch, with its `output_file` |
 | `landing-finish` | **The merge** |
-| `records-commit` | **The records**, then report what was committed |
 
 ## Which stories
 
@@ -31,17 +30,12 @@ Ask, as an open question, which of the done stories aren't right, listing them b
 story in `not_done`, and every held one, goes back anyway, so say that. At least one story
 has to go back. When an ID isn't in the sprint, say so and ask again.
 
-Record the outcome, and commit it on the sprint's branch, because the landing reads the
-commit. Skip the first call when the outcome is `sent-back` already:
+Record the outcome, and start the landing. Skip the call when the outcome is `sent-back`
+already:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint outcome --id <N> --to sent-back
-git add -- .planning/agile/sprints/<N>/ .planning/agile/stories/
-git commit -m "docs: review sprint <N>" -- .planning/agile/sprints/<N>/ .planning/agile/stories/
 ```
-
-The commit goes through the protected-branch guard, and isn't made when
-`planning.commit_docs` is false or nothing changed there.
 
 ## Start
 
@@ -60,8 +54,8 @@ accepted story holds. Show the `finding`, its `files` and the `stories`, and ask
   - "Stop - nothing lands now"
 
 To send them back, make the call again with those stories added. To let it stand, settle that
-review's other findings too, record it as `references/review-record.md` says, commit the
-record on the sprint's branch, and make the call again.
+review's other findings too, record it as `references/review-record.md` says, and make the
+call again.
 
 On `ok:true`, print the stories in three lists: the ones the user sent back, the ones that go
 back with them because they build on one or are held (the rest of `going_back`), and the ones
@@ -184,24 +178,11 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint landing-finish --
 
   For either, do **Dropping it**, and say where `saved_branch` keeps the commits. Then start
   again, or go to **Choosing again**.
-- **`records-collision`:** both branches changed the same record. Print `files`, `detail` and
-  `hint` and end.
 
-## The records
-
-Unless `planning.commit_docs` is false, commit on the release's branch, under the
-protected-branch guard:
-
-```
-git add -- .planning/agile/
-git commit -m "docs: send sprint <N> back" -- .planning/agile/
-```
-
-**Report** the stories that landed and the merge commit; the stories that went back, which
-wait at the top of the backlog as ready, with each held one and that refinement settles its
-hold; `not_moved`, by repository and story; each `renumbered` item as
-`BL-<old> is now BL-<new>`; that the sprint's branch is gone; and that the retrospective is
-next. The run ends.
+On `ok:true`, report the stories that landed and the merge commit; the stories that went
+back, which wait at the top of the backlog as ready, with each held one and that refinement
+settles its hold; `not_moved`, by repository and story; that the sprint's branch is gone;
+and that the retrospective is next. The run ends.
 
 ## Dropping it
 

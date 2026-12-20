@@ -51,7 +51,7 @@ empty, ask: "What's the task? (one sentence)"
 3. Read the settings and note where the work starts. Keep the printed values:
 
    ```
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get testing.scope workflow.test_command planning.commit_docs
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get testing.scope workflow.test_command
    D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && echo "scratch dir: $D" && git rev-parse HEAD
    ```
 
@@ -134,9 +134,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" task-record --slug <s
 
 On `collision`, print `detail`: another record holds this name, and nothing was
 overwritten. On any other `ok:false`, print `detail` and `hint`. Either way the report says the
-record wasn't written. With `planning.commit_docs` true, commit the task's folder by path:
-`git add -- <path>` and `git commit -m "docs: task <slug>" -- <path>`. When git ignores
-the folder, say in one line that the record stays uncommitted.
+record wasn't written.
 </step>
 
 <step name="ship">
