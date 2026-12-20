@@ -12,12 +12,29 @@ use crate::records::{self, Held, Link, MAX_NUMBER, NOTHING_CHANGED, NOTHING_SAVE
 /// A record of the request once it is written: its number and its row.
 pub struct Saved<'a> {
     pub record: &'a Record,
+    pub number: i64,
     pub row: i64,
 }
 
 impl Saved<'_> {
     fn held(&self, name: &str) -> Option<&Held> {
         self.record.values.iter().find(|(f, _)| f.name == name).map(|(_, h)| h)
+    }
+
+    /// The value of a text field, if the request sent it.
+    pub fn text(&self, name: &str) -> Option<&str> {
+        match self.held(name) {
+            Some(Held::Text(t)) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The value of a true-or-false field, if the request sent it.
+    pub fn flag(&self, name: &str) -> Option<bool> {
+        match self.held(name) {
+            Some(Held::Flag(f)) => Some(*f),
+            _ => None,
+        }
     }
 
     /// The value of a JSON field, if the request sent it.
@@ -32,6 +49,7 @@ impl Saved<'_> {
 /// What a type's own code is given once every row and every list of the request is written.
 pub struct Ctx<'a> {
     pub tx: &'a Connection,
+    pub project: i64,
     pub saved: Vec<Saved<'a>>,
 }
 
@@ -266,7 +284,7 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
                 continue;
             };
             let written = write(&tx, project, r, *n, &row_of)?;
-            saved.push(Saved { record: r, row: written });
+            saved.push(Saved { record: r, number: *n, row: written });
             if k.joins_backlog && r.number.is_none() {
                 fresh.push(written);
             }
@@ -280,7 +298,7 @@ pub fn save(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
             }
         }
     }
-    let ctx = Ctx { tx: &tx, saved };
+    let ctx = Ctx { tx: &tx, project, saved };
     for check in KINDS.iter().filter_map(|k| k.hooks.check) {
         check(&ctx)?;
     }

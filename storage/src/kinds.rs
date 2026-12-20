@@ -163,6 +163,11 @@ pub static KINDS: [Kind; 6] = [
             field("status", "status", Rule::OneOf(&["backlog", "ready", "in-progress", "review", "done"])),
             field("held", "held", Rule::Text),
             field("requirements", "requirements", REQUIREMENTS),
+            // read from the story's tries at a build, so none of them is a column of the story
+            field("range", "", Rule::Doc(is_ranges)),
+            field("no_commit", "", Rule::Flag),
+            field("result", "", Rule::Text),
+            field("went_back", "", Rule::Doc(is_went_back)),
         ],
         hooks: Hooks { check: None, keep: Some(story::keep), read: Some(story::read), history: Some(story::history) },
     },
@@ -294,6 +299,75 @@ fn is_change_next(v: &Value) -> Result<Places, String> {
             }
             places.push((format!("/{at}/repeats/sprint"), "sprint"));
         }
+    }
+    Ok(places)
+}
+
+const OBJECT_ID_LENGTHS: [usize; 2] = [40, 64];
+
+/// A full git object ID: 40 hex characters, or 64 under sha256.
+fn is_object_id(v: &Value) -> bool {
+    v.as_str().is_some_and(|id| OBJECT_ID_LENGTHS.contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A nested repository's directory as a range names it: forward-slashed segments, none empty, `.` or `..`.
+fn is_repo_dir(v: &Value) -> bool {
+    v.as_str().is_some_and(|dir| dir.split('/').all(|s| !s.is_empty() && s != "." && s != ".."))
+}
+
+/// A story's list of commit ranges: each `{first, last}` of two full commit IDs, an open range (empty `last`) only at the list's end and one for each
+/// repository at most, an open range perhaps holding a `token` of 16 hex characters, and a nested repository's entry also its `repo` directory.
+fn is_ranges(v: &Value) -> Result<Places, String> {
+    let shape = "must be a list of {first, last}, two commit IDs each, and a nested repository's entry also its repo directory";
+    let ids = "must hold full commit IDs (40 or 64 hex characters), and only the ranges at its end may be open";
+    let mut open: Vec<Option<&Value>> = Vec::new();
+    for e in v.as_array().ok_or(shape)? {
+        let Some(entry) = e.as_object() else {
+            return Err(shape.to_string());
+        };
+        let (token, repo) = (entry.get("token"), entry.get("repo"));
+        let wanted = 2 + usize::from(token.is_some()) + usize::from(repo.is_some());
+        if entry.len() != wanted || !entry.contains_key("first") || !entry.contains_key("last") {
+            return Err(shape.to_string());
+        }
+        if repo.is_some_and(|r| !is_repo_dir(r)) {
+            return Err("must name a repository by its directory, forward-slashed with no empty, . or .. segment".to_string());
+        }
+        let (first, last) = (&entry["first"], &entry["last"]);
+        let hex16 = |t: &Value| t.as_str().is_some_and(|t| t.len() == 16 && t.bytes().all(|b| b.is_ascii_hexdigit()));
+        if token.is_some_and(|t| last != "" || !hex16(t)) {
+            return Err("must hold a token of 16 hex characters only on its open range".to_string());
+        }
+        if !is_object_id(first) {
+            return Err("must hold full commit IDs (40 or 64 hex characters), and a range has a first".to_string());
+        }
+        if last == "" {
+            if open.contains(&repo) {
+                return Err("must hold at most one open range for each repository".to_string());
+            }
+            open.push(repo);
+        } else if !is_object_id(last) || !open.is_empty() {
+            return Err(ids.to_string());
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// A story's `went_back`: one `{sprint, range, no_commit, result}` for each time a send-back cleared a build off the story.
+fn is_went_back(v: &Value) -> Result<Places, String> {
+    let shape = "must be a list of {sprint, range, no_commit, result}";
+    let mut places = Vec::new();
+    for (at, e) in v.as_array().ok_or(shape)?.iter().enumerate() {
+        let Some(entry) = e.as_object().filter(|o| o.len() == 4 && ["sprint", "range", "no_commit", "result"].iter().all(|k| o.contains_key(*k))) else {
+            return Err(shape.to_string());
+        };
+        if let Err(bad) = is_ranges(&entry["range"]) {
+            return Err(format!("{shape}, and an entry's range {bad}"));
+        }
+        if !entry["no_commit"].is_boolean() || !entry["result"].is_string() {
+            return Err(format!("{shape}, and an entry's no_commit must be true or false and its result text"));
+        }
+        places.push((format!("/{at}/sprint"), "sprint"));
     }
     Ok(places)
 }

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use common::{Home, Run, item, refusal, says, story, worked};
+use common::{Home, Run, item, record, refusal, retro, says, sprint, story, worked};
 
 impl Home {
     fn project(&self) -> PathBuf {
@@ -38,25 +38,9 @@ impl Home {
     }
 }
 
-fn record(kind: &str, record: &Value) -> Value {
-    json!({"kind": kind, "record": record})
-}
-
 fn with(mut fields: Value, key: &str, value: Value) -> Value {
     fields[key] = value;
     fields
-}
-
-fn sprint(number: Value, stories: &[&str], status: &str) -> Value {
-    json!({
-        "number": number, "epic": "", "stories": stories, "status": status, "review": "", "branch": "", "done_when": [],
-    })
-}
-
-fn retro(number: u64) -> Value {
-    json!({
-        "sprint": number, "evidence": {"sprint": number, "stories": []}, "went_well": ["it worked"], "do_better": [], "change_next": [],
-    })
 }
 
 fn whole_item(id: &str) -> Value {

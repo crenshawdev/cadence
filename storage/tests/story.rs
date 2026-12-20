@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use common::{Home, Run, refusal, says, story, worked};
+use common::{Home, Run, record, refusal, retro, says, sprint, story, worked};
 
 impl Home {
     fn project(&self) -> PathBuf {
@@ -45,10 +45,13 @@ impl Home {
         let all = worked(self.ask(json!([{"kind": "story"}, {"kind": "epic"}])));
         assert_eq!(all, json!([]));
     }
-}
 
-fn record(kind: &str, record: &Value) -> Value {
-    json!({"kind": kind, "record": record})
+    /// Nothing from a refused request was saved: no epic, and the one story there was before is still all there is.
+    fn holds_only(&self, story: &str) {
+        let all = worked(self.ask(json!([{"kind": "story"}, {"kind": "epic"}])));
+        assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+        assert_eq!(all[0]["record"]["id"], story);
+    }
 }
 
 fn with_id(id: &str, mut fields: Value) -> Value {
@@ -230,4 +233,228 @@ fn history_is_given_beside_the_record_and_a_type_that_keeps_none_refuses_to() {
     says(&answer, "detail", &["history", "\"yes\"", "true or false"]);
     // history of a story that isn't saved is the same refusal as its record
     assert_eq!(refusal(h.ask(json!([{"kind": "story", "id": "ST-5", "history": true}])))["reason"], "no-record");
+}
+
+const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const TOKEN: &str = "0123456789abcdef";
+
+fn closed(first: &str, last: &str) -> Value {
+    json!({"first": first, "last": last})
+}
+
+fn open(first: &str) -> Value {
+    json!({"first": first, "last": "", "token": TOKEN})
+}
+
+/// The story with only the fields of a build sent, as a script does when it changes one thing.
+fn change(id: &str, fields: Value) -> Value {
+    let mut sent = fields;
+    sent["id"] = json!(id);
+    record("story", &sent)
+}
+
+/// A story that sprint 1 lists, with two acceptance lines, ready to be built.
+fn start(name: &str) -> Home {
+    let h = Home::new(name);
+    h.save(json!([record("story", &with_id("ST-1", story("Built", &["one", "two"]))), record("sprint", &sprint(json!(1), &["ST-1"], "building"))]));
+    h
+}
+
+/// The history's tries with each check reduced to its text and the lines it judged, and the times left out.
+fn tries_of(h: &Home, id: &str) -> Vec<Value> {
+    let mut tries = h.history(id)["tries"].as_array().unwrap().clone();
+    for t in &mut tries {
+        for c in t["checks"].as_array_mut().unwrap() {
+            let at = c["at"].as_str().unwrap();
+            assert!(at.len() == 20 && at.ends_with('Z'), "a time like 2026-12-19T10:20:30Z: {at}");
+            c.as_object_mut().unwrap().remove("at");
+        }
+    }
+    tries
+}
+
+#[test]
+fn a_story_with_every_field_its_sprints_and_a_retrospective_read_back_the_same_and_the_same_when_sent_to_an_empty_project() {
+    let h = Home::new("build-round-trip");
+    let mut built = with_id("ST-1", story("Built", &["one", "two"]));
+    built["range"] = json!([closed(A, B), {"first": C, "last": "", "token": TOKEN, "repo": "sub/dir"}]);
+    built["result"] = json!("1. pass: one - ok\n2. fail: two - not yet");
+    built["went_back"] = json!([
+        {"sprint": 1, "range": [closed(A, B)], "no_commit": false, "result": "1. fail: one - no"},
+        {"sprint": 2, "range": [], "no_commit": true, "result": ""},
+    ]);
+    let mut lesson = retro(3);
+    lesson["went_well"] = json!(["it kept its history"]);
+    let records = json!([
+        record("story", &built), record("retro", &lesson), record("sprint", &sprint(json!(3), &["ST-1"], "building")),
+        record("sprint", &sprint(json!(1), &[], "closed")), record("sprint", &sprint(json!(2), &[], "closed")),
+    ]);
+    assert_eq!(h.save(records), json!(["ST-1", 3, 3, 1, 2]));
+    assert_eq!(h.story("ST-1"), built);
+
+    let tries = tries_of(&h, "ST-1");
+    assert_eq!(tries.len(), 3);
+    assert_eq!((tries[0]["sprint"].clone(), tries[0]["outcome"].clone()), (json!(1), json!("sent-back")));
+    assert_eq!((tries[1]["sprint"].clone(), tries[1]["outcome"].clone(), tries[1]["no_commit"].clone()), (json!(2), json!("sent-back"), json!(true)));
+    assert_eq!((tries[2]["sprint"].clone(), tries[2]["outcome"].clone()), (json!(3), json!("")));
+    // a result in a went_back entry is kept as a check that judged no line, and the open try's check judged both
+    assert_eq!(tries[0]["checks"], json!([{"result": "1. fail: one - no", "judged": []}]));
+    assert_eq!(tries[1]["checks"], json!([]));
+    assert_eq!(tries[2]["checks"][0]["judged"], json!([{"line": 1, "version": 1, "text": "one"}, {"line": 2, "version": 1, "text": "two"}]));
+
+    let everything = json!([{"kind": "story"}, {"kind": "sprint"}, {"kind": "retro"}]);
+    let read = worked(h.ask(everything.clone()));
+    let other = h.folder("other");
+    let (code, saved, _) = h.run_in(&other, &["save"], &json!({"records": read}).to_string());
+    assert_eq!((code, &saved["ok"]), (0, &json!(true)), "{saved}");
+    let (code, again, _) = h.run_in(&other, &["read"], &json!({"records": everything}).to_string());
+    assert_eq!(code, 0);
+    assert_eq!(again["records"], read);
+}
+
+#[test]
+fn a_story_checked_twice_with_the_same_result_sent_back_and_built_again_shows_both_tries_and_every_check() {
+    let h = start("two-tries");
+    let failed = "1. fail: one - no\n2. pass: two - yes";
+    h.save(json!([change("ST-1", json!({"status": "in-progress", "range": [open(A)]}))]));
+    assert_eq!(h.story("ST-1")["range"], json!([open(A)]));
+    h.save(json!([change("ST-1", json!({"range": [closed(A, B)], "status": "review"}))]));
+    // a second check can fail the same way, and it is a check of its own
+    h.save(json!([change("ST-1", json!({"result": failed}))]));
+    h.save(json!([change("ST-1", json!({"result": failed}))]));
+    assert_eq!(h.story("ST-1")["result"], failed);
+
+    // sent back: the build goes into went_back and the story starts empty
+    let entry = json!({"sprint": 1, "range": [closed(A, B)], "no_commit": false, "result": failed});
+    h.save(json!([change("ST-1", json!({"status": "ready", "went_back": [entry], "range": [], "no_commit": false, "result": ""}))]));
+    let sent_back = h.story("ST-1");
+    assert_eq!((&sent_back["range"], &sent_back["result"], &sent_back["went_back"]), (&json!([]), &json!(""), &json!([entry])));
+
+    // built again in the same sprint, and checked again
+    h.save(json!([change("ST-1", json!({"status": "in-progress", "range": [open(B)]}))]));
+    h.save(json!([change("ST-1", json!({"range": [closed(B, C)]}))]));
+    h.save(json!([change("ST-1", json!({"result": "1. pass: one - yes\n2. pass: two - yes", "status": "done"}))]));
+    let story = h.story("ST-1");
+    assert_eq!((&story["range"], &story["result"], &story["went_back"]), (&json!([closed(B, C)]), &json!("1. pass: one - yes\n2. pass: two - yes"), &json!([entry])));
+
+    let judged = json!([{"line": 1, "version": 1, "text": "one"}, {"line": 2, "version": 1, "text": "two"}]);
+    assert_eq!(
+        tries_of(&h, "ST-1"),
+        vec![
+            json!({"try": 1, "sprint": 1, "outcome": "sent-back", "range": [closed(A, B)], "no_commit": false,
+                   "checks": [{"result": failed, "judged": judged}, {"result": failed, "judged": judged}]}),
+            json!({"try": 2, "sprint": 1, "outcome": "", "range": [closed(B, C)], "no_commit": false,
+                   "checks": [{"result": "1. pass: one - yes\n2. pass: two - yes", "judged": judged}]}),
+        ]
+    );
+}
+
+#[test]
+fn a_changed_line_and_a_cleared_result_leave_the_check_naming_the_line_it_judged() {
+    let h = start("changed-line");
+    h.save(json!([change("ST-1", json!({"range": [closed(A, B)], "result": "1. pass: one - ok\n2. pass: two - ok"}))]));
+    // the line changes in the same save that clears the result
+    h.save(json!([change("ST-1", json!({"acceptance": ["one", "two, reworded"], "result": ""}))]));
+    let story = h.story("ST-1");
+    assert_eq!((&story["acceptance"], &story["result"], &story["range"]), (&json!(["one", "two, reworded"]), &json!(""), &json!([closed(A, B)])));
+    let tries = tries_of(&h, "ST-1");
+    assert_eq!(tries.len(), 1);
+    assert_eq!(tries[0]["checks"][0]["judged"], json!([{"line": 1, "version": 1, "text": "one"}, {"line": 2, "version": 1, "text": "two"}]));
+    assert_eq!(acceptance_history(&h, "ST-1").len(), 3);
+
+    // the next check turns the mark on again and judges the new version
+    h.save(json!([change("ST-1", json!({"result": "1. pass: one - ok\n2. pass: two, reworded - ok"}))]));
+    assert_eq!(h.story("ST-1")["result"], "1. pass: one - ok\n2. pass: two, reworded - ok");
+    let tries = tries_of(&h, "ST-1");
+    assert_eq!(tries[0]["checks"].as_array().unwrap().len(), 2);
+    assert_eq!(tries[0]["checks"][1]["judged"][1], json!({"line": 2, "version": 2, "text": "two, reworded"}));
+    assert_eq!(tries[0]["checks"][0]["judged"][1]["version"], 1);
+}
+
+#[test]
+fn a_result_cleared_while_the_range_stays_reads_back_empty_and_an_emptied_range_leaves_a_dropped_try() {
+    let h = start("cleared-and-dropped");
+    h.save(json!([change("ST-1", json!({"range": [open(A)], "result": "1. fail: one - no"}))]));
+    h.save(json!([change("ST-1", json!({"result": ""}))]));
+    let story = h.story("ST-1");
+    assert_eq!((&story["range"], &story["result"]), (&json!([open(A)]), &json!("")));
+    assert_eq!(tries_of(&h, "ST-1")[0]["checks"].as_array().unwrap().len(), 1, "the check stays");
+
+    // the range emptied with no result and no mark: the try ends as dropped and leaves the story's record
+    h.save(json!([change("ST-1", json!({"range": []}))]));
+    let story = h.story("ST-1");
+    assert_eq!((&story["range"], &story["result"], &story["no_commit"], &story["went_back"]), (&json!([]), &json!(""), &json!(false), &json!([])));
+    let after = tries_of(&h, "ST-1");
+    assert_eq!((after.len(), after[0]["outcome"].clone()), (1, json!("dropped")));
+    assert_eq!(after[0]["checks"].as_array().unwrap().len(), 1);
+
+    // an empty build with no try open changes nothing, and the next build is a try of its own
+    h.save(json!([change("ST-1", json!({"range": [], "result": "", "no_commit": false}))]));
+    assert_eq!(tries_of(&h, "ST-1").len(), 1);
+    h.save(json!([change("ST-1", json!({"no_commit": true}))]));
+    let after = tries_of(&h, "ST-1");
+    assert_eq!((after.len(), after[1]["outcome"].clone(), after[1]["no_commit"].clone()), (2, json!(""), json!(true)));
+    // a build sent as it was read changes nothing, since it adds no check
+    let read = h.story("ST-1");
+    h.save(json!([record("story", &read)]));
+    assert_eq!(h.story("ST-1"), read);
+    assert_eq!(tries_of(&h, "ST-1").len(), 2);
+}
+
+#[test]
+fn a_save_that_drops_or_alters_a_went_back_entry_or_sends_the_open_try_back_from_another_sprint_is_refused_and_nothing_changes() {
+    let h = start("history-kept");
+    h.save(json!([record("sprint", &sprint(json!(2), &[], "planned"))]));
+    let entry = json!({"sprint": 1, "range": [closed(A, B)], "no_commit": false, "result": "1. fail: one - no"});
+    h.save(json!([change("ST-1", json!({"range": [open(A)], "result": "1. fail: one - no"}))]));
+    h.save(json!([change("ST-1", json!({"went_back": [entry], "range": [], "result": ""}))]));
+    h.save(json!([change("ST-1", json!({"range": [open(B)]}))]));
+    let before = (h.story("ST-1"), h.history("ST-1")["tries"].clone());
+    assert_eq!(before.0["went_back"], json!([entry]));
+
+    let altered = json!({"sprint": 2, "range": [closed(A, B)], "no_commit": false, "result": "1. fail: one - no"});
+    let other_result = json!({"sprint": 1, "range": [closed(A, B)], "no_commit": false, "result": "changed"});
+    let elsewhere = json!({"sprint": 2, "range": [closed(B, C)], "no_commit": false, "result": ""});
+    for (what, went_back) in [
+        ("dropped", json!([])),
+        ("replaced by an entry of another sprint", json!([altered])),
+        ("a result changed", json!([other_result])),
+        ("an entry added after, when the open build is of sprint 1", json!([entry, elsewhere])),
+    ] {
+        let answer = h.refused(json!([change("ST-1", json!({"went_back": went_back, "status": "ready"}))]));
+        assert_eq!(answer["reason"], "history-changed", "{what}: {answer}");
+        says(&answer, "detail", &["ST-1", "went_back"]);
+        says(&answer, "hint", &["nothing from this call was saved"]);
+        assert_eq!((h.story("ST-1"), h.history("ST-1")["tries"].clone()), before, "{what}");
+    }
+    let answer = h.refused(json!([change("ST-1", json!({"went_back": [entry, elsewhere]}))]));
+    says(&answer, "detail", &["sprint 1", "sprint 2"]);
+}
+
+#[test]
+fn a_build_on_a_story_no_sprint_lists_is_refused_and_a_try_goes_to_the_open_sprint_even_when_it_was_sent_back_from_another() {
+    let h = Home::new("which-sprint");
+    h.save(json!([record("story", &with_id("ST-1", story("Unlisted", &["one"])))]));
+    let answer = h.refused(json!([change("ST-1", json!({"range": [open(A)]})), record("epic", &json!({"name": "E", "outcome": "", "status": "open", "requirements": [], "spine_decisions": [], "source": ""}))]));
+    assert_eq!(answer["reason"], "no-sprint");
+    says(&answer, "detail", &["ST-1", "no sprint lists"]);
+    says(&answer, "hint", &["nothing from this call was saved"]);
+    h.holds_only("ST-1");
+    assert_eq!(h.history("ST-1")["tries"], json!([]));
+
+    // sprint 2 builds it and sends it back; sprint 2 closes, and sprint 1, still open, takes it
+    h.save(json!([record("sprint", &sprint(json!(1), &[], "building")), record("sprint", &sprint(json!(2), &["ST-1"], "building"))]));
+    h.save(json!([change("ST-1", json!({"range": [open(A)]}))]));
+    assert_eq!(tries_of(&h, "ST-1")[0]["sprint"], 2);
+    let entry = json!({"sprint": 2, "range": [closed(A, B)], "no_commit": false, "result": ""});
+    h.save(json!([change("ST-1", json!({"went_back": [entry], "range": []})), record("sprint", &json!({"number": 2, "status": "closed"}))]));
+    h.save(json!([record("sprint", &json!({"number": 1, "stories": ["ST-1"]})), change("ST-1", json!({"range": [open(B)]}))]));
+    let after = tries_of(&h, "ST-1");
+    assert_eq!(after.iter().map(|t| (t["sprint"].clone(), t["outcome"].clone())).collect::<Vec<_>>(), vec![(json!(2), json!("sent-back")), (json!(1), json!(""))]);
+    // a story that only a closed sprint lists, as one loaded from finished work is, goes to the highest-numbered of them
+    h.save(json!([record("story", &with_id("ST-2", story("Finished", &["x"]))), record("sprint", &json!({"number": 1, "status": "closed"})), record("sprint", &sprint(json!(3), &["ST-2"], "closed"))]));
+    h.save(json!([change("ST-2", json!({"range": [closed(A, B)], "result": "1. pass: x - ok", "status": "done"}))]));
+    assert_eq!(tries_of(&h, "ST-2")[0]["sprint"], 3);
 }

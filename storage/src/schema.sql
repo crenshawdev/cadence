@@ -108,6 +108,35 @@ CREATE TABLE IF NOT EXISTS retro (
   UNIQUE (project_id, number),
   FOREIGN KEY (project_id, number) REFERENCES sprint (project_id, number)
 ) STRICT;
+-- one row for each try at building a story; the one that is still open has no outcome, and a story has at most one
+CREATE TABLE IF NOT EXISTS build (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  story_id INTEGER NOT NULL REFERENCES story(id),
+  sprint_id INTEGER NOT NULL REFERENCES sprint(id),
+  range TEXT NOT NULL CHECK (json_valid(range)),
+  no_commit INTEGER NOT NULL CHECK (no_commit IN (0,1)),
+  shown INTEGER NOT NULL CHECK (shown IN (0,1)),
+  outcome TEXT CHECK (outcome IN ('sent-back','dropped'))
+) STRICT;
+CREATE INDEX IF NOT EXISTS build_story ON build (story_id);
+CREATE INDEX IF NOT EXISTS build_sprint ON build (sprint_id);
+CREATE UNIQUE INDEX IF NOT EXISTS build_one_open ON build (story_id) WHERE outcome IS NULL;
+-- every check of a try, kept whole as sent, and never rewritten
+CREATE TABLE IF NOT EXISTS build_check (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  build_id INTEGER NOT NULL REFERENCES build(id),
+  at TEXT NOT NULL,
+  result TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS build_check_build ON build_check (build_id);
+-- the versions of the acceptance lines a check judged
+CREATE TABLE IF NOT EXISTS check_line (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  build_check_id INTEGER NOT NULL REFERENCES build_check(id),
+  acceptance_line_id INTEGER NOT NULL REFERENCES acceptance_line(id),
+  UNIQUE (build_check_id, acceptance_line_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS check_line_acceptance ON check_line (acceptance_line_id);
 -- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
 CREATE TABLE IF NOT EXISTS counter (
   project_id INTEGER NOT NULL REFERENCES project(id),
