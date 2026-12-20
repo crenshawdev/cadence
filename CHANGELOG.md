@@ -56,6 +56,12 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
   an empty database somewhere else. A project's settings can't set it. Moving an existing database is up to you: close
   your other Claude Code sessions, move `cadence.db` and any file beside it whose name starts with `cadence.db`, then change the setting.
 
+### Changed
+
+- **`/cad-next` goes from the top of the backlog.** When no ready story above the first item that isn't split into
+  stories can be planned, the next step is refining that item, and sprint planning lists only the ready stories above
+  it. A ready story further down can still be picked by its ID.
+
 ## [6.0.2] - 2026-12-18
 
 ### Fixed

@@ -1,13 +1,14 @@
 // @ts-check
 // agile-step.mjs - names the agile path's next step (D-24) from its records and writes nothing: the open sprint's build, review or retrospective (a building sprint reaches its review by D-14's rule),
-// else sprint planning when a ready story can be planned, else refinement when an item, a backlog story or a ready story that can't be planned waits (D-34: it is held, or builds on a story that isn't done or plannable), else nothing
+// else sprint planning when a ready story above the first item that isn't split can be planned, else refinement when that item, a backlog story or a ready story that can't be planned waits (D-34: it is held, or builds on a story that isn't done or plannable), else nothing
 // it reads under the agile lock as `story show` does, so a half-finished write is finished first; it never moves the old capture file in
 // D-26: a sprint with an outcome answers review until its review has finished, and `reviewStanding` is the one rule that says so, for `step` and for `sprint standing`; this file runs no git child, so agile.mjs hands the git reads over
 'use strict';
 
 import { lstatSync } from 'node:fs';
-import { oldCaptureFile, validItemId } from './agile-paths.mjs';
-import { copyOf, notDone, readBacklogOrSeed, readLanding, readSprint, readStory, reviewBlockers, sprintNumbers, underAgileLock } from './agile-records.mjs';
+import { oldCaptureFile } from './agile-paths.mjs';
+import { readOrder } from './agile-ready.mjs';
+import { copyOf, readLanding, readSprint, reviewBlockers, sprintNumbers, underAgileLock } from './agile-records.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint?: string}} Refused */
 /** @typedef {{ok: true, step: 'build' | 'review' | 'retrospective', sprint: number} | {ok: true, step: 'sprint-planning' | 'refinement' | 'nothing'}} Step */
@@ -138,33 +139,11 @@ export function nextStep(agile, gitFor = () => null) {
   return underAgileLock(agile, () => {
     const open = sprintStep(agile, gitFor);
     if (open !== null) return open;
-    const had = readBacklogOrSeed(agile);
-    if (had.ok === false) return had;
-    let uncut = oldCaptures(agile);
-    /** @type {Map<string, Record<string, any>>} */
-    const stories = new Map();
-    for (const id of had.backlog.order) {
-      if (validItemId(id)) { uncut = true; continue; }
-      const story = readStory(agile, id);
-      if (story.ok === false) return story;
-      stories.set(id, story.record);
-      if (story.record.status === 'backlog') uncut = true;
-    }
-    // D-34: a ready story can be planned unless it is held or builds on a story that is neither done nor a ready story that can be planned; that covers a held story, a backlog story and any chain to them
-    const plannable = new Set([...stories].filter(([, r]) => r.status === 'ready' && r.held === '').map(([id]) => id));
-    /** @type {Map<string, boolean>} */
-    const doneCache = new Map();
-    const done = (/** @type {string} */ b) => doneCache.get(b) ?? doneCache.set(b, notDone(agile, [b]).length === 0).get(b);
-    for (let shrank = true; shrank;) {
-      shrank = false;
-      for (const id of plannable) {
-        if (!stories.get(id)?.builds_on.some((/** @type {string} */ b) => !plannable.has(b) && !done(b))) continue;
-        plannable.delete(id);
-        shrank = true;
-      }
-    }
-    if (plannable.size) return { ok: true, step: 'sprint-planning' };
-    if ([...stories.values()].some((r) => r.status === 'ready')) uncut = true;
+    // D-34: a story above the first item can be planned when it has no `problem`, which covers a held story, a backlog story and any chain to them
+    const read = readOrder(agile);
+    if (read.ok === false) return read;
+    if (read.stories.some((r) => r.problem === '')) return { ok: true, step: 'sprint-planning' };
+    const uncut = read.reachedItem || read.open || oldCaptures(agile);
     return { ok: true, step: uncut ? 'refinement' : 'nothing' };
   });
 }
