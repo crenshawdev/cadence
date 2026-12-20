@@ -616,6 +616,8 @@ export function makeStory(agile, input) {
   for (const k of [...STORY_CONTENT, 'epic']) if (k in given) content[k] = given[k];
   const wrong = recordProblem({ id: 'ST-1', status: 'backlog', item: '', ...freshBuild(), ...content }, STORY_FIELDS);
   if (wrong) return no(`the story ${wrong}`);
+  // a story just made is in no sprint, so a plan can't come with it
+  if (content.plan !== '') return planNeedsSprint('a new story is in no sprint, and a plan is saved only for a story in an open sprint');
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, content.epic);
     if (gone) return gone;
@@ -664,6 +666,11 @@ export function editStory(agile, id, input) {
   return underAgileLock(agile, () => {
     const had = readStory(agile, id);
     if (had.ok === false) return had;
+    // S-07: a plan is saved for a story in an open sprint; an empty plan clears the field and is allowed anywhere
+    if (typeof given.plan === 'string' && given.plan !== '') {
+      const sprint = openSprintOf(agile, id);
+      if (sprint.ok === false) return sprint.reason === 'no-sprint' ? planNeedsSprint(`${id} isn't in a sprint that's still open, and a plan is saved only for a story in one`) : sprint;
+    }
     const rec = { ...had.record, ...given };
     const added = typeof given.plan === 'string' && Array.isArray(rec.files)
       ? planPaths(given.plan).filter((path) => !rec.files.includes(path)) : [];
@@ -2153,6 +2160,8 @@ export function cutBacklogItem(agile, id, input) {
   const bad = cutProblem(input);
   if (bad) return no(bad);
   const entries = /** @type {AgileRecord[]} */ (/** @type {AgileRecord} */ (input).stories);
+  const unplaced = plannedEntryRefusal(entries);
+  if (unplaced) return unplaced;
   return underAgileLock(agile, () => {
     const migrated = moveOldCaptures(agile);
     if (migrated) return migrated;
@@ -2215,6 +2224,15 @@ function revOf(agile, id, ctx) {
 /** A refusal that carries its own hint, for agile.mjs to print in place of the generic one. @param {string} detail @param {string} reason @param {string} hint @returns {Refused} */
 const noHint = (detail, reason, hint) => ({ ...no(detail, reason), hint });
 
+/** S-07's one rule for a plan: it is saved only for a story in an open sprint. @param {string} detail */
+const planNeedsSprint = (detail) => noHint(detail, 'no-sprint', 'put the story in a sprint first, then send its plan; nothing was written');
+
+/** A cut or split writes stories that are in no sprint, so the first of them sent with a plan is refused. @param {AgileRecord[]} entries @returns {Refused | null} */
+function plannedEntryRefusal(entries) {
+  const at = entries.findIndex((e) => typeof e.plan === 'string' && e.plan !== '');
+  return at < 0 ? null : planNeedsSprint(`story ${at + 1}: a plan is saved only for a story in an open sprint, and the stories written here are in none`);
+}
+
 /**
  * Split one backlog story in place (BACKLOG-05, D-25). The first entry of the payload's `stories` rewrites the story's content fields, so its ID,
  * item and epic stay. A dependent keeps that ID unless repoint names the parts it needs instead.
@@ -2233,6 +2251,8 @@ export function splitBacklogStory(agile, id, input) {
   if (typeof rev !== 'string') return no('field rev must be text, the revision a show gave');
   if (stories.length < 2) return noHint(`the payload lists ${stories.length} story, and a split makes at least two`, 'one-story', 'change a story that only changes with story edit, then re-run; nothing was written');
   const entries = /** @type {AgileRecord[]} */ (stories);
+  const unplaced = plannedEntryRefusal(entries);
+  if (unplaced) return unplaced;
   return underAgileLock(agile, () => {
     const migrated = moveOldCaptures(agile);
     if (migrated) return migrated;

@@ -61,6 +61,9 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 - **`/cad-next` goes from the top of the backlog.** When no ready story above the first item that isn't split into
   stories can be planned, the next step is refining that item, and sprint planning lists only the ready stories above
   it. A ready story further down can still be picked by its ID.
+- **A plan is saved only for a story in an open sprint.** Sending a plan for a story that isn't in a sprint, or whose
+  only sprint is closed, is refused, and the refusal says to put the story in a sprint first. That holds for `story
+  edit`, `story add`, `backlog cut` and `story split`; the same calls without a plan are saved as before.
 
 ## [6.0.2] - 2026-12-18
 
