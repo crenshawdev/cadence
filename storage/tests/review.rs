@@ -184,10 +184,40 @@ fn a_settled_review_keeps_its_findings_and_rulings_and_takes_only_a_report_while
     let mut report = fixed["report"].clone();
     report["survivors"][1]["recheck"] = json!({"ruling": "refuted", "found": words("the check")});
     h.save(json!([record("review", &json!({"number": 1, "report": report}))]));
-    assert_eq!(h.record("review", json!(1)), with(fixed.clone(), "report", report));
+    assert_eq!(h.record("review", json!(1)), with(fixed.clone(), "report", report.clone()));
+
+    // but nothing of the write-up or the marks it holds is lost or replaced
+    let marked = with(fixed.clone(), "report", report.clone());
+    let mut other_mark = report.clone();
+    other_mark["survivors"][0]["recheck"]["ruling"] = json!("refuted");
+    let mut no_mark = report.clone();
+    no_mark["survivors"][0].as_object_mut().unwrap().remove("recheck");
+    let mut changed_text = report.clone();
+    changed_text["survivors"][1]["what_breaks"] = json!("rewritten");
+    let mut new_count = report.clone();
+    new_count["raised"] = json!(9);
+    let mut fewer = report.clone();
+    fewer["survivors"].as_array_mut().unwrap().pop();
+    for (what, sent) in [("an emptied report", json!({})), ("a replaced mark", other_mark), ("a removed mark", no_mark), ("a changed survivor", changed_text), ("another count", new_count), ("fewer survivors", fewer)] {
+        let answer = h.refused(json!([epic(), record("review", &json!({"number": 1, "report": sent}))]));
+        assert_eq!(answer["reason"], "history-changed", "{what}: {answer}");
+        says(&answer, "detail", &["review 1 is settled", "its field report can't be changed"]);
+        says(&answer, "hint", &["a report may only gain a recheck on a survivor that has none", "send it without a number to add another review", "nothing from this call was saved"]);
+        h.lacks_epic("E-02");
+        assert_eq!(h.record("review", json!(1)), marked, "{what}");
+    }
+    // the same report sent again is no change
+    h.save(json!([record("review", &json!({"number": 1, "report": report}))]));
+    assert_eq!(h.record("review", json!(1)), marked);
+    // a settled review whose report was never written may have it written once
+    let mut unwritten = with(advisory.clone(), "outcome", json!("passed"));
+    unwritten["report"] = json!({});
+    h.save(json!([record("review", &unnumbered(unwritten))]));
+    h.save(json!([record("review", &json!({"number": 2, "report": {"raised": 0, "survivors": []}}))]));
+    assert_eq!(h.refused(json!([record("review", &json!({"number": 2, "report": {}}))]))["reason"], "history-changed");
 
     // passed and overridden settle it as well, and a review with no outcome yet does not
-    for (number, word, settled) in [(2, "passed", true), (3, "overridden", true), (4, "", false)] {
+    for (number, word, settled) in [(3, "passed", true), (4, "overridden", true), (5, "", false)] {
         h.save(json!([record("review", &unnumbered(with(advisory.clone(), "outcome", json!(word))))]));
         let sent = record("review", &json!({"number": number, "outcome_note": "x"}));
         if settled {

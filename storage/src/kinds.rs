@@ -128,11 +128,21 @@ pub struct Hooks {
 
 const NO_HOOKS: Hooks = Hooks { check: None, keep: None, read: None, history: None };
 
+/// Whether a settled record's field may change from the saved value to the sent one.
+pub type Change = fn(saved: &Value, sent: &Value) -> bool;
+
+/// A field a settled record still takes, and when it holds a document the rule of what may change in it.
+pub struct Open {
+    pub name: &'static str,
+    /// The rule and, in words, what it lets through; none when the field may be replaced whole.
+    pub only: Option<(Change, &'static str)>,
+}
+
 /// When a saved record of a type is settled, and the fields a save may still send it then; any other field is refused as a change of history.
 pub struct Settled {
     /// A field and the words it holds once the record is settled; none for a type settled as soon as it is saved.
     pub when: Option<(&'static str, &'static [&'static str])>,
-    pub open: &'static [&'static str],
+    pub open: &'static [Open],
 }
 
 pub struct Kind {
@@ -411,7 +421,7 @@ pub static KINDS: [Kind; 18] = [
         of: None,
         joins_backlog: false,
         // the rulings and the write-up come after a review is saved; once it passed, was fixed or was overridden only a later check's mark may be added to the report
-        settled: Some(Settled { when: Some(("outcome", &["passed", "fixed", "overridden"])), open: &["report"] }),
+        settled: Some(Settled { when: Some(("outcome", &["passed", "fixed", "overridden"])), open: &[Open { name: "report", only: Some((review::report_only_gains_a_recheck, "a report may only gain a recheck on a survivor that has none")) }] }),
         fields: &[
             OWNER_SPRINT,
             OWNER_STORY,

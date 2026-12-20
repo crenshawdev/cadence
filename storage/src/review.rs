@@ -122,6 +122,23 @@ pub fn is_report(v: &Value) -> Result<Places, String> {
     Ok(Vec::new())
 }
 
+/// Whether a settled review's report may go from the saved one to the sent one: the same, or with a mark added by a later check to a survivor that had none.
+/// A report saved as `{}` may still be written, once.
+pub fn report_only_gains_a_recheck(saved: &Value, sent: &Value) -> bool {
+    if saved == sent || saved.as_object().is_some_and(Map::is_empty) {
+        return true;
+    }
+    let (Some(then), Some(now)) = (saved["survivors"].as_array(), sent["survivors"].as_array()) else {
+        return false;
+    };
+    let gained = |was: &Value, is: &Value| {
+        let mut bare = is.clone();
+        bare.as_object_mut().expect("a survivor is an object").remove("recheck");
+        was == is || (was.get("recheck").is_none() && is.get("recheck").is_some() && *was == bare)
+    };
+    saved["raised"] == sent["raised"] && then.len() == now.len() && then.iter().zip(now).all(|(was, is)| gained(was, is))
+}
+
 /// What is wrong with the owner of a review or a risk check as it stands, or None: exactly one of a sprint and a task, and a story only beside a sprint.
 fn owner_problem(r: &Value) -> Option<&'static str> {
     let filled = |field: &str| r[field] != "";

@@ -150,18 +150,38 @@ fn check_settled(tx: &Transaction, project: i64, request: &[Record], wrong: &mut
                 continue;
             }
         }
-        let sent: Vec<&str> = r.values.iter().map(|(f, _)| f.name).filter(|n| !settled.open.contains(n)).collect();
+        // a field that isn't open, and an open one whose document changes more than its rule lets through
+        let stands = rows(tx, project, r.kind, Some(key), false)?;
+        let mut sent: Vec<&str> = Vec::new();
+        let mut only: Vec<&str> = Vec::new();
+        for (field, held) in &r.values {
+            let Some(open) = settled.open.iter().find(|o| o.name == field.name) else {
+                sent.push(field.name);
+                continue;
+            };
+            let Some((may, words)) = open.only else {
+                continue;
+            };
+            let Held::Doc(new, _) = held else {
+                unreachable!("a rule of what may change is for a field that holds a document")
+            };
+            if !may(&stands[0].1[field.name], new) {
+                sent.push(field.name);
+                only.push(words);
+            }
+        }
         if sent.is_empty() {
             continue;
         }
         let (label, name) = (&r.label, r.kind.name);
-        let (fields, may) = (sent.join(", "), settled.open.join(", "));
-        let only = if may.is_empty() { String::new() } else { format!("send only {may} to it, or ") };
-        wrong.add(
-            "history-changed",
-            format!("{label} is settled, so its field{} {fields} can't be changed", if sent.len() == 1 { "" } else { "s" }),
-            format!("{only}send it without a number to add another {name}"),
-        );
+        let fields = sent.join(", ");
+        let may: Vec<&str> = settled.open.iter().map(|o| o.name).collect();
+        let mut hint = if may.is_empty() { String::new() } else { format!("send only {} to it, or ", may.join(", ")) };
+        hint.push_str(&format!("send it without a number to add another {name}"));
+        if !only.is_empty() {
+            hint = format!("{}; {hint}", only.join("; "));
+        }
+        wrong.add("history-changed", format!("{label} is settled, so its field{} {fields} can't be changed", if sent.len() == 1 { "" } else { "s" }), hint);
     }
     Ok(())
 }
