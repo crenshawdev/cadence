@@ -71,7 +71,9 @@ impl Key {
 /// The row of a saved record, if there is one.
 fn row(tx: &Connection, project: i64, kind: &Kind, key: &Key) -> Result<Option<i64>, Refusal> {
     let table = kind.table();
-    let sql = format!("SELECT id FROM {} WHERE project_id = ?1{} AND {} = ?2", table.name, kind.mine(), table.key);
+    // a type with tries is saved to the open one; a try that is over is never changed again
+    let open = table.tries.map_or(String::new(), |over| format!(" AND {over} = 0"));
+    let sql = format!("SELECT id FROM {} WHERE project_id = ?1{}{open} AND {} = ?2", table.name, kind.mine(), table.key);
     Ok(tx.query_row(&sql, params![project, key.sql()], |r| r.get(0)).optional()?)
 }
 
@@ -390,7 +392,8 @@ fn key_at(row: &rusqlite::Row, at: usize, k: &Kind) -> rusqlite::Result<Option<K
 }
 
 /// The records of a type, or the one with this key, each built from its type's description, with the row each came from.
-fn rows(conn: &Connection, project: i64, k: &Kind, key: Option<&Key>) -> Result<Vec<(i64, Value)>, Refusal> {
+/// A type with tries gives the latest try of each record, or with `every` all of them, oldest first.
+pub fn rows(conn: &Connection, project: i64, k: &Kind, key: Option<&Key>, every: bool) -> Result<Vec<(i64, Value)>, Refusal> {
     let table = k.table();
     let mut columns = String::new();
     for f in k.fields.iter().filter(|f| !f.column.is_empty()) {
@@ -402,8 +405,13 @@ fn rows(conn: &Connection, project: i64, k: &Kind, key: Option<&Key>) -> Result<
             _ => columns.push_str(&format!(", {}", f.column)),
         }
     }
+    let latest = if table.tries.is_some() && !every {
+        format!(" AND t.id = (SELECT max(id) FROM {1} WHERE project_id = t.project_id AND {0} = t.{0}{2})", table.key, table.name, k.mine())
+    } else {
+        String::new()
+    };
     let sql = format!(
-        "SELECT {0}, id{columns} FROM {1} t WHERE project_id = ?1{2} AND (?2 IS NULL OR {0} = ?2) ORDER BY {0}",
+        "SELECT {0}, id{columns} FROM {1} t WHERE project_id = ?1{2} AND (?2 IS NULL OR {0} = ?2){latest} ORDER BY {0}, id",
         table.key,
         table.name,
         k.mine()
@@ -499,7 +507,7 @@ pub fn read(dir: Option<&str>, input: &str) -> Result<Value, Refusal> {
     let mut wrong = Wrong::default();
     for records::Ask { kind: k, key, history } in asked {
         let records = match (k.table.is_some(), held) {
-            (true, Some((conn, project))) => rows(conn, project, k, key.as_ref())?,
+            (true, Some((conn, project))) => rows(conn, project, k, key.as_ref(), false)?,
             (true, None) => Vec::new(),
             (false, _) => vec![(0, only(held, k)?)],
         };

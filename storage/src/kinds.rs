@@ -44,21 +44,23 @@ pub struct Table {
     pub key: &'static str,
     /// Types that share the table are told apart by its column `kind`, which holds the type's name.
     pub shared: bool,
+    /// For a type whose record may have several rows, one for each try: the column that is 1 once a try is over, so the one that is still 0 is the open try.
+    pub tries: Option<&'static str>,
 }
 
 /// A table of a type's own, with its records' numbers in the column `number`.
 const fn own(name: &'static str) -> Option<Table> {
-    Some(Table { name, key: "number", shared: false })
+    Some(Table { name, key: "number", shared: false, tries: None })
 }
 
 /// A table of a type's own, with its records' names in the column `key`.
 const fn keyed(name: &'static str, key: &'static str) -> Option<Table> {
-    Some(Table { name, key, shared: false })
+    Some(Table { name, key, shared: false, tries: None })
 }
 
 /// The table `document`, shared by the types that are a name and some text.
 const fn document() -> Option<Table> {
-    Some(Table { name: "document", key: "name", shared: true })
+    Some(Table { name: "document", key: "name", shared: true, tries: None })
 }
 
 /// The table that holds a list of links in order: one row for each entry, `owner` being the record and `target` the one it names.
@@ -143,6 +145,7 @@ const TEXTS: Rule = Rule::ListOf(Value::is_string, "must be a list of text");
 
 const STORY_BUILDS_ON: Rule = Rule::Links("story", LinkTable { table: "story_need", owner: "story_id", target: "needs_story_id" });
 const SPRINT_STORIES: Rule = Rule::Links("story", LinkTable { table: "sprint_story", owner: "sprint_id", target: "story_id" });
+const COMMIT_OR_EMPTY: Rule = Rule::Checked(is_commit_or_empty, "must be a full commit ID (40 or 64 hex characters), or empty");
 const FILES: Rule = Rule::ListOf(is_repo_path, "must be a list of repository-relative paths");
 
 /// What a task, a spike and a debugging session each keep: the files of the folder they have today.
@@ -151,7 +154,7 @@ const NOTE: &[Field] = &[field("files", "body", Rule::Doc(document::is_files))];
 const WHOLE_TEXT: &[Field] = &[field("text", "body", Rule::Text)];
 
 /// In the order they are written: a type comes after the ones it points to.
-pub static KINDS: [Kind; 13] = [
+pub static KINDS: [Kind; 14] = [
     Kind {
         name: "epic",
         table: own("epic"),
@@ -312,6 +315,31 @@ pub static KINDS: [Kind; 13] = [
         ],
         hooks: NO_HOOKS,
     },
+    Kind {
+        name: "landing",
+        table: Some(Table { name: "landing", key: "number", shared: false, tries: Some("dropped") }),
+        a: "a landing",
+        id: Some(number_id("sprint", false)),
+        of: Some("sprint"),
+        joins_backlog: false,
+        fields: &[
+            field("release_branch", "release_branch", Rule::Text),
+            field("landing_branch", "landing_branch", Rule::Text),
+            field("landing_base", "landing_base", COMMIT_OR_EMPTY),
+            field("sprint_branch", "sprint_branch", Rule::Text),
+            field("sprint_tip", "sprint_tip", Rule::Checked(is_object_id, "must be a full commit ID (40 or 64 hex characters)")),
+            field("going_back", "going_back", Rule::Doc(release::is_going_back)),
+            field("accepted", "accepted", Rule::Doc(release::is_accepted)),
+            field("picked_tip", "picked_tip", COMMIT_OR_EMPTY),
+            field("passed", "passed", COMMIT_OR_EMPTY),
+            field("failure", "failure", Rule::OneOf(&["", "suite-failed", "suite-killed"])),
+            field("not_moved", "not_moved", Rule::Doc(release::is_not_moved)),
+            // what the test command printed, kept with the try it belongs to
+            field("output", "output", Rule::Text),
+            field("dropped", "dropped", Rule::Flag),
+        ],
+        hooks: Hooks { check: Some(release::check_landing), history: Some(release::history), ..NO_HOOKS },
+    },
 ];
 
 pub fn kind(name: &str) -> Option<&'static Kind> {
@@ -435,6 +463,11 @@ const OBJECT_ID_LENGTHS: [usize; 2] = [40, 64];
 /// A full git object ID: 40 hex characters, or 64 under sha256.
 pub fn is_object_id(v: &Value) -> bool {
     v.as_str().is_some_and(|id| OBJECT_ID_LENGTHS.contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A full commit ID, or nothing yet.
+fn is_commit_or_empty(v: &Value) -> bool {
+    v == "" || is_object_id(v)
 }
 
 /// A nested repository's directory as a range names it: forward-slashed segments, none empty, `.` or `..`.

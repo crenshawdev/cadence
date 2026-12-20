@@ -3,7 +3,7 @@ mod common;
 
 use serde_json::{Value, json};
 
-use common::{Home, record, refusal, says, story, worked};
+use common::{Home, record, refusal, says, sprint, story, worked};
 
 /// Text with quotes, LF and CRLF line breaks, a backslash and letters that aren't English.
 const TEXT: &str = "It says \"saved\"\nand then\r\nreads it back, Grüße, 日本語, ñandú\\";
@@ -130,4 +130,189 @@ fn a_release_with_a_title_of_two_lines_a_short_commit_or_a_bad_version_is_refuse
     let answer = h.refused(json!([epic("E-02"), record("release", &nameless)]));
     says(&answer, "detail", &["records[1], a new release lacks the field version"]);
     h.holds_nothing();
+}
+
+/// A full commit ID made of one repeated digit, so each one in a test is told apart at a glance.
+fn sha(c: char) -> String {
+    c.to_string().repeat(40)
+}
+
+/// A landing of this sprint with every field filled in: stories picked and sent back, a nested repository's commit left where it is, and the test output.
+fn landing(sprint: i64) -> Value {
+    json!({
+        "sprint": sprint, "release_branch": "release/v7.0.0", "landing_branch": "cadence/landing-8", "landing_base": sha('1'), "sprint_branch": "cadence/sprint-8",
+        "sprint_tip": sha('2'), "going_back": ["ST-3"], "accepted": [{"story": "ST-1", "picks": [sha('3'), sha('4')]}, {"story": "ST-2", "picks": [sha('5')]}],
+        "picked_tip": sha('5'), "passed": "", "failure": "", "not_moved": [{"repo": "vendor/lib", "story": "ST-1", "commits": [sha('6')]}],
+        "output": TEXT, "dropped": false,
+    })
+}
+
+fn with(mut fields: Value, key: &str, value: Value) -> Value {
+    fields[key] = value;
+    fields
+}
+
+impl Home {
+    /// A project with sprints 3 and 4 and the stories ST-1 to ST-3.
+    fn ready(name: &str) -> Home {
+        let h = Home::new(name);
+        h.save(json!([record("sprint", &sprint(json!(3), &[], "building")), record("sprint", &sprint(json!(4), &[], "building")), saved_story("ST-1"), saved_story("ST-2"), saved_story("ST-3")]));
+        h
+    }
+
+    /// Every try at landing this sprint, oldest first.
+    fn tries(&self, sprint: i64) -> Vec<Value> {
+        let read = worked(self.ask(json!([{"kind": "landing", "id": sprint, "history": true}])));
+        read[0]["history"]["tries"].as_array().unwrap().clone()
+    }
+}
+
+#[test]
+fn a_landing_with_every_field_reads_back_the_same_and_a_later_save_of_passed_alone_changes_only_that() {
+    let h = Home::ready("landing-round-trip");
+    assert_eq!(worked(h.ask(json!([{"kind": "landing"}]))), json!([]));
+    let first = landing(3);
+    assert_eq!(h.save(json!([record("landing", &first)])), json!([3]));
+    assert_eq!(h.record("landing", json!(3)), first);
+    assert_eq!(h.tries(3), vec![first.clone()]);
+
+    // passed alone: the commit the pick recorded, and nothing else changes
+    h.save(json!([record("landing", &json!({"sprint": 3, "passed": sha('5')}))]));
+    let passed = with(first.clone(), "passed", json!(sha('5')));
+    assert_eq!(h.record("landing", json!(3)), passed);
+    // the suite run again inside the landing replaces its output, and the landing is still one try
+    h.save(json!([record("landing", &json!({"sprint": 3, "output": "ran again\r\nall \"ok\" — fertig"}))]));
+    assert_eq!(h.record("landing", json!(3)), with(passed.clone(), "output", json!("ran again\r\nall \"ok\" — fertig")));
+    assert_eq!(h.tries(3).len(), 1);
+    // the whole landing sent again goes to the same try
+    h.save(json!([record("landing", &first)]));
+    assert_eq!(h.record("landing", json!(3)), first);
+    assert_eq!(h.tries(3).len(), 1);
+
+    // a read of all of them gives one for each sprint, in the order of the sprints
+    let other = with(landing(4), "failure", json!("suite-killed"));
+    h.save(json!([record("landing", &other)]));
+    assert_eq!(worked(h.ask(json!([{"kind": "landing"}]))), json!([record("landing", &first), record("landing", &other)]));
+    assert_eq!(refusal(h.ask(json!([{"kind": "landing", "id": 5}])))["reason"], "no-record");
+
+    // a landing may be sent with the sprint it is of
+    let sent = Home::new("landing-with-its-sprint");
+    assert_eq!(sent.save(json!([record("landing", &with(landing(7), "going_back", json!([]))), record("sprint", &sprint(json!(7), &[], "building")), saved_story("ST-1"), saved_story("ST-2")])), json!([7, 7, "ST-1", "ST-2"]));
+}
+
+#[test]
+fn a_dropped_landing_started_again_keeps_both_tries_each_with_its_own_output() {
+    let h = Home::ready("landing-dropped");
+    let failed = with(with(with(landing(3), "failure", json!("suite-failed")), "output", json!("2 failing\r\n  1) saves \"x\"\nfertig, Grüße")), "going_back", json!([]));
+    h.save(json!([record("landing", &failed)]));
+
+    // dropping it ends the try, and a read shows it with dropped true
+    assert_eq!(h.save(json!([record("landing", &json!({"sprint": 3, "dropped": true}))])), json!([3]));
+    let dropped = with(failed.clone(), "dropped", json!(true));
+    assert_eq!(h.record("landing", json!(3)), dropped);
+
+    // a save of a few fields has no try to go to, so it is refused, and the dropped try stays as it was
+    let answer = h.refused(json!([record("landing", &json!({"sprint": 3, "passed": sha('5')}))]));
+    assert_eq!(answer["reason"], "invalid-record");
+    says(&answer, "detail", &["landing 3 lacks the fields", "release_branch"]);
+    let answer = h.refused(json!([record("landing", &json!({"sprint": 3, "dropped": false}))]));
+    assert_eq!(answer["reason"], "invalid-record");
+    assert_eq!(h.record("landing", json!(3)), dropped);
+    assert_eq!(h.tries(3), vec![dropped.clone()]);
+
+    // started again, the landing is whole and a read gives the new try
+    let second = with(with(landing(3), "output", json!("all 40 passed\n")), "passed", json!(sha('5')));
+    assert_eq!(h.save(json!([record("landing", &second)])), json!([3]));
+    assert_eq!(h.record("landing", json!(3)), second);
+    // the history holds both, oldest first, each with its own output and failure
+    let tries = h.tries(3);
+    assert_eq!(tries, vec![dropped.clone(), second.clone()]);
+    assert_eq!(tries[0]["failure"], "suite-failed");
+    assert_eq!(tries[0]["output"], failed["output"]);
+    assert_eq!(tries[1]["failure"], "");
+    assert_eq!(tries[1]["output"], "all 40 passed\n");
+    // a read of all of them gives the latest try of the sprint, once
+    assert_eq!(worked(h.ask(json!([{"kind": "landing"}]))), json!([record("landing", &second)]));
+
+    // the open try takes the updates, the dropped one never changes, and a third try can follow
+    h.save(json!([record("landing", &json!({"sprint": 3, "output": "again"}))]));
+    assert_eq!(h.tries(3)[0], dropped);
+    h.save(json!([record("landing", &json!({"sprint": 3, "dropped": true}))]));
+    h.save(json!([record("landing", &landing(3))]));
+    assert_eq!(h.tries(3).len(), 3);
+    // a read without history gives no history, and another sprint's landing has its own
+    assert_eq!(worked(h.ask(json!([{"kind": "landing", "id": 3}])))[0].get("history"), None);
+    assert_eq!(refusal(h.ask(json!([{"kind": "landing", "id": 4, "history": true}])))["reason"], "no-record");
+}
+
+#[test]
+fn a_landing_for_a_sprint_that_is_not_there_a_story_that_is_not_there_or_fields_that_do_not_fit_are_refused_and_nothing_is_saved() {
+    let h = Home::ready("landing-refused");
+    // a sprint that isn't there: neither the landing nor the good epic sent beside it is saved
+    let answer = h.refused(json!([epic("E-02"), record("landing", &landing(9))]));
+    assert_eq!(answer["reason"], "unknown-sprint");
+    says(&answer, "detail", &["landing 9", "sprint 9"]);
+    says(&answer, "hint", &["nothing from this call was saved"]);
+    h.lacks_epic("E-02");
+    assert_eq!(worked(h.ask(json!([{"kind": "landing"}]))), json!([]));
+
+    // each of these is refused against a landing that is saved, and the landing stays as it was
+    let saved = landing(3);
+    h.save(json!([record("landing", &saved)]));
+    let unchanged = |h: &Home| {
+        h.lacks_epic("E-02");
+        assert_eq!(h.record("landing", json!(3)), saved);
+        assert_eq!(h.tries(3).len(), 1);
+    };
+    let story_missing = [
+        ("a story going back that isn't there", json!({"going_back": ["ST-9"]}), "going_back"),
+        ("an accepted story that isn't there", json!({"accepted": [{"story": "ST-9", "picks": []}]}), "accepted"),
+        ("a story left where it is that isn't there", json!({"not_moved": [{"repo": "vendor/lib", "story": "ST-9", "commits": []}]}), "not_moved"),
+    ];
+    for (what, change, field) in story_missing {
+        let answer = h.refused(json!([epic("E-02"), record("landing", &with(change, "sprint", json!(3)))]));
+        assert_eq!(answer["reason"], "unknown-story", "{what}: {answer}");
+        says(&answer, "detail", &["landing 3", field, "\"ST-9\""]);
+        unchanged(&h);
+    }
+    let fit = [
+        ("a pass on a commit that isn't the picked tip", json!({"passed": sha('9')}), "holds a pass on a commit the pick did not record"),
+        ("a landing branch with no base", json!({"landing_base": ""}), "a landing branch and the commit it was made at together"),
+        ("picks with no landing branch", json!({"landing_branch": "", "landing_base": ""}), "holds picks but no landing branch"),
+        ("a failure beside a pass", json!({"failure": "suite-failed", "passed": sha('5')}), "holds a suite failure"),
+        ("a failure with no pick", json!({"failure": "suite-killed", "picked_tip": ""}), "holds a suite failure"),
+        ("a story both going back and accepted", json!({"going_back": ["ST-1"]}), "both going back and accepted"),
+    ];
+    for (what, change, said) in fit {
+        let answer = h.refused(json!([epic("E-02"), record("landing", &with(change, "sprint", json!(3)))]));
+        assert_eq!(answer["reason"], "invalid-record", "{what}: {answer}");
+        says(&answer, "detail", &["landing 3", said]);
+        says(&answer, "hint", &["nothing from this call was saved"]);
+        unchanged(&h);
+    }
+    // the fields are checked as the landing stands, so a change that fits what is saved goes in, and a pass follows the pick it was sent with
+    h.save(json!([record("landing", &json!({"sprint": 3, "picked_tip": sha('7'), "passed": sha('7')}))]));
+    assert_eq!(h.record("landing", json!(3))["passed"], sha('7'));
+    let answer = h.refused(json!([record("landing", &json!({"sprint": 3, "picked_tip": sha('8')}))]));
+    says(&answer, "detail", &["holds a pass on a commit the pick did not record"]);
+
+    // a value that is wrong in itself
+    let wrong = [
+        ("a short sprint tip", json!({"sprint_tip": "abc123"}), "full commit ID"),
+        ("a commit that isn't hex", json!({"passed": "z".repeat(40)}), "full commit ID"),
+        ("a failure word that isn't one", json!({"failure": "broken"}), "suite-failed"),
+        ("dropped that isn't true or false", json!({"dropped": "yes"}), "true or false"),
+        ("a branch that isn't text", json!({"release_branch": 5}), "must be text"),
+        ("an accepted entry with no picks", json!({"accepted": [{"story": "ST-1"}]}), "{story, picks}"),
+        ("a repository that climbs out", json!({"not_moved": [{"repo": "../x", "story": "ST-1", "commits": []}]}), "{repo, story, commits}"),
+        ("output that isn't text", json!({"output": ["x"]}), "must be text"),
+        ("a field that isn't a landing's", json!({"stdout": "x"}), "stdout"),
+    ];
+    for (what, change, said) in wrong {
+        let answer = h.refused(json!([epic("E-02"), record("landing", &with(change, "sprint", json!(3)))]));
+        assert_eq!(answer["reason"], "invalid-record", "{what}: {answer}");
+        says(&answer, "detail", &[said]);
+    }
+    h.lacks_epic("E-02");
+    assert_eq!(h.tries(3).len(), 1);
 }

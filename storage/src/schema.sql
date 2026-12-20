@@ -157,6 +157,28 @@ CREATE TABLE IF NOT EXISTS release (
   epics TEXT NOT NULL CHECK (json_valid(epics)),
   UNIQUE (project_id, version)
 ) STRICT;
+-- one row for each try at landing a sprint, named by the sprint's number; the one that isn't dropped is the open try, and a sprint has at most one
+CREATE TABLE IF NOT EXISTS landing (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  number INTEGER NOT NULL,
+  release_branch TEXT NOT NULL,
+  landing_branch TEXT NOT NULL,
+  landing_base TEXT NOT NULL,
+  sprint_branch TEXT NOT NULL,
+  sprint_tip TEXT NOT NULL,
+  going_back TEXT NOT NULL CHECK (json_valid(going_back)),
+  accepted TEXT NOT NULL CHECK (json_valid(accepted)),
+  picked_tip TEXT NOT NULL,
+  passed TEXT NOT NULL,
+  failure TEXT NOT NULL CHECK (failure IN ('','suite-failed','suite-killed')),
+  not_moved TEXT NOT NULL CHECK (json_valid(not_moved)),
+  output TEXT NOT NULL,
+  dropped INTEGER NOT NULL CHECK (dropped IN (0,1)),
+  FOREIGN KEY (project_id, number) REFERENCES sprint (project_id, number)
+) STRICT;
+CREATE INDEX IF NOT EXISTS landing_sprint ON landing (project_id, number);
+CREATE UNIQUE INDEX IF NOT EXISTS landing_one_open ON landing (project_id, number) WHERE dropped = 0;
 -- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
 CREATE TABLE IF NOT EXISTS counter (
   project_id INTEGER NOT NULL REFERENCES project(id),
