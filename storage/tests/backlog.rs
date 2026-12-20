@@ -426,7 +426,7 @@ fn a_refusal_names_the_record_by_its_id_or_else_by_its_place_and_kind() {
         ("a missing field", json!([{"kind": "item", "record": no_name}]), "records[0], a new item", "name"),
         ("a missing field of an epic", json!([new_item_record("A"), new_epic_without_status]), "records[1], a new epic", "status"),
         ("an item with its ID", json!([{"kind": "item", "record": spelled}]), "item BL-4", "outcome"),
-        ("a kind nobody knows", json!([new_item_record("A"), {"kind": "release", "record": {}}]), "records[1]", "\"release\""),
+        ("a kind nobody knows", json!([new_item_record("A"), {"kind": "gizmo", "record": {}}]), "records[1]", "\"gizmo\""),
         ("a record that is not an object", json!([new_item_record("A"), 5]), "records[1]", "5"),
     ];
     for (what, records, label, said) in cases {
@@ -724,9 +724,9 @@ fn a_read_of_an_id_that_is_not_saved_or_of_a_type_nobody_knows_is_refused_by_nam
     assert!(!answer["detail"].as_str().unwrap().contains("E-01"), "{answer}");
     says(&answer, "hint", &["nothing was changed"]);
 
-    let answer = ask(json!([{"kind": "epic", "id": "E-01"}, {"kind": "release"}]));
+    let answer = ask(json!([{"kind": "epic", "id": "E-01"}, {"kind": "gizmo"}]));
     assert_eq!(answer["reason"], "invalid-record");
-    says(&answer, "detail", &["records[1]", "\"release\"", "epic, item, story, sprint, retro, backlog"]);
+    says(&answer, "detail", &["records[1]", "\"gizmo\"", "epic, item, story, sprint, retro, backlog"]);
     says(&answer, "hint", &["nothing was changed"]);
 }
 

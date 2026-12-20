@@ -4,6 +4,7 @@ mod document;
 mod kinds;
 mod project;
 mod records;
+mod release;
 mod settings;
 mod sprint;
 mod store;

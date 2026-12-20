@@ -288,6 +288,10 @@ fn held(field: &'static Field, v: &Value, label: &str, wrong: &mut Wrong) -> Opt
             Some(text) => return Some(Held::Text(text.to_string())),
             None => wrong.value(label, field.name, v, "must be text"),
         },
+        Rule::Checked(ok, must) => match v.as_str().filter(|_| ok(v)) {
+            Some(text) => return Some(Held::Text(text.to_string())),
+            None => wrong.value(label, field.name, v, must),
+        },
         Rule::Flag => match v.as_bool() {
             Some(flag) => return Some(Held::Flag(flag)),
             None => wrong.value(label, field.name, v, "must be true or false"),

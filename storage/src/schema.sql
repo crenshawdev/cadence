@@ -147,6 +147,16 @@ CREATE TABLE IF NOT EXISTS document (
   body TEXT NOT NULL,
   UNIQUE (project_id, kind, name)
 ) STRICT;
+-- a release is known by its version; `epics` holds what it shipped as JSON, since nothing looks inside it
+CREATE TABLE IF NOT EXISTS release (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES project(id),
+  version TEXT NOT NULL,
+  title TEXT NOT NULL,
+  cut_at TEXT NOT NULL,
+  epics TEXT NOT NULL CHECK (json_valid(epics)),
+  UNIQUE (project_id, version)
+) STRICT;
 -- the highest number each project has used for each kind of ID, so a dropped item's number is never given again
 CREATE TABLE IF NOT EXISTS counter (
   project_id INTEGER NOT NULL REFERENCES project(id),

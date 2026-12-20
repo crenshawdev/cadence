@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use crate::Refusal;
 use crate::records::MAX_NUMBER;
 use crate::store::Ctx;
-use crate::{document, sprint, story};
+use crate::{document, release, sprint, story};
 
 /// How an ID of a type is written: the prefix, the least digits, the first number and an example, and which field of a record holds it.
 pub struct IdForm {
@@ -51,6 +51,11 @@ const fn own(name: &'static str) -> Option<Table> {
     Some(Table { name, key: "number", shared: false })
 }
 
+/// A table of a type's own, with its records' names in the column `key`.
+const fn keyed(name: &'static str, key: &'static str) -> Option<Table> {
+    Some(Table { name, key, shared: false })
+}
+
 /// The table `document`, shared by the types that are a name and some text.
 const fn document() -> Option<Table> {
     Some(Table { name: "document", key: "name", shared: true })
@@ -65,6 +70,8 @@ pub struct LinkTable {
 
 pub enum Rule {
     Text,
+    /// Text that passes the check; the second says what a value that doesn't must be.
+    Checked(fn(&Value) -> bool, &'static str),
     /// True or false, kept as 0 or 1.
     Flag,
     OneOf(&'static [&'static str]),
@@ -144,7 +151,7 @@ const NOTE: &[Field] = &[field("files", "body", Rule::Doc(document::is_files))];
 const WHOLE_TEXT: &[Field] = &[field("text", "body", Rule::Text)];
 
 /// In the order they are written: a type comes after the ones it points to.
-pub static KINDS: [Kind; 12] = [
+pub static KINDS: [Kind; 13] = [
     Kind {
         name: "epic",
         table: own("epic"),
@@ -291,6 +298,20 @@ pub static KINDS: [Kind; 12] = [
     },
     Kind { name: "requirements", table: document(), a: "the requirements", id: None, of: None, joins_backlog: false, fields: WHOLE_TEXT, hooks: NO_HOOKS },
     Kind { name: "project-note", table: document(), a: "the project note", id: None, of: None, joins_backlog: false, fields: WHOLE_TEXT, hooks: NO_HOOKS },
+    Kind {
+        name: "release",
+        table: keyed("release", "version"),
+        a: "a release",
+        id: Some(name_id("version", "7.0.0")),
+        of: None,
+        joins_backlog: false,
+        fields: &[
+            field("title", "title", Rule::Checked(is_one_line, "must be one line of text")),
+            field("cut_at", "cut_at", Rule::Checked(is_object_id, "must be a full commit ID (40 or 64 hex characters)")),
+            field("epics", "epics", Rule::Doc(release::is_epics)),
+        ],
+        hooks: NO_HOOKS,
+    },
 ];
 
 pub fn kind(name: &str) -> Option<&'static Kind> {
@@ -309,7 +330,7 @@ impl Kind {
 }
 
 /// A requirement ID as the scripts spell one: PREFIX-N with a prefix of 2 to 8 capitals and digits holding a capital, or #N.
-fn is_requirement(v: &Value) -> bool {
+pub fn is_requirement(v: &Value) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let Some(id) = v.as_str() else {
         return false;
@@ -329,6 +350,11 @@ fn is_requirement(v: &Value) -> bool {
 fn is_decision(v: &Value) -> bool {
     const FIELDS: [&str; 4] = ["id", "title", "kind", "text"];
     v.as_object().is_some_and(|d| d.len() == FIELDS.len() && FIELDS.iter().all(|k| d.get(*k).is_some_and(Value::is_string)))
+}
+
+/// One line of text: not empty, and holding no line break.
+fn is_one_line(v: &Value) -> bool {
+    v.as_str().is_some_and(|text| !text.is_empty() && !text.contains(['\r', '\n']))
 }
 
 /// A path a record names is inside the repository: not rooted, no `..` step, no control character.
