@@ -1,4 +1,4 @@
-![Cadence](https://raw.githubusercontent.com/crenshawdev/foundation/main/assets/cadence/cadence-banner.png)
+![Cadence](https://raw.githubusercontent.com/crenshawdev/foundation/main/assets/cadence/social/cadence-github-social-1280x640.png)
 
 [![Test](https://github.com/crenshawdev/cadence/actions/workflows/test.yml/badge.svg)](https://github.com/crenshawdev/cadence/actions/workflows/test.yml)
 [![Latest release](https://img.shields.io/github/v/release/crenshawdev/cadence?label=release)](https://github.com/crenshawdev/cadence/releases/latest)
