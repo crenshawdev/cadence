@@ -69,3 +69,4 @@ scratch/
 # The accepted coverage command writes its LCOV report to the repo root
 /lcov.info
 /.claude/settings.json
+/database/target/
