@@ -46,7 +46,8 @@
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
 //        agile.mjs backlog cut --id <item ID> --payload <file> | backlog drop --id <item ID> | story split --id <story ID> --payload <file>
 //        agile.mjs backlog edit --id <item ID> --payload <file>   (the item's done_when lines, and the copy in every open sprint with a story from that item)
-//        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one) [--at top|bottom]
+//        agile.mjs epic intake --payload <file>   (saves an epic, and its new initiative when it has one, in the Cadence 7 database)
+//        agile.mjs initiative list   (this project's open initiatives in the same database)
 //        agile.mjs release gather   (the done stories of every sprint whose review has finished and no earlier release shipped, grouped by epic, with which requirement IDs ship and which are still open, and `unfinished`, the release written and not finished with the call that comes next (D-18); read-only)
 //        agile.mjs release files --version <version>   (with git.release_files on in this repository's own config: sets the version, without its v, in .claude-plugin/plugin.json and package.json, whichever exist, and moves CHANGELOG.md's Unreleased entries under a dated heading, with HEAD on the release branch; answers every governed file that exists and the ones it changed. Off, it answers no files and writes nothing. Refused by name, with nothing written, for a manifest with no version, an Unreleased section with no entries, or a file holding a change no commit has)
 //        agile.mjs release write --version <version>   (D-11: writes releases/<version>/release.json from the stories the gather lists, with HEAD on the release branch; a version that is no tag-safe name, or is already a tag or a releases/ folder, is refused by name; refused too while a release is unfinished, except that release's own re-cut before its merge)
@@ -81,11 +82,12 @@
 // read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
 'use strict';
 
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { OLD_PATH_ARCHIVED, tagSafeVersion, agileDeclinedFile, agileDir, agileFiledFile, backlogFile, closingVersion, convertArchive, epicFile, epicsDir, landingFile, landingGlob, landingOutFile, landingOutGlob, oldPathArchive, projectFile, releaseRecord, releasesDir, requirementsFile, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
-import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
 import { closeFiles, finishConverted, runConversion } from './lib/agile-convert.mjs';
 import { COPIED, hasHighest, readCarry, unruledItem } from './lib/agile-carry.mjs';
 import { addItem, captureItem } from './lib/agile-backlog.mjs';
@@ -112,11 +114,10 @@ import { releaseLayers, setReleaseBranch, appliedOutside, changedByBoth, changed
 import { readCurrentBranch } from './lib/git-head.mjs';
 import { isQueueName } from './lib/deferred-queue.mjs';
 import { RELEASE_PREFIX, answeredReleaseBranch, openQuestions, releaseVersionOf, releaseVersionOk, setupFiles, setupRecords, unusableReleaseBranch } from './lib/agile-setup.mjs';
-import { mergeLayers } from './lib/config-merge.mjs';
+import { mergeLayers, projectNames } from './lib/config-merge.mjs';
 import { saveProjectSettings } from './lib/project-section.mjs';
 import { convertFor } from './lib/config-convert.mjs';
 import { isBranchName } from './lib/config-value.mjs';
-import { readDesignFolder } from './planning/design-read.mjs';
 import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropBacklogItem, editBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, unholdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
@@ -728,9 +729,34 @@ function planningDir(given) {
   return dir;
 }
 
+/**
+ * Run the Cadence 7 program on this project and answer what it prints.
+ * @param {string | undefined} dir the --dir as given: no settings are read here, so the old config file stays put
+ * @param {string[]} words @param {string[]} [files]
+ */
+function databaseCall(dir, words, files = []) {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const program = join(root, 'database', 'target', 'release', process.platform === 'win32' ? 'cadence-database.exe' : 'cadence-database');
+  const project = projectNames(dirname(resolve(dir || '.planning'))).path;
+  const run = spawnSync(program, [...words, project, ...files], { encoding: 'utf8' });
+  if (/** @type {any} */ (run.error)?.code === 'ENOENT') {
+    return refuse({ reason: 'no-database-program', detail: `${program} isn't there`, hint: `run cargo build --release in ${join(root, 'database')}, then re-run; nothing was saved` });
+  }
+  if (run.status !== 0) {
+    return refuse({ reason: 'database', detail: run.error?.message ?? run.stderr.trim().replace(/^cadence-database: /, ''), hint: 'fix what the detail names, then re-run; nothing was saved' });
+  }
+  emit(JSON.parse(run.stdout));
+}
+
+/** Save an epic from its payload file. @param {string | undefined} dir @param {string | undefined} payload */
+function epicIntakeCall(dir, payload) {
+  if (payload === undefined) return refuse({ reason: 'missing-flag', detail: 'epic intake needs --payload', hint: 'add --payload with its value, then re-run; nothing was saved' });
+  databaseCall(dir, ['epic', 'add'], [payload]);
+}
+
 /** Each record call and the flags it reads. */
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
-  'epic add': ['--payload'], 'epic intake': ['--payload', '--brief', '--at'], 'epic show': ['--id'], 'epic close': ['--id'],
+  'epic add': ['--payload'], 'epic show': ['--id'], 'epic close': ['--id'],
   'story add': ['--payload'], 'story edit': ['--id', '--payload', '--plan-file'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story unhold': ['--id'], 'story split': ['--id', '--payload'],
   'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'], 'sprint fix-story': ['--id', '--payload'], 'sprint outcome': ['--id', '--to'],
   'backlog show': [], 'backlog add': ['--payload'], 'backlog move': ['--id', '--to', '--before', '--after'],
@@ -739,7 +765,7 @@ const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
 
 /** The spelling each ID flag must have, and how a refusal says it. */
 /** The flags a call may leave out. */
-const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'story edit': ['--payload', '--plan-file'], 'story hold': ['--why', '--why-file'], 'backlog move': ['--to', '--before', '--after'], 'epic intake': ['--payload', '--brief', '--at'] });
+const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'story edit': ['--payload', '--plan-file'], 'story hold': ['--why', '--why-file'], 'backlog move': ['--to', '--before', '--after'] });
 
 
 const ID_RULES = /** @type {Record<string, [(v: string) => boolean, string]>} */ ({
@@ -865,18 +891,11 @@ function recordCall(key, dir, flags) {
   if (lacking) return refuse({ reason: 'missing-flag', detail: `${key} needs ${lacking}`, hint: `add ${lacking} with its value, then re-run; nothing was written` });
   const refused = recordRefusal(dir);
   if (refused) return refuse(refused);
-  if (key === 'epic intake' && (flags['--payload'] === undefined) === (flags['--brief'] === undefined)) {
-    return refuse({ reason: 'intake-source', detail: `epic intake takes exactly one of --payload and --brief, and the call gave ${flags['--payload'] === undefined ? 'neither' : 'both'}`,
-      hint: 'give --payload <file> for Cadence\'s own questions or --brief <folder> for a Seldon design, then re-run; nothing was written' });
-  }
-  if (key === 'epic intake' && flags['--at'] !== undefined && flags['--at'] !== 'top' && flags['--at'] !== 'bottom') {
-    return refuse({ reason: 'bad-placement', detail: `${JSON.stringify(flags['--at'])} is not top or bottom`, hint: 'give --at top or --at bottom, then re-run; nothing was written' });
-  }
   const agile = agileDir(dir);
   const [kind, verb] = key.split(' ');
   for (const [flag, value] of Object.entries(flags)) {
     const [rule, spelled] = ID_RULES[key === 'story split' && flag === '--id' ? 'split' : flag === '--story' ? 'story' : flag === '--sprint' ? 'sprint' : kind];
-    if (flag !== '--payload' && flag !== '--plan-file' && flag !== '--brief' && flag !== '--to' && flag !== '--why' && flag !== '--why-file' && flag !== '--at' && value !== undefined && !rule(value)) {
+    if (flag !== '--payload' && flag !== '--plan-file' && flag !== '--to' && flag !== '--why' && flag !== '--why-file' && value !== undefined && !rule(value)) {
       return refuse({ reason: 'bad-id', detail: `${JSON.stringify(value)} is not ${spelled}`,
         hint: `give ${flag} ${spelled}, then re-run; nothing was written` });
     }
@@ -904,17 +923,7 @@ function recordCall(key, dir, flags) {
     if (!read.ok) return refuse({ reason: 'bad-reason', detail: read.detail, hint: 'give one of --why <reason> or --why-file <file holding the reason>, then re-run; nothing was written' });
     if (read.value !== undefined) why = read.value;
   }
-  let folder;
-  if (flags['--brief'] !== undefined) {
-    const where = resolve(String(flags['--brief']));
-    if (lstatOf(where)?.isDirectory() !== true) {
-      return refuse({ reason: 'no-design-dir', detail: `${where} is not a readable folder`,
-        hint: 'point --brief at the folder Seldon wrote the design into, then re-run; nothing was written' });
-    }
-    folder = readDesignFolder(where);
-  }
   const id = String(flags['--id']);
-  const placeAt = flags['--at'] === 'top' ? 'top' : 'bottom';
   const done = key === 'backlog show' ? showBacklog(agile)
     : key === 'backlog add' ? addBacklogItem(agile, body)
     : key === 'backlog move' ? moveBacklogEntry(agile, id, /** @type {any} */ (placed).where)
@@ -922,7 +931,6 @@ function recordCall(key, dir, flags) {
     : key === 'backlog drop' ? dropBacklogItem(agile, id)
     : key === 'backlog edit' ? editBacklogItem(agile, id, body)
     : key === 'epic add' ? makeEpic(agile, body)
-    : key === 'epic intake' ? (folder ? addEpicFromDesign(agile, folder, placeAt) : addEpic(agile, body, '', [], placeAt))
     : key === 'epic show' ? readEpic(agile, id)
       : key === 'epic close' ? closeEpic(agile, id)
       : key === 'story add' ? makeStory(agile, body)
@@ -940,11 +948,6 @@ function recordCall(key, dir, flags) {
                   : key === 'sprint outcome' ? recordSprintOutcome(agile, id, String(flags['--to'])) : readSprint(agile, id);
   if (done.ok === false) {
     return refuse({ reason: done.reason, detail: done.detail, ...('issues' in done ? { issues: /** @type {any} */ (done).issues } : {}), hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
-  }
-  if (key === 'epic intake') {
-    const root = dirname(resolve(dir));
-    const intake = /** @type {any} */ (done);
-    return emit({ ...intake, ...setupRecords(dir, readConfig(dir).config, intake.paths.map((p) => join(root, p))) });
   }
   // an edit answers what it changed and no more: the plan it was handed would otherwise come straight back into main's context
   if (key === 'story edit') {
@@ -2743,6 +2746,8 @@ try {
   else if (argv[0] === 'setup') emit({ ok: true, ...setupOpen(planningDir(arg('setup', '--dir')), Boolean(arg('setup', '--save-base'))) });
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')), arg('release-branch', '--version'));
+  else if (key === 'initiative list') databaseCall(arg(key, '--dir'), ['initiative', 'list']);
+  else if (key === 'epic intake') epicIntakeCall(arg(key, '--dir'), arg(key, '--payload'));
   else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start'), expectFirst: arg(key, '--expect-first'), expectToken: arg(key, '--expect-token'), repo: arg(key, '--repo') });
   else if (key === 'story tree-check') treeCheckCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint ready') readyCall(planningDir(arg(key, '--dir')), arg(key, '--set'));
@@ -2781,7 +2786,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range|tree-check | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-outside|wave-check|wave-state|exec-prompt|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop|edit | release gather|files|write|notes|merge|tag|close' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | initiative list | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range|tree-check | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-outside|wave-check|wave-state|exec-prompt|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop|edit | release gather|files|write|notes|merge|tag|close' });
   }
 } catch (e) {
   emitCaught(e);

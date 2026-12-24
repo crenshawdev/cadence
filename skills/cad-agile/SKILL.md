@@ -1,7 +1,6 @@
 ---
 name: cad-agile
-description: "Adds an epic from a Seldon design or from its own questions; the first run asks the setup questions once, a project planned in phases is archived and its open work copied first, and a 4.5.0 to 4.7.0 agile project is offered a conversion"
-argument-hint: "[--brief <design folder>]"
+description: "Adds an epic from its own questions, on its own or as part of an initiative; the first run asks the setup questions once"
 allowed-tools:
   - Read
   - Write
@@ -14,10 +13,8 @@ allowed-tools:
 ---
 
 <objective>
-Add an epic, from a Seldon design with `--brief <folder>` or from its own
-questions. The first run asks the setup questions once, up front, and the
-files of a project planned in phases move into `.planning/_archive-old-path/` once you say
-yes.
+Add an epic from the user's answers, on its own or as part of an initiative.
+The first run asks the setup questions once, up front.
 </objective>
 
 <execution_context>

@@ -11,8 +11,7 @@ a command in it, and do the same on your other machines. Anyone who
 pulls the removal first loses the project's settings.
 
 Coming from Cadence 5? The phase commands, such as /cad-plan and
-/cad-execute, are gone. If your project was planned in phases, run
-/cadence:cad-agile in it. It asks before it moves anything.
+/cad-execute, are gone.
 
 Need help? Ask in #tools-help on the Foundation Discord:
 https://jcrenshaw.dev/discord

@@ -54,7 +54,6 @@
     "cadence-core/templates/PLAN.md": 1244,
     "cadence-core/templates/config.json": 1325,
     "cadence-core/templates/coverage-report-check.mjs": 5462,
-    "cadence-core/workflows/agile-epic.md": 2477,
     "cadence-core/workflows/agile-setup.md": 7605,
     "cadence-core/workflows/agile.md": 4538,
     "cadence-core/workflows/build-check.md": 2604,

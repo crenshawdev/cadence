@@ -1,7 +1,7 @@
 <purpose>
 Part of agile.md: the setup questions, asked once for a project. The ask step asks, and
-writes nothing. The write step saves the answers after the project has started. What an
-earlier run saved is never asked again.
+writes nothing. The write step saves the answers once the repository exists. What an earlier
+run saved is never asked again.
 </purpose>
 
 <process>
@@ -89,8 +89,7 @@ under "Asking which surfaces count", and keep the picked `surfaces`:
   - "Keep them local - the records stay in the folder and Cadence commits none of them"
   - "Stop - nothing is written, so you can change what git ignores and run /cad-agile again"
 
-**testing.** Last. When the project has no code yet, ask first what it will be built with,
-unless the design given with `--brief` says it in its `spine.md`:
+**testing.** Last. When the project has no code yet, ask first what it will be built with:
 
 - header: "Stack"
 - question: "What will this project be built with? Name the language and the test tool, if you know them."
@@ -100,7 +99,7 @@ to 3, without its question about the host. Part 4 waits.
 </step>
 
 <step name="write">
-The project has started and the repository exists. Stop at the first failure, with its
+The repository exists. Stop at the first failure, with its
 `detail` and `hint`: what was written stays, and the next run asks only what is missing.
 
 1. **Who commits,** when asked. Write the two answers to `name.txt` and `email.txt` with the

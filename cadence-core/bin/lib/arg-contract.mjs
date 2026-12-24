@@ -712,14 +712,12 @@ export const CONTRACTS = {
     'epic add': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the epic intake: one epic and its rough items, from a payload of the epic's name, outcome and items or from a Seldon design folder (--brief);
-    // exactly one of the two, which agile.mjs checks itself since a row can't say "one of"; the new epic's ID is the script's pick
+    // one epic for the Cadence 7 database: the payload file goes to the program as it is
     'epic intake': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--brief': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // top or bottom of the backlog for the new items; bottom when left out
-      '--at': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
+    // the project's open initiatives in the Cadence 7 database, read-only
+    'initiative list': {},
     'epic show': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
