@@ -637,6 +637,11 @@ export const CONTRACTS = {
     '*': {},
     '': {},
   },
+  // storage.mjs hands every argument to the storage program, which owns them and refuses a bad one itself
+  'storage.mjs': {
+    '*': {},
+    '': {},
+  },
   // welcome.mjs is the session-start hook, no flags either
   'welcome.mjs': {
     '*': {},
@@ -914,7 +919,7 @@ export const CONTRACTS = {
     'sprint merge-back': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // D-37: brings the release branch into an accepted sprint's branch, HEAD on the sprint's branch, with the backlog combined; the sprint's number is --id
+    // D-37: brings the release branch into an accepted sprint's branch, HEAD on the sprint's branch; the sprint's number is --id
     'sprint catch-up': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },

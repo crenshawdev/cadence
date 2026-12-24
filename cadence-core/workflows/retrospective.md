@@ -79,7 +79,7 @@ user confirmed, with the `sprint` and `lesson` of the earlier one:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint retro-write --id <N> --payload <file>
 ```
 
-On `ok:false`, print `detail` and `hint` and end. Keep the `paths` it answers.
+On `ok:false`, print `detail` and `hint` and end.
 </step>
 
 <step name="rules">
@@ -100,34 +100,8 @@ a `repo`. Then, with the lesson's place in `change_next` counted from 1:
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint promote --id <N> --lesson <place> --commit <commit> [--repo <that repo>]
 ```
 
-Keep the `paths` it answers. `added: false` means it was a rule already. On `ok:false`, or
+`added: false` means it was a rule already. On `ok:false`, or
 when no commit shows the lesson, say so and that it stays a backlog item, and go on.
-</step>
-
-<step name="records">
-Unless `planning.commit_docs` is false, commit the paths those calls answered, and no
-others, under the protected-branch guard (`references/git-guard.md`, rail 1).
-
-When `git status --porcelain -- .planning/agile/backlog.md` prints a line with a `D`, an old
-list was moved into `backlog.json`. Take that file too, run
-`git rm --cached --quiet --ignore-unmatch -- .planning/agile/backlog.md`, and add
-the old path to the commit but not to `git add`, which refuses a file that is gone.
-
-When an earlier run wrote the retrospective, run
-`git status --porcelain -- .planning/agile/sprints/<N>/retro.json`. If it prints a line, that
-run stopped before its commit: commit that file, with `.planning/agile/backlog.json` when
-`change_next` isn't empty, and `.planning/agile/rules.json` when a rule was added. If it
-prints nothing, commit only what this run wrote.
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
-git add -- <paths>
-git commit -m "docs: retrospective for sprint <N>" -- <paths>
-```
-
-Skip the commit when `git diff --cached --quiet -- <paths>` exits 0, since nothing is left
-to commit. When git refuses, print what it said and end: the sprint stays in review, and
-`/cad-next` goes on from here once that is settled.
 </step>
 
 <step name="close">
@@ -135,12 +109,10 @@ to commit. When git refuses, print what it said and end: the sprint stays in rev
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint move --id <N> --to closed
 ```
 
-On `ok:false`, print `detail` and `hint` and end. Then commit the `paths` it answered the
-same way, with `docs: close sprint <N>`. When git refuses that one, print what it said and
-that the sprint is closed, and that the next refinement or sprint planning commits the file.
+On `ok:false`, print `detail` and `hint` and end.
 
-Report that the sprint is closed, the items its changes became, the rules added, the lessons
-that didn't become one and why, and the commits. The run ends.
+Report that the sprint is closed, the items its changes became, the rules added, and the
+lessons that didn't become one and why. The run ends.
 </step>
 
 </process>

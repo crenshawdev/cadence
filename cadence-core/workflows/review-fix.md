@@ -8,7 +8,7 @@ wrong. No finished story is reopened, and the sprint's "done when" lines stay as
    one check a line, the files it changes, what it builds on, and its size, S or M.
 
    When there is nothing to fix, because only held stories and the ones that build on them
-   are left, draft nothing. Put the sprint back to building, and go to the commit:
+   are left, draft nothing. Put the sprint back to building, and go to the report:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint move --id <N> --to building
@@ -36,14 +36,6 @@ wrong. No finished story is reopened, and the sprint's "done when" lines stay as
 
    It adds them at the end of the sprint and puts the sprint back to building. On `ok:false`,
    nothing was written: print `detail` and `hint` and end.
-
-4. **Commit** on the sprint's branch, unless `planning.commit_docs` is false, under the
-   protected-branch guard:
-
-   ```
-   git add -- .planning/agile/backlog.json .planning/agile/sprints/<N>/ .planning/agile/stories/
-   git commit -m "docs: review sprint <N>" -- .planning/agile/backlog.json .planning/agile/sprints/<N>/ .planning/agile/stories/
-   ```
 
 Report each new story with its ID and size, and that `/cad-next` builds next. When only held
 stories are left, name each one with `agile.mjs story unhold --id <story>`, and say that

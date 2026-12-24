@@ -9,7 +9,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  addItem, appendEntry, backlogProblem, captureItem, combineBacklogs, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
+  addItem, appendEntry, backlogProblem, captureItem, cutEntry, decisionsProblem, fillItems, moveEntry, prependEntry, readBacklog, removeEntries, requirementsProblem, writeBacklog,
 } from './agile-backlog.mjs';
 import {
   agileLockFile, backlogFile, epicFile, gitJournalFile, gitTreeWithoutJournal, isRecordPath, landingFile, landingOutFile, oldCaptureFile, pendingFile, sprintFile, sprintNumberOfDir, sprintRetroFile, sprintsDir, storiesDir, storyId, storyIdNumber, storyIdOfFile,
@@ -20,7 +20,7 @@ import { isBranchName } from './config-value.mjs';
 import { intersects } from './lease-grammar.mjs';
 import { planPaths } from './plan-brief.mjs';
 import { normalize, parseCaptureSnippets, sectionSpan } from './planning-files.mjs';
-import { atomicWrite, makeDir, removeTree, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
+import { atomicWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
 import { byCodeUnit } from './text-util.mjs';
 
 /** @typedef {Record<string, any>} AgileRecord */
@@ -616,6 +616,8 @@ export function makeStory(agile, input) {
   for (const k of [...STORY_CONTENT, 'epic']) if (k in given) content[k] = given[k];
   const wrong = recordProblem({ id: 'ST-1', status: 'backlog', item: '', ...freshBuild(), ...content }, STORY_FIELDS);
   if (wrong) return no(`the story ${wrong}`);
+  // a story just made is in no sprint, so a plan can't come with it
+  if (content.plan !== '') return planNeedsSprint('a new story is in no sprint, and a plan is saved only for a story in an open sprint');
   return underAgileLock(agile, () => {
     const gone = epicRefusal(agile, content.epic);
     if (gone) return gone;
@@ -664,6 +666,11 @@ export function editStory(agile, id, input) {
   return underAgileLock(agile, () => {
     const had = readStory(agile, id);
     if (had.ok === false) return had;
+    // S-07: a plan is saved for a story in an open sprint; an empty plan clears the field and is allowed anywhere
+    if (typeof given.plan === 'string' && given.plan !== '') {
+      const sprint = openSprintOf(agile, id);
+      if (sprint.ok === false) return sprint.reason === 'no-sprint' ? planNeedsSprint(`${id} isn't in a sprint that's still open, and a plan is saved only for a story in one`) : sprint;
+    }
     const rec = { ...had.record, ...given };
     const added = typeof given.plan === 'string' && Array.isArray(rec.files)
       ? planPaths(given.plan).filter((path) => !rec.files.includes(path)) : [];
@@ -1359,10 +1366,9 @@ export function recordSprintOutcome(agile, number, to) {
 /**
  * A planned or building sprint's branch (D-15), under the agile lock. `step` gets the branch name the record holds, '' when none, and
  * answers the branch to hold or a refusal; the git work lives in `step`, so this file runs no git child. A record that already names
- * that branch is left as it is, and any other is written with it, except when `step` answers `keep`: the branch is the sprint's own (D-26),
- * the answer names it and nothing is written, because the build's switch to it brings the record that names it.
+ * that branch is left as it is, and any other is written with it.
  * @param {string} agile @param {string | number} number
- * @param {(recorded: string) => {ok: true, branch: string, created: boolean, keep?: boolean} | Refused} step
+ * @param {(recorded: string) => {ok: true, branch: string, created: boolean} | Refused} step
  * @returns {{ok: true, record: AgileRecord, created?: boolean} | Refused}
  */
 export function recordSprintBranch(agile, number, step) {
@@ -1378,256 +1384,12 @@ export function recordSprintBranch(agile, number, step) {
     const got = step(rec.branch);
     if (got.ok === false) return got;
     if (rec.branch === got.branch) return { ok: true, record: rec, created: false };
-    if (got.keep) return { ok: true, record: { ...rec, branch: got.branch }, created: false };
     writeRecord(sprintFile(agile, number), { ...rec, branch: got.branch });
     const now = readSprint(agile, number);
     return now.ok ? { ...now, created: got.created } : now;
   });
 }
 
-
-/**
- * The sprint record a committed copy holds, or null when the text is not a valid record of sprint `number` (D-26, D-10). It reads text only:
- * the caller reads the copy through git, since this file runs no git child.
- * @param {string} text @param {string | number} number @returns {AgileRecord | null}
- */
-export function copyOf(text, number) {
-  return copyRead(text, number).record ?? null;
-}
-
-/**
- * `copyOf` that says what is wrong when the text is not a valid record of sprint `number`.
- * @param {string} text @param {string | number} number @returns {{record: AgileRecord, problem?: undefined} | {record?: undefined, problem: string}}
- */
-export function copyRead(text, number) {
-  let rec;
-  try { rec = JSON.parse(text); } catch (e) { return { problem: `isn't JSON: ${/** @type {any} */ (e)?.message}` }; }
-  if (!plain(rec)) return { problem: 'is not a JSON object' };
-  const whole = { ...SPRINT_FILL, ...rec };
-  const bad = recordProblem(whole, SPRINT_FIELDS);
-  if (bad !== null) return { problem: `isn't a valid sprint record: ${bad}` };
-  return whole.number === Number(number) ? { record: whole } : { problem: `is sprint ${whole.number}'s record, not sprint ${number}'s` };
-}
-
-/** The branch a committed copy of sprint `number`'s record names, or null when the text is not a valid record of that sprint. @param {string} text @param {string | number} number @returns {string | null} */
-export function copyBranchOf(text, number) {
-  return copyOf(text, number)?.branch ?? null;
-}
-
-/**
- * The story record a committed copy holds, read as `readStory` reads the working file, or null when the text is not a valid record of story `id` (D-10).
- * @param {string} text @param {string} id @returns {AgileRecord | null}
- */
-export function copyStoryOf(text, id) {
-  let rec;
-  try { rec = JSON.parse(text); } catch { return null; }
-  if (!plain(rec)) return null;
-  const whole = { ...STORY_FILL, ...rec };
-  legacyRange(whole);
-  return recordProblem(whole, STORY_FIELDS) === null && whole.id === id ? whole : null;
-}
-
-/** Whether a backlog text holds an item ID the base's text doesn't; a text that doesn't parse holds none, and the combine's own read refuses it where it matters. @param {string | null} base @param {string} text */
-function addsItem(base, text) {
-  try {
-    const had = new Set(base === null ? [] : JSON.parse(base).items.map((/** @type {{id: string}} */ it) => it.id));
-    return JSON.parse(text).items.some((/** @type {{id: string}} */ it) => !had.has(it.id));
-  } catch { return false; }
-}
-
-/**
- * D-32: the backlog three commits hold, combined when both branches changed it since the first. The texts are what the commits hold (null for no file, read as an empty
- * backlog); `labels` say which commit each came from, for a refusal that names the commit and the file. With one branch having changed it, `text` is null and nothing is
- * read. This file runs no git child: the caller reads the commits.
- * @param {{base: string | null, release: string | null, sprint: string | null}} texts @param {string} file @param {{base: string, release: string, sprint: string}} labels
- * @returns {{ok: true, text: string | null, renumbered: {from: string, to: string}[]} | Refused}
- */
-export function combineCopies(texts, file, labels) {
-  const { base, release, sprint } = texts;
-  if (release === base || sprint === base) return { ok: true, text: null, renumbered: [] };
-  // the same bytes on both sides settle nothing, unless both captured under one next number: that is two items, and only the combine renumbers one (D-32)
-  if (release === sprint && !addsItem(base, release)) return { ok: true, text: null, renumbered: [] };
-  const read = (/** @type {'base' | 'release' | 'sprint'} */ which) => {
-    const text = texts[which];
-    if (text === null) return { backlog: { order: [], items: [] } };
-    let rec;
-    try { rec = fillItems(JSON.parse(text)); } catch (e) { return { refusal: no(`${file} at ${labels[which]} isn't JSON: ${/** @type {any} */ (e)?.message}`, 'invalid-record') }; }
-    const bad = backlogProblem(rec);
-    return bad ? { refusal: no(`${file} at ${labels[which]} ${bad}`, 'invalid-record') } : { backlog: rec };
-  };
-  const [b, r, s] = [read('base'), read('release'), read('sprint')];
-  for (const got of [b, r, s]) if (got.refusal) return got.refusal;
-  const done = combineBacklogs(b.backlog, r.backlog, s.backlog);
-  return done.ok === false ? done : { ok: true, text: recordText(done.backlog), renumbered: done.renumbered };
-}
-
-/** Whether a path from the agile folder is a story's record, a sprint's record, or neither. @param {string} agile @param {string} path @returns {'story' | 'sprint' | null} */
-export function recordKind(agile, path) {
-  const at = resolve(agile, path);
-  if (dirname(at) === resolve(storiesDir(agile)) && storyIdOfFile(basename(at)) !== null) return 'story';
-  return basename(at) === 'sprint.json' && dirname(dirname(at)) === resolve(sprintsDir(agile)) && validSprintNumber(basename(dirname(at))) ? 'sprint' : null;
-}
-
-/**
- * A story's or a sprint's record text, with an item the combine renumbered named by its new number: a story's `item`, and the `item` of a sprint's `done_when` entry.
- * Any other path, or a record naming none of them, comes back as it was, byte for byte. @param {string} agile @param {string} path from the agile folder
- * @param {string} text @param {{from: string, to: string}[]} renumbered
- */
-export function followRenumbering(agile, path, text, renumbered) {
-  const kind = recordKind(agile, path);
-  if (renumbered.length === 0 || kind === null) return text;
-  const [story, sprint] = [kind === 'story', kind === 'sprint'];
-  const to = new Map(renumbered.map((r) => [r.from, r.to]));
-  let rec;
-  try { rec = JSON.parse(text); } catch { return text; }
-  if (!plain(rec)) return text;
-  let changed = false;
-  if (story && to.has(rec.item)) { rec = { ...rec, item: to.get(rec.item) }; changed = true; }
-  if (sprint && Array.isArray(rec.done_when)) {
-    const entries = rec.done_when.map((/** @type {any} */ e) => (plain(e) && to.has(e.item) ? { ...e, item: to.get(e.item) } : e));
-    if (entries.some((/** @type {unknown} */ e, /** @type {number} */ i) => e !== rec.done_when[i])) { rec = { ...rec, done_when: entries }; changed = true; }
-  }
-  return changed ? recordText(rec) : text;
-}
-
-/**
- * What a send-back's landing carries onto the release branch (D-30): each file's whole text as the sprint's branch holds it, and each file the branch no
- * longer holds removed. `files` are paths relative to the agile folder; the removals go first, then the files that aren't records (notes, review records) one by one, then the records as one journal, all under the agile lock.
- * A path that is the landing's working file or the redo journal is refused, since those are the script's own and never a branch's to bring.
- * @param {string} agile @param {{path: string, text: string | null}[]} files @returns {{ok: true} | Refused}
- */
-export function carryFiles(agile, files) {
-  const own = carryReserved(files);
-  if (own) return own;
-  return underAgileLock(agile, () => {
-    // removals first: a file the sprint turned into a folder of the same name has to be gone before the folder's files can be written
-    for (const f of files.filter((x) => x.text === null)) {
-      const link = linkInside(agile, f.path);
-      if (link) return no(`${f.path} sits under ${link}, which is a link, so it was not removed`, 'invalid-record');
-      // a finish run again finds the file already gone, or the folder the sprint made in its place
-      try {
-        if (lstatSync(join(agile, f.path)).isDirectory() && files.some((w) => w.text !== null && w.path.startsWith(`${f.path}/`))) continue;
-        unlinkFile(join(agile, f.path));
-      } catch (e) {
-        const code = /** @type {any} */ (e)?.code;
-        if (code !== 'ENOENT' && code !== 'ENOTDIR') return no(`${f.path} could not be removed: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
-      }
-    }
-    const writes = files.filter((f) => f.text !== null).map((f) => ({ path: f.path, text: /** @type {string} */ (f.text) }));
-    // a folder the sprint turned into a file of the same name is left empty by the removals, and the file can't go where it stands
-    for (const w of writes) emptyFolder(join(agile, w.path));
-    // the records are checked as the journal checks them before anything lands, so a bad one refuses the whole carry
-    const records = writes.filter((w) => isRecordPath(w.path));
-    const bad = journalProblem(agile, { writes: records });
-    if (bad) return no(`the writes ${bad}`, 'invalid-journal');
-    // what isn't a record, notes and review files, goes straight in: no journal may name it
-    for (const w of writes.filter((x) => !isRecordPath(x.path))) {
-      const refused = writeNote(agile, w);
-      if (refused) return refused;
-    }
-    if (records.length) {
-      const wrote = writeTogether(agile, records.map((w) => ({ path: join(agile, w.path), text: w.text })));
-      if (wrote.ok === false) return wrote;
-    }
-    return { ok: /** @type {const} */ (true) };
-  });
-}
-
-/**
- * One carried file that is no record, written whole outside the journal: refused through a link or a folder that really lies outside the agile folder, and a file system that refuses it is a refusal, not a throw.
- * @param {string} agile @param {{path: string, text: string}} w @returns {Refused | null}
- */
-function writeNote(agile, w) {
-  const shown = JSON.stringify(w.path);
-  if (!insideAgile(agile, w.path)) return no(`the sprint's branch holds ${shown}, which is not a path inside the agile folder`, 'carry-unwritable');
-  const twin = caseVariantOf(agile, w.path);
-  if (twin) return no(`the sprint's branch holds ${shown}, which differs from ${twin} only in letter case, so the carry can't write it`, 'carry-unwritable');
-  const link = linkInside(agile, w.path);
-  if (link) return no(`${shown} sits under ${link}, which is a link, so it was not written`, 'invalid-record');
-  try {
-    makeDir(dirname(join(agile, w.path)));
-    const outside = realOutside(agile, w.path);
-    if (outside) return no(`${shown} would land in ${outside}, outside the agile folder, so it was not written`, 'invalid-record');
-    atomicWrite(join(agile, w.path), w.text);
-  } catch (e) {
-    return no(`${shown} could not be written: ${/** @type {any} */ (e)?.message}`, 'invalid-record');
-  }
-  return null;
-}
-
-/** `at` is a folder holding nothing but folders, however deep. @param {string} at @returns {boolean} */
-function onlyFolders(at) {
-  try { return lstatSync(at).isDirectory() && readdirSync(at).every((name) => onlyFolders(join(at, name))); } catch { return false; }
-}
-
-/** The folder at `at` removed when it holds no file; a file or a link under it, or no folder, leaves it, and the write refuses it by name. @param {string} at */
-function emptyFolder(at) {
-  if (!onlyFolders(at)) return;
-  try { removeTree(at); } catch { /* it stays, and the write refuses it */ }
-}
-
-/**
- * The refusal, before the merge, for a carry that a file or folder in the release branch's working tree stands in the way of, or null: a file where a folder is
- * needed, a folder where a file goes, or a folder where a file is removed that the carry writes nothing under. What the carry itself removes first is not in the way.
- * @param {string} agile @param {{path: string, text: string | null}[]} files @returns {Refused | null}
- */
-export function carryBlocked(agile, files) {
-  const gone = new Set(files.filter((f) => f.text === null).map((f) => resolve(agile, f.path)));
-  /** @type {(at: string) => boolean} */
-  const cleared = (at) => {
-    let st;
-    try { st = lstatSync(at); } catch { return false; }
-    if (!st.isDirectory()) return gone.has(at);
-    try { return readdirSync(at).every((name) => cleared(join(at, name))); } catch { return false; }
-  };
-  const stuck = new Set();
-  for (const f of files) {
-    if (f.text === null) {
-      try { if (lstatSync(join(agile, f.path)).isDirectory() && !files.some((w) => w.text !== null && w.path.startsWith(`${f.path}/`))) stuck.add(f.path); } catch { /* not there */ }
-      continue;
-    }
-    const at = blockedBy(agile, f.path);
-    if (at !== null && !cleared(resolve(at))) stuck.add(relative(resolve(agile), resolve(at)).split(sep).join('/'));
-  }
-  if (stuck.size === 0) return null;
-  const list = [...stuck].join(', ');
-  return { ...no(`${list} in the release branch's working tree stands where the sprint's branch has a file or a folder, so the carry can't write it`, 'carry-blocked'),
-    files: [...stuck], hint: 'move what stands there out of the way, then re-run; nothing was merged' };
-}
-
-/**
- * The refusal, before the merge, for a carry whose texts the journal would refuse once they are written: a story or the backlog that isn't valid, or a
- * name that differs from a record's only in letter case. Null when every write passes. The gate asks it so a refusal is never made after the merge.
- * @param {string} agile @param {{path: string, text: string | null}[]} files @returns {Refused | null}
- */
-export function carryUnwritable(agile, files) {
-  for (const f of files) {
-    if (f.text === null) continue;
-    const said = contentProblem(agile, { path: f.path, text: f.text });
-    if (said) return no(`the sprint's branch ${said}, so the carry can't write it`, 'carry-unwritable');
-  }
-  return null;
-}
-
-/** Whether a path segment is one git itself refuses as `.git` (its `is_ntfs_dotgit`): `.git` or `git~1` after the HFS+ ignorable characters are dropped and case is folded, then any dots and spaces, then the end or a `:` that opens an NTFS stream. @param {string} seg */
-function gitSegment(seg) {
-  const bare = seg.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '').toLowerCase();
-  return /^(\.git|git~1)[. ]*(:|$)/.test(bare);
-}
-
-/**
- * The refusal for a carry that names the landing's working file, the redo journal or a path with a `.git` segment in any spelling git refuses, or null. The gate asks it before the merge, so the refusal is never made after one.
- * @param {{path: string}[]} files @returns {Refused | null}
- */
-export function carryReserved(files) {
-  const own = files.filter((f) => /^sprints\/[^/]+\/landing\.json(\/|$)/i.test(f.path) || /^pending\.json(\/|$)/i.test(f.path)).map((f) => f.path);
-  const dotGit = files.filter((f) => f.path.split(/[\\/]/).some(gitSegment)).map((f) => f.path);
-  if (own.length === 0 && dotGit.length === 0) return null;
-  const said = [];
-  if (own.length) said.push(`the sprint's branch holds ${own.join(', ')}, which the script keeps for itself`);
-  if (dotGit.length) said.push(`the sprint's branch holds ${dotGit.join(', ')}, and a .git folder is never carried`);
-  return { ...no(said.join('; '), 'carry-reserved'), hint: 'the landing never carries those; nothing was merged' };
-}
 
 /**
  * The git reads a story's range call needs, handed in so this file runs no git child. `tip` answers `{ok, sha}` for a branch (`sha` null when there is none),
@@ -2153,6 +1915,8 @@ export function cutBacklogItem(agile, id, input) {
   const bad = cutProblem(input);
   if (bad) return no(bad);
   const entries = /** @type {AgileRecord[]} */ (/** @type {AgileRecord} */ (input).stories);
+  const unplaced = plannedEntryRefusal(entries);
+  if (unplaced) return unplaced;
   return underAgileLock(agile, () => {
     const migrated = moveOldCaptures(agile);
     if (migrated) return migrated;
@@ -2215,6 +1979,15 @@ function revOf(agile, id, ctx) {
 /** A refusal that carries its own hint, for agile.mjs to print in place of the generic one. @param {string} detail @param {string} reason @param {string} hint @returns {Refused} */
 const noHint = (detail, reason, hint) => ({ ...no(detail, reason), hint });
 
+/** S-07's one rule for a plan: it is saved only for a story in an open sprint. @param {string} detail */
+const planNeedsSprint = (detail) => noHint(detail, 'no-sprint', 'put the story in a sprint first, then send its plan; nothing was written');
+
+/** A cut or split writes stories that are in no sprint, so the first of them sent with a plan is refused. @param {AgileRecord[]} entries @returns {Refused | null} */
+function plannedEntryRefusal(entries) {
+  const at = entries.findIndex((e) => typeof e.plan === 'string' && e.plan !== '');
+  return at < 0 ? null : planNeedsSprint(`story ${at + 1}: a plan is saved only for a story in an open sprint, and the stories written here are in none`);
+}
+
 /**
  * Split one backlog story in place (BACKLOG-05, D-25). The first entry of the payload's `stories` rewrites the story's content fields, so its ID,
  * item and epic stay. A dependent keeps that ID unless repoint names the parts it needs instead.
@@ -2233,6 +2006,8 @@ export function splitBacklogStory(agile, id, input) {
   if (typeof rev !== 'string') return no('field rev must be text, the revision a show gave');
   if (stories.length < 2) return noHint(`the payload lists ${stories.length} story, and a split makes at least two`, 'one-story', 'change a story that only changes with story edit, then re-run; nothing was written');
   const entries = /** @type {AgileRecord[]} */ (stories);
+  const unplaced = plannedEntryRefusal(entries);
+  if (unplaced) return unplaced;
   return underAgileLock(agile, () => {
     const migrated = moveOldCaptures(agile);
     if (migrated) return migrated;

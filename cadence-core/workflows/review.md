@@ -4,7 +4,7 @@ accepted sprint is merged into the release's branch. One that isn't goes back or
 
 It is handed the sprint's number, N below. Scripts make every write to the records, and one
 call shows the sprint: open no record yourself. On an `ok:false` that no step names, print
-`detail` and `hint` and end. When git refuses a switch or a commit, print what it said and
+`detail` and `hint` and end. When git refuses a switch, print what it said and
 end: the next step would read the wrong branch. Every `git switch` here carries `--no-overwrite-ignore`, which
 keeps git from writing over an ignored local file the branch tracks.
 
@@ -26,8 +26,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint standing --id <N>
 - **`accepted-not-merged`:** the user accepted it, and the merge didn't finish. Don't show it
   or ask again. When `git rev-parse -q --verify MERGE_HEAD` prints a commit, a merge is open:
   list the paths from `git diff --name-only --diff-filter=U`, say to settle, stage and commit
-  them, and end. Otherwise switch to the answer's `branch` and go to the accepted step, from
-  its commit.
+  them, and end. Otherwise go to the accepted step, from getting onto the release's branch.
 - **`sent-back-not-landed`:** Read
   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/review-landing.md` and go to its step for the
   answer's `next`.
@@ -56,7 +55,7 @@ and after a switch make the call again. Then, by `record.status`:
 Every run comes through here before the sprint is shown, one that was picked up again too.
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.triggers.diff.when review.triggers.diff.gate planning.commit_docs
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get review.triggers.diff.when review.triggers.diff.gate
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint review --id <N>
 ```
 
@@ -132,42 +131,28 @@ In the first two, go to the not-right step. Otherwise ask, with none recommended
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint outcome --id <N> --to accepted
    ```
 
-2. Unless `planning.commit_docs` is false, commit the records on the sprint's branch, under
-   the protected-branch guard (`references/git-guard.md`, rail 1). The merge reads the
-   outcome from this commit. With nothing changed there, go on without one:
-
-   ```
-   git add -- .planning/agile/sprints/<N>/ .planning/agile/stories/
-   git commit -m "docs: review sprint <N>" -- .planning/agile/sprints/<N>/ .planning/agile/stories/
-   ```
-
-3. Get onto the release's branch, as `references/release-branch.md` says, and merge:
+2. Get onto the release's branch, as `references/release-branch.md` says, and merge:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint merge-back --id <N>
    ```
 
 **`collision`:** both branches changed the same lines. Print `files`. They are settled on the
-sprint's branch, where the script combines the backlog itself. Switch there, then:
+sprint's branch. Switch there, then:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" sprint catch-up --id <N>
 ```
 
-With `open: true`, the merge is open and each path in its `files` is for the user. Report each
-`renumbered` item now, as below, because the merge that follows won't know it. Say to
-settle them, stage them and commit, not to touch the backlog, which is settled and staged,
-and then to run `/cad-next`. With `merged: true`, nothing else clashed, so make the switch and
-the `merge-back` call once more.
-
-**`records-collision`:** both branches changed the same record differently, such as an item's
-done-when lines. Print `detail` and `hint`. The user says which side is right.
+With `open: true`, the merge is open and each path in its `files` is for the user. Say to
+settle them, stage them and commit, and then to run `/cad-next`. With `merged: true`, nothing
+else clashed, so make the switch and the `merge-back` call once more.
 
 When any of this stops, abort nothing. `/cad-next` goes on from here once what was named is
 settled.
 
 **Report** that sprint N is accepted, the merge commit, or that there was nothing left to
-merge, and each `renumbered` item as `BL-<old> is now BL-<new>`. When the answer to the show
+merge. When the answer to the show
 step had `ranges`, say that the commits in those repositories stay on the branch they are on
 there, with the repository and the stories. The sprint's branch is kept, and the
 retrospective is next. The run ends.

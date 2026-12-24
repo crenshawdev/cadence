@@ -8,6 +8,67 @@ Releases 3.1.0 through 3.11.1 are in [docs/history/CHANGELOG-v3.md](https://gith
 
 ## [Unreleased]
 
+### Added
+
+- **Cadence's repository now holds the source of the storage program.** It is a Rust program in `storage/` that saves
+  and reads epics, backlog items, stories, sprints, retrospectives, the backlog's order, the standing rules, the
+  requirements, the project note, releases, landings, reviews, the answers to findings, risk checks, the snapshots of a
+  build and the notes of tasks, spikes and debugging in one SQLite database. Each release now carries a zip of the
+  plugin with the program built for Linux (x86_64 and arm64), Mac (Intel and Apple silicon) and Windows (x86_64), and
+  `cadence-core/bin/storage.mjs` starts the copy that fits the machine, so nothing is compiled or downloaded on the
+  user's machine. A release isn't published when one of the five copies fails to build or start. Nothing in Cadence uses
+  the program yet.
+- **The storage program knows a project by its main folder.** A command run in a git worktree uses the main checkout's
+  records, so side-by-side builds share one set of them, and a folder it doesn't know is never matched by name, history
+  or remote. When a folder isn't known and a known project's folder is gone, it refuses with the question whether this
+  is the same project, naming the old folder, and reads and saves nothing until you answer with `project same <old
+  folder>` (the records come along with the same IDs) or `project new` (an empty project of its own).
+- **The storage program has one save and one read for every type of record.** Each type is described once, and the save
+  and the read work from that description. An update sends only the fields that changed, and a record that isn't saved
+  yet has to be whole. One error names everything missing, extra or wrong in a request, and nothing is saved. The
+  backlog's order holds items and stories together and is changed by moves (an item or a story to the top, the bottom
+  or out, or before or after another), made to the order as it stands, so a record another session added meanwhile stays
+  in it. `read` takes the types and IDs it is asked for on stdin and answers in the shape the save takes.
+- **The storage program saves stories, sprints and retrospectives, and keeps what happened to a story.** They are saved
+  in the shape Cadence's files hold today and read back the same. Past checks, tries at a build and acceptance lines are
+  kept, and `read` with `"history": true` gives them beside the record. A changed acceptance line becomes the next
+  version and the old one stays, a check is kept whole with its time and the versions of the lines it judged, and a story
+  sent back and built again has both tries. A story that builds on one that isn't saved, one that two sprints which
+  aren't closed both list, and a status word that isn't allowed are each refused, and nothing from that request is saved.
+  A new story goes to the bottom of the backlog's order, as a new item does.
+- **The storage program saves the rest of a project's planning documents.** The standing rules, the requirements, the
+  project note, releases, landings with the test output of each try, and the notes of tasks, spikes and debugging are
+  saved in the shape Cadence's files hold today and read back the same. A note is a name and its files, so a task's plan,
+  record and reports come back together, and a release is known by its version. A landing that was dropped and tried
+  again keeps both tries: reading it gives the new one, and `"history": true` gives every try with its own output. A
+  landing for a sprint that isn't saved, a release naming a story that isn't saved and a rule for a sprint that isn't
+  saved are each refused, and nothing from that request is saved.
+- **The storage program saves reviews, the answers to findings, risk checks and the snapshots of a build.** They are saved
+  in the shape Cadence's files hold today and read back the same, so it now holds every type of record a project has. A
+  review keeps its findings, the ruling on each and its write-up, and a second review and a second risk check of the
+  same build are kept beside the first ones. A risk check is never changed once it is saved, and neither are the findings
+  and rulings of a review that passed, was fixed or was overridden. Each try at a build keeps its own snapshot, and
+  `"history": true` gives all of them with the number of each try. A risk check that belongs to no sprint, build or task,
+  a finding with a severity that isn't allowed and a snapshot of a try the story hasn't reached are each refused, and
+  nothing from that request is saved.
+- **The storage program's database can be in another folder.** One setting in your own settings file, `database.folder`,
+  names it, and it can be on another drive. The program stops and says so when that folder isn't there, and never starts
+  an empty database somewhere else. A project's settings can't set it. Moving an existing database is up to you: close
+  your other Claude Code sessions, move `cadence.db` and any file beside it whose name starts with `cadence.db`, then change the setting.
+
+### Changed
+
+- **`/cad-next` goes from the top of the backlog.** When no ready story above the first item that isn't split into
+  stories can be planned, the next step is refining that item, and sprint planning lists only the ready stories above
+  it. A ready story further down can still be picked by its ID.
+- **A plan is saved only for a story in an open sprint.** Sending a plan for a story that isn't in a sprint, or whose
+  only sprint is closed, is refused, and the refusal says to put the story in a sprint first. That holds for `story
+  edit`, `story add`, `backlog cut` and `story split`; the same calls without a plan are saved as before.
+- **Cadence no longer commits planning records from refinement to the end of a sprint's review and retrospective, and
+  in capture, backlog, spike and task runs.** It reads them only as saved, never from a commit or from another branch,
+  so a sprint is accepted or sent back, and its next step named, from the records as they stand. The code of a sprint
+  is still committed, merged and picked as before.
+
 ## [6.0.2] - 2026-12-18
 
 ### Fixed

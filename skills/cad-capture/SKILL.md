@@ -24,28 +24,13 @@ list on this machine instead.
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" backlog add --payload <that file>
-   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get planning.commit_docs
    ```
 
    Show each `warnings[]` entry once, on `ok:false` too.
    On `ok:false`, nothing was saved. Say so, with the `detail`, the `hint` and the user's
    sentence, and stop.
 
-   Unless `commit_docs` is false, apply the protected-branch guard
-   (`references/git-guard.md`, rail 1) and commit only the backlog. When
-   `git status --porcelain -- .planning/agile/backlog.md` prints a line with a `D`, the call
-   moved an old list into the backlog: run
-   `git rm --cached --quiet --ignore-unmatch -- .planning/agile/backlog.md`,
-   and add that path to the commit but not to `git add`, which refuses a file that is gone:
-
-   ```
-   git add -- .planning/agile/backlog.json
-   git commit -m "docs: capture a backlog item" -- .planning/agile/backlog.json
-   ```
-
-   Report the item's ID, `record.id`, and that it is at the bottom of the backlog. When
-   the commit didn't happen, the item is saved all the same: give its ID, say what
-   stopped the commit, and that running this again would add a second one.
+   Report the item's ID, `record.id`, and that it is at the bottom of the backlog.
 
 3. **`--cadence`: into Cadence's own list.** A first word of `todo`, `seed` or `note` is
    the kind, and `todo` when there is none. Nothing here is committed or sent anywhere.

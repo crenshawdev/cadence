@@ -1,5 +1,5 @@
 // @ts-check
-// agile-ready.mjs - what sprint planning shows: the ready stories in backlog order, each with its size, epic and builds-on
+// agile-ready.mjs - what sprint planning shows: the ready stories above the first item that isn't split, in backlog order, each with its size, epic and builds-on
 // reads and writes nothing itself; every record read goes through agile-records.mjs, so the listing is read-only
 'use strict';
 
@@ -7,46 +7,59 @@ import { validItemId, validStoryId } from './agile-paths.mjs';
 import { heldRefusal, notDone, notReadyRefusal, readBacklogOrSeed, readStory, setBuildsOnRefusal, storiesRefusal, underAgileLock } from './agile-records.mjs';
 
 /**
- * Every ready story in the backlog's order, a story below an uncut item included (D-18), a held one left out (D-12). `problem` names each story one builds on
- * that is neither done nor in this listing, with its status, and is empty when there is none. No total, no score, no cap.
- * A story in the order that doesn't read valid refuses with the reason and detail the read gave.
+ * The backlog's order read from the top, stopping at the first item that isn't split into stories (BL- ID), and what that read found. The one reading `readyListing` and `nextStep` share. Run it inside `underAgileLock`.
+ * `stories` is every ready, unheld story above that item, in order. `problem` names each story one builds on that is neither done nor in `stories`, with its status, and is empty when there is none: a story can be planned when it is empty.
+ * `reachedItem` is whether the read stopped at an item. `open` is whether a story it read is ready (a held one too) or in backlog status. A story that doesn't read valid refuses with the reason and detail the read gave.
+ * @param {string} agile
+ */
+export function readOrder(agile) {
+  const had = readBacklogOrSeed(agile);
+  if (had.ok === false) return had;
+  /** @type {Record<string, any>[]} */
+  const ready = [];
+  let reachedItem = false;
+  let open = false;
+  for (const id of had.backlog.order) {
+    if (validItemId(id)) { reachedItem = true; break; }
+    const got = readStory(agile, id);
+    if (got.ok === false) return got;
+    if (got.record.status === 'ready' || got.record.status === 'backlog') open = true;
+    if (got.record.status === 'ready' && got.record.held === '') ready.push(got.record);
+  }
+  const listed = new Map(ready.map((r) => [r.id, r]));
+  const stories = ready.map((r) => {
+    const seen = new Set([r.id]);
+    /** @type {string[]} */
+    const waiting = [];
+    /** @param {string} id @param {string[]} chain */
+    function visit(id, chain) {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const link = listed.get(id);
+      if (link) {
+        for (const dependency of link.builds_on) visit(dependency, [...chain, id]);
+      } else {
+        for (const missing of notDone(agile, [id])) waiting.push([...chain, missing].join(' -> '));
+      }
+    }
+    for (const id of r.builds_on) visit(id, []);
+    return {
+      id: r.id, delivers: r.delivers, size: r.size, epic: r.epic, builds_on: r.builds_on,
+      problem: waiting.length ? `builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done or in this listing` : '',
+    };
+  });
+  return { ok: /** @type {const} */ (true), stories, reachedItem, open };
+}
+
+/**
+ * The ready stories above the first item that isn't split, in the backlog's order, a held one left out (D-12), a story below that item left out too and still pickable by its ID, since `checkSet` has no rule about the order.
+ * Each has its size, epic, builds-on and `problem` (see `readOrder`). No total, no score, no cap.
  * @param {string} agile
  */
 export function readyListing(agile) {
   return underAgileLock(agile, () => {
-    const had = readBacklogOrSeed(agile);
-    if (had.ok === false) return had;
-    /** @type {Record<string, any>[]} */
-    const ready = [];
-    for (const id of had.backlog.order) {
-      if (validItemId(id)) continue;
-      const got = readStory(agile, id);
-      if (got.ok === false) return got;
-      if (got.record.status === 'ready' && got.record.held === '') ready.push(got.record);
-    }
-    const listed = new Map(ready.map((r) => [r.id, r]));
-    const stories = ready.map((r) => {
-      const seen = new Set([r.id]);
-      /** @type {string[]} */
-      const waiting = [];
-      /** @param {string} id @param {string[]} chain */
-      function visit(id, chain) {
-        if (seen.has(id)) return;
-        seen.add(id);
-        const link = listed.get(id);
-        if (link) {
-          for (const dependency of link.builds_on) visit(dependency, [...chain, id]);
-        } else {
-          for (const missing of notDone(agile, [id])) waiting.push([...chain, missing].join(' -> '));
-        }
-      }
-      for (const id of r.builds_on) visit(id, []);
-      return {
-        id: r.id, delivers: r.delivers, size: r.size, epic: r.epic, builds_on: r.builds_on,
-        problem: waiting.length ? `builds on ${waiting.join(', ')}, which ${waiting.length === 1 ? "isn't" : "aren't"} done or in this listing` : '',
-      };
-    });
-    return { ok: /** @type {const} */ (true), stories };
+    const read = readOrder(agile);
+    return read.ok === false ? read : { ok: /** @type {const} */ (true), stories: read.stories };
   });
 }
 
