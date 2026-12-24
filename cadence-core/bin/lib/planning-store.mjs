@@ -164,22 +164,6 @@ export function phaseRecordsDir(phaseDir) {
 }
 
 /**
- * Write the records folder's `.gitignore` unless one is already there. An existing file is left byte-identical,
- * hand-edited or not. Returns whether this call created it.
- * @param {string} planningRoot
- * @returns {boolean}
- */
-export function ensureRecordsIgnore(planningRoot) {
-  try {
-    writeFileSync(recordsPath(planningRoot, '.gitignore'), RECORDS_IGNORE, { flag: 'wx' });
-    return true;
-  } catch {
-    // EEXIST is the ordinary case; any other failure leaves the folder unignored for `trace ignore` to report
-    return false;
-  }
-}
-
-/**
  * Make sure the records directory is there and is a real directory, writing its `.gitignore` when this call creates
  * it. A link here would carry every log, ledger and
  * carried queue out of the tree, so it is refused the way a symlinked file is. A planning root that is itself absent
@@ -204,7 +188,8 @@ export function ensureRecordsDir(planningRoot) {
     return { ok: false, reason: code || 'mkdir-failed' };
   }
   // the folder is born with its ignore file, so no log can land in it unignored
-  ensureRecordsIgnore(planningRoot);
+  // best effort: a hand-made one stays as it is, and `trace ignore` reports a folder left without one
+  try { writeFileSync(recordsPath(planningRoot, '.gitignore'), RECORDS_IGNORE, { flag: 'wx' }); } catch { /* see above */ }
   return { ok: true };
 }
 
