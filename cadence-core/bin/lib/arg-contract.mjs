@@ -664,7 +664,14 @@ export const CONTRACTS = {
       '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     check: {},
-    // Setup only writes the base when requested.
+    // --expect is the digest check answered: a start refuses a project that has changed since
+    start: {
+      '--expect': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+    'stage-switch': {},
+    // converts a project the 4.5.x agile path made (layout 2), once; a stopped run is finished by the next
+    convert: {},
+    // Setup can run before the switch and only writes the base when requested.
     setup: {
       '--save-base': { required: false, type: 'boolean', value: 'refuse', bare: 'refuse' },
     },
@@ -705,12 +712,14 @@ export const CONTRACTS = {
     'epic add': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // one epic for the Cadence 7 database: the payload file goes to the program as it is
+    // the epic intake: one epic and its rough items, from a payload of the epic's name, outcome and items or from a Seldon design folder (--brief);
+    // exactly one of the two, which agile.mjs checks itself since a row can't say "one of"; the new epic's ID is the script's pick
     'epic intake': {
       '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--brief': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // top or bottom of the backlog for the new items; bottom when left out
+      '--at': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the project's open initiatives in the Cadence 7 database, read-only
-    'initiative list': {},
     'epic show': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },

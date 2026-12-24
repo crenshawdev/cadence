@@ -1,14 +1,41 @@
 // @ts-check
-// planning-files.mjs - every .planning grammar lives here (REQUIREMENTS bullets, the ledgers and
-// plan frontmatter)
+// planning-files.mjs - every .planning grammar lives here (REQUIREMENTS bullets, the ledgers,
+// plan frontmatter, and the old ROADMAP phases a switch carries)
 // a format change is one function here plus its tests, workflow prose never describes file mechanics
 'use strict';
 
 import { fenceScanner } from './text-util.mjs';
 
+// ROADMAP.md: the `## Phases` checkbox list
+
+const PHASE_LINE = /^- \[( |x)\] \*\*Phase (\d+(?:\.\d+)?): (.+?)\*\*(?:\s*-\s*(.*))?$/;
+
+/** Read the unfenced ROADMAP.md checkboxes in phase order for /cad-agile. @param {string} text */
+export function parseRoadmapPhases(text) {
+  const lines = normalizeCrlf(text).split('\n');
+  const { start, end } = sectionSpan(lines, '## Phases');
+  if (start < 0) return [];
+  const fenced = fenceScanner();
+  const phases = [];
+  for (let i = start + 1; i < end; i++) {
+    if (fenced(lines[i])) continue;
+    const m = lines[i].match(PHASE_LINE);
+    if (m) phases.push({ n: Number(m[2]), name: m[3], desc: m[4] || '', checked: m[1] === 'x' });
+  }
+  return phases.sort((a, b) => a.n - b.n);
+}
+
+// phase numbers can be decimal, and an unescaped dot would match any character
+/** Decimal-safe: `2.1` must not match `291`. @param {string|number} n */
+export const escN = (n) => String(n).replace(/\./g, '\\.');
+
 // REQUIREMENTS.md: the Active grammar
 
 export const ACTIVE_BULLET = /^-\s+(?:\[[ xX]\]\s+)?\*\*([^*]+)\*\*/;
+
+// a requirement id in both shipped forms (`PREFIX-N`, `#41`). Unanchored to scan prose, unlike isRequirementId
+const REQ_ID_TOKEN = /\b[A-Z][A-Z0-9]{1,7}-\d+\b|(?:^|[^\w#])#\d+\b/;
+const REQ_ID_TOKEN_G = new RegExp(REQ_ID_TOKEN.source, 'g');
 
 // A requirement prefix must include a letter so a date cannot count as an ID.
 const REQ_ID_EXACT = /^(?:(?=[A-Z0-9]{2,8}-)[A-Z0-9]*[A-Z][A-Z0-9]*-\d+|#\d+)$/;
@@ -16,6 +43,56 @@ const REQ_ID_EXACT = /^(?:(?=[A-Z0-9]{2,8}-)[A-Z0-9]*[A-Z][A-Z0-9]*-\d+|#\d+)$/;
 /** Match a complete requirement ID or issue number. @param {string} id @returns {boolean} */
 export function isRequirementId(id) {
   return REQ_ID_EXACT.test(id);
+}
+
+/** Locate the numbered detail sections outside fences. @param {string[]} lines @param {string|number} n @returns {Array<{start: number, end: number}>} */
+export function phaseDetailSpans(lines, n) {
+  const head = new RegExp(`^### Phase ${escN(n)}:(?: .*)?\\r?$`);
+  const fenced = fenceScanner();
+  const spans = [];
+  let open = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (fenced(lines[i])) continue;
+    if (open >= 0 && /^#{1,3} /.test(lines[i])) { spans.push({ start: open, end: i }); open = -1; }
+    if (open < 0 && head.test(lines[i])) open = i;
+  }
+  if (open >= 0) spans.push({ start: open, end: lines.length });
+  return spans;
+}
+
+/** Read the first matching ROADMAP.md detail block. @param {string} body @param {string|number} phase @returns {string|null} */
+function phaseDetailBlock(body, phase) {
+  const lines = body.split('\n');
+  const [span] = phaseDetailSpans(lines, phase);
+  return span ? lines.slice(span.start, span.end).join('\n') : null;
+}
+
+// Accept both plain and bold success criteria headings.
+const CRITERIA_HEADING = /^(?:\*\*Success Criteria:\*\*|Success Criteria:)[ \t]*$/im;
+
+/**
+ * A phase's success criteria as its ROADMAP detail block lists them: the numbered items under either heading spelling, up to the
+ * next heading, with an item's indented lines joined to it. Fenced lines are dropped first, or a fenced example's items get read.
+ * @param {string} text the ROADMAP.md bytes @param {string|number} phase @returns {string[]}
+ */
+export function phaseCriteriaItems(text, phase) {
+  const block = phaseDetailBlock(normalizeCrlf(String(text || '')), phase);
+  if (block === null) return [];
+  const fenced = fenceScanner();
+  const defenced = block.split('\n').filter((line) => !fenced(line)).join('\n');
+  const heading = defenced.match(CRITERIA_HEADING);
+  if (!heading || heading.index === undefined) return [];
+  /** @type {string[]} */
+  const items = [];
+  let open = false;
+  for (const line of defenced.slice(heading.index + heading[0].length).split('\n').slice(1)) {
+    const item = /^\s*\d+\.\s+(.*\S)/.exec(line);
+    if (item) { items.push(item[1]); open = true; }
+    else if (open && /^\s+\S/.test(line)) items[items.length - 1] += ` ${line.trim()}`;
+    else if (line.trim() !== '') break;
+    else open = false;
+  }
+  return items;
 }
 
 /**
@@ -29,6 +106,11 @@ export function planTaskTitles(text) {
   const fenced = fenceScanner();
   const open = normalizeCrlf(String(text || '')).split('\n').map((l) => (fenced(l) ? '' : l)).join('\n');
   return [...open.matchAll(/^### Task\s+[\d.]+\s*:?\s*(.*)$/gm)].map((m) => m[1].trim());
+}
+
+/** Every requirement-id token in `s`, its leading delimiter stripped. */
+export function idTokensIn(s) {
+  return [...s.matchAll(REQ_ID_TOKEN_G)].map((m) => m[0].slice(m[0].search(/[A-Z#]/)));
 }
 
 // recall corpus snippets for BM25. A missing section is data, not a throw; template placeholders are skipped
@@ -72,7 +154,7 @@ export const CAPTURE_WALK_SECTIONS = Object.freeze(['Todos', 'Seeds', 'Notes']);
 /** Match a leading phase tag in an archived capture, with an optional version and label. */
 const CAPTURE_PHASE_TAG = /^\((?:v\d+(?:\.\d+)*\s)?phase (\d+(?:\.\d+)?)(?:,[^)]*)?\)\s*/;
 
-/** Read capture bullets, marking checked items as closed. @param {string} text @returns {Array<{text:string, phase?:number}>} */
+/** Read capture bullets for /cad-agile, marking checked items as closed. @param {string} text @returns {Array<{text:string, phase?:number}>} */
 export function parseCaptureSnippets(text) {
   const out = [];
   for (const heading of CAPTURE_WALK_SECTIONS) {

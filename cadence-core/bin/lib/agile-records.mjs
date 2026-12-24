@@ -1957,7 +1957,7 @@ export function moveOldCaptures(agile) {
     return no(`${old} can't be read, so its captures weren't moved into the backlog: ${/** @type {any} */ (e)?.message}`);
   }
   const names = oldCaptureNames(text, true);
-  // named by its first sentence with the whole capture as the outcome (BL-47)
+  // named by its first sentence with the whole capture as the outcome, as a todo carried in a switch is (BL-47)
   const items = names.map(captureItem);
   for (const [i, item] of items.entries()) {
     const wrong = recordProblem({ id: 'BL-1', ...item, epic: '', done_when: [], requirements: [], spine_decisions: [] }, ITEM_FIELDS);

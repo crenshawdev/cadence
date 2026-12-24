@@ -13,9 +13,38 @@ const AGILE_DIR = 'agile';
 /** What an old-path project keeps at the top of its planning folder; any one of them means the old path owns it. */
 export const OLD_PATH = Object.freeze(['PROJECT.md', 'REQUIREMENTS.md', 'ROADMAP.md', 'STATE.md', 'phases']);
 
-/** Where an earlier Cadence's switch put the old path's files, names and layout unchanged. @param {string} planningRoot */
+/** The old path's own names at the top of its planning folder, which a switch archives; a name not here isn't Cadence's to move. */
+export const OLD_PATH_ARCHIVED = Object.freeze([...OLD_PATH, 'CAPTURE.md', 'ARCHIVE.md', 'state.json', 'tasks', 'spikes', 'debug', 'research']);
+
+/** Every path a switch moves, one a line, written before its first move, so a run stopped partway is finished by the next. @param {string} planningRoot */
+export function switchListFile(planningRoot) {
+  return join(planningRoot, 'agile.switch');
+}
+
+/** Where a switch puts the old path's files, names and layout unchanged. @param {string} planningRoot */
 export function oldPathArchive(planningRoot) {
   return join(planningRoot, '_archive-old-path');
+}
+
+/** Every move and write a conversion makes, worked out before its first, so a run stopped partway is finished by the next. @param {string} planningRoot */
+export function convertListFile(planningRoot) {
+  return join(planningRoot, 'agile.convert');
+}
+
+/** Where a conversion puts the 4.5.x files it archives, names and layout unchanged. Inside the agile folder, and no top-level `_archive-*` folder, which `oldPathName` reads as the old path's. @param {string} agile */
+export function convertArchive(agile) {
+  return join(agile, '_archive-4.5');
+}
+
+/** A 4.5.x epic's markdown file, which only a conversion reads. @param {string} agile @param {string} epic */
+export function epic45File(agile, epic) {
+  return join(epicsDir(agile), epic, 'epic.md');
+}
+
+/** The number a 4.5.x story file's name carries under its epic's folder, or null when the name isn't one. @param {string} epic @param {string} name */
+export function story45Number(epic, name) {
+  const n = Number(new RegExp(`^${epic}-([1-9]\\d*)\\.md$`).exec(name)?.[1]);
+  return Number.isSafeInteger(n) ? n : null;
 }
 
 /** @param {string} planningRoot */
@@ -54,7 +83,12 @@ export function requirementsFile(agile) {
   return join(agile, 'REQUIREMENTS.md');
 }
 
-/** The standing rules, a JSON record only `sprint promote` writes, inside whichever agile folder is being read or built. It is never `PROJECT.md`, which marks an old-path project (D-12). @param {string} agile */
+/** What the project is and its constraints, inside whichever agile folder is being read or built. @param {string} agile */
+export function projectFile(agile) {
+  return join(agile, 'project.md');
+}
+
+/** The standing rules, a JSON record only `sprint promote` writes, inside whichever agile folder is being read or built. It is never `PROJECT.md`, which `judge` reads as an old-path project (D-12). @param {string} agile */
 export function rulesFile(agile) {
   return join(agile, 'rules.json');
 }
@@ -74,12 +108,24 @@ export function releaseRecord(agile, version) {
   return join(releasesDir(agile), version, 'release.json');
 }
 
+/** A close's own folder while its files move in, renamed to the version once they all have. @param {string} agile @param {string} version */
+export function closingDir(agile, version) {
+  return join(releasesDir(agile), `${CLOSING}${version}`);
+}
+
+const CLOSING = '.closing-';
+
 /** A version is a folder name and a tag, so it holds nothing a path or git would read as more, nor what git refuses in a tag. */
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
 
 /** @param {string} v */
 export function tagSafeVersion(v) {
   return VERSION.test(v) && !v.includes('..') && !v.endsWith('.') && !v.endsWith('.lock');
+}
+
+/** The version a close's folder name carries, or null when the name isn't one. @param {string} name */
+export function closingVersion(name) {
+  return name.startsWith(CLOSING) && name.length > CLOSING.length ? name.slice(CLOSING.length) : null;
 }
 
 // --- the records: D-06's layout and D-11's ID rules, the one place either is spelled ---

@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 // @ts-check
-// agile.mjs - the agile path's own script: the signing check, the setup questions, and every epic, story, sprint, backlog and release call
+// agile.mjs - the agile path's own script: it says what a start would do, starts the path on a project (archiving an
+// old-path project's files, or marking a new one), and stages the files a switch or a conversion moved
 //
 // Usage: agile.mjs check [--dir <.planning>]
+//        agile.mjs start [--dir <.planning>]
+//        agile.mjs stage-switch [--dir <.planning>]
+//        agile.mjs convert [--dir <.planning>]
 //        agile.mjs setup [--dir <.planning>] [--save-base]
 //        agile.mjs step [--dir <.planning>]
 //        agile.mjs epic add --payload <file> | epic show --id <epic ID> | epic close --id <epic ID>   [--dir <.planning>]
@@ -42,8 +46,7 @@
 //        agile.mjs backlog show | backlog add --payload <file> | backlog move --id <entry> --to <top or position> | --before <entry> | --after <entry>
 //        agile.mjs backlog cut --id <item ID> --payload <file> | backlog drop --id <item ID> | story split --id <story ID> --payload <file>
 //        agile.mjs backlog edit --id <item ID> --payload <file>   (the item's done_when lines, and the copy in every open sprint with a story from that item)
-//        agile.mjs epic intake --payload <file>   (saves an epic, and its new initiative when it has one, in the Cadence 7 database)
-//        agile.mjs initiative list   (this project's open initiatives in the same database)
+//        agile.mjs epic intake --payload <file> | --brief <Seldon design folder>   (exactly one) [--at top|bottom]
 //        agile.mjs release gather   (the done stories of every sprint whose review has finished and no earlier release shipped, grouped by epic, with which requirement IDs ship and which are still open, and `unfinished`, the release written and not finished with the call that comes next (D-18); read-only)
 //        agile.mjs release files --version <version>   (with git.release_files on in this repository's own config: sets the version, without its v, in .claude-plugin/plugin.json and package.json, whichever exist, and moves CHANGELOG.md's Unreleased entries under a dated heading, with HEAD on the release branch; answers every governed file that exists and the ones it changed. Off, it answers no files and writes nothing. Refused by name, with nothing written, for a manifest with no version, an Unreleased section with no entries, or a file holding a change no commit has)
 //        agile.mjs release write --version <version>   (D-11: writes releases/<version>/release.json from the stories the gather lists, with HEAD on the release branch; a version that is no tag-safe name, or is already a tag or a releases/ folder, is refused by name; refused too while a release is unfinished, except that release's own re-cut before its merge)
@@ -53,7 +56,12 @@
 //        agile.mjs release close --version <version>   (with HEAD off it, deletes the tagged release's branch on its remote and here, only while the tag holds it, and clears both release names; every release gets a branch of its own)
 //
 // one JSON object on stdout; a refusal names the next step
-// Setup reads the unanswered questions and saves the detected base only with --save-base.
+// a start does one of four things (action): `switch` an old-path project, `finish` a switch stopped partway, `mark` a
+// project that has nothing of the old path's, or `already` when the project is on this path and nothing is left to do
+// a switch is judged, moved and marked under its own lock, so a second start waits its turn
+// convert makes a project the 4.5.x agile path made (layout 2) a new-path one, once: its open release becomes one epic, its unfinished stories, and its unfinished epics not yet cut into stories, become backlog items, and its finished work goes to an archive inside agile/
+// it is judged, listed, moved and marked under its own lock, the marker last, and a run stopped partway is finished by the next; check and start refuse such a project and never convert it
+// Setup reads the unanswered questions before the switch and saves the detected base only with --save-base.
 // step names the next step /cad-next takes and writes nothing; while a setup question is open it refuses and points to /cad-agile
 // Story brief writes the selected agent's input and reports its path and size.
 // Story size compares task count and declared bytes with the supplied ceilings.
@@ -73,11 +81,14 @@
 // read or written on a project that isn't on the agile path, so a record call never makes an agile/ folder
 'use strict';
 
-import { spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { tagSafeVersion, agileDir, backlogFile, landingFile, landingGlob, landingOutFile, landingOutGlob, releaseRecord, releasesDir, sprintFile, storyRecord, storyRecordsDir, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { OLD_PATH_ARCHIVED, tagSafeVersion, agileDeclinedFile, agileDir, agileFiledFile, backlogFile, closingVersion, convertArchive, epicFile, epicsDir, landingFile, landingGlob, landingOutFile, landingOutGlob, oldPathArchive, projectFile, releaseRecord, releasesDir, requirementsFile, sprintFile, storyRecord, storyRecordsDir, switchListFile, validEpicId, validItemId, validSprintNumber, validStoryId } from './lib/agile-paths.mjs';
+import { addEpic, addEpicFromDesign } from './lib/agile-intake.mjs';
+import { closeFiles, finishConverted, runConversion } from './lib/agile-convert.mjs';
+import { COPIED, hasHighest, readCarry, unruledItem } from './lib/agile-carry.mjs';
+import { addItem, captureItem } from './lib/agile-backlog.mjs';
 import { nextStep, reviewStanding, sprintStanding } from './lib/agile-step.mjs';
 import { readSprintReview } from './lib/agile-review.mjs';
 import { blockingFinding, committedDiffs } from './lib/agile-read.mjs';
@@ -95,23 +106,26 @@ import { STORY_ROLES, composeStoryInput } from './lib/agile-brief.mjs';
 import { storyPlanSize } from './lib/agile-plan-size.mjs';
 import { requireInt } from './lib/require-int.mjs';
 import { resolveTextFlag } from './lib/text-flag-file.mjs';
-import { isPlainObject } from './lib/text-util.mjs';
+import { byCodeUnit, isPlainObject } from './lib/text-util.mjs';
 import { checkSet, parseSet, readyListing } from './lib/agile-ready.mjs';
 import { releaseLayers, setReleaseBranch, appliedOutside, changedByBoth, changedOnlyUnder, changedPaths, changedSince, checkRepo, commitsPast, copiesAt, dirtyTracked, ensureReleaseBranch, branchHolds, branchRemote, commitHolds, deleteBranchAt, deleteLocalBranch, deleteRemoteBranch, hasCommit, dropLandingBranch, sprintChanges, headCommit, historyRanks, sprintReviewsAt, ignoreLandingFiles, landedCopies, makeBranch, makeFixBranch, makeTag, mergeBaseOf, mergeInto, newestChange, onLandingBranch, pickOnto, rangeLine, rangeSubjects, readBranch, readCommit, readFileAt, readMain, readRange, readRemoteBranch, readTag, readTagState, releaseStanding, runSuite, settledOnto, unsavedAt, untrackedOutside, dirtyOutside, commonGitDir } from './lib/agile-git.mjs';
 import { readCurrentBranch } from './lib/git-head.mjs';
+import { isQueueName } from './lib/deferred-queue.mjs';
 import { RELEASE_PREFIX, answeredReleaseBranch, openQuestions, releaseVersionOf, releaseVersionOk, setupFiles, setupRecords, unusableReleaseBranch } from './lib/agile-setup.mjs';
-import { mergeLayers, projectNames } from './lib/config-merge.mjs';
+import { mergeLayers } from './lib/config-merge.mjs';
 import { saveProjectSettings } from './lib/project-section.mjs';
 import { convertFor } from './lib/config-convert.mjs';
 import { isBranchName } from './lib/config-value.mjs';
-import { underAgileLock, addBacklogItem, dropBacklogItem, editBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, unholdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
+import { readDesignFolder } from './planning/design-read.mjs';
+import { readBacklogOrSeed, underAgileLock, writeTogether, addBacklogItem, dropBacklogItem, editBacklogItem, addStoryToSprint, makeFixStory, buildOrder, carryBlocked, carryFiles, carryReserved, carryUnwritable, combineCopies, copyBranchOf, copyOf, copyRead, copyStoryOf, followRenumbering, recordSprintBranch, recordSprintOutcome, closeEpic, cutBacklogItem, dropLanding, editStory, holdStory, unholdStory, makeEpic, makeSprint, makeStory, moveBacklogEntry, moveSprint, moveStory, putBackStory, readEpic, readSprint, readStory, recordKind, recordStoryRange, recordStoryResult, sentBackRefusal, sendBackRefusal, showBacklog, showStory, splitBacklogStory, storiesGoingBack, updateLanding } from './lib/agile-records.mjs';
 import { CONTRACTS, rowReader, subcommandKey } from './lib/arg-contract.mjs';
 import { boundedRun } from './lib/bounded-run.mjs';
 import { resolveProtectedBranches } from './lib/protected-branches.mjs';
+import { READS_FILE, ROTATED_READS_FILE, ROTATED_TRACE_FILE, TRACE_FILE } from './lib/trace.mjs';
 import { signingProblem } from './lib/git-signing.mjs';
-import { atomicWrite, makeDir, withPlanningFileLock, writeFileNew } from './lib/planning-store.mjs';
-import { convertingRefusal, fromRoot, missingRelease, onAgilePath } from './lib/project-homes.mjs';
-import { statePath } from './lib/project-state.mjs';
+import { atomicWrite, ensureRecordsIgnore, makeDir, movePath, recordsPath, unlinkFile, withPlanningFileLock, writeFileNew } from './lib/planning-store.mjs';
+import { convertingRefusal, fromRoot, invalidHint, missingRelease, onAgilePath } from './lib/project-homes.mjs';
+import { REBUILDABLE, emptyState, markAgile, readState, recordsReady, statePath } from './lib/project-state.mjs';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 
 /** @typedef {{reason: string, detail: string, hint: string, issues?: unknown[], files?: string[], output_file?: string}} Refusal */
@@ -127,6 +141,469 @@ function lstatOf(path) {
 /** @param {Refusal} r */
 function refuse(r) {
   emit({ ok: false, reason: r.reason, detail: r.detail, ...(r.issues ? { issues: r.issues } : {}), ...(r.files ? { files: r.files } : {}), ...(r.output_file ? { output_file: r.output_file } : {}), hint: r.hint });
+}
+
+/** @param {string} dir @returns {Refusal} */
+function unmarked(dir) {
+  return { reason: 'unmarked', detail: `${agileDir(dir)} is there but ${statePath(dir)} does not say the project is on the agile path`,
+    hint: 'put the state file back from git or your backup, or move that folder aside, then re-run; nothing was written' };
+}
+
+/** Does that archive hold nothing but the old state's copy, as a switch stopped at its marker leaves it? @param {string} archive */
+function onlyStateCopy(archive) {
+  const names = (/** @type {string} */ f) => { const st = lstatOf(f); return st?.isDirectory() && !st.isSymbolicLink() ? readdirSync(f) : null; };
+  const top = names(archive);
+  const records = names(join(archive, 'records'));
+  return top !== null && top.every((n) => n === 'records') && (records === null ? !top.length : records.every((n) => n === 'state.json' || STATE_COPY_TEMP.test(n)));
+}
+
+/** The temp durableWrite stages the old state's copy in, which a start killed inside that write leaves. */
+const STATE_COPY_TEMP = /^state\.json\.\d+\.\d+\.tmp$/;
+
+/**
+ * Why the records folder can't be used, or null. The state was read through it, and a folder that is a link or a file
+ * would carry what the old path keeps there out of the planning folder.
+ * @param {string} dir @returns {{detail: string, hint: string} | null}
+ */
+function recordsProblem(dir) {
+  const records = recordsReady(dir);
+  if (records.ok === false && (records.reason === 'symlinked-records' || records.reason === 'ENOTDIR')) {
+    return { detail: `${join(dir, 'records')} is not a real folder (${records.reason}), so what the old path keeps there can't be moved`,
+      hint: 'put the records folder back as a real folder, then re-run' };
+  }
+  return null;
+}
+
+/**
+ * Whether an old-path project may be moved to this path: nothing may be in the way of the move. Unfinished work never stops it, since
+ * the copy carries that into the backlog. Null means the move is safe.
+ * @param {string} dir @returns {Refusal | null}
+ */
+function movable(dir) {
+  const blocked = (/** @type {string} */ detail, /** @type {string} */ hint) => ({ reason: 'old-path', detail, hint: `${hint}; nothing was written` });
+  // before the marker a switch writes only its list and the old state's copy, so an archive holding anything else isn't one of ours
+  if (lstatOf(oldPathArchive(dir)) !== null && !(lstatOf(switchListFile(dir)) !== null && onlyStateCopy(oldPathArchive(dir)))) {
+    return blocked(`${oldPathArchive(dir)} is already there, and the switch puts the old path's files in that folder`, 'move that folder aside, then re-run');
+  }
+  const bad = recordsProblem(dir);
+  if (bad !== null) return blocked(bad.detail, bad.hint);
+  return null;
+}
+
+/** The run and read records' names; a rotation's claim and temps start with them. */
+const LOGS = [TRACE_FILE, ROTATED_TRACE_FILE, READS_FILE, ROTATED_READS_FILE];
+
+/** Top-level review files that /cad-agile includes in the project archive. */
+const FIRE_FILES = ['REVIEW-', 'ADJUDICATION-', 'DEFERRED-'];
+
+// A switch leaves any map written by an older version in place.
+const KEPT_RECORDS = ['codemap'];
+
+/** Is that name at the top of the planning folder the old path's own? A lock goes with the file it locks. A backslash is never in one, and win32's join reads it as a separator. @param {string} name */
+function oldPathName(name) {
+  if (name.includes('\\')) return false;
+  const base = name.endsWith('.lock') ? name.slice(0, -'.lock'.length) : name;
+  return OLD_PATH_ARCHIVED.includes(base) || base.startsWith('_archive-') || FIRE_FILES.some((p) => base.startsWith(p)) || logName(base);
+}
+
+/**
+ * The list a stopped switch left, read as a record another run wrote: each line has to be a top-level name of the old
+ * path's or one entry under records/. `missing` when it's gone, which another start finishing the move does.
+ * @param {string} dir @returns {{value: string[]} | {missing: true} | {refusal: Refusal}}
+ */
+function heldList(dir) {
+  const file = switchListFile(dir);
+  const bad = (/** @type {string} */ why) => ({ refusal: { reason: 'switch-list', detail: `${file} ${why}, so what the stopped move still has to move isn't known`,
+    hint: `put it back from your backup, or finish the move by hand into ${oldPathArchive(dir)} and remove it, then re-run; nothing was moved` } });
+  const st = lstatOf(file);
+  if (st === null) return { missing: true };
+  if (!st.isFile()) return bad('is not a plain file');
+  /** @type {string} */
+  let text;
+  // a start finishing the move can drop the list between that lstat and this read
+  try { text = readFileSync(file, 'utf8'); } catch (e) { if (/** @type {any} */ (e).code === 'ENOENT') return { missing: true }; throw e; }
+  const lines = text.split('\n').filter((l) => l !== '');
+  const own = [basename(oldPathArchive(dir)), basename(switchListFile(dir))];
+  const named = (/** @type {string} */ rel) => {
+    const parts = rel.split('/');
+    if (parts.length === 1) return oldPathName(rel) && !own.includes(rel);
+    const [home, name] = parts;
+    if (parts.length !== 2 || name === '' || name === '.' || name === '..' || name.includes('\\')) return false;
+    return home === 'records' && !KEPT_RECORDS.includes(name);
+  };
+  const wrong = lines.filter((l) => !named(l));
+  if (!lines.length) return bad('names no path');
+  if (wrong.length) return bad(`names ${wrong.map((l) => JSON.stringify(l)).join(', ')}, which no switch moves`);
+  return { value: lines };
+}
+
+/** Is that name the run or read record, or a rotation's claim or temp beside one? @param {string} name */
+function logName(name) {
+  return LOGS.some((log) => name === log || name.startsWith(`${log}.`));
+}
+
+/**
+ * The text of each old file a switch copies, from the top of the planning folder or, once moved, the archive; null for one in neither.
+ * The old path or a hand wrote each, so one that is a folder or can't be read is refused by name. A link is never followed, since what it names may
+ * be outside the planning folder and this copy goes into git: it carries nothing, and the archive keeps it as it is.
+ * @param {string} dir @returns {{value: Record<string, string | null>} | {refusal: Refusal}}
+ */
+function oldFiles(dir) {
+  /** @type {Record<string, string | null>} */
+  const value = {};
+  for (const rel of COPIED) {
+    const file = [join(dir, rel), join(oldPathArchive(dir), rel)].find((f) => lstatOf(f) !== null);
+    if (file === undefined) { value[rel] = null; continue; }
+    const no = (/** @type {string} */ why) => ({ refusal: { reason: 'old-path', detail: `${file} ${why}, so the open work it holds can't be carried`,
+      hint: 'put it back as a plain, readable file from git or your backup, or remove it, then re-run; nothing was written' } });
+    const st = lstatOf(file);
+    if (st?.isSymbolicLink()) { value[rel] = null; continue; }
+    if (!st?.isFile()) return no('is not a plain file');
+    try { value[rel] = readFileSync(file, 'utf8'); } catch (e) { return no(`can't be read (${/** @type {any} */ (e).code ?? e})`); }
+  }
+  return { value };
+}
+
+/**
+ * The review findings nobody ruled on, as the paths their files have inside `base`: a queued file with no ruling beside it.
+ * @param {string} base the planning folder, or the archive once the files are in it @returns {string[]}
+ */
+function unruledFiles(base) {
+  return ['phases', join('records', 'deferred')].flatMap((top) => {
+    if (!lstatOf(join(base, top))?.isDirectory()) return [];
+    const names = /** @type {string[]} */ (readdirSync(join(base, top), { recursive: true }));
+    return names.filter((n) => isQueueName(basename(n)) && !names.includes(join(dirname(n), basename(n).replace('DEFERRED-', 'ADJUDICATION-'))))
+      .map((n) => join(top, n).split(sep).join('/'));
+  }).sort(byCodeUnit);
+}
+
+/** The files the copy writes in the agile folder: its requirements, project file, two ledgers and backlog. @param {string} dir */
+function copyTargets(dir) {
+  const agile = agileDir(dir);
+  return [requirementsFile(agile), projectFile(agile), agileFiledFile(agile), agileDeclinedFile(agile), backlogFile(agile)];
+}
+
+/** What a switch that hasn't started finds already where its copy writes, or null. A finish never asks: what a stopped copy wrote is its own. @param {string} dir @returns {Refusal | null} */
+function targetsInWay(dir) {
+  const there = copyTargets(dir).filter((f) => lstatOf(f) !== null);
+  if (!there.length) return null;
+  return { reason: 'old-path', detail: `${there.join(', ')} ${there.length === 1 ? 'is' : 'are'} already there, and the switch copies the old path's open work into ${there.length === 1 ? 'that file' : 'those files'}`,
+    hint: `move ${there.length === 1 ? 'it' : 'them'} out of ${agileDir(dir)}, then re-run; nothing was written` };
+}
+
+/**
+ * What a switch copies, one line for each old file that carries something, in COPIED's order, then the findings nobody ruled on: the old file and what it becomes.
+ * @param {string} dir @param {ReturnType<typeof readCarry>} c @param {string[]} unruled @returns {string[]}
+ */
+function copyLines(dir, c, unruled) {
+  const at = (/** @type {string} */ f) => relative(dir, f).split(sep).join('/');
+  const count = (/** @type {number} */ n, /** @type {string} */ one, /** @type {string} */ many) => `${n} ${n === 1 ? one : many}`;
+  const lines = [];
+  if (c.project !== null) lines.push(`PROJECT.md: its sections are copied to ${at(projectFile(agileDir(dir)))}`);
+  if (c.open.length || c.highest.length) {
+    lines.push(`REQUIREMENTS.md: ${count(c.open.length, 'open requirement', 'open requirements')}${c.highest.length ? `, highest IDs ${c.highest.join(', ')},` : ''} carried to ${at(requirementsFile(agileDir(dir)))}`);
+  }
+  if (c.phases.length) lines.push(`ROADMAP.md: ${count(c.phases.length, 'unfinished phase', 'unfinished phases')}, added to ${at(backlogFile(agileDir(dir)))}`);
+  if (c.captures.length) lines.push(`CAPTURE.md: ${count(c.captures.length, 'item', 'items')}, added to ${at(backlogFile(agileDir(dir)))}`);
+  if (c.declined !== null) lines.push(`records/DECLINED.md: copied to ${at(agileDeclinedFile(agileDir(dir)))}`);
+  if (c.filed !== null) lines.push(`records/FILED.md: copied to ${at(agileFiledFile(agileDir(dir)))}`);
+  if (unruled.length) lines.push(`Review findings with no ruling: ${count(unruled.length, 'file', 'files')}, added to ${at(backlogFile(agileDir(dir)))} as one item`);
+  return lines;
+}
+
+/**
+ * What moving this old-path project to the agile path does, by path under the planning folder: what it archives into
+ * the old path's archive and what it leaves. A name the old path doesn't write stays, so the user's own files are never swept up.
+ * @param {string} dir @returns {{archive: string[], leave: string[]}}
+ */
+function switchPlan(dir) {
+  const archive = [];
+  const leave = [];
+  const own = [basename(oldPathArchive(dir)), basename(switchListFile(dir)), `${basename(switchListFile(dir))}.lock`];
+  for (const name of readdirSync(dir).sort()) {
+    if (name === 'records' && lstatOf(join(dir, name))?.isDirectory()) {
+      for (const inner of readdirSync(join(dir, name)).sort()) (KEPT_RECORDS.includes(inner) || inner.includes('\\') ? leave : archive).push(`records/${inner}`);
+    } else if (!own.includes(name)) {
+      (oldPathName(name) ? archive : leave).push(name);
+    }
+  }
+  return { archive, leave };
+}
+
+/** @typedef {{action: 'mark' | 'already'} | {action: 'switch', archive: string[], leave: string[], copy: string[]} | {action: 'finish', archive: string[]}} Plan */
+
+/**
+ * What a start would do here, judged from disk, or why it can't. Nothing is written.
+ * @param {string} dir @returns {Plan | {refusal: Refusal}}
+ */
+function judge(dir) {
+  const no = (/** @type {Refusal} */ refusal) => ({ refusal });
+  const st = lstatOf(dir);
+  if (st === null) return { action: 'mark' };
+  if (!st.isDirectory()) {
+    return no({ reason: 'planning-dir', detail: `${dir} is not a real folder`,
+      hint: 'move it aside, or point --dir at the real planning folder, then re-run; nothing was written' });
+  }
+  // a project 4.5.1's agile path made is converted, never marked or moved
+  const converting = convertingRefusal(dir);
+  if (converting !== null) return no({ reason: 'agile-needs-converting', ...converting });
+  const state = readState(dir);
+  const marked = state.kind === 'invalid' && state.reason === 'agile-path';
+  const agile = lstatOf(agileDir(dir));
+  // the agile folder is written into, so a link or a file there would carry those writes elsewhere
+  if (agile !== null && (agile.isSymbolicLink() || !agile.isDirectory())) {
+    return no({ reason: 'agile-dir', detail: `${agileDir(dir)} is not a real folder`,
+      hint: 'move it aside, then re-run; nothing was written' });
+  }
+  if (marked) {
+    const bad = recordsProblem(dir);
+    if (bad !== null) return no({ reason: 'records-dir', detail: bad.detail, hint: `${bad.hint}; nothing was written` });
+    // the marker goes down before the old files move, so a marked project still holding the list is a move stopped partway
+    const held = heldList(dir);
+    if ('refusal' in held) return held;
+    if ('missing' in held) return { action: 'already' };
+    // the copy is made after the moves, but an old file it can't read is refused before any of them
+    const files = oldFiles(dir);
+    return 'refusal' in files ? files : { action: 'finish', archive: held.value };
+  }
+  if (state.kind === 'invalid') {
+    // a marker too damaged to read is still this path's, and the old path's hint for one rebuilds it as an old-path state
+    if (agile !== null && REBUILDABLE.includes(state.reason)) return no(unmarked(dir));
+    return no({ reason: 'old-path', detail: `${statePath(dir)}: ${state.reason} - ${state.detail}`, hint: invalidHint(state.reason) });
+  }
+  /** @type {string[]} */
+  let old;
+  try { old = readdirSync(dir).filter(oldPathName).sort(); } catch (e) {
+    return no({ reason: 'old-path', detail: `${dir} can't be read: ${/** @type {any} */ (e).message ?? e}`,
+      hint: 'make it readable, then re-run; nothing was written' });
+  }
+  if (state.kind === 'valid' && !emptyState(state.state)) old.push(statePath(dir));
+  if (!old.length) return agile === null ? { action: 'mark' } : no(unmarked(dir));
+  const why = movable(dir);
+  if (why !== null) return no(why);
+  const files = oldFiles(dir);
+  if ('refusal' in files) return files;
+  const inWay = targetsInWay(dir);
+  if (inWay !== null) return no(inWay);
+  try { return { action: 'switch', ...switchPlan(dir), copy: copyLines(dir, readCarry(files.value), unruledFiles(dir)) }; } catch (e) {
+    return no({ reason: 'old-path', detail: `a folder moving this project has to list can't be read: ${/** @type {any} */ (e).message ?? e}`,
+      hint: 'make it readable, then re-run; nothing was written' });
+  }
+}
+
+/** What a refused marker write says. @param {{reason: string, detail: string}} mark @param {string} dir @returns {Refusal} */
+function markRefusal(mark, dir) {
+  return { reason: mark.reason, detail: `${statePath(dir)}: ${mark.detail}`,
+    hint: mark.reason === 'state-locked'
+      ? 'another command is writing the state file, or one was killed doing it - re-run in two minutes; nothing was moved'
+      : 'fix the cause the detail names, then re-run; nothing was moved' };
+}
+
+/**
+ * Move the old path's files into the archive, with the switch's lock held: the list first, then the marker takes the old
+ * state's place with its copy in the archive, then each listed path goes in. A stopped switch (`finish`) already has its
+ * marker and list, so it moves what is left. The listed paths or a refusal come back.
+ * @param {string} dir @param {{action: 'switch' | 'finish', archive: string[]}} plan @returns {{archive: string[]} | {refusal: Refusal}}
+ */
+function moveLocked(dir, plan) {
+  const archive = oldPathArchive(dir);
+  const marked = plan.action === 'finish';
+  const paths = plan.archive;
+  // a link or a file where the archive's folders go would carry the old files out of .planning
+  for (const f of [archive, join(archive, 'records')]) {
+    const st = lstatOf(f);
+    if (st !== null && (st.isSymbolicLink() || !st.isDirectory())) {
+      return { refusal: { reason: 'switch-archive', detail: `${f} is not a real folder, and the old path's files go in it`,
+        hint: 'move it aside, then re-run; nothing was moved by this run' } };
+    }
+  }
+  // before the marker nothing has moved, so a twin isn't this switch's; after it, a log a hook wrote since and the ignore
+  // file a start writes after its moves are the new path's own
+  const both = paths.filter((rel) => rel !== 'records/state.json' && lstatOf(join(dir, rel)) !== null && lstatOf(join(archive, rel)) !== null
+    && !(marked && rel.startsWith('records/') && (logName(basename(rel)) || rel === 'records/.gitignore')));
+  if (both.length) {
+    return { refusal: { reason: 'switch-twins', detail: `${both.join(', ')} ${both.length === 1 ? 'is' : 'are'} both at the top of ${dir} and in ${archive}`,
+      hint: 'keep the one you want and move the other aside, then re-run; nothing was moved by this run' } };
+  }
+  if (!marked) atomicWrite(switchListFile(dir), `${paths.join('\n')}\n`);
+  makeDir(join(archive, 'records'));
+  // a dead start's half-written copy: under this lock no other start is writing one, and old-path writers never write here
+  if (!marked) for (const n of readdirSync(join(archive, 'records'))) if (STATE_COPY_TEMP.test(n)) unlinkFile(join(archive, 'records', n));
+  const mark = markAgile(dir, join(archive, 'records', 'state.json'));
+  if (mark.ok === false) return { refusal: markRefusal(mark, dir) };
+  for (const rel of paths) {
+    const from = join(dir, rel);
+    const to = join(archive, rel);
+    if (rel === 'records/state.json' || lstatOf(from) === null || lstatOf(to) !== null) continue;
+    makeDir(dirname(to));
+    movePath(from, to);
+  }
+  return { archive: paths };
+}
+
+/**
+ * Copy the open work of the old files, read from the archive, into the agile folder, once (D-21): one journaled write under the agile lock, and the
+ * sign it was made is the highest-numbers heading in agile/REQUIREMENTS.md, one of that journal's own writes, so a stop can't part the two. A journal
+ * a stopped run left is replayed by the lock before the sign is read. The archived files are never touched. The lines come back whether this run or an earlier one made the copy.
+ * @param {string} dir @returns {{lines: string[]} | {refusal: Refusal}}
+ */
+function copyLocked(dir) {
+  const files = oldFiles(dir);
+  if ('refusal' in files) return files;
+  const carry = readCarry(files.value);
+  const unruled = unruledFiles(oldPathArchive(dir));
+  const left = unruledItem(unruled.map((f) => `${basename(resolve(dir))}/${basename(oldPathArchive(dir))}/${f}`));
+  // the work under way first, then the findings on it, then the ideas parked for later
+  const items = [...carry.phases, ...(left === null ? [] : [left]), ...carry.captures.map((c) => ({ ...captureItem(c), done_when: [] }))];
+  const agile = agileDir(dir);
+  const refusal = (/** @type {string} */ detail) => ({ refusal: { reason: 'switch-copy', detail,
+    hint: 'fix what that says, then re-run, which finishes the switch; the old files are in the archive and none was changed' } });
+  const made = underAgileLock(agile, () => {
+    const sign = requirementsFile(agile);
+    const st = lstatOf(sign);
+    if (st !== null && !st.isFile()) return { ok: /** @type {const} */ (false), reason: 'switch-copy', detail: `${sign} is not a plain file, so the copy can't tell whether it was made` };
+    if (st !== null && hasHighest(readFileSync(sign, 'utf8'))) return null;
+    const writes = [];
+    if (items.length) {
+      const had = readBacklogOrSeed(agile);
+      if (had.ok === false) return had;
+      let backlog = had.backlog;
+      for (const item of items) {
+        const added = addItem(backlog, { ...item, epic: '' });
+        if ('reason' in added) return added;
+        backlog = added.backlog;
+      }
+      writes.push({ path: backlogFile(agile), text: `${JSON.stringify(backlog, null, 2)}\n` });
+    }
+    if (carry.project !== null) writes.push({ path: projectFile(agile), text: carry.project });
+    if (carry.filed !== null) writes.push({ path: agileFiledFile(agile), text: carry.filed });
+    if (carry.declined !== null) writes.push({ path: agileDeclinedFile(agile), text: carry.declined });
+    // last, so the sign is never there without the rest
+    writes.push({ path: requirementsFile(agile), text: carry.requirements });
+    // the journal above was replayed before the sign was read, so no sign means no copy ever wrote here: a whole-file write over what stands would lose it
+    const there = writes.map((w) => w.path).filter((f) => f !== backlogFile(agile) && lstatOf(f) !== null);
+    if (there.length) {
+      return { ok: /** @type {const} */ (false), reason: 'switch-copy', detail: `${there.join(', ')} ${there.length === 1 ? 'is' : 'are'} already there and not from this copy, and the copy would replace ${there.length === 1 ? 'it' : 'them'}; move ${there.length === 1 ? 'it' : 'them'} out of ${agile} first` };
+    }
+    const wrote = writeTogether(agile, writes);
+    return 'ok' in wrote && wrote.ok === true ? null : wrote;
+  });
+  return made === null ? { lines: copyLines(dir, carry, unruled) } : refusal(made.detail);
+}
+
+/** Remove the switch's list, which another start finishing the same move may have done first. @param {string} dir */
+function dropList(dir) {
+  try { unlinkFile(switchListFile(dir)); } catch (e) { if (/** @type {any} */ (e).code !== 'ENOENT') throw e; }
+}
+
+/**
+ * Stage a switch or a conversion for its commit: the archive's copy of every file git tracks at the old place, unless git ignores it there.
+ * What git didn't track stays untracked, a log ignored only by an anchored line included. Only git's index is written, so a run stopped before
+ * the commit stages the same again, and once it's committed git tracks nothing at the old places and this stages nothing. The files the copy of a
+ * switch wrote under agile/, or the epic, backlog and requirements file a conversion wrote there, go in the same commit, until HEAD holds
+ * agile/REQUIREMENTS.md as that copy or conversion wrote it.
+ * @param {string} dir
+ */
+function stageSwitch(dir) {
+  const root = dirname(resolve(dir));
+  const planning = fromRoot(root, resolve(dir));
+  const archive = fromRoot(root, oldPathArchive(resolve(dir)));
+  const agile = agileDir(resolve(dir));
+  // where a moved file sat and where it went: the old path's files into its archive, a 4.5.x project's into the conversion's
+  const convertTo = fromRoot(root, convertArchive(agile));
+  const homes = [[planning, archive], [fromRoot(root, agile), convertTo]];
+  // the names come from the repository, so a `*` in one is a name, never a pattern that sweeps up its neighbours
+  const git = (/** @type {string[]} */ args) => boundedRun('git', ['--literal-pathspecs', ...args], { cwd: root, timeout: CHILD_TIMEOUT_MS });
+  const failed = (/** @type {string} */ what) => refuse({ reason: 'git-failed', detail: `git couldn't ${what}`,
+    hint: 'run it at the top of the project, inside its repository, then re-run' });
+  const listed = git(['ls-files', '-z', '--', planning]);
+  if (!listed.ok) return failed(`list what it tracks under ${planning}`);
+  // moved means gone from where git tracks it, so a file the user writes later under an archived name is theirs; the
+  // marker and the new ignore file take their old places, so those two copies count until HEAD holds them
+  // a close under way takes the requirements file into its folder, and the conversion writes a new one in its place
+  const rewritten = [statePath(resolve(dir)), recordsPath(resolve(dir), '.gitignore'), requirementsFile(agile)].map((f) => fromRoot(root, f));
+  const committed = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...homes.map(([, to]) => to)]).stdout.split('\0'));
+  const tracked = new Set(listed.stdout.split('\0'));
+  const base45 = fromRoot(root, agile);
+  // git's paths here are root-relative with `/`, so they take the folder's name from agile-paths, never a join
+  const releases = basename(releasesDir(agile));
+  // only a version with nothing tracked at its own old place can be the close that was under way; a closed release's untracked file is never that close's copy
+  const closed = (() => { try { return readdirSync(releasesDir(convertArchive(agile))).filter((n) => !n.startsWith('.') && ![...tracked].some((p) => p.startsWith(`${base45}/${releases}/${n}/`))); } catch { return []; } })();
+  // where a conversion put a file: a close under way takes epics/, REQUIREMENTS.md and release.md into releases/<version>/ before that folder is archived
+  const copiesOf = (/** @type {string} */ base, /** @type {string} */ to, /** @type {string} */ rel) => {
+    if (base !== base45) return [{ copy: `${to}/${rel}`, twin: false }];
+    const parts = rel.split('/');
+    const closing = parts[0] === releases && parts.length > 2 ? closingVersion(parts[1]) : null;
+    if (closing !== null) return [{ copy: `${to}/${releases}/${closing}/${parts.slice(2).join('/')}`, twin: false }];
+    // a closed release's own file at the same name has its own old place, and that's not this one's copy unless it holds the very bytes git tracks here
+    return closeFiles(agile).includes(parts[0])
+      ? [{ copy: `${to}/${rel}`, twin: false }, ...closed.map((v) => ({ copy: `${to}/${releases}/${v}/${rel}`, twin: true }))] : [{ copy: `${to}/${rel}`, twin: false }];
+  };
+  /** @type {Map<string, string> | null} */
+  let blobs = null;
+  // a moved file keeps its bytes, so a copy is the old place's only when git's blob for the old place is the blob of the copy
+  const sameBytes = (/** @type {string} */ old, /** @type {string} */ copy) => {
+    blobs ??= new Map(git(['ls-files', '-s', '-z', '--', base45]).stdout.split('\0').flatMap((l) => {
+      const m = /^\d+ (\S+) \d\t(.*)$/s.exec(l);
+      return m ? [/** @type {[string, string]} */ ([m[2], m[1]])] : [];
+    }));
+    const id = blobs.get(old);
+    if (id === undefined || !lstatOf(join(root, copy))?.isFile()) return false;
+    const bytes = readFileSync(join(root, copy));
+    return createHash(id.length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') === id;
+  };
+  const moved = homes.flatMap(([base, to]) => listed.stdout.split('\0').filter((p) => p.startsWith(`${base}/`) && !p.startsWith(`${archive}/`) && !p.startsWith(`${to}/`))
+    .flatMap((old) => copiesOf(base, to, old.slice(base.length + 1)).map(({ copy, twin }) => ({ old, base, copy, twin }))))
+    .filter(({ old, copy, twin }) => (lstatOf(join(root, copy))?.isFile() || lstatOf(join(root, copy))?.isSymbolicLink())
+      && (rewritten.includes(old) ? !committed.has(copy) : lstatOf(join(root, old)) === null) && (!twin || sameBytes(old, copy)));
+  // the copy's files: while HEAD holds no agile/REQUIREMENTS.md, which every copy writes, the switch's commit has yet to take them
+  const targets = copyTargets(resolve(dir)).map((f) => fromRoot(root, f));
+  const inHead = new Set(git(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...targets]).stdout.split('\0'));
+  // the conversion's own archive says a conversion ran, even where the 4.5.0 switch that made the project left its archive too
+  const switched = lstatOf(oldPathArchive(resolve(dir))) !== null && lstatOf(convertArchive(agile)) === null;
+  const copied = !switched || inHead.has(fromRoot(root, requirementsFile(agile)))
+    ? [] : targets.filter((p) => lstatOf(join(root, p))?.isFile() && !inHead.has(p));
+  const written = switched ? [] : conversionWrites(root, resolve(dir), git);
+  const records = setupRecords(dir, readConfig(dir).config, [...copied, ...written].map((p) => join(root, p)), moved.map((m) => m.copy));
+  if (!records.commit) return emit({ ok: true, ...records, paths: [], staged: 0 });
+  if (!moved.length && !copied.length && !written.length) return emit({ ok: true, staged: 0, paths: [] });
+  const wanted = [...new Set([...moved.map((m) => m.copy), ...copied, ...written])];
+  const ignored = new Set(records.ignored);
+  const add = wanted.filter((p) => !ignored.has(p));
+  const into = homes.filter(([base]) => moved.some((m) => m.base === base)).map(([, to]) => to);
+  for (let i = 0; i < add.length; i += 200) {
+    if (!git(['add', '--', ...add.slice(i, i + 200)]).ok) return failed(`stage the copies under ${into.length ? into.join(' and ') : planning}`);
+  }
+  // records/ keeps what a switch leaves, so it's named by the entry that moved
+  const top = (/** @type {{old: string, base: string}} */ m) => {
+    const parts = m.old.slice(m.base.length + 1).split('/');
+    return `${m.base}/${parts.slice(0, m.base === planning && parts[0] === 'records' && parts.length > 1 ? 2 : 1).join('/')}`;
+  };
+  // code-unit order, so the list doesn't shift with the machine's locale
+  const paths = [...new Set(moved.map(top))].sort(byCodeUnit);
+  for (const [base, to] of homes) if (moved.some((m) => m.base === base && add.includes(m.copy))) paths.push(to);
+  paths.push(...[...copied, ...written].filter((p) => add.includes(p)).sort(byCodeUnit));
+  emit({ ok: true, staged: add.length, paths: [...new Set(paths)] });
+}
+
+/**
+ * What a conversion wrote under agile/ that its commit has yet to take: the requirements file, the backlog and each epic, while the project is on
+ * the agile path and HEAD holds no agile/REQUIREMENTS.md with the highest-numbers heading a conversion writes. None otherwise.
+ * @param {string} root @param {string} dir @param {(args: string[]) => {ok: boolean, stdout: string}} git @returns {string[]}
+ */
+function conversionWrites(root, dir, git) {
+  const agile = agileDir(dir);
+  const sign = requirementsFile(agile);
+  let text = '';
+  try { text = readFileSync(sign, 'utf8'); } catch { return []; }
+  if (!onAgilePath(dir) || !hasHighest(text)) return [];
+  // `./` has git read the path from where it runs, which is the planning folder's parent, not the top of the repository
+  const head = git(['show', `HEAD:./${fromRoot(root, sign)}`]);
+  if (head.ok && hasHighest(head.stdout)) return [];
+  /** @type {string[]} */
+  let epics = [];
+  try { epics = readdirSync(epicsDir(agile)).filter(validEpicId); } catch { /* no epic folder: a conversion between releases makes none */ }
+  return [sign, backlogFile(agile), ...epics.map((id) => epicFile(agile, id))].map((f) => fromRoot(root, f)).filter((p) => lstatOf(join(root, p))?.isFile());
 }
 
 /** Can git say who it would commit as? `git var` judges that the way a commit does. @param {string} root */
@@ -158,8 +635,17 @@ function setupOpen(dir, save = null) {
   return { open: openQuestions({ config, layers }, hasIdentity(root), records.ignored.length > 0), warnings, ...records, ...files };
 }
 
-/** Can git sign a commit here? Nothing is written. @param {string} dir */
+
+/** A short hash of what a start would do and the three lists check showed, so a start can tell the project moved on since. @param {{action: string, archive?: string[], leave?: string[], copy?: string[]}} got */
+function digestOf(got) {
+  return createHash('sha256').update(JSON.stringify([got.action, got.archive ?? [], got.leave ?? [], got.copy ?? []])).digest('hex').slice(0, 16);
+}
+
+
+/** Which of the four a start would do, and nothing written. @param {string} dir */
 function check(dir) {
+  const got = judge(dir);
+  if ('refusal' in got) return refuse(got.refusal);
   const root = dirname(resolve(dir));
   // no name and email is a setup question, not a refusal; `commit-tree -S` fails without one, so signing is judged once /cad-agile has written it
   const unsigned = hasIdentity(root) ? signingProblem(root) : null;
@@ -167,7 +653,71 @@ function check(dir) {
     return refuse({ reason: 'signing-failed', detail: `git can't make a signed commit here: ${unsigned}`,
       hint: 'fix the key, or the commit.gpgsign, user.signingkey and gpg.format settings behind it, then re-run; in a folder git doesn\'t know yet, making it a repository first lets its own settings apply; the check wrote nothing' });
   }
-  emit({ ok: true });
+  emit({ ok: true, action: got.action, digest: digestOf(got), ...(got.action === 'switch' ? { switch: { archive: got.archive, leave: got.leave, copy: got.copy } } : {}) });
+}
+
+/**
+ * Start the agile path here. A switch or a finish is judged again and moved under its own lock, so a second start never
+ * judges a project the first is moving, and is told to wait instead.
+ * With `expect`, the digest check answered, it refuses a project that has changed since, so a move is never wider than what was shown.
+ * @param {string} dir @param {string} [expect] @param {boolean} [locked] holding the switch's lock
+ */
+function start(dir, expect, locked = false) {
+  const got = judge(dir);
+  // an old-path refusal may be a look that a switch under way has already outdated, so it is judged again under the lock
+  const moving = 'refusal' in got ? got.refusal.reason === 'old-path' : got.action === 'switch' || got.action === 'finish';
+  if (moving && !locked) {
+    const run = withPlanningFileLock(switchListFile(dir), () => start(dir, expect, true), 'switch-locked');
+    if (run.ok === false) {
+      refuse({ reason: 'switch-locked', detail: run.detail,
+        hint: 'another start is moving this project to the agile path - let it finish, or if none is running re-run in two minutes; nothing was written by this run' });
+    }
+    return;
+  }
+  if ('refusal' in got) return refuse(got.refusal);
+  // judged under the lock for a move, so what the user approved is the whole of what moves
+  if (expect !== undefined && digestOf(got) !== expect) {
+    return refuse({ reason: 'changed', detail: `${dir} is not as the check showed it: a start would now ${got.action}`,
+      hint: 're-run /cad-agile so the list is shown again; nothing was written' });
+  }
+  /** @type {string[] | null} */
+  let switched = null;
+  if (got.action === 'switch' || got.action === 'finish') {
+    const moved = moveLocked(dir, got);
+    if ('refusal' in moved) return refuse(moved.refusal);
+    switched = moved.archive;
+  } else if (got.action === 'mark') {
+    makeDir(dir);
+    const mark = markAgile(dir);
+    if (mark.ok === false) return refuse(markRefusal(mark, dir));
+  }
+  // its ignore file moved with the logs, and a project killed as it made the records folder never got to its own
+  ensureRecordsIgnore(dir);
+  // where the agile path's files live; a switch drops its list after it, so a run stopped before it is told apart from a start that never moved anything
+  makeDir(agileDir(dir));
+  /** @type {string[]} */
+  let copied = [];
+  if (switched !== null) {
+    // the list goes only once the copy is made, so a run stopped before it makes the copy on the next
+    const made = copyLocked(dir);
+    if ('refusal' in made) return refuse(made.refusal);
+    copied = made.lines;
+    dropList(dir);
+  }
+  // a conversion stopped between its marker and the drop of its list is finished here, so the next run leaves nothing behind
+  if (got.action === 'already') {
+    const done = finishConverted(dir);
+    if (done.ok === false) return refuse(done);
+  }
+  emit({ ok: true, action: got.action, folder: agileDir(dir), ...(switched !== null ? { switched: { archive: switched, copy: copied } } : {}),
+    ...(got.action === 'finish' ? { finished: true } : {}) });
+}
+
+/** Convert a project the 4.5.x agile path made, once; the plan is agile-convert.mjs's. @param {string} dir */
+function convertCall(dir) {
+  const got = runConversion(dir);
+  if (got.ok === false) return refuse(got);
+  emit(got);
 }
 
 /** A trailing slash makes lstat follow a link, so it comes off before anything is judged. @param {string | undefined} given */
@@ -178,34 +728,9 @@ function planningDir(given) {
   return dir;
 }
 
-/**
- * Run the Cadence 7 program on this project and answer what it prints.
- * @param {string | undefined} dir the --dir as given: no settings are read here, so the old config file stays put
- * @param {string[]} words @param {string[]} [files]
- */
-function databaseCall(dir, words, files = []) {
-  const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const program = join(root, 'database', 'target', 'release', process.platform === 'win32' ? 'cadence-database.exe' : 'cadence-database');
-  const project = projectNames(dirname(resolve(dir || '.planning'))).path;
-  const run = spawnSync(program, [...words, project, ...files], { encoding: 'utf8' });
-  if (/** @type {any} */ (run.error)?.code === 'ENOENT') {
-    return refuse({ reason: 'no-database-program', detail: `${program} isn't there`, hint: `run cargo build --release in ${join(root, 'database')}, then re-run; nothing was saved` });
-  }
-  if (run.status !== 0) {
-    return refuse({ reason: 'database', detail: run.error?.message ?? run.stderr.trim().replace(/^cadence-database: /, ''), hint: 'fix what the detail names, then re-run; nothing was saved' });
-  }
-  emit(JSON.parse(run.stdout));
-}
-
-/** Save an epic from its payload file. @param {string | undefined} dir @param {string | undefined} payload */
-function epicIntakeCall(dir, payload) {
-  if (payload === undefined) return refuse({ reason: 'missing-flag', detail: 'epic intake needs --payload', hint: 'add --payload with its value, then re-run; nothing was saved' });
-  databaseCall(dir, ['epic', 'add'], [payload]);
-}
-
 /** Each record call and the flags it reads. */
 const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
-  'epic add': ['--payload'], 'epic show': ['--id'], 'epic close': ['--id'],
+  'epic add': ['--payload'], 'epic intake': ['--payload', '--brief', '--at'], 'epic show': ['--id'], 'epic close': ['--id'],
   'story add': ['--payload'], 'story edit': ['--id', '--payload', '--plan-file'], 'story show': ['--id'], 'story move': ['--id', '--to', '--sprint'], 'story result': ['--id', '--payload'], 'story hold': ['--id', '--why', '--why-file'], 'story unhold': ['--id'], 'story split': ['--id', '--payload'],
   'sprint add': ['--payload'], 'sprint add-story': ['--id', '--story'], 'sprint show': ['--id'], 'sprint move': ['--id', '--to'], 'sprint fix-story': ['--id', '--payload'], 'sprint outcome': ['--id', '--to'],
   'backlog show': [], 'backlog add': ['--payload'], 'backlog move': ['--id', '--to', '--before', '--after'],
@@ -214,7 +739,7 @@ const RECORD_CALLS = /** @type {Record<string, string[]>} */ ({
 
 /** The spelling each ID flag must have, and how a refusal says it. */
 /** The flags a call may leave out. */
-const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'story edit': ['--payload', '--plan-file'], 'story hold': ['--why', '--why-file'], 'backlog move': ['--to', '--before', '--after'] });
+const OPTIONAL_FLAGS =  ({ 'story move': ['--sprint'], 'story edit': ['--payload', '--plan-file'], 'story hold': ['--why', '--why-file'], 'backlog move': ['--to', '--before', '--after'], 'epic intake': ['--payload', '--brief', '--at'] });
 
 
 const ID_RULES = /** @type {Record<string, [(v: string) => boolean, string]>} */ ({
@@ -340,11 +865,18 @@ function recordCall(key, dir, flags) {
   if (lacking) return refuse({ reason: 'missing-flag', detail: `${key} needs ${lacking}`, hint: `add ${lacking} with its value, then re-run; nothing was written` });
   const refused = recordRefusal(dir);
   if (refused) return refuse(refused);
+  if (key === 'epic intake' && (flags['--payload'] === undefined) === (flags['--brief'] === undefined)) {
+    return refuse({ reason: 'intake-source', detail: `epic intake takes exactly one of --payload and --brief, and the call gave ${flags['--payload'] === undefined ? 'neither' : 'both'}`,
+      hint: 'give --payload <file> for Cadence\'s own questions or --brief <folder> for a Seldon design, then re-run; nothing was written' });
+  }
+  if (key === 'epic intake' && flags['--at'] !== undefined && flags['--at'] !== 'top' && flags['--at'] !== 'bottom') {
+    return refuse({ reason: 'bad-placement', detail: `${JSON.stringify(flags['--at'])} is not top or bottom`, hint: 'give --at top or --at bottom, then re-run; nothing was written' });
+  }
   const agile = agileDir(dir);
   const [kind, verb] = key.split(' ');
   for (const [flag, value] of Object.entries(flags)) {
     const [rule, spelled] = ID_RULES[key === 'story split' && flag === '--id' ? 'split' : flag === '--story' ? 'story' : flag === '--sprint' ? 'sprint' : kind];
-    if (flag !== '--payload' && flag !== '--plan-file' && flag !== '--to' && flag !== '--why' && flag !== '--why-file' && value !== undefined && !rule(value)) {
+    if (flag !== '--payload' && flag !== '--plan-file' && flag !== '--brief' && flag !== '--to' && flag !== '--why' && flag !== '--why-file' && flag !== '--at' && value !== undefined && !rule(value)) {
       return refuse({ reason: 'bad-id', detail: `${JSON.stringify(value)} is not ${spelled}`,
         hint: `give ${flag} ${spelled}, then re-run; nothing was written` });
     }
@@ -372,7 +904,17 @@ function recordCall(key, dir, flags) {
     if (!read.ok) return refuse({ reason: 'bad-reason', detail: read.detail, hint: 'give one of --why <reason> or --why-file <file holding the reason>, then re-run; nothing was written' });
     if (read.value !== undefined) why = read.value;
   }
+  let folder;
+  if (flags['--brief'] !== undefined) {
+    const where = resolve(String(flags['--brief']));
+    if (lstatOf(where)?.isDirectory() !== true) {
+      return refuse({ reason: 'no-design-dir', detail: `${where} is not a readable folder`,
+        hint: 'point --brief at the folder Seldon wrote the design into, then re-run; nothing was written' });
+    }
+    folder = readDesignFolder(where);
+  }
   const id = String(flags['--id']);
+  const placeAt = flags['--at'] === 'top' ? 'top' : 'bottom';
   const done = key === 'backlog show' ? showBacklog(agile)
     : key === 'backlog add' ? addBacklogItem(agile, body)
     : key === 'backlog move' ? moveBacklogEntry(agile, id, /** @type {any} */ (placed).where)
@@ -380,6 +922,7 @@ function recordCall(key, dir, flags) {
     : key === 'backlog drop' ? dropBacklogItem(agile, id)
     : key === 'backlog edit' ? editBacklogItem(agile, id, body)
     : key === 'epic add' ? makeEpic(agile, body)
+    : key === 'epic intake' ? (folder ? addEpicFromDesign(agile, folder, placeAt) : addEpic(agile, body, '', [], placeAt))
     : key === 'epic show' ? readEpic(agile, id)
       : key === 'epic close' ? closeEpic(agile, id)
       : key === 'story add' ? makeStory(agile, body)
@@ -397,6 +940,11 @@ function recordCall(key, dir, flags) {
                   : key === 'sprint outcome' ? recordSprintOutcome(agile, id, String(flags['--to'])) : readSprint(agile, id);
   if (done.ok === false) {
     return refuse({ reason: done.reason, detail: done.detail, ...('issues' in done ? { issues: /** @type {any} */ (done).issues } : {}), hint: done.hint || RECORD_HINTS[done.reason] || 'fix what the detail names, then re-run; nothing was written' });
+  }
+  if (key === 'epic intake') {
+    const root = dirname(resolve(dir));
+    const intake = /** @type {any} */ (done);
+    return emit({ ...intake, ...setupRecords(dir, readConfig(dir).config, intake.paths.map((p) => join(root, p))) });
   }
   // an edit answers what it changed and no more: the plan it was handed would otherwise come straight back into main's context
   if (key === 'story edit') {
@@ -2189,11 +2737,12 @@ const key = subcommandKey(argv, CONTRACTS['agile.mjs']);
 
 try {
   if (argv[0] === 'check') check(planningDir(arg('check', '--dir')));
+  else if (argv[0] === 'start') start(planningDir(arg('start', '--dir')), arg('start', '--expect'));
+  else if (argv[0] === 'stage-switch') stageSwitch(planningDir(arg('stage-switch', '--dir')));
+  else if (argv[0] === 'convert') convertCall(planningDir(arg('convert', '--dir')));
   else if (argv[0] === 'setup') emit({ ok: true, ...setupOpen(planningDir(arg('setup', '--dir')), Boolean(arg('setup', '--save-base'))) });
   else if (argv[0] === 'step') stepCall(planningDir(arg('step', '--dir')));
   else if (argv[0] === 'release-branch') releaseBranchCall(planningDir(arg('release-branch', '--dir')), arg('release-branch', '--version'));
-  else if (key === 'initiative list') databaseCall(arg(key, '--dir'), ['initiative', 'list']);
-  else if (key === 'epic intake') epicIntakeCall(arg(key, '--dir'), arg(key, '--payload'));
   else if (key === 'story range') storyRangeCall(planningDir(arg(key, '--dir')), { id: arg(key, '--id'), first: arg(key, '--first'), last: arg(key, '--last'), start: arg(key, '--start'), expectFirst: arg(key, '--expect-first'), expectToken: arg(key, '--expect-token'), repo: arg(key, '--repo') });
   else if (key === 'story tree-check') treeCheckCall(planningDir(arg(key, '--dir')), arg(key, '--id'));
   else if (key === 'sprint ready') readyCall(planningDir(arg(key, '--dir')), arg(key, '--set'));
@@ -2232,7 +2781,7 @@ try {
   else if (key in RECORD_CALLS) {
     recordCall(key, planningDir(arg(key, '--dir')), Object.fromEntries(RECORD_CALLS[key].map((flag) => [flag, arg(key, flag)])));
   } else {
-    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|setup|step|release-branch [--dir <.planning>] | fix-branch --slug <slug> | pull-in | initiative list | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range|tree-check | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-outside|wave-check|wave-state|exec-prompt|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop|edit | release gather|files|write|notes|merge|tag|close' });
+    emit({ ok: false, reason: 'usage', detail: 'subcommand: check|start|setup|step|release-branch [--dir <.planning>] | stage-switch [--dir <.planning>] | convert [--dir <.planning>] | fix-branch --slug <slug> | pull-in | epic add|intake|show|close | story add|edit|show|move|result|hold|unhold|brief|size|split|range|tree-check | sprint add|add-story|fix-story|show|move|outcome|ready|wave|wave-prep|wave-settle|wave-outside|wave-check|wave-state|exec-prompt|plan-prep|plan-step|review|retro|retro-write|lessons|promote|standing|branch|merge-back|landing-start|landing-pick|landing-suite|landing-finish|landing-drop|catch-up | backlog show|add|move|cut|drop|edit | release gather|files|write|notes|merge|tag|close' });
   }
 } catch (e) {
   emitCaught(e);
