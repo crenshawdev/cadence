@@ -32,6 +32,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         "add-item" => change(&mut open()?, &request, add_item)?,
         "move-item" => change(&mut open()?, &request, move_item)?,
         "drop-item" => change(&mut open()?, &request, drop_item)?,
+        "edit" => change(&mut open()?, &request, edit)?,
         _ => return Err(format!("{call} isn't a call this program knows").into()),
     };
     println!("{answer}");
@@ -322,6 +323,72 @@ fn drop_item(transaction: &Transaction, request: &Value) -> Answer {
     }
     transaction.execute("DELETE FROM backlog WHERE id = ?1", [item["id"].as_i64()])?;
     Ok(json!({}))
+}
+
+/// Change the named fields of one open item or epic and leave the rest. `was` holds the text
+/// the user saw, and nothing is saved when that isn't the text in the database anymore.
+fn edit(transaction: &Transaction, request: &Value) -> Answer {
+    let project = find_project(transaction, request)?.map(|(id, _)| id);
+    let kind = request["kind"].as_str().unwrap_or_default();
+    let mut row = find_open(transaction, project, kind, &request["id"])?;
+    let mut seen = request["was"].as_object().into_iter().flatten();
+    if seen.any(|(field, was)| row[field] != *was) {
+        return Ok(json!({"is_stale": true}));
+    }
+    let initiative = row["initiative"].clone();
+    for (field, value) in request["fields"].as_object().into_iter().flatten() {
+        row[field] = value.clone();
+    }
+    title_of(&row).ok_or_else(|| format!("an {kind} needs a title"))?;
+    if kind == "item" {
+        // It comes out of the list as an object, so a number is a new one.
+        if row["epic"].is_number() {
+            row["epic"] = find_open(transaction, project, "epic", &row["epic"])?;
+        }
+        transaction.execute(
+            "UPDATE backlog SET epic_id = ?2, type_id = ?3, title = ?4, description = ?5, acceptance_criteria = ?6 WHERE id = ?1",
+            (
+                row["id"].as_i64(),
+                row["epic"]["id"].as_i64(),
+                type_number(transaction, &row["type"])?,
+                row["title"].as_str(),
+                row["description"].as_str(),
+                row["acceptance_criteria"].to_string(),
+            ),
+        )?;
+        return Ok(json!({}));
+    }
+    check_epic(transaction, &row)?;
+    if row["initiative"] != initiative {
+        // Repeating an edit that made an initiative mustn't make a second one.
+        let is_same = find_open(transaction, project, "initiative", &initiative).is_ok_and(|now| {
+            ["title", "description"]
+                .iter()
+                .all(|field| now[field] == row["initiative"][field])
+        });
+        row["initiative"] = if is_same {
+            initiative
+        } else {
+            let project_id = project.ok_or("this folder has no project")?;
+            json!(find_or_make_initiative(
+                transaction,
+                project_id,
+                &row["initiative"]
+            )?)
+        };
+    }
+    transaction.execute(
+        "UPDATE epic SET initiative_id = ?2, title = ?3, description = ?4, catch_all = ?5, review_date = ?6 WHERE id = ?1",
+        (
+            row["id"].as_i64(),
+            row["initiative"].as_i64(),
+            row["title"].as_str(),
+            row["description"].as_str(),
+            row["catch_all"].as_bool(),
+            row["review_date"].as_str(),
+        ),
+    )?;
+    Ok(json!({"initiative": row["initiative"]}))
 }
 
 fn type_number(transaction: &Transaction, name: &Value) -> Result<i64, Box<dyn Error>> {

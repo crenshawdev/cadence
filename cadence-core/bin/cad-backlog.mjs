@@ -6,7 +6,7 @@
 
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { EPIC_NAMES, NO_SETUP, NUMBER, database, epicLines, epicOf, epicQuestions, isSetupName, main, openOne, programOf, readFlags, refuse, setUp, settle, stillOpen, whichOf } from './cad-agile.mjs';
+import { DONE, EDIT_NAMES, EPIC_NAMES, NO_SETUP, NUMBER, database, edit, epicLines, epicOf, epicQuestions, isSetupName, main, notEdited, openOne, programOf, readEdit, readFlags, refuse, setUp, settle, stillOpen, whichOf } from './cad-agile.mjs';
 
 /** @typedef {import('./cad-agile.mjs').Row} Row */
 /** @typedef {import('./cad-agile.mjs').Round} Round */
@@ -28,9 +28,11 @@ const ITEM_NAMES = [ITEM_QUESTION, TYPE_QUESTION, EPIC_QUESTION].map((q) => q.na
 
 const FLAGS = { '--story': null, '--bug': null, '--spike': null, '--epic': NUMBER };
 
+const flagOf = (/** @type {string} */ type) => `--${type.toLowerCase()}`;
+
 /** What an item's flags say about its type and epic. @param {Record<string, string[]>} found */
 const readItemFlags = (found) => settle({
-  Type: TYPE_QUESTION.choices.filter((type) => found[`--${type.toLowerCase()}`]),
+  Type: TYPE_QUESTION.choices.filter((type) => found[flagOf(type)]),
   Epic: found['--epic'] ?? [],
 });
 
@@ -39,6 +41,8 @@ const epicQuestion = ({ answers, doubts }, epics) => (epics.length === 1 && !ans
 
 /** @param {Record<string, string>} answers @param {Row[]} epics */
 const epicFrom = (answers, epics) => (answers.Epic ? epics.find(({ id }) => String(id) === answers.Epic) : epics[0]);
+
+const typeLine = (/** @type {Record<string, string>} */ answers) => `Saved Type: ${answers.Type}`;
 
 /** @param {Record<string, string>} answers @param {Row} epic */
 const epicLine = (answers, { id, title }) => `Saved Epic: ${id}, ${title}${answers.Epic ? '' : ' (the only open one)'}`;
@@ -73,7 +77,7 @@ async function add(dir, { line, given = {}, looked }, lookUp) {
     item: added.item,
     saved: [
       `Saved item ${added.item}: ${answers.Item}`,
-      `Saved Type: ${answers.Type}`,
+      typeLine(answers),
       ...(epic ? [epicLine(answers, epic)] : epicLines(answers, added, initiatives)),
     ],
   };
@@ -85,8 +89,6 @@ async function add(dir, { line, given = {}, looked }, lookUp) {
 const itemLine = ({ id, type, title, epic }) => `${id}  ${type}  ${title}  ${epic.id} ${epic.title}`.replaceAll(/[\r\n]+/g, ' ');
 
 const EMPTY = 'The backlog is empty. /cad-backlog add and your line adds an item.';
-
-const DONE = { setup: NO_SETUP, title: '', questions: [], isDone: true };
 
 /** @param {string} _ @param {Asked} asked @returns {Promise<Round>} */
 const show = async (_, { looked: { items } }) => ({ ...DONE, saved: [], text: items.map(itemLine).join('\n') || EMPTY, items });
@@ -120,6 +122,35 @@ async function drop(dir, { id, given = {}, looked: { items } }) {
   return { ...DONE, saved: [`Dropped item ${id}, "${title}"`], items: database('look', dir).items };
 }
 
+// --- edit ---
+
+/** @type {import('./cad-agile.mjs').Kind} */
+const ITEM = {
+  kind: 'item',
+  list: 'items',
+  flags: FLAGS,
+  texts: ['title', 'description', 'acceptance_criteria'],
+  change(found, row, given, { epics }) {
+    const { answers: flagged, doubts } = readItemFlags(found);
+    const answers = { ...flagged, ...given };
+    const hasType = TYPE_QUESTION.choices.some((type) => found[flagOf(type)]);
+    const questions = stillOpen([
+      ...(hasType ? [TYPE_QUESTION] : []),
+      ...(found['--epic'] ? epicQuestion({ answers, doubts }, epics) : []),
+    ], answers, doubts);
+    const isOpen = (/** @type {any} */ { name }) => questions.some((question) => question.name === name);
+    const type = hasType && !isOpen(TYPE_QUESTION) ? answers.Type.toLowerCase() : row.type;
+    const epic = found['--epic'] && !isOpen(EPIC_QUESTION) ? epicFrom(answers, epics) : row.epic;
+    const isNewType = type !== row.type;
+    const isNewEpic = epic.id !== row.epic.id;
+    return {
+      questions,
+      fields: { ...(isNewType ? { type } : {}), ...(isNewEpic ? { epic: epic.id } : {}) },
+      lines: () => [...(isNewType ? [typeLine(answers)] : []), ...(isNewEpic ? [epicLine(answers, epic)] : [])],
+    };
+  },
+};
+
 // --- the line ---
 
 const LINES = `Nothing was changed. These lines work:
@@ -129,7 +160,8 @@ const LINES = `Nothing was changed. These lines work:
 /cad-backlog 12 to 5
 /cad-backlog 12 before 9
 /cad-backlog 12 after 9
-/cad-backlog drop 12`;
+/cad-backlog drop 12
+/cad-backlog edit 12 --bug --epic 3 and what should change, in your own words`;
 
 const ADD = /^\s*add(?!\S)([^]*)$/;
 
@@ -138,6 +170,8 @@ function read(typed) {
   // an item keeps its words exactly as typed, so this one is read before the spaces go
   const added = ADD.exec(typed);
   if (added) return { does: add, line: added[1] };
+  const change = readEdit(typed);
+  if (change) return { does: (dir, asked) => edit(ITEM, dir, asked), ...change };
   const line = typed.trim().replaceAll(/\s+/g, ' ');
   if (line === '') return { does: show };
   const [, id, place, side, other] = /^(\d+) (?:to (top|\d+)|(before|after) (\d+))$/.exec(line) ?? [];
@@ -149,12 +183,14 @@ function read(typed) {
 
 /** @param {string} typed @param {Row} [looked] */
 function unsaved(typed, looked) {
+  const change = readEdit(typed);
+  if (change) return notEdited(ITEM, change.line);
   if (!ADD.test(typed)) return 'no change was saved';
   return looked && !looked.epics.length ? 'no epic or item was saved' : 'no item was saved';
 }
 
 export const run = programOf({
-  names: [...EPIC_NAMES, ...ITEM_NAMES, DROP_QUESTION.name],
+  names: [...EPIC_NAMES, ...ITEM_NAMES, DROP_QUESTION.name, ...EDIT_NAMES],
   unsaved,
   async round(dir, asked, lookUp) {
     const { does, ...rest } = read(asked.typed);

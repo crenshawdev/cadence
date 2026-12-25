@@ -1,6 +1,6 @@
 <purpose>
-Passes the questions of `/cad-agile` to the user and their answers back. The program decides
-what to ask, checks every answer and saves it.
+Passes the questions of `/cad-agile` and `/cad-backlog` to the user and their answers back.
+The program decides what to ask, checks every answer and saves it.
 </purpose>
 
 <process>
@@ -12,8 +12,11 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/cad-agile.mjs" box <<'CADENCE'
 CADENCE
 ```
 
-When there's no `AskUserQuestion`, call `print` instead of `box`.
+The program is named after the command: for `/cad-backlog`, call `cad-backlog.mjs`.
 
+- For an edit, call `panel` instead of `box` when the session has `mcp__cadence__ask`. Load
+  that tool by name when the host lists it as deferred.
+- When there's no `AskUserQuestion`, call `print` instead of `box`.
 - `typed` is what the user typed after the command: `$ARGUMENTS`. Leave it out when they
   typed nothing.
 - `answers` holds every answer given so far in this run, each under its question's name, which
@@ -28,13 +31,20 @@ When there's no `AskUserQuestion`, call `print` instead of `box`.
 Show `missing` and `saved` word for word when they hold anything, and add nothing to the
 program's text, here or below. Then:
 
-- When `done` came back, stop. It's saved, and another call could save it a second time.
+- When `done` came back, show `text` too when there is one, and stop. It's saved, and another
+  call could save it a second time.
+- When `write` came back, write the new text yourself: `write.words` is what the user wants,
+  and `write.now` holds the texts as they are. Change only what they asked for. Call again with
+  `"text": {"title": "..."}` beside `typed` and `answers`, holding only the fields you
+  changed, each one whole. `acceptance_criteria` is a list with one text for each.
+- When `ask` came back, give it to `mcp__cadence__ask` unchanged. When that says to use
+  `AskUserQuestion`, make the same call with `box`.
 - Give each of `calls` to `AskUserQuestion` unchanged.
 - When `text` holds anything, show it word for word, last, and end the turn. The user's next
   message holds the answers.
 
-Then make the call again, with the new answers added to the earlier ones. Never make up an
-answer.
+Then make the call again, with the new answers added to the earlier ones. When `hash` came
+back, send it unchanged with the same `text`. Never make up an answer.
 
 On `ok:false`, correct the JSON and call again when `reason` is `bad-answers`. Otherwise show
 `detail` and `hint` and stop.

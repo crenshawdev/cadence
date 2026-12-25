@@ -9,6 +9,7 @@
 'use strict';
 
 import { execFile, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -376,34 +377,44 @@ export function stillOpen(questions, answers, doubts = {}) {
   });
 }
 
+/** None, the number of one, or a new one to make. @param {Record<string, string>} answers */
+const initiativeOf = (answers) => ({
+  [HAVE_ONE]: Number(answers['Which one']),
+  [NEW_ONE]: { title: answers['New title'], description: answers['New purpose'] },
+}[answers.Initiative] ?? null);
+
 /** What the database gets for a new epic. @param {Record<string, string>} answers */
 export function epicOf(answers) {
-  const chosen = { [HAVE_ONE]: Number(answers['Which one']), [NEW_ONE]: { title: answers['New title'], description: answers['New purpose'] } };
   const isCatchAll = answers['Catch-all'] === 'Yes';
   return {
     title: answers.Title,
     description: answers.Description,
     catch_all: isCatchAll,
     review_date: isCatchAll ? answers['Review date'] : null,
-    initiative: chosen[answers.Initiative] ?? null,
+    initiative: initiativeOf(answers),
   };
 }
 
 const orEmpty = (/** @type {string} */ text) => (text.trim() ? text : 'left empty');
 
-/** What was saved with a new epic. @param {Record<string, string>} answers @param {{ epic: number, initiative: number | null }} added @param {Row[]} initiatives */
-export function epicLines(answers, { epic, initiative }, initiatives) {
-  const name = initiatives.find(({ id }) => id === initiative)?.title ?? answers['New title'];
+/** @param {Record<string, string>} answers @param {number | null} id @param {Row[]} initiatives */
+function initiativeLines(answers, id, initiatives) {
+  const name = initiatives.find((initiative) => initiative.id === id)?.title ?? answers['New title'];
   const isNew = answers.Initiative === NEW_ONE;
   return [
-    `Saved epic ${epic}: ${answers.Title}`,
-    `Saved Description: ${orEmpty(answers.Description)}`,
-    `Saved Catch-all: ${answers['Catch-all']}`,
-    ...(answers['Catch-all'] === 'Yes' ? [`Saved Review date: ${answers['Review date']}`] : []),
-    `Saved Initiative: ${initiative ? `${initiative}, ${name}${isNew ? ' (new)' : ''}` : 'None'}`,
+    `Saved Initiative: ${id ? `${id}, ${name}${isNew ? ' (new)' : ''}` : 'None'}`,
     ...(isNew ? [`Saved New purpose: ${orEmpty(answers['New purpose'])}`] : []),
   ];
 }
+
+/** What was saved with a new epic. @param {Record<string, string>} answers @param {{ epic: number, initiative: number | null }} added @param {Row[]} initiatives */
+export const epicLines = (answers, { epic, initiative }, initiatives) => [
+  `Saved epic ${epic}: ${answers.Title}`,
+  `Saved Description: ${orEmpty(answers.Description)}`,
+  `Saved Catch-all: ${answers['Catch-all']}`,
+  ...(answers['Catch-all'] === 'Yes' ? [`Saved Review date: ${answers['Review date']}`] : []),
+  ...initiativeLines(answers, initiative, initiatives),
+];
 
 // --- what comes in ---
 
@@ -424,7 +435,7 @@ function joinParts(name, parts) {
 }
 
 const OPTIONAL = ['Description', 'New purpose'];
-const AS_TYPED = [...OPTIONAL, 'Title', 'New title', 'Item'];
+const AS_TYPED = [...OPTIONAL, 'Title', 'New title', 'Item', 'Change'];
 
 /** The answers given so far, without the blank ones that aren't answers. @param {any} answers @param {string[]} names the command's own questions @returns {Record<string, string>} */
 function readAnswers(answers, names) {
@@ -562,23 +573,166 @@ export const NO_SETUP = { isBegun: true, questions: [], missing: '', saved: [] }
  * @typedef {{ setup: typeof NO_SETUP, title: string, questions: any[], saved: string[], isDone: boolean, [told: string]: any }} Round */
 
 /** What a command brings to its round: the line, the answers so far if there are any, and what the database holds.
- * @typedef {{ typed: string, given?: Record<string, string>, looked: Row }} Asked */
+ * An edit can also bring the new text Claude wrote and the hash that came with the question about it.
+ * @typedef {{ typed: string, given?: Record<string, string>, looked: Row, text?: any, hash?: any }} Asked */
 
 /** @typedef {{ names: string[], unsaved: (typed: string, looked?: Row) => string, round: (dir: string, asked: Asked, lookUp: LookUp) => Promise<Round> }} Command */
 
-/** @type {Command} */
-const ADD_EPIC = {
-  names: EPIC_NAMES,
-  unsaved: () => 'no epic was saved',
-  async round(dir, { typed, given, looked }, lookUp) {
-    const setup = await setUp(dir, looked, given, lookUp);
-    const all = { ...(typed.trim() ? { Title: typed } : {}), ...given };
-    const questions = stillOpen(epicQuestions(all, looked.initiatives), all);
-    const isDone = !setup.questions.length && !questions.length;
-    const added = isDone ? database('add-epic', dir, { epic: epicOf(all) }) : null;
-    return { setup, title: 'Add an epic', questions, isDone, saved: added ? epicLines(all, added, looked.initiatives) : [], ...(added ? { epic: added.epic } : {}) };
+/** The parts of a round that asks nothing and has nothing left to do. */
+export const DONE = { setup: NO_SETUP, title: '', questions: [], isDone: true };
+
+/** @param {string} dir @param {Asked} asked @param {LookUp} lookUp @returns {Promise<Round>} */
+async function addEpic(dir, { typed, given, looked }, lookUp) {
+  const setup = await setUp(dir, looked, given, lookUp);
+  const all = { ...(typed.trim() ? { Title: typed } : {}), ...given };
+  const questions = stillOpen(epicQuestions(all, looked.initiatives), all);
+  const isDone = !setup.questions.length && !questions.length;
+  const added = isDone ? database('add-epic', dir, { epic: epicOf(all) }) : null;
+  return { setup, title: 'Add an epic', questions, isDone, saved: added ? epicLines(all, added, looked.initiatives) : [], ...(added ? { epic: added.epic } : {}) };
+}
+
+// --- edit ---
+
+/** What a line's flags change: what they still have to ask, the fields that are ready, and the lines that say so once they're saved.
+ * @typedef {{ questions: any[], fields: Record<string, any>, lines: (answer: any) => string[] }} Change */
+
+/** What edit has to know about items or epics: where they are in the database's answer, their flags, and the texts Claude may write.
+ * @typedef {{ kind: string, list: string, flags: Record<string, RegExp | null>, texts: string[],
+ *   change: (found: Record<string, string[]>, row: Row, given: Record<string, string>, looked: Row) => Change }} Kind */
+
+const INITIATIVE_NAMES = ['Initiative', WHICH_QUESTION.name, ...NEW_QUESTIONS.map((q) => q.name)];
+
+/** @type {Kind} */
+const EPIC = {
+  kind: 'epic',
+  list: 'epics',
+  flags: { '--initiative': /^\s+(\d+|none)(?!\S)/, '--catch-all': /^\s+(yes|no)(?!\S)/, '--review': /^\s+(\d[\d-]*|none)(?!\S)/ },
+  texts: ['title', 'description'],
+  change(found, row, given, { initiatives }) {
+    const { answers: said, doubts } = settle({ Initiative: found['--initiative'] ?? [], 'Catch-all': found['--catch-all'] ?? [], 'Review date': found['--review'] ?? [] });
+    const { Initiative: initiative, 'Catch-all': catchAll, 'Review date': review } = said;
+    if (initiative && initiative !== 'none' && !initiatives.length) doubts.Initiative = `"${initiative}" isn't the number of an open initiative of this project.`;
+    const answers = {
+      ...(initiative === 'none' ? { Initiative: 'None' } : initiative && initiatives.length ? { Initiative: HAVE_ONE, 'Which one': initiative } : {}),
+      ...(catchAll ? { 'Catch-all': catchAll === 'yes' ? 'Yes' : 'No' } : {}),
+      ...(review && review !== 'none' ? { 'Review date': review } : {}),
+      ...given,
+    };
+    const isCatchAll = found['--catch-all'] && answers['Catch-all'] ? answers['Catch-all'] === 'Yes' : row.catch_all;
+    const date = answers['Review date'] ?? (review === 'none' ? null : found['--review'] ? undefined : row.review_date);
+    if (isCatchAll) doubts['Review date'] ??= 'A catch-all epic needs a review date.';
+
+    const asked = [
+      ...(found['--catch-all'] ? ['Catch-all'] : []),
+      ...(date !== null && (found['--review'] || date !== row.review_date) || (isCatchAll && !date) ? ['Review date'] : []),
+      ...(found['--initiative'] ? INITIATIVE_NAMES : []),
+    ];
+    // a yes brings in the question for the review date, which is there to be asked with any epic
+    const possible = epicQuestions({ ...answers, 'Catch-all': 'Yes' }, initiatives).filter(({ name }) => asked.includes(name));
+    const questions = stillOpen(possible, answers, doubts);
+    const isReady = (/** @type {string[]} */ ...names) => !questions.some(({ name }) => names.includes(name));
+    const canSwitch = found['--catch-all'] && isReady('Catch-all', ...(isCatchAll ? ['Review date'] : [])) && isCatchAll !== row.catch_all;
+    const hasNewDate = isReady('Review date') && date !== row.review_date;
+    const isNewInitiative = found['--initiative'] && isReady(...INITIATIVE_NAMES) && initiativeOf(answers) !== row.initiative;
+    return {
+      questions,
+      fields: {
+        ...(canSwitch ? { catch_all: isCatchAll } : {}),
+        ...(hasNewDate ? { review_date: date } : {}),
+        ...(isNewInitiative ? { initiative: initiativeOf(answers) } : {}),
+      },
+      lines: ({ initiative: id }) => [
+        ...(canSwitch ? [`Saved Catch-all: ${answers['Catch-all']}`] : []),
+        ...(hasNewDate ? [`Saved Review date: ${date ?? 'None'}`] : []),
+        // the database keeps the one it made when the same edit comes again
+        ...(isNewInitiative && id !== row.initiative ? initiativeLines(answers, id, initiatives) : []),
+      ],
+    };
   },
 };
+
+const CHANGE_QUESTION = { name: 'Change', ask: 'What should change? Say it in your own words.', required: true };
+const SAVE_QUESTION = { name: 'Save this', ask: 'Save this?', choices: ['Yes', 'No'], reasons: "It's what you asked for, in Claude's words.", downside: 'The old text is gone.' };
+export const EDIT_NAMES = [CHANGE_QUESTION.name, SAVE_QUESTION.name];
+
+/** The number and the rest of a line that starts with edit and a number. @param {string} typed */
+export function readEdit(typed) {
+  const [, id, line] = /^\s*edit\s+(\d+)(?!\S)([^]*)$/.exec(typed) ?? [];
+  return id ? { id: Number(id), line } : null;
+}
+
+/** An edit's flags, and its words when it's Claude who has to go on: with words to act on, or with nothing after the number. @param {Kind} kind @param {string} line */
+function readChange(kind, line) {
+  const { found, words } = readFlags(line, kind.flags);
+  return { found, words, needsText: Boolean(words) || !Object.keys(found).length };
+}
+
+/** @param {Kind} kind @param {string} line */
+export const notEdited = (kind, line) => (readChange(kind, line).needsText ? 'no new text was saved' : 'no change was saved');
+
+const textOf = (/** @type {any} */ value) => (Array.isArray(value) ? value.map(({ text }) => text) : value);
+const shown = (/** @type {any} */ text) => (Array.isArray(text) ? text.map((line) => `- ${line}`).join('\n') : text) || 'empty';
+const labelOf = (/** @type {string} */ field) => field[0].toUpperCase() + field.slice(1).replace('_', ' ');
+
+/** The new text Claude wrote, once it's usable. @param {any} text @param {string[]} fields @returns {Record<string, any>} */
+function readText(text, fields) {
+  const refuseText = (/** @type {string} */ detail) => refuse('bad-answers', detail, 'correct the new text, then try again');
+  if (!isPlainObject(text)) refuseText("the new text isn't a JSON object");
+  for (const [field, value] of Object.entries(text)) {
+    if (!fields.includes(field)) refuseText(`"${field}" isn't one of ${fields.join(', ')}`);
+    const isList = field === 'acceptance_criteria';
+    const lines = isList ? value : [value];
+    if (!Array.isArray(lines) || !lines.every((line) => typeof line === 'string')) refuseText(`${field} isn't ${isList ? 'a list of texts' : 'text'}`);
+    if (field !== 'description' && !lines.every((line) => line.trim() && !/[\r\n]/.test(line))) refuseText(`${field} can't have an empty text or a line break`);
+  }
+  return text;
+}
+
+/** Change one item or epic: its flags at once, and its text once the user said yes to it. @param {Kind} kind @param {string} dir @param {Asked & { id: number, line: string }} asked @returns {Promise<Round>} */
+export async function edit(kind, dir, asked) {
+  const { id, line, given = {}, looked, text, hash } = asked;
+  const row = openOne(looked[kind.list], id, kind.kind);
+  const name = `${kind.kind} ${id}, "${row.title}"`;
+  const { found, words, needsText } = readChange(kind, line);
+  const round = { ...DONE, title: `Edit ${kind.kind} ${id}` };
+  const now = Object.fromEntries(kind.texts.map((field) => [field, textOf(row[field])]));
+
+  // the flags were saved before Claude wrote anything, and another session may have changed them since
+  if (text === undefined) {
+    const { questions, fields, lines } = kind.change(found, row, given, looked);
+    const changed = Object.keys(fields).length ? lines(database('edit', dir, { kind: kind.kind, id, fields })) : [];
+    const saved = changed.length ? [`Changed ${name}`, ...changed] : [];
+    const wish = given.Change ?? words;
+    const open = questions.length || !needsText || wish ? questions : [CHANGE_QUESTION];
+    if (open.length) return { ...round, questions: open, isDone: false, saved };
+    if (needsText) return { ...round, isDone: false, saved, write: { words: wish, now } };
+    return { ...round, saved: saved.length ? saved : [`Nothing to change: ${name}, is already like that`] };
+  }
+
+  const next = readText(text, kind.texts);
+  const fields = kind.texts.filter((field) => next[field] !== undefined && JSON.stringify(next[field]) !== JSON.stringify(now[field]));
+  if (!fields.length) return { ...round, saved: [`Nothing to change: ${name}, already has this text`] };
+  // an answer only counts for the two versions it was given for
+  const seen = createHash('sha256').update(JSON.stringify([kind.kind, id, fields.map((field) => [field, now[field], next[field]])])).digest('hex').slice(0, 12);
+  const answer = hash === seen ? given[SAVE_QUESTION.name] : undefined;
+  if (answer === undefined) {
+    const versions = fields.map((field) => `${labelOf(field)}, old:\n\n${shown(now[field])}\n\n${labelOf(field)}, new:\n\n${shown(next[field])}`).join('\n\n');
+    return { ...round, questions: [{ ...SAVE_QUESTION, versions }], isDone: false, saved: [], hash: seen };
+  }
+  if (/^no$/i.test(answer)) return { ...round, saved: [`The text of ${name}, stays as it was`] };
+  if (!/^yes$/i.test(answer)) return { ...round, isDone: false, saved: [], write: { words: answer, now } };
+
+  const isMet = (/** @type {string} */ criterion) => row.acceptance_criteria.some((/** @type {any} */ old) => old.text === criterion && old.met);
+  const valueOf = (/** @type {any} */ value) => (Array.isArray(value) ? value.map((criterion) => ({ text: criterion, met: isMet(criterion) })) : value);
+  const { is_stale } = database('edit', dir, {
+    kind: kind.kind,
+    id,
+    fields: Object.fromEntries(fields.map((field) => [field, valueOf(next[field])])),
+    was: Object.fromEntries(fields.map((field) => [field, row[field]])),
+  });
+  if (is_stale) return edit(kind, dir, { ...asked, looked: database('look', dir) });
+  return { ...round, saved: [`Changed ${name}`, ...fields.map((field) => `Saved ${labelOf(field)}`)] };
+}
 
 // --- what goes out ---
 
@@ -598,11 +752,14 @@ function choicesOf({ choices = [], several, recommended = several ? [] : choices
 /** @param {any} question */
 const why = ({ reasons, downside }) => [reasons, downside && `Downside: ${downside}`].filter(Boolean).join('\n\n');
 
+/** The panel and the question box show only the reasons above the choices, so the old and new text goes in with them. @param {any} question */
+const withVersions = ({ versions, ...question }) => (versions ? { ...question, reasons: `${versions}\n\n${question.reasons}` } : question);
+
 /** One question in full. @param {any} question */
 function printed(question) {
   const isOptional = !question.choices && !question.required;
   const ask = `${question.name}: ${question.ask}${question.several ? ' You can pick more than one.' : ''}${isOptional ? ' You can leave this one empty.' : ''}`;
-  return [ask, choicesOf(question).map((choice) => `- ${choice}`).join('\n'), why(question)].filter(Boolean).join('\n\n');
+  return [ask, question.versions, choicesOf(question).map((choice) => `- ${choice}`).join('\n'), why(question)].filter(Boolean).join('\n\n');
 }
 
 const MOST = 4; // options in one question, and questions in one AskUserQuestion call
@@ -627,11 +784,11 @@ const SHAPES = {
   panel: (round) => {
     const questions = asksOf(round);
     const title = questions === round.setup.questions ? 'Set up this project' : round.title;
-    return { ask: questions.length ? { title, questions } : null, unsaved: round.unsaved, items: round.items, ...toldOf(round) };
+    return { ask: questions.length ? { title, questions: questions.map(withVersions) } : null, unsaved: round.unsaved, items: round.items, ...toldOf(round) };
   },
   box: (round) => {
     const calls = [];
-    for (const parts of asksOf(round).filter((q) => q.choices).map(boxed)) {
+    for (const parts of asksOf(round).filter((q) => q.choices).map(withVersions).map(boxed)) {
       if (!calls.length || calls.at(-1).questions.length + parts.length > MOST) calls.push({ questions: [] });
       calls.at(-1).questions.push(...parts);
     }
@@ -645,14 +802,14 @@ const SHAPES = {
 
 /** One round of a command. It remembers nothing, so what was typed and every answer so far come in each time.
  * @param {Command} command @returns {(call: string, dir: string, request: Record<string, any>, lookUp?: LookUp) => Promise<Record<string, any>>} */
-export const programOf = (command) => async (call, dir, { typed = '', answers }, lookUp = (from) => askProviders(from, 'detect-models')) => {
+export const programOf = (command) => async (call, dir, { typed = '', answers, text, hash }, lookUp = (from) => askProviders(from, 'detect-models')) => {
   if (typeof typed !== 'string') refuse('bad-answers', "what was typed isn't text", 'give it as text, then try again; nothing was saved');
   let unsaved = command.unsaved(typed);
   try {
     const given = answers === undefined ? undefined : readAnswers(answers, command.names);
     const looked = database('look', dir);
     unsaved = command.unsaved(typed, looked);
-    return SHAPES[call]({ ...await command.round(dir, { typed, given, looked }, lookUp), unsaved });
+    return SHAPES[call]({ ...await command.round(dir, { typed, given, looked, text, hash }, lookUp), unsaved });
   } catch (e) {
     // a line nobody can read has nothing to save
     if (e.refusal && e.refusal.reason !== 'unreadable') e.refusal.hint += `; ${unsaved}`;
@@ -660,7 +817,17 @@ export const programOf = (command) => async (call, dir, { typed = '', answers },
   }
 };
 
-export const run = programOf(ADD_EPIC);
+export const run = programOf({
+  names: [...EPIC_NAMES, ...EDIT_NAMES],
+  unsaved(typed) {
+    const change = readEdit(typed);
+    return change ? notEdited(EPIC, change.line) : 'no epic was saved';
+  },
+  round(dir, asked, lookUp) {
+    const change = readEdit(asked.typed);
+    return change ? edit(EPIC, dir, { ...asked, ...change }) : addEpic(dir, asked, lookUp);
+  },
+});
 
 /** Answer one call on stdout. @param {typeof run} program @param {string} call */
 export async function main(program, call) {
