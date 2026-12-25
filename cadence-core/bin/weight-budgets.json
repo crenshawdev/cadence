@@ -54,7 +54,7 @@
     "cadence-core/templates/PLAN.md": 1244,
     "cadence-core/templates/config.json": 1325,
     "cadence-core/templates/coverage-report-check.mjs": 5462,
-    "cadence-core/workflows/agile.md": 3561,
+    "cadence-core/workflows/agile.md": 3739,
     "cadence-core/workflows/build-check.md": 2604,
     "cadence-core/workflows/build-plan.md": 5024,
     "cadence-core/workflows/build-review.md": 4319,

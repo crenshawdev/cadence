@@ -20,7 +20,9 @@ It writes nothing. Name each reviewer in `failures` and say why it's missing. Sh
 
 <step name="setup">
 When `ask` isn't null, ask it as `references/seam-ask-user.md` says. It is already in the
-shape `mcp__cadence__ask` takes, so pass it on unchanged.
+shape `mcp__cadence__ask` takes, so pass it on unchanged. In a question that takes one pick,
+the first choice is the recommended one: outside the panel, label it as that file says. A
+printed question keeps every choice's words in full.
 
 Then save, also when nothing was asked, because some settings need no question. Give each
 answer under its question's name, word for word and without "(recommended)", and several picks
