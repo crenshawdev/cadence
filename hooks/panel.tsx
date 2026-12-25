@@ -33,6 +33,7 @@ type Asked = Omit<Question, 'choices' | 'recommended' | 'picks' | 'status' | 'an
 
 // The schema can't say these, because they depend on the kind of question.
 const problem = (q: Asked) => {
+  if (q.none && !q.choices?.includes(q.none)) return 'names a none choice that is missing from its choices'
   if (!q.choices?.length) return ''
   const most = q.several ? 10 : 4
   if (q.choices.length < 2 || q.choices.length > most) return 'needs two to ' + most + ' choices'
