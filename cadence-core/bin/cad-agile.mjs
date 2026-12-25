@@ -4,7 +4,8 @@
 // Usage: cad-agile.mjs panel   one round of the command, its questions in the panel's shape
 //        cad-agile.mjs box     the same, ready for AskUserQuestion
 //        cad-agile.mjs print   the same, as finished text
-// Each reads one JSON object on stdin: the title typed after the command and every answer so far. An answer saves.
+// Each reads one JSON object on stdin: what was typed after the command and every answer so far. An answer saves.
+// cad-backlog.mjs shares everything exported here.
 'use strict';
 
 import { execFile, spawnSync } from 'node:child_process';
@@ -24,7 +25,7 @@ const DATABASE = join(HERE, '..', '..', 'database');
 const PROGRAM = join(DATABASE, 'target', 'release', process.platform === 'win32' ? 'cadence-database.exe' : 'cadence-database');
 
 /** @param {string} reason @param {string} detail @param {string} hint @returns {never} */
-function refuse(reason, detail, hint) {
+export function refuse(reason, detail, hint) {
   throw Object.assign(new Error(detail), { refusal: { ok: false, reason, detail, hint } });
 }
 
@@ -41,7 +42,7 @@ function placeOf(folder) {
 const upFrom = (dir) => (dirname(dir) === dir ? [dir] : [dir, ...upFrom(dirname(dir))]);
 
 /** @param {string} call @param {string} dir @param {Record<string, any>} [request] @returns {any} */
-function database(call, dir, request = {}) {
+export function database(call, dir, request = {}) {
   const here = realpathSync(dir);
   const top = git(here, 'rev-parse', '--show-toplevel');
   const run = spawnSync(PROGRAM, [call], {
@@ -53,10 +54,10 @@ function database(call, dir, request = {}) {
     }),
   });
   if (/** @type {any} */ (run.error)?.code === 'ENOENT') {
-    refuse('no-database-program', `${PROGRAM} isn't there`, `run cargo build --release in ${DATABASE}, then try again; no epic was saved`);
+    refuse('no-database-program', `${PROGRAM} isn't there`, `run cargo build --release in ${DATABASE}, then try again`);
   }
   if (run.status !== 0) {
-    refuse('database', run.error?.message ?? run.stderr.trim().replace(/^cadence-database: /, ''), 'fix what the detail names, then try again; no epic was saved');
+    refuse('database', run.error?.message ?? run.stderr.trim().replace(/^cadence-database: /, ''), 'fix what the detail names, then try again');
   }
   return JSON.parse(run.stdout);
 }
@@ -300,7 +301,12 @@ const HAVE_ONE = 'One you already have';
 const NEW_ONE = 'A new one';
 
 const TITLE_QUESTION = { name: 'Title', ask: 'What is this epic called?', required: true };
-const DATE_QUESTION = { name: 'Review date', ask: 'When should this epic be reviewed? Write the date like 2026-12-24.', required: true };
+const DATE_QUESTION = {
+  name: 'Review date',
+  ask: 'When should this epic be reviewed? Write the date like 2026-12-24.',
+  required: true,
+  whyNot: (/** @type {string} */ answer) => (isRealDate(answer) ? '' : `"${answer}" isn't a real date like 2026-12-24.`),
+};
 const WHICH_QUESTION = { name: 'Which one', ask: 'Which initiative? Type its number.', required: true };
 const EPIC_QUESTIONS = [
   { name: 'Description', ask: 'What should this epic achieve?' },
@@ -323,22 +329,26 @@ const NEW_QUESTIONS = [
   { name: 'New title', ask: 'What is this initiative called?', required: true },
   { name: 'New purpose', ask: 'What is this initiative for?' },
 ];
-const EPIC_NAMES = [TITLE_QUESTION, ...EPIC_QUESTIONS, DATE_QUESTION, WHICH_QUESTION, ...NEW_QUESTIONS].map((q) => q.name);
+export const EPIC_NAMES = [TITLE_QUESTION, ...EPIC_QUESTIONS, DATE_QUESTION, WHICH_QUESTION, ...NEW_QUESTIONS].map((q) => q.name);
 
-/** @typedef {{ id: number, title: string }} Initiative */
+/** An initiative, an epic or an item, as the database gives it. @typedef {Record<string, any>} Row */
 
-/** The questions these answers call for. @param {Record<string, string>} answers @param {Initiative[]} initiatives @returns {any[]} */
-function epicQuestions(answers, initiatives) {
+/** A question for the number of one of these, which are listed under it. @param {any} question @param {Row[]} rows @param {string} kind */
+export const whichOf = (question, rows, kind) => ({
+  ...question,
   // the bullet keeps Markdown from renumbering them
-  const list = initiatives.map(({ id, title }) => `- ${id}: ${title}`).join('\n');
-  return [
-    TITLE_QUESTION,
-    ...EPIC_QUESTIONS.map((q) => (initiatives.length || !q.choices ? q : { ...q, choices: q.choices.filter((choice) => choice !== HAVE_ONE) })),
-    ...(answers['Catch-all'] === 'Yes' ? [DATE_QUESTION] : []),
-    ...(answers.Initiative === HAVE_ONE && initiatives.length ? [{ ...WHICH_QUESTION, reasons: list }] : []),
-    ...(answers.Initiative === NEW_ONE ? NEW_QUESTIONS : []),
-  ];
-}
+  reasons: rows.map(({ id, title }) => `- ${id}: ${title}`).join('\n'),
+  whyNot: (/** @type {string} */ answer) => (rows.some(({ id }) => String(id) === answer) ? '' : `"${answer}" isn't the number of an open ${kind} of this project.`),
+});
+
+/** The questions these answers call for. @param {Record<string, string>} answers @param {Row[]} initiatives @returns {any[]} */
+export const epicQuestions = (answers, initiatives) => [
+  TITLE_QUESTION,
+  ...EPIC_QUESTIONS.map((q) => (initiatives.length || !q.choices ? q : { ...q, choices: q.choices.filter((choice) => choice !== HAVE_ONE) })),
+  ...(answers['Catch-all'] === 'Yes' ? [DATE_QUESTION] : []),
+  ...(answers.Initiative === HAVE_ONE && initiatives.length ? [whichOf(WHICH_QUESTION, initiatives, 'initiative')] : []),
+  ...(answers.Initiative === NEW_ONE ? NEW_QUESTIONS : []),
+];
 
 /** @param {string} text */
 function isRealDate(text) {
@@ -347,52 +357,47 @@ function isRealDate(text) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
 }
 
-/** Why an answer can't be used, or nothing when it can. @param {any} question @param {string} answer @param {Initiative[]} initiatives */
-function whyRefused({ name, choices }, answer, initiatives) {
-  if (choices && !choices.includes(answer)) return `"${answer}" isn't one of the choices.`;
-  if (name === DATE_QUESTION.name && !isRealDate(answer)) return `"${answer}" isn't a real date like 2026-12-24.`;
-  if (name === WHICH_QUESTION.name && !initiatives.some(({ id }) => String(id) === answer)) return `"${answer}" isn't the number of an open initiative.`;
-}
-
 /** @param {any} question @param {string} why */
 const askAgain = (question, why) => ({ ...question, reasons: [why, question.reasons].filter(Boolean).join('\n\n') });
 
-/** The epic questions still open. @param {Record<string, string>} answers @param {Initiative[]} initiatives */
-function openEpic(answers, initiatives) {
-  return epicQuestions(answers, initiatives).flatMap((question) => {
-    const answer = answers[question.name];
-    if (answer === undefined) return [question];
-    const why = whyRefused(question, answer, initiatives);
+/** The questions without an answer that can be used. @param {any[]} questions @param {Record<string, string>} answers @param {Record<string, string>} [doubts] why the typed line didn't answer one */
+export function stillOpen(questions, answers, doubts = {}) {
+  return questions.flatMap((question) => {
+    const { name, choices, whyNot } = question;
+    const answer = answers[name];
+    if (answer === undefined) return [doubts[name] ? askAgain(question, doubts[name]) : question];
+    const why = choices && !choices.includes(answer) ? `"${answer}" isn't one of the choices.` : whyNot?.(answer);
     return why ? [askAgain(question, why)] : [];
   });
 }
 
-/** @param {string} dir @param {Record<string, string>} answers @param {Initiative[]} initiatives */
-function saveEpic(dir, answers, initiatives) {
+/** What the database gets for a new epic. @param {Record<string, string>} answers */
+export function epicOf(answers) {
   const chosen = { [HAVE_ONE]: Number(answers['Which one']), [NEW_ONE]: { title: answers['New title'], description: answers['New purpose'] } };
   const isCatchAll = answers['Catch-all'] === 'Yes';
-  const { epic, initiative } = database('add-epic', dir, {
-    epic: {
-      title: answers.Title,
-      description: answers.Description,
-      catch_all: isCatchAll,
-      review_date: isCatchAll ? answers['Review date'] : null,
-      initiative: chosen[answers.Initiative] ?? null,
-    },
-  });
+  return {
+    title: answers.Title,
+    description: answers.Description,
+    catch_all: isCatchAll,
+    review_date: isCatchAll ? answers['Review date'] : null,
+    initiative: chosen[answers.Initiative] ?? null,
+  };
+}
+
+const orEmpty = (/** @type {string} */ text) => (text.trim() ? text : 'left empty');
+
+/** What was saved with a new epic. @param {Record<string, string>} answers @param {{ epic: number, initiative: number | null }} added @param {Row[]} initiatives */
+export function epicLines(answers, { epic, initiative }, initiatives) {
   const name = initiatives.find(({ id }) => id === initiative)?.title ?? answers['New title'];
   const isNew = answers.Initiative === NEW_ONE;
-  return {
-    epic,
-    lines: [
-      `Saved epic ${epic}: ${answers.Title}`,
-      `Saved Description: ${answers.Description.trim() ? answers.Description : 'left empty'}`,
-      `Saved Catch-all: ${answers['Catch-all']}`,
-      ...(isCatchAll ? [`Saved Review date: ${answers['Review date']}`] : []),
-      `Saved Initiative: ${initiative ? `${initiative}, ${name}${isNew ? ' (new)' : ''}` : 'None'}`,
-      ...(isNew ? [`Saved New purpose: ${answers['New purpose'].trim() ? answers['New purpose'] : 'left empty'}`] : []),
-    ],
-  };
+  return [
+    `Saved epic ${epic}: ${answers.Title}`,
+    `Saved Description: ${orEmpty(answers.Description)}`,
+    `Saved Catch-all: ${answers['Catch-all']}`,
+    ...(answers['Catch-all'] === 'Yes' ? [`Saved Review date: ${answers['Review date']}`] : []),
+    `Saved Initiative: ${initiative ? `${initiative}, ${name}${isNew ? ' (new)' : ''}` : 'None'}`,
+    ...(isNew ? [`Saved New purpose: ${orEmpty(answers['New purpose'])}`] : []),
+  ];
 }
 
 // --- what comes in ---
@@ -413,19 +418,18 @@ function joinParts(name, parts) {
   return picks.filter((some) => some.length > 1 || some[0] !== none).flat().join('; ') || none;
 }
 
-
 const OPTIONAL = ['Description', 'New purpose'];
-const AS_TYPED = [...OPTIONAL, 'Title', 'New title'];
+const AS_TYPED = [...OPTIONAL, 'Title', 'New title', 'Item'];
 
-/** The answers given so far, without the blank ones that aren't answers. @param {any} answers @returns {Record<string, string>} */
-function readAnswers(answers) {
-  if (!isPlainObject(answers)) refuse('bad-answers', "the answers aren't a JSON object", "give each one under its question's name, then try again; no epic was saved");
+/** The answers given so far, without the blank ones that aren't answers. @param {any} answers @param {string[]} names the command's own questions @returns {Record<string, string>} */
+function readAnswers(answers, names) {
+  if (!isPlainObject(answers)) refuse('bad-answers', "the answers aren't a JSON object", "give each one under its question's name, then try again");
   const given = {}, parts = {};
   for (const [name, answer] of Object.entries(answers)) {
     const [, part, of] = / (\d)\/(\d)$/.exec(name) ?? [];
     const split = part && Object.keys(SEVERAL).find((whole) => partName(whole, Number(part), Number(of)) === name);
-    if (!split && !Object.hasOwn(READ, name) && !EPIC_NAMES.includes(name)) refuse('bad-answers', `"${name}" isn't one of the questions`, "give each answer under its question's name, then try again; no epic was saved");
-    if (typeof answer !== 'string') refuse('bad-answers', `the answer to "${name}" isn't text`, 'give it as text, then try again; no epic was saved');
+    if (!split && !isSetupName(name) && !names.includes(name)) refuse('bad-answers', `"${name}" isn't one of the questions`, "give each answer under its question's name, then try again");
+    if (typeof answer !== 'string') refuse('bad-answers', `the answer to "${name}" isn't text`, 'give it as text, then try again');
     if (!answer.trim() && !OPTIONAL.includes(name)) continue;
     if (split) (parts[split] ??= Array(Number(of)).fill(''))[Number(part) - 1] = answer;
     else if (Object.hasOwn(SEVERAL, name)) given[name] = joinParts(name, [answer]);
@@ -433,6 +437,37 @@ function readAnswers(answers) {
   }
   for (const [name, all] of Object.entries(parts)) if (all.every(Boolean)) given[name] = joinParts(name, all);
   return given;
+}
+
+export const NUMBER = /^\s+(\d+)(?!\S)/;
+
+/** The flags a line starts with, and the words after them exactly as typed. A flag's value has to look like one, or it's the first of the words.
+ * @param {string} line @param {Record<string, RegExp | null>} flags each flag with what its value looks like, or null when it takes none */
+export function readFlags(line, flags) {
+  /** @type {Record<string, string[]>} */
+  const found = {};
+  for (let rest = line; ;) {
+    const [start, flag] = /^\s*(\S+)/.exec(rest) ?? [];
+    if (!flag || !Object.hasOwn(flags, flag)) return { found, words: rest.trimStart() };
+    rest = rest.slice(start.length);
+    const [taken = '', value = ''] = flags[flag]?.exec(rest) ?? [];
+    (found[flag] ??= []).push(...[value].filter(Boolean));
+    rest = rest.slice(taken.length);
+  }
+}
+
+/** The answers the flags give, and why one gives none. @param {Record<string, string[]>} values the values given for each question */
+export function settle(values) {
+  /** @type {Record<string, string>} */
+  const answers = {};
+  /** @type {Record<string, string>} */
+  const doubts = {};
+  for (const [name, given] of Object.entries(values)) {
+    const different = [...new Set(given)];
+    if (different.length === 1) answers[name] = different[0];
+    if (different.length > 1) doubts[name] = `You gave ${different.join(' and ')}.`;
+  }
+  return { answers, doubts };
 }
 
 // --- one round ---
@@ -477,10 +512,12 @@ async function saveAnswers(dir, settings, answers) {
   return { settings: { ...settings, ...changes }, refused, saved };
 }
 
+export const isSetupName = (/** @type {string} */ name) => Object.hasOwn(READ, name);
+
 /** The setup questions still open, and what's missing. @param {string} dir @param {Record<string, any>} settings @param {Record<string, string>} answers @param {Record<string, string>} refused @param {LookUp} lookUp */
 async function openSetup(dir, settings, answers, refused, lookUp) {
-  // from the first epic answer on, only a refused one is asked again and the rest waits for the next run
-  const isBegun = EPIC_NAMES.some((name) => answers[name] !== undefined);
+  // from the first answer to the command's own questions on, only a refused one is asked again and the rest waits for the next run
+  const isBegun = Object.keys(answers).some((name) => !isSetupName(name));
   const canAsk = (/** @type {string} */ name, /** @type {boolean} */ isOpen) => Object.hasOwn(refused, name) || (isOpen && !isBegun);
   const isUnset = (/** @type {string} */ key) => settings[key] === undefined;
   const address = addressOf(dir);
@@ -507,29 +544,46 @@ async function openSetup(dir, settings, answers, refused, lookUp) {
   };
 }
 
-/** Save what came in, then work out what to ask next. It remembers nothing, so every answer so far comes in each time.
- * @param {string} dir @param {Record<string, any>} request @param {LookUp} lookUp */
-async function nextRound(dir, { title = '', answers }, lookUp) {
-  if (typeof title !== 'string') refuse('bad-answers', "the title isn't text", 'give it as text, then try again; no epic was saved');
-  const given = readAnswers(answers ?? {});
-  const looked = database('look', dir);
-  const { settings, refused, saved } = answers === undefined ? { ...looked, refused: {}, saved: [] } : await saveAnswers(dir, looked.settings, given);
-  const setup = await openSetup(dir, settings, given, refused, lookUp);
-  const all = title.trim() ? { Title: title, ...given } : given;
-  const epic = openEpic(all, looked.initiatives);
-  const done = setup.questions.length || epic.length ? null : saveEpic(dir, all, looked.initiatives);
-  return {
-    setup, epic,
-    told: { missing: setup.missing, saved: [...saved, ...(done?.lines ?? [])].join('\n'), ...(done ? { epic: done.epic } : {}) },
-  };
+/** Save the setup answers, then work out which setup questions are left. @param {string} dir @param {Row} looked @param {Record<string, string> | undefined} given @param {LookUp} lookUp */
+export async function setUp(dir, looked, given, lookUp) {
+  const { settings, refused, saved } = given ? await saveAnswers(dir, looked.settings, given) : { settings: looked.settings, refused: {}, saved: [] };
+  return { ...await openSetup(dir, settings, given ?? {}, refused, lookUp), saved };
 }
+
+/** @type {Awaited<ReturnType<typeof setUp>>} */
+export const NO_SETUP = { isBegun: true, questions: [], missing: '', saved: [] };
+
+/** What one round comes to. Its own questions are asked under the title, and the rest of it goes out as it is.
+ * @typedef {{ setup: typeof NO_SETUP, title: string, questions: any[], saved: string[], isDone: boolean, [told: string]: any }} Round */
+
+/** What a command brings to its round: the line, the answers so far if there are any, and what the database holds.
+ * @typedef {{ typed: string, given?: Record<string, string>, looked: Row }} Asked */
+
+/** @typedef {{ names: string[], unsaved: (typed: string, looked?: Row) => string, round: (dir: string, asked: Asked, lookUp: LookUp) => Promise<Round> }} Command */
+
+/** @type {Command} */
+const ADD_EPIC = {
+  names: EPIC_NAMES,
+  unsaved: () => 'no epic was saved',
+  async round(dir, { typed, given, looked }, lookUp) {
+    const setup = await setUp(dir, looked, given, lookUp);
+    const all = { ...(typed.trim() ? { Title: typed } : {}), ...given };
+    const questions = stillOpen(epicQuestions(all, looked.initiatives), all);
+    const isDone = !setup.questions.length && !questions.length;
+    const added = isDone ? database('add-epic', dir, { epic: epicOf(all) }) : null;
+    return { setup, title: 'Add an epic', questions, isDone, saved: added ? epicLines(all, added, looked.initiatives) : [], ...(added ? { epic: added.epic } : {}) };
+  },
+};
 
 // --- what goes out ---
 
-/** @typedef {Awaited<ReturnType<typeof nextRound>>} Round */
+/** Setup comes first, and once the command's own questions are under way they're asked together. @param {Round} round */
+const asksOf = ({ setup, questions }) => (setup.questions.length && !setup.isBegun ? setup.questions : [...setup.questions, ...questions]);
 
-/** Setup comes first, and once the epic is under way they're asked together. @param {Round} round */
-const asksOf = ({ setup, epic }) => (setup.questions.length && !setup.isBegun ? setup.questions : [...setup.questions, ...epic]);
+/** @param {Round} round */
+function toldOf({ setup, title, questions, saved, isDone, unsaved, ...rest }) {
+  return { missing: setup.missing, saved: [...setup.saved, ...saved].join('\n'), ...(isDone ? { done: true } : {}), ...rest };
+}
 
 /** @param {any} question */
 function choicesOf({ choices = [], several, recommended = several ? [] : choices.slice(0, 1) }) {
@@ -567,8 +621,8 @@ function boxed(question) {
 const SHAPES = {
   panel: (round) => {
     const questions = asksOf(round);
-    const title = questions === round.setup.questions ? 'Set up this project' : 'Add an epic';
-    return { ask: questions.length ? { title, questions } : null, ...round.told };
+    const title = questions === round.setup.questions ? 'Set up this project' : round.title;
+    return { ask: questions.length ? { title, questions } : null, unsaved: round.unsaved, ...toldOf(round) };
   },
   box: (round) => {
     const calls = [];
@@ -576,25 +630,42 @@ const SHAPES = {
       if (!calls.length || calls.at(-1).questions.length + parts.length > MOST) calls.push({ questions: [] });
       calls.at(-1).questions.push(...parts);
     }
-    return { calls, text: asksOf(round).filter((q) => !q.choices).map(printed).join('\n\n'), ...round.told };
+    return { ...toldOf(round), calls, text: asksOf(round).filter((q) => !q.choices).map(printed).join('\n\n') };
   },
-  print: ({ setup, epic, told: { missing, ...told } }) => ({ text: [missing, ...[...setup.questions, ...epic].map(printed)].filter(Boolean).join('\n\n'), ...told }),
+  print: (round) => {
+    const { missing, ...told } = toldOf(round);
+    return { ...told, text: [missing, ...[...round.setup.questions, ...round.questions].map(printed)].filter(Boolean).join('\n\n') };
+  },
 };
 
-/** @param {string} call @param {string} dir @param {Record<string, any>} request @param {LookUp} [lookUp] */
-export async function run(call, dir, request, lookUp = (from) => askProviders(from, 'detect-models')) {
-  return SHAPES[call](await nextRound(dir, request, lookUp));
-}
+/** One round of a command. It remembers nothing, so what was typed and every answer so far come in each time.
+ * @param {Command} command @returns {(call: string, dir: string, request: Record<string, any>, lookUp?: LookUp) => Promise<Record<string, any>>} */
+export const programOf = (command) => async (call, dir, { typed = '', answers }, lookUp = (from) => askProviders(from, 'detect-models')) => {
+  if (typeof typed !== 'string') refuse('bad-answers', "what was typed isn't text", 'give it as text, then try again; nothing was saved');
+  let unsaved = command.unsaved(typed);
+  try {
+    const given = answers === undefined ? undefined : readAnswers(answers, command.names);
+    const looked = database('look', dir);
+    unsaved = command.unsaved(typed, looked);
+    return SHAPES[call]({ ...await command.round(dir, { typed, given, looked }, lookUp), unsaved });
+  } catch (e) {
+    // a line nobody can read has nothing to save
+    if (e.refusal && e.refusal.reason !== 'unreadable') e.refusal.hint += `; ${unsaved}`;
+    throw e;
+  }
+};
 
-/** @param {string} call */
-async function main(call) {
+export const run = programOf(ADD_EPIC);
+
+/** Answer one call on stdout. @param {typeof run} program @param {string} call */
+export async function main(program, call) {
   try {
     if (!Object.hasOwn(SHAPES, call)) return emit({ ok: false, reason: 'usage', detail: `the calls are ${Object.keys(SHAPES).join(', ')}` });
-    emit({ ok: true, ...await run(call, process.cwd(), answersFromStdin()) });
+    emit({ ok: true, ...await program(call, process.cwd(), answersFromStdin()) });
   } catch (e) {
     if (e.refusal) emit(e.refusal);
     else emitCaught(e);
   }
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv[2]);
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main(run, process.argv[2]);

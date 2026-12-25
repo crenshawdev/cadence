@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// @ts-check
+// cad-backlog.mjs - what /cad-backlog looks up and saves in the Cadence 7 database
+// Usage: cad-backlog.mjs panel|box|print   the same calls as cad-agile.mjs, which holds everything both commands share
+'use strict';
+
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { EPIC_NAMES, NO_SETUP, NUMBER, database, epicLines, epicOf, epicQuestions, isSetupName, main, programOf, readFlags, refuse, setUp, settle, stillOpen, whichOf } from './cad-agile.mjs';
+
+/** @typedef {import('./cad-agile.mjs').Row} Row */
+/** @typedef {import('./cad-agile.mjs').Round} Round */
+/** @typedef {import('./cad-agile.mjs').Asked} Asked */
+/** @typedef {import('./cad-agile.mjs').LookUp} LookUp */
+
+// --- item ---
+
+const ITEM_QUESTION = { name: 'Item', ask: "What's the item? One line is enough.", required: true };
+const TYPE_QUESTION = {
+  name: 'Type',
+  ask: 'Is it a story, a bug or a spike?',
+  choices: ['Story', 'Bug', 'Spike'],
+  reasons: 'Most items are stories.',
+  downside: "If it's a bug or a spike, you have to change it later.",
+};
+const EPIC_QUESTION = { name: 'Epic', ask: 'Which epic? Type its number.', required: true };
+const ITEM_NAMES = [ITEM_QUESTION, TYPE_QUESTION, EPIC_QUESTION].map((q) => q.name);
+
+const FLAGS = { '--story': null, '--bug': null, '--spike': null, '--epic': NUMBER };
+
+/** What an item's flags say about its type and epic. @param {Record<string, string[]>} found */
+const readItemFlags = (found) => settle({
+  Type: TYPE_QUESTION.choices.filter((type) => found[`--${type.toLowerCase()}`]),
+  Epic: found['--epic'] ?? [],
+});
+
+/** With one open epic and nothing said about another, the item goes there and there's nothing to ask. @param {{ answers: Record<string, string>, doubts: Record<string, string> }} said @param {Row[]} epics */
+const epicQuestion = ({ answers, doubts }, epics) => (epics.length === 1 && !answers.Epic && !doubts.Epic ? [] : [whichOf(EPIC_QUESTION, epics, 'epic')]);
+
+/** @param {Record<string, string>} answers @param {Row[]} epics */
+const epicFrom = (answers, epics) => (answers.Epic ? epics.find(({ id }) => String(id) === answers.Epic) : epics[0]);
+
+/** @param {Record<string, string>} answers @param {Row} epic */
+const epicLine = (answers, { id, title }) => `Saved Epic: ${id}, ${title}${answers.Epic ? '' : ' (the only open one)'}`;
+
+// --- add ---
+
+const isEpicName = (/** @type {string} */ name) => EPIC_NAMES.includes(name);
+
+/** @param {string} dir @param {Asked & { line: string }} asked @param {LookUp} lookUp @returns {Promise<Round>} */
+async function add(dir, { line, given = {}, looked }, lookUp) {
+  const { found, words } = readFlags(line, FLAGS);
+  const { answers: flagged, doubts } = readItemFlags(found);
+  /** @type {Record<string, string>} */
+  const answers = { ...(words.trim() ? { Item: words } : {}), ...flagged, ...given };
+  const { epics, initiatives } = looked;
+  // answers about a new epic count even when another session has just added one
+  const isNewEpic = !epics.length || Object.keys(given).some(isEpicName);
+  const noEpic = isNewEpic && found['--epic']?.length ? { Title: `${found['--epic'].join(' and ')} isn't an open epic of this project, and it has none yet, so this one is new.` } : {};
+  const setup = !looked.has_project || Object.keys(given).some(isSetupName) ? await setUp(dir, looked, given, lookUp) : NO_SETUP;
+  const questions = [
+    ...(isNewEpic ? stillOpen(epicQuestions(answers, initiatives), answers, noEpic) : []),
+    ...stillOpen([ITEM_QUESTION, TYPE_QUESTION, ...(isNewEpic ? [] : epicQuestion({ answers, doubts }, epics))], answers, doubts),
+  ];
+  const round = { setup, title: isNewEpic ? 'Add an epic and an item' : 'Add an item', questions, isDone: false, saved: [] };
+  if (setup.questions.length || questions.length) return round;
+
+  const epic = isNewEpic ? null : epicFrom(answers, epics);
+  const added = database('add-item', dir, { item: { title: answers.Item, type: answers.Type.toLowerCase(), epic: epic?.id ?? epicOf(answers) } });
+  return {
+    ...round,
+    isDone: true,
+    item: added.item,
+    saved: [
+      `Saved item ${added.item}: ${answers.Item}`,
+      `Saved Type: ${answers.Type}`,
+      ...(epic ? [epicLine(answers, epic)] : epicLines(answers, added, initiatives)),
+    ],
+  };
+}
+
+// --- the line ---
+
+const LINES = '/cad-backlog add and your line adds an item, and --story, --bug, --spike or --epic 3 can go before your line';
+
+/** @param {string} typed */
+function read(typed) {
+  const [, line] = /^\s*add(?!\S)([^]*)$/.exec(typed) ?? [];
+  if (line === undefined) refuse('unreadable', `I can't read "${typed}"`, LINES);
+  return line;
+}
+
+export const run = programOf({
+  names: [...EPIC_NAMES, ...ITEM_NAMES],
+  unsaved: (_, looked) => (looked && !looked.epics.length ? 'no epic or item was saved' : 'no item was saved'),
+  round: (dir, asked, lookUp) => add(dir, { ...asked, line: read(asked.typed) }, lookUp),
+});
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main(run, process.argv[2]);

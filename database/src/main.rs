@@ -24,12 +24,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     let answer = match call.as_str() {
         // Looking saves nothing, so it doesn't make the database either.
         "look" if !folder.join("cadence.db").exists() => {
-            json!({"settings": {}, "initiatives": []})
+            json!({"has_project": false, "settings": {}, "initiatives": [], "epics": [], "items": []})
         }
         "look" => look(&open()?, &request)?,
         "save-settings" => save_settings(&mut open()?, &request)?,
         "add-epic" => add_epic(&mut open()?, &request)?,
-        _ => return Err("the calls are look, save-settings and add-epic".into()),
+        "add-item" => add_item(&mut open()?, &request)?,
+        _ => return Err("the calls are look, save-settings, add-epic and add-item".into()),
     };
     println!("{answer}");
     Ok(())
@@ -98,16 +99,65 @@ fn look(database: &Connection, request: &Value) -> Result<Value, Box<dyn Error>>
         )
         .optional()?;
     let settings: Value = serde_json::from_str(settings.as_deref().unwrap_or("{}"))?;
-    let initiatives = database
-        .prepare(
-            "SELECT i.id, i.title FROM initiative i JOIN state s ON s.id = i.state_id
-             WHERE i.project_id = ?1 AND s.name = 'open' ORDER BY i.id",
-        )?
-        .query_map([project], |row| {
-            Ok(json!({"id": row.get::<_, i64>(0)?, "title": row.get::<_, String>(1)?}))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(json!({"settings": settings, "initiatives": initiatives}))
+    Ok(json!({
+        "has_project": project.is_some(),
+        "settings": settings,
+        "initiatives": open_rows(database, project, "initiative")?,
+        "epics": open_rows(database, project, "epic")?,
+        "items": open_rows(database, project, "item")?,
+    }))
+}
+
+/// The open rows of one kind in a project. Items come in the order of the backlog, top first.
+fn open_rows(
+    database: &Connection,
+    project: Option<i64>,
+    kind: &str,
+) -> Result<Vec<Value>, Box<dyn Error>> {
+    let query = match kind {
+        "initiative" => {
+            "SELECT json_object('id', i.id, 'title', i.title, 'description', i.description)
+             FROM initiative i JOIN state s ON s.id = i.state_id
+             WHERE i.project_id = ?1 AND s.name = 'open' ORDER BY i.id"
+        }
+        "epic" => {
+            "SELECT json_object('id', e.id, 'title', e.title, 'description', e.description,
+               'initiative', e.initiative_id, 'catch_all', json(iif(e.catch_all, 'true', 'false')),
+               'review_date', e.review_date, 'last_looked_at', e.last_looked_at)
+             FROM epic e JOIN state s ON s.id = e.state_id
+             WHERE e.project_id = ?1 AND s.name = 'open' ORDER BY e.id"
+        }
+        "item" => {
+            "SELECT json_object('id', b.id, 'title', b.title, 'description', b.description,
+               'acceptance_criteria', json(b.acceptance_criteria), 'type', t.name,
+               'epic', json_object('id', e.id, 'title', e.title),
+               'has_tasks', json(iif(EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id), 'true', 'false')))
+             FROM backlog b JOIN epic e ON e.id = b.epic_id
+             JOIN type t ON t.id = b.type_id JOIN state s ON s.id = b.state_id
+             WHERE e.project_id = ?1 AND s.name = 'open' ORDER BY b.\"order\", b.id"
+        }
+        _ => return Err(format!("{kind} isn't an initiative, an epic or an item").into()),
+    };
+    let mut query = database.prepare(query)?;
+    let mut rows = query.query([project])?;
+    let mut found = vec![];
+    while let Some(row) = rows.next()? {
+        found.push(serde_json::from_str(&row.get::<_, String>(0)?)?);
+    }
+    Ok(found)
+}
+
+/// Numbers are shared across projects, so one typed here can belong to another.
+fn find_open(
+    database: &Connection,
+    project_id: i64,
+    kind: &str,
+    number: &Value,
+) -> Result<Value, Box<dyn Error>> {
+    open_rows(database, Some(project_id), kind)?
+        .into_iter()
+        .find(|row| row["id"] == *number)
+        .ok_or_else(|| format!("{number} isn't an open {kind} of this project").into())
 }
 
 fn save_settings(database: &mut Connection, request: &Value) -> Result<Value, Box<dyn Error>> {
@@ -122,30 +172,68 @@ fn save_settings(database: &mut Connection, request: &Value) -> Result<Value, Bo
 }
 
 fn add_epic(database: &mut Connection, request: &Value) -> Result<Value, Box<dyn Error>> {
-    let epic = &request["epic"];
-    let title = title_of(epic).ok_or("an epic needs a title")?;
+    let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let project_id = find_or_make_project(&transaction, request)?;
+    let added = insert_epic(&transaction, project_id, &request["epic"])?;
+    transaction.commit()?;
+    Ok(added)
+}
+
+fn insert_epic(
+    transaction: &Transaction,
+    project_id: i64,
+    epic: &Value,
+) -> Result<Value, Box<dyn Error>> {
+    check_epic(transaction, epic)?;
+    let initiative_id = find_or_make_initiative(transaction, project_id, &epic["initiative"])?;
+    transaction.execute(
+        "INSERT INTO epic (project_id, initiative_id, state_id, title, description, catch_all, review_date, last_looked_at)
+         VALUES (?1, ?2, (SELECT id FROM state WHERE name = 'open'), ?3, ?4, ?5, ?6, date('now', 'localtime'))",
+        (
+            project_id,
+            initiative_id,
+            epic["title"].as_str(),
+            epic["description"].as_str().unwrap_or(""),
+            epic["catch_all"].as_bool(),
+            epic["review_date"].as_str(),
+        ),
+    )?;
+    Ok(json!({"epic": transaction.last_insert_rowid(), "initiative": initiative_id}))
+}
+
+fn check_epic(transaction: &Transaction, epic: &Value) -> Result<(), Box<dyn Error>> {
+    title_of(epic).ok_or("an epic needs a title")?;
     let catch_all = epic["catch_all"]
         .as_bool()
         .ok_or("catch_all has to be true or false")?;
     let review_date = &epic["review_date"];
-    if catch_all && review_date.is_null() {
-        return Err("a catch-all epic needs a review date".into());
+    if review_date.is_null() {
+        return if catch_all {
+            Err("a catch-all epic needs a review date".into())
+        } else {
+            Ok(())
+        };
     }
-
-    let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // SQLite rolls 2026-02-30 over to March, so only a real date comes back unchanged.
     let real_date = |date: &str| {
         transaction.query_row("SELECT date(?1) IS ?1", [date], |row| row.get::<_, bool>(0))
     };
-    if !review_date.is_null() && !review_date.as_str().map_or(Ok(false), real_date)? {
+    if !review_date.as_str().map_or(Ok(false), real_date)? {
         return Err(
             format!("the review date {review_date} isn't a real date like 2026-12-24").into(),
         );
     }
+    Ok(())
+}
 
-    let project_id = find_or_make_project(&transaction, request)?;
-    let initiative_id = match &epic["initiative"] {
-        Value::Null => None,
+/// None, the number of an open one, or a new one to make.
+fn find_or_make_initiative(
+    transaction: &Transaction,
+    project_id: i64,
+    initiative: &Value,
+) -> Result<Option<i64>, Box<dyn Error>> {
+    match initiative {
+        Value::Null => Ok(None),
         new @ Value::Object(_) => {
             transaction.execute(
                 "INSERT INTO initiative (project_id, state_id, title, description)
@@ -156,31 +244,47 @@ fn add_epic(database: &mut Connection, request: &Value) -> Result<Value, Box<dyn
                     new["description"].as_str().unwrap_or(""),
                 ),
             )?;
-            Some(transaction.last_insert_rowid())
+            Ok(Some(transaction.last_insert_rowid()))
         }
-        number => {
-            let open: Option<i64> = transaction
-                .query_row(
-                    "SELECT i.id FROM initiative i JOIN state s ON s.id = i.state_id
-                     WHERE i.id = ?1 AND i.project_id = ?2 AND s.name = 'open'",
-                    (number.as_i64(), project_id),
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if open.is_none() {
-                return Err(format!("{number} isn't an open initiative of this project").into());
-            }
-            open
-        }
+        number => Ok(find_open(transaction, project_id, "initiative", number)?["id"].as_i64()),
+    }
+}
+
+/// An item's epic is the number of an open one, or a new one saved with the item.
+fn add_item(database: &mut Connection, request: &Value) -> Result<Value, Box<dyn Error>> {
+    let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let project_id = find_or_make_project(&transaction, request)?;
+    let item = &request["item"];
+    let mut added = match &item["epic"] {
+        new @ Value::Object(_) => insert_epic(&transaction, project_id, new)?,
+        number => json!({"epic": find_open(&transaction, project_id, "epic", number)?["id"]}),
     };
     transaction.execute(
-        "INSERT INTO epic (project_id, initiative_id, state_id, title, description, catch_all, review_date, last_looked_at)
-         VALUES (?1, ?2, (SELECT id FROM state WHERE name = 'open'), ?3, ?4, ?5, ?6, date('now', 'localtime'))",
-        (project_id, initiative_id, title, epic["description"].as_str().unwrap_or(""), catch_all, review_date.as_str()),
+        "INSERT INTO backlog (epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, last_looked_at)
+         VALUES (?1, ?2, (SELECT id FROM state WHERE name = 'open'),
+           (SELECT COALESCE(MAX(b.\"order\"), 0) + 1 FROM backlog b JOIN epic e ON e.id = b.epic_id WHERE e.project_id = ?3),
+           ?4, '', '[]', date('now', 'localtime'))",
+        (
+            added["epic"].as_i64(),
+            type_number(&transaction, &item["type"])?,
+            project_id,
+            title_of(item).ok_or("an item needs a title")?,
+        ),
     )?;
-    let epic_id = transaction.last_insert_rowid();
+    added["item"] = transaction.last_insert_rowid().into();
     transaction.commit()?;
-    Ok(json!({"epic": epic_id, "initiative": initiative_id}))
+    Ok(added)
+}
+
+fn type_number(transaction: &Transaction, name: &Value) -> Result<i64, Box<dyn Error>> {
+    transaction
+        .query_row(
+            "SELECT id FROM type WHERE name = ?1",
+            [name.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| format!("{name} isn't a story, a bug or a spike").into())
 }
 
 fn title_of(item: &Value) -> Option<&str> {

@@ -8,13 +8,13 @@ what to ask, checks every answer and saves it.
 <step name="call">
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/cad-agile.mjs" box <<'CADENCE'
-{"title": "Exports", "answers": {"Tests": "Yes", "Risky 1/3": "None"}}
+{"typed": "Exports", "answers": {"Tests": "Yes", "Risky 1/3": "None"}}
 CADENCE
 ```
 
 When there's no `AskUserQuestion`, call `print` instead of `box`.
 
-- `title` is what the user typed after the command: `$ARGUMENTS`. Leave it out when they
+- `typed` is what the user typed after the command: `$ARGUMENTS`. Leave it out when they
   typed nothing.
 - `answers` holds every answer given so far in this run, each under its question's name, which
   in the question box is the header. Leave `answers` out until there is one, and leave out
@@ -28,7 +28,7 @@ When there's no `AskUserQuestion`, call `print` instead of `box`.
 Show `missing` and `saved` word for word when they hold anything, and add nothing to the
 program's text, here or below. Then:
 
-- When `epic` came back, stop. The epic is saved, and another call would save a second one.
+- When `done` came back, stop. It's saved, and another call could save it a second time.
 - Give each of `calls` to `AskUserQuestion` unchanged.
 - When `text` holds anything, show it word for word, last, and end the turn. The user's next
   message holds the answers.

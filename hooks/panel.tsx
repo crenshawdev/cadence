@@ -24,7 +24,7 @@ let isRemote = false
 let isInText = true
 
 // The run of /cad-agile that has the panel, when code opened it and not the tool.
-type Run = { title: string; answers: Record<string, string>; isRunning: boolean; talk: string }
+type Run = { typed: string; answers: Record<string, string>; isRunning: boolean; talk: string }
 let agile: Run | null = null
 
 const IN_PANEL =
@@ -161,7 +161,7 @@ async function round($: EngineInterface, run: Run): Promise<void> {
   run.answers = withFinished(run)
   try {
     await update($, asking, () => null)
-    const reply = await program($, 'panel', { title: run.title, ...(before ? { answers: run.answers } : {}) })
+    const reply = await program($, 'panel', { typed: run.typed, ...(before ? { answers: run.answers } : {}) })
     tell($, reply.saved ?? '')
     const all = reply.ask
       ? { ...unanswered(reply.ask.title, reply.ask.questions), note: reply.missing }
@@ -184,8 +184,8 @@ async function round($: EngineInterface, run: Run): Promise<void> {
   }
 }
 
-async function start($: EngineInterface, title: string): Promise<boolean> {
-  const run: Run = { title, answers: {}, isRunning: false, talk: '' }
+async function start($: EngineInterface, typed: string): Promise<boolean> {
+  const run: Run = { typed, answers: {}, isRunning: false, talk: '' }
   agile = run
   latest = null
   await update($, asking, () => null)
@@ -203,12 +203,12 @@ async function hasBox($: EngineInterface): Promise<boolean> {
   return (await $.tool.list()).some(tool => tool.name === 'AskUserQuestion')
 }
 
-async function handOver($: EngineInterface, call: 'box' | 'print', why: string, title: string, answers: Record<string, string>): Promise<string> {
+async function handOver($: EngineInterface, call: 'box' | 'print', why: string, typed: string, answers: Record<string, string>): Promise<string> {
   const workflow = await $.fs.read($.plugin.root + '/cadence-core/workflows/agile.md')
   return [
     why,
     workflow.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => $.plugin.root).replace(" box <<'", () => ' ' + call + " <<'").replace('`$ARGUMENTS`', () => 'the one below'),
-    'The title and the answers so far: ' + JSON.stringify({ title, ...(Object.keys(answers).length > 0 ? { answers } : {}) }),
+    'What they typed and the answers so far: ' + JSON.stringify({ typed, ...(Object.keys(answers).length > 0 ? { answers } : {}) }),
   ].join('\n\n')
 }
 
@@ -298,7 +298,7 @@ export const register: Register = on => {
       if (!(await isOpen($)) && (await start($, e.args))) return { text: 'The questions are in the panel.', isTextDisplayOnly: true }
     }
     if (await hasBox($)) return next(e)
-    const reply = await program($, 'print', { title: e.args })
+    const reply = await program($, 'print', { typed: e.args })
     if (!reply.ok) return { text: whyFailed(reply) }
     return {
       text: reply.text,
@@ -324,7 +324,7 @@ export const register: Register = on => {
       if (from === 'bridge' && !run.isRunning) {
         agile = null
         const why = 'The panel of /cad-agile closed, because the user sent this message from their phone. Read the message first, then carry on with this:'
-        note = await handOver($, (await hasBox($)) ? 'box' : 'print', why, run.title, withFinished(run))
+        note = await handOver($, (await hasBox($)) ? 'box' : 'print', why, run.typed, withFinished(run))
         await $.ui.close({ id: PANE })
       } else if (from === 'composer') {
         note = e.command || run.talk === '' ? IN_PANEL : IN_PANEL + '\n\n' + run.talk
