@@ -1,9 +1,13 @@
 export type Question = {
   name: string
   ask: string
-  reasons: string
-  downside: string
+  reasons?: string
+  downside?: string
   choices: string[]
+  recommended: string[]
+  several?: boolean
+  none?: string
+  picks: string[]
   status: 'open' | 'done'
   answer: string
 }

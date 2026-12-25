@@ -5,7 +5,7 @@ import type { Asking, Question } from '../types'
 
 const PANE = 'ask'
 const TOOL = 'mcp__cadence__ask'
-const LETTERS = 'abcde'
+const LETTERS = 'abcdefghij'
 
 const asking = atom({ plugin: 'cadence', key: 'asking' } as const, null)
 const current = atom({ plugin: 'cadence', key: 'current' } as const, 0)
@@ -17,7 +17,17 @@ let latest: Asking | null = null
 
 const shorten = (text: string, room: number) => (text.length <= room ? text : text.slice(0, Math.max(0, room - 1)) + '…')
 
-const details = (q: Question) => q.reasons + '\n\n**Downside:** ' + q.downside
+const details = (q: Question) => [q.reasons, q.downside && '**Downside:** ' + q.downside].filter(Boolean).join('\n\n')
+
+type Asked = Omit<Question, 'recommended' | 'picks' | 'status' | 'answer'> & { recommended?: string[] }
+
+// The schema can't say these, because they depend on the kind of question.
+const problem = (q: Asked) => {
+  const most = q.several ? 10 : 4
+  if (q.choices.length < 2 || q.choices.length > most) return 'needs two to ' + most + ' choices'
+  if ((!q.several || q.recommended?.length) && !(q.reasons && q.downside)) return 'needs the reasons and the downside of what you recommend'
+  return ''
+}
 
 // Words wrap before the edge, so this counts on three quarters of each line.
 const height = (text: string, columns: number) =>
@@ -53,6 +63,14 @@ async function save($: EngineInterface, index: number, text: string): Promise<vo
   await focus($, 'next')
 }
 
+async function tick($: EngineInterface, index: number, choice: string): Promise<void> {
+  const q = latest?.questions[index]
+  if (!q) return
+  const isTicked = (other: string) =>
+    other === choice ? !q.picks.includes(choice) : q.picks.includes(other) && (other === q.none) === (choice === q.none)
+  await change($, index, { picks: q.choices.filter(isTicked), status: 'open', answer: '' })
+}
+
 async function show($: EngineInterface, index: number): Promise<void> {
   await update($, typing, () => false)
   await update($, saved, () => false)
@@ -78,7 +96,7 @@ export const register: Register = on => {
         name: 'ask',
         title: 'Ask in the panel',
         description:
-          'Asks the user one or more questions in a side panel and waits for the answers. Use it for a decision the user has to make. Give each question as a plain sentence with two to four choices, the one you recommend first, and don\'t mark it yourself. Say why you recommend it in reasons and what it costs in downside, both in short Markdown.',
+          'Asks the user one or more questions in a side panel and waits for the answers. Use it for a decision the user has to make. Give each question as a plain sentence with two to four choices, the one you recommend first, and don\'t mark it yourself. Say why you recommend it in reasons and what it costs in downside, both in short Markdown. Set several when more than one of up to ten choices may be picked. Only then may you leave the recommendation out, or name the choices it covers in recommended.',
         inputSchema: {
           type: 'object',
           required: ['title', 'questions'],
@@ -88,13 +106,16 @@ export const register: Register = on => {
               type: 'array', minItems: 1, maxItems: 8,
               items: {
                 type: 'object',
-                required: ['name', 'ask', 'choices', 'reasons', 'downside'],
+                required: ['name', 'ask', 'choices'],
                 properties: {
                   name: { type: 'string', description: 'Two to four words for the list of questions' },
                   ask: { type: 'string' },
-                  choices: { type: 'array', minItems: 2, maxItems: 4, items: { type: 'string' } },
+                  choices: { type: 'array', minItems: 2, maxItems: 10, items: { type: 'string' } },
                   reasons: { type: 'string' },
                   downside: { type: 'string' },
+                  several: { type: 'boolean', description: 'More than one choice may be picked' },
+                  none: { type: 'string', description: 'With several, the choice that means none of the others' },
+                  recommended: { type: 'array', items: { type: 'string' }, description: 'With several, the choices you recommend' },
                 },
               },
             },
@@ -108,8 +129,15 @@ export const register: Register = on => {
   // Answered here and not at tool.run, so nobody is asked for permission to be asked a question.
   on('tool.call', { tool: TOOL }, async ($, e) => {
     if (await isOpen($)) return { deny: 'The panel is open with something else. Wait until it is closed, then ask again.' }
-    const input = e as unknown as { title: string; questions: Omit<Question, 'status' | 'answer'>[] }
-    const all: Asking = { title: input.title, questions: input.questions.map(q => ({ ...q, status: 'open', answer: '' })) }
+    const input = e as unknown as { title: string; questions: Asked[] }
+    const bad = input.questions.find(problem)
+    if (bad) return { deny: '"' + bad.ask + '" ' + problem(bad) + '. Fix it and ask again.' }
+    const all: Asking = {
+      title: input.title,
+      questions: input.questions.map(q => ({
+        ...q, recommended: q.several ? (q.recommended ?? []) : q.choices.slice(0, 1), picks: [], status: 'open', answer: '',
+      })),
+    }
     await update($, asking, () => all)
     latest = all
     await show($, 0)
@@ -135,6 +163,7 @@ export const register: Register = on => {
     if (e.ctrl || e.meta || (await read($, typing))) return next(e)
     const index = await read($, current)
     const questions = (await read($, asking))?.questions ?? []
+    const question = questions[index]
     if (e.key === 'left') {
       if (index > 0) await go($, index - 1)
       return {}
@@ -143,7 +172,7 @@ export const register: Register = on => {
       if (index < questions.length - 1) await go($, index + 1)
       return {}
     }
-    const letters = LETTERS.slice(0, (questions[index]?.choices.length ?? 0) + 1)
+    const letters = LETTERS.slice(0, (question?.choices.length ?? 0) + (question?.several ? 0 : 1))
     return e.key.length === 1 && !letters.includes(e.key) ? {} : next(e)
   })
 
@@ -164,7 +193,8 @@ export const register: Register = on => {
     if (!all || !question) return <Text dimColor>Loading the questions…</Text>
 
     const total = all.questions.length
-    const settled = all.questions.filter(q => q.status === 'done').length
+    const isAnswered = question.several ? question.picks.length > 0 : question.status === 'done'
+    const isLast = isAnswered && all.questions.every((q, i) => i === index || q.status === 'done')
     const isShort = e.props.scroll.bodyRows < tallest(all, e.props.bodyColumns)
     const gap = isShort ? 0 : 1
     const widest = Math.max(...all.questions.map(q => q.name.length))
@@ -173,7 +203,7 @@ export const register: Register = on => {
     const option = (key: string, hotkey: string | undefined, isPicked: boolean, text: string, note: string, onPress: () => Promise<void>) => (
       <Button key={key} hotkey={hotkey} plain label={text} {...(key === 'choice-0' ? { autoFocus: true as const } : {})} onPress={onPress}>
         <Text bold={isPicked} color={isPicked ? 'success' : undefined}>
-          {isPicked ? '● ' : '○ '}
+          {question.several ? (isPicked ? '■ ' : '□ ') : isPicked ? '● ' : '○ '}
           {text}
         </Text>
         {note !== '' && <Text dimColor>{'  (' + note + ')'}</Text>}
@@ -206,14 +236,19 @@ export const register: Register = on => {
         </Text>
 
         <Text bold color="suggestion">{question.ask}</Text>
-        <Markdown text={details(question)} />
+        {details(question) !== '' && <Markdown text={details(question)} />}
 
         {!isTyping && (
           <Box flexDirection="column" rowGap={gap}>
             {question.choices.map((choice, i) =>
-              option('choice-' + i, LETTERS[i], question.status === 'done' && question.answer === choice, choice, i === 0 ? 'recommended' : '', () => save($, index, choice)),
+              option(
+                'choice-' + i, LETTERS[i],
+                question.several ? question.picks.includes(choice) : question.status === 'done' && question.answer === choice,
+                choice, question.recommended.includes(choice) ? 'recommended' : '',
+                () => (question.several ? tick($, index, choice) : save($, index, choice)),
+              ),
             )}
-            {option('own', LETTERS[question.choices.length], isOwn, isOwn ? question.answer : 'Something else', isOwn ? 'your words' : '', () => type($))}
+            {!question.several && option('own', LETTERS[question.choices.length], isOwn, isOwn ? question.answer : 'Something else', isOwn ? 'your words' : '', () => type($))}
           </Box>
         )}
 
@@ -236,11 +271,12 @@ export const register: Register = on => {
             {index > 0 && <Button key="back" label="Back" onPress={() => go($, index - 1)} />}
             <Button
               key="next"
-              label={settled < total ? 'Next' : 'Done'}
+              label={isLast ? 'Done' : 'Next'}
               onPress={async () => {
-                if (settled === total) return $.ui.close({ id: PANE })
+                if (question.several && isAnswered) await change($, index, { status: 'done', answer: question.picks.join('; ') })
+                if (isLast) return $.ui.close({ id: PANE })
                 const after = all.questions.findIndex((q, i) => i > index && q.status === 'open')
-                return go($, after >= 0 ? after : question.status === 'open' ? (index + 1) % total : all.questions.findIndex(q => q.status === 'open'))
+                return go($, after >= 0 ? after : isAnswered ? all.questions.findIndex((q, i) => i !== index && q.status === 'open') : (index + 1) % total)
               }}
             />
             <Button key="talk" label="Talk to Claude about it" onPress={() => $.ui.close({ id: PANE, value: index })} />
@@ -250,7 +286,7 @@ export const register: Register = on => {
 
         {!isShort && total > 1 && steps}
         {e.props.isFocused ? (
-          <Text dimColor>↑↓ move   Enter choose   {total > 1 ? '← → other questions   ' : ''}Esc close</Text>
+          <Text dimColor>↑↓ move   Enter {question.several ? 'tick' : 'choose'}   {total > 1 ? '← → other questions   ' : ''}Esc close</Text>
         ) : (
           <Text color="warning">You're typing in the chat. Press → in an empty prompt to come back here.</Text>
         )}
