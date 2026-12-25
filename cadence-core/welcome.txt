@@ -1,6 +1,7 @@
 New to Cadence? Run /cadence:cad-agile in your project to start.
-It asks the setup questions once and adds an epic. The other commands
-don't read what it saves yet.
+It asks the setup questions once and adds an epic. Then
+/cadence:cad-backlog adds the work and puts it in order. No other
+command reads what these two save yet.
 
 Your settings now live in one file, ~/.claude/cadence/config.json. The
 first Cadence command you run in a project moves its

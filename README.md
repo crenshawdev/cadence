@@ -53,14 +53,14 @@ In a new or existing repository:
 /cadence:cad-agile
 ```
 
-The first run asks the setup questions, then adds an epic from your answers. Both are saved in Cadence's database, which the other commands don't read yet. For now, `/cadence:cad-next` and `/cadence:cad-release` need a project an earlier Cadence set up.
+The first run asks the setup questions, then adds an epic from your answers. `/cadence:cad-backlog add` and a line puts work in it. Both commands save in Cadence's database, and no other command reads it yet, so `/cadence:cad-next` doesn't see what you add here. For now, `/cadence:cad-next` needs a project an earlier Cadence set up.
 
 ## The agile path
 
 | Step | Command | What you decide |
 |---|---|---|
 | Add an epic | `/cadence:cad-agile` | What it should achieve, whether it needs a review date, and whether it's part of an initiative. |
-| Order the backlog | `/cadence:cad-backlog` | What comes first. It also drops an item or changes its done-when lines. |
+| Fill and order the backlog | `/cadence:cad-backlog` | What's in it and what comes first. You add, move, drop and change items, in a full window or with one line. |
 | Refine the top of it into stories | `/cadence:cad-next` | Whether the stories, their acceptance lines and their sizes are right. |
 | Plan a sprint | `/cadence:cad-next` | Which ready stories go in. |
 | Build it | `/cadence:cad-next` | Only what the plan couldn't settle. |
