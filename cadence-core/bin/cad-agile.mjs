@@ -381,7 +381,18 @@ function saveEpic(dir, answers, initiatives) {
     },
   });
   const name = initiatives.find(({ id }) => id === initiative)?.title ?? answers['New title'];
-  return { epic, line: `Saved epic ${epic}: ${answers.Title}, ${initiative ? `in initiative ${initiative}: ${name}` : 'in no initiative'}` };
+  const isNew = answers.Initiative === NEW_ONE;
+  return {
+    epic,
+    lines: [
+      `Saved epic ${epic}: ${answers.Title}`,
+      `Saved Description: ${answers.Description.trim() ? answers.Description : 'left empty'}`,
+      `Saved Catch-all: ${answers['Catch-all']}`,
+      ...(isCatchAll ? [`Saved Review date: ${answers['Review date']}`] : []),
+      `Saved Initiative: ${initiative ? `${initiative}, ${name}${isNew ? ' (new)' : ''}` : 'None'}`,
+      ...(isNew ? [`Saved New purpose: ${answers['New purpose'].trim() ? answers['New purpose'] : 'left empty'}`] : []),
+    ],
+  };
 }
 
 // --- what comes in ---
@@ -509,7 +520,7 @@ async function nextRound(dir, { title = '', answers }, lookUp) {
   const done = setup.questions.length || epic.length ? null : saveEpic(dir, all, looked.initiatives);
   return {
     setup, epic,
-    told: { missing: setup.missing, saved: [...saved, ...(done ? [done.line] : [])].join('\n'), ...(done ? { epic: done.epic } : {}) },
+    told: { missing: setup.missing, saved: [...saved, ...(done?.lines ?? [])].join('\n'), ...(done ? { epic: done.epic } : {}) },
   };
 }
 

@@ -27,6 +27,11 @@ let isInText = true
 type Run = { title: string; answers: Record<string, string>; isRunning: boolean; talk: string }
 let agile: Run | null = null
 
+const IN_PANEL =
+  'The questions of /cad-agile are open in the panel, and the user answers them there. Don\'t start /cad-agile, ask its questions or save anything for it.'
+
+const DROPPED = 'The panel was closed, so no epic was saved.'
+
 const BOX =
   'with AskUserQuestion, and send no second notification. Ask any typed question in plain text at the end of the turn.'
 
@@ -60,8 +65,11 @@ const tallest = (all: Asking, columns: number) =>
     [...above(all), all.title, q.ask, details(q), ...q.choices, 'Something else', 'buttons', 'keys']
       .reduce((sum, part) => sum + height(part, columns) + 1, all.questions.length)))
 
+// closeOnEscape closes from the chat box too, so the run of /cad-agile goes without and closes in ui.key.
+const escape = () => (agile ? {} : { closeOnEscape: true as const })
+
 // Every open sets all of this again, so coming back from the prompt has to pass the same.
-const pane = (all: Asking) => ({ id: PANE, title: all.title, focus: true, closeOnEscape: true, rows: tallest(all, 80) } as const)
+const pane = (all: Asking) => ({ id: PANE, title: all.title, focus: true, ...escape(), rows: tallest(all, 80) } as const)
 
 const unanswered = (title: string, questions: Asked[]): Asking => ({
   title,
@@ -181,7 +189,7 @@ async function start($: EngineInterface, title: string): Promise<boolean> {
   agile = run
   latest = null
   await update($, asking, () => null)
-  const opened = await $.ui.open({ id: PANE, title: 'Add an epic', focus: true, closeOnEscape: true })
+  const opened = await $.ui.open({ id: PANE, title: 'Add an epic', focus: true })
   if (opened.isPlaced) {
     if (agile === run) void round($, run)
     return true
@@ -204,13 +212,11 @@ async function handOver($: EngineInterface, call: 'box' | 'print', why: string, 
   ].join('\n\n')
 }
 
-// Escape in the chat box would close the panel too, so it opens again without that until → brings the user back.
-async function talk($: EngineInterface, run: Run, all: Asking, q: Question): Promise<void> {
+async function talk($: EngineInterface, run: Run, q: Question): Promise<void> {
   run.talk = [
-    'The user wants to talk about this question, which is open in the panel of /cad-agile. They give the answer there, so don\'t ask for it or save it.',
+    'They want to talk about this one:',
     q.ask, ...q.choices.map(choice => '- ' + choice + (q.recommended.includes(choice) ? ' (recommended)' : '')), details(q),
   ].join('\n')
-  await $.ui.open({ id: PANE, title: all.title, focus: true, rows: tallest(all, 80) })
   await $.prompt.fill({ text: 'About "' + q.ask + '" ' })
 }
 
@@ -305,7 +311,7 @@ export const register: Register = on => {
     if (agile.isRunning) return { value: undefined }
     agile = null
     const closed = await next(e)
-    $.ui.log('The panel was closed, so no epic was saved.')
+    $.ui.log(DROPPED)
     return closed
   })
 
@@ -320,9 +326,9 @@ export const register: Register = on => {
         const why = 'The panel of /cad-agile closed, because the user sent this message from their phone. Read the message first, then carry on with this:'
         note = await handOver($, (await hasBox($)) ? 'box' : 'print', why, run.title, withFinished(run))
         await $.ui.close({ id: PANE })
-      } else if (from === 'composer' && !e.command) {
-        note = run.talk
-        run.talk = ''
+      } else if (from === 'composer') {
+        note = e.command || run.talk === '' ? IN_PANEL : IN_PANEL + '\n\n' + run.talk
+        if (!e.command) run.talk = ''
       }
       return next(note === '' ? e : { ...e, context: [...(e.context ?? []), note] })
     }
@@ -340,6 +346,13 @@ export const register: Register = on => {
 
   // Left would leave the conversation for the session list, so the panel keeps every key it has no use for.
   on('ui.key', { requestId: PANE }, async ($, e, next) => {
+    if (agile && e.key === 'escape') {
+      if (agile.isRunning) return {}
+      agile = null
+      await $.ui.close({ id: PANE })
+      $.ui.log(DROPPED)
+      return {}
+    }
     const isTyping = await read($, typing)
     if (e.ctrl || e.meta || (isTyping && isInText)) return next(e)
     const index = await read($, current)
@@ -470,7 +483,7 @@ export const register: Register = on => {
                 }}
               />
             )}
-            <Button key="talk" label="Talk to Claude about it" onPress={() => (agile ? talk($, agile, all, question) : $.ui.close({ id: PANE, value: index }))} />
+            <Button key="talk" label="Talk to Claude about it" onPress={() => (agile ? talk($, agile, question) : $.ui.close({ id: PANE, value: index }))} />
             {isSaved && <Text color="success">✓ Saved</Text>}
           </Box>
         )}

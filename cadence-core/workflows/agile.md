@@ -24,7 +24,8 @@ When there's no `AskUserQuestion`, call `print` instead of `box`.
 </step>
 
 <step name="pass-on">
-Show `missing` and `saved` word for word when they hold anything. Then:
+Show `missing` and `saved` word for word when they hold anything, and add nothing to the
+program's text, here or below. Then:
 
 - When `epic` came back, stop. The epic is saved, and another call would save a second one.
 - Give each of `calls` to `AskUserQuestion` unchanged.
