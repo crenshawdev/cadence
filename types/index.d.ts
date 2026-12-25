@@ -7,6 +7,7 @@ export type Question = {
   recommended: string[]
   several?: boolean
   none?: string
+  required?: boolean
   picks: string[]
   status: 'open' | 'done'
   answer: string
@@ -20,6 +21,7 @@ declare module 'claude-code' {
       current: number
       typing: boolean
       saved: boolean
+      missing: boolean
     }
   }
 }
