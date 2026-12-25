@@ -801,7 +801,7 @@ export function readModelHints(hintsFile) {
   }
 }
 
-// tag each detected id with a tier hint, after dropping non-text modalities (embeddings, audio, image)
+// tag each detected id with a tier hint, after dropping what the table excludes (embeddings, audio, image, healthcare)
 // an unknown text id gets tier:null so cad-config asks the user to place it; a missing hint file means all-unknown
 /** @param {string} provider @param {string[]} ids @param {string} [hintsFile] */
 export function classify(provider, ids, hintsFile) {
