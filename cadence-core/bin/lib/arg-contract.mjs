@@ -641,9 +641,8 @@ export const CONTRACTS = {
   'cad-agile.mjs': {
     '*': {},
     panel: {},
-    look: {},
-    'save-setup': {},
-    'add-epic': {},
+    box: {},
+    print: {},
   },
   // welcome.mjs is the session-start hook, no flags either
   'welcome.mjs': {

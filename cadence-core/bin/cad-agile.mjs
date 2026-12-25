@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 // @ts-check
 // cad-agile.mjs - what /cad-agile looks up and saves in the Cadence 7 database
-// Usage: cad-agile.mjs panel        one round of the command: the title and every answer so far in, the next questions out
-//        cad-agile.mjs look         the open setup questions and initiatives; writes nothing
-//        cad-agile.mjs save-setup   saves the answers, each under its question's name, and what needed no question
-//        cad-agile.mjs add-epic     saves an epic
-// All but look read one line of JSON on stdin.
+// Usage: cad-agile.mjs panel   one round of the command, its questions in the panel's shape
+//        cad-agile.mjs box     the same, ready for AskUserQuestion
+//        cad-agile.mjs print   the same, as finished text
+// Each reads one JSON object on stdin: the title typed after the command and every answer so far. An answer saves.
 'use strict';
 
 import { execFile, spawnSync } from 'node:child_process';
@@ -230,8 +229,11 @@ const AREAS_QUESTION = {
 
 /** @param {string} answer */
 function readAreas(answer) {
-  const areas = picksOf(answer, 'None').map((pick) => pick.split(' - ')[0]);
-  for (const area of areas) if (!Object.hasOwn(AREAS, area)) refuseAnswer(`"${area}" isn't an area Cadence knows`);
+  const areas = picksOf(answer, 'None').map((pick) => {
+    const [area, ...risk] = pick.split(' - ');
+    if (!Object.hasOwn(AREAS, area) || (risk.length && risk.join(' - ') !== AREAS[area])) refuseAnswer(`"${pick}" isn't an area Cadence knows`);
+    return area;
+  });
   return { 'review.triggers.risk_surface.surfaces': areas };
 }
 
@@ -273,9 +275,11 @@ function readTests(answer) {
 // --- setup ---
 
 /** @param {string} detail @returns {never} */
-const refuseAnswer = (detail) => refuse('bad-answer', detail, 'give one of the choices as it was shown, then save again; nothing was saved');
+function refuseAnswer(detail) {
+  throw Object.assign(new Error(detail), { isRefused: true });
+}
 
-/** The choices picked, as the panel joins them, without the one that means none. @param {string} answer @param {string} none */
+/** The choices picked, as joinParts or the panel joins them, without the one that means none. @param {string} answer @param {string} none */
 function picksOf(answer, none) {
   const picks = answer.split(';').map((pick) => pick.trim());
   if (picks.length > 1 && picks.includes(none)) refuseAnswer(`"${none}" can't go with another choice`);
@@ -288,63 +292,7 @@ const READ = {
   'Git name': () => ({}), 'Git email': () => ({}),
 };
 
-const SETUP_TITLE = 'Set up this project';
-
-/** @param {any[]} questions */
-const panel = (questions) => (questions.length ? { title: SETUP_TITLE, questions } : null);
-
 /** @typedef {(dir: string) => Promise<Record<string, any>>} LookUp */
-
-/** @param {string} dir @param {LookUp} [lookUp] */
-export async function look(dir, lookUp = (from) => askProviders(from, 'detect-models')) {
-  const { settings, initiatives } = database('look', dir);
-  const isOpen = (/** @type {string} */ key) => settings[key] === undefined;
-  const reviewers = isOpen('review.reviewers') ? reviewersFrom(await lookUp(dir)) : { questions: [], failures: [] };
-  const address = addressOf(dir);
-  const isHostOpen = isOpen('git.forge_provider') && !originDefaults(classifyOrigin(address)).provider;
-  const { questions: identity, ...problem } = identityOf(dir);
-  return {
-    ask: panel([
-      ...reviewers.questions,
-      ...(isHostOpen ? [hostQuestion(address)] : []),
-      ...(settings['git.forge_provider'] === 'forgejo' && isOpen('git.forge_host') ? [ADDRESS_QUESTION] : []),
-      ...(isOpen('review.triggers.risk_surface.surfaces') ? [AREAS_QUESTION] : []),
-      ...identity,
-      ...(isOpen('testing.write_tests') ? [TESTS_QUESTION] : []),
-    ]),
-    failures: reviewers.failures,
-    warnings: [readLayer(GLOBAL_CONFIG).warning].filter(Boolean),
-    ...problem,
-    initiatives,
-  };
-}
-
-/** @param {string} dir @param {Record<string, any>} answers */
-async function saveSetup(dir, answers) {
-  const { settings } = database('look', dir);
-  const address = addressOf(dir);
-  const changes = {};
-  for (const [name, answer] of Object.entries(answers)) {
-    if (!Object.hasOwn(READ, name)) refuseAnswer(`"${name}" isn't one of the setup questions`);
-    if (typeof answer !== 'string' || !answer.trim()) refuseAnswer(`"${name}" has no answer`);
-    Object.assign(changes, READ[name](answer.trim(), address));
-  }
-  const isOpen = (/** @type {string} */ key) => settings[key] === undefined && changes[key] === undefined;
-  if (isOpen('review.reviewers') && await hasNoKeys(dir)) changes['review.reviewers'] = ['claude-subagent'];
-  const { provider } = originDefaults(classifyOrigin(address));
-  if (isOpen('git.forge_provider') && provider) Object.assign(changes, hostSettings(provider, address));
-  database('save-settings', dir, { settings: changes });
-
-  for (const what of ['name', 'email']) {
-    const answer = answers[`Git ${what}`]?.trim();
-    if (answer === undefined) continue;
-    const saved = git(dir, 'config', '--local', `user.${what}`, answer);
-    if (saved.status !== 0) refuse('git-config', `git couldn't save the ${what}: ${saved.stderr.trim()}`, 'fix what git names, then run /cad-agile again; the other answers were saved');
-    changes[`user.${what}`] = answer;
-  }
-  const isAddressMissing = changes['git.forge_provider'] === 'forgejo' && isOpen('git.forge_host');
-  return { saved: changes, ask: panel(isAddressMissing ? [ADDRESS_QUESTION] : []) };
-}
 
 // --- epic ---
 
@@ -436,7 +384,24 @@ function saveEpic(dir, answers, initiatives) {
   return { epic, line: `Saved epic ${epic}: ${answers.Title}, ${initiative ? `in initiative ${initiative}: ${name}` : 'in no initiative'}` };
 }
 
-// --- one round ---
+// --- what comes in ---
+
+const SEVERAL = { Reviewers: { names: REVIEWERS, none: ALONE }, 'Risky areas': { names: Object.keys(AREAS), none: 'None' } };
+const RECOMMENDED = ' (recommended)';
+const unmarked = (/** @type {string} */ text) => (text.trim().endsWith(RECOMMENDED) ? text.trim().slice(0, -RECOMMENDED.length) : text.trim());
+
+// a header in the question box stops at 12 characters, and it carries the count so a missing part shows
+const partName = (/** @type {string} */ name, /** @type {number} */ part, /** @type {number} */ of) => `${name.split(' ')[0].slice(0, 8)} ${part}/${of}`;
+
+/** One answer from the parts of a question, joined as the panel joins picks. None in one part doesn't cancel picks in another. @param {string} name @param {string[]} parts */
+function joinParts(name, parts) {
+  const { names, none } = SEVERAL[name];
+  // the question box joins picks with commas, and some choices hold commas too: one ends a pick only before another choice's name
+  const between = new RegExp(`;|,(?=\\s*(?:${[...names, none].join('|')})(?: - |\\s*[(,;]|\\s*$))`);
+  const picks = parts.map((part) => part.split(between).map(unmarked).filter(Boolean));
+  return picks.filter((some) => some.length > 1 || some[0] !== none).flat().join('; ') || none;
+}
+
 
 const OPTIONAL = ['Description', 'New purpose'];
 const AS_TYPED = [...OPTIONAL, 'Title', 'New title'];
@@ -444,14 +409,22 @@ const AS_TYPED = [...OPTIONAL, 'Title', 'New title'];
 /** The answers given so far, without the blank ones that aren't answers. @param {any} answers @returns {Record<string, string>} */
 function readAnswers(answers) {
   if (!isPlainObject(answers)) refuse('bad-answers', "the answers aren't a JSON object", "give each one under its question's name, then try again; no epic was saved");
-  const given = {};
+  const given = {}, parts = {};
   for (const [name, answer] of Object.entries(answers)) {
-    if (!Object.hasOwn(READ, name) && !EPIC_NAMES.includes(name)) refuse('bad-answers', `"${name}" isn't one of the questions`, "give each answer under its question's name, then try again; no epic was saved");
+    const [, part, of] = / (\d)\/(\d)$/.exec(name) ?? [];
+    const split = part && Object.keys(SEVERAL).find((whole) => partName(whole, Number(part), Number(of)) === name);
+    if (!split && !Object.hasOwn(READ, name) && !EPIC_NAMES.includes(name)) refuse('bad-answers', `"${name}" isn't one of the questions`, "give each answer under its question's name, then try again; no epic was saved");
     if (typeof answer !== 'string') refuse('bad-answers', `the answer to "${name}" isn't text`, 'give it as text, then try again; no epic was saved');
-    if (answer.trim() || OPTIONAL.includes(name)) given[name] = AS_TYPED.includes(name) ? answer : answer.trim();
+    if (!answer.trim() && !OPTIONAL.includes(name)) continue;
+    if (split) (parts[split] ??= Array(Number(of)).fill(''))[Number(part) - 1] = answer;
+    else if (Object.hasOwn(SEVERAL, name)) given[name] = joinParts(name, [answer]);
+    else given[name] = AS_TYPED.includes(name) ? answer : unmarked(answer);
   }
+  for (const [name, all] of Object.entries(parts)) if (all.every(Boolean)) given[name] = joinParts(name, all);
   return given;
 }
+
+// --- one round ---
 
 /** Save the setup answers and what needs no question. A refused answer doesn't stop the rest. @param {string} dir @param {Record<string, any>} settings @param {Record<string, string>} answers */
 async function saveAnswers(dir, settings, answers) {
@@ -471,7 +444,7 @@ async function saveAnswers(dir, settings, answers) {
     try {
       keep(name, answers[name], readAnswer(answers[name], address));
     } catch (e) {
-      if (!e.refusal) throw e;
+      if (!e.isRefused) throw e;
       refused[name] = `${e.message}.`;
     }
   }
@@ -540,13 +513,61 @@ async function nextRound(dir, { title = '', answers }, lookUp) {
   };
 }
 
-/** What each call gives back. @type {Record<string, (round: Awaited<ReturnType<typeof nextRound>>) => Record<string, any>>} */
+// --- what goes out ---
+
+/** @typedef {Awaited<ReturnType<typeof nextRound>>} Round */
+
+/** Setup comes first, and once the epic is under way they're asked together. @param {Round} round */
+const asksOf = ({ setup, epic }) => (setup.questions.length && !setup.isBegun ? setup.questions : [...setup.questions, ...epic]);
+
+/** @param {any} question */
+function choicesOf({ choices = [], several, recommended = several ? [] : choices.slice(0, 1) }) {
+  return choices.map((/** @type {string} */ choice) => (recommended.includes(choice) ? choice + RECOMMENDED : choice));
+}
+
+/** @param {any} question */
+const why = ({ reasons, downside }) => [reasons, downside && `Downside: ${downside}`].filter(Boolean).join('\n\n');
+
+/** One question in full. @param {any} question */
+function printed(question) {
+  const isOptional = !question.choices && !question.required;
+  const ask = `${question.name}: ${question.ask}${question.several ? ' You can pick more than one.' : ''}${isOptional ? ' You can leave this one empty.' : ''}`;
+  return [ask, choicesOf(question).map((choice) => `- ${choice}`).join('\n'), why(question)].filter(Boolean).join('\n\n');
+}
+
+const MOST = 4; // options in one question, and questions in one AskUserQuestion call
+
+/** One question for the question box, in parts when its list is too long. @param {any} question */
+function boxed(question) {
+  const { name, ask, choices, several = false, none } = question;
+  const labels = choicesOf(question);
+  const lists = [];
+  if (labels.length <= MOST) lists.push(labels);
+  else for (let at = 0; at < labels.length - 1; at += MOST - 1) lists.push([...labels.filter((_, i) => choices[i] !== none).slice(at, at + MOST - 1), none]);
+  return lists.map((list, i) => ({
+    question: [lists.length > 1 ? `${ask} (${i + 1} of ${lists.length})` : ask, why(question)].filter(Boolean).join('\n\n'),
+    header: lists.length > 1 ? partName(name, i + 1, lists.length) : name,
+    multiSelect: several,
+    options: list.map((label) => ({ label, description: '' })),
+  }));
+}
+
+/** What each call gives back. @type {Record<string, (round: Round) => Record<string, any>>} */
 const SHAPES = {
-  panel: ({ setup, epic, told }) => {
-    const isSetup = setup.questions.length > 0 && !setup.isBegun;
-    const questions = isSetup ? setup.questions : [...setup.questions, ...epic];
-    return { ask: questions.length ? { title: isSetup ? SETUP_TITLE : 'Add an epic', questions } : null, ...told };
+  panel: (round) => {
+    const questions = asksOf(round);
+    const title = questions === round.setup.questions ? 'Set up this project' : 'Add an epic';
+    return { ask: questions.length ? { title, questions } : null, ...round.told };
   },
+  box: (round) => {
+    const calls = [];
+    for (const parts of asksOf(round).filter((q) => q.choices).map(boxed)) {
+      if (!calls.length || calls.at(-1).questions.length + parts.length > MOST) calls.push({ questions: [] });
+      calls.at(-1).questions.push(...parts);
+    }
+    return { calls, text: asksOf(round).filter((q) => !q.choices).map(printed).join('\n\n'), ...round.told };
+  },
+  print: ({ setup, epic, told: { missing, ...told } }) => ({ text: [missing, ...[...setup.questions, ...epic].map(printed)].filter(Boolean).join('\n\n'), ...told }),
 };
 
 /** @param {string} call @param {string} dir @param {Record<string, any>} request @param {LookUp} [lookUp] */
@@ -554,18 +575,11 @@ export async function run(call, dir, request, lookUp = (from) => askProviders(fr
   return SHAPES[call](await nextRound(dir, request, lookUp));
 }
 
-const CALLS = {
-  panel: (/** @type {string} */ dir) => run('panel', dir, answersFromStdin()),
-  look: (/** @type {string} */ dir) => look(dir),
-  'save-setup': (/** @type {string} */ dir) => saveSetup(dir, answersFromStdin()),
-  'add-epic': (/** @type {string} */ dir) => database('add-epic', dir, { epic: answersFromStdin() }),
-};
-
 /** @param {string} call */
 async function main(call) {
   try {
-    if (!Object.hasOwn(CALLS, call)) return emit({ ok: false, reason: 'usage', detail: `the calls are ${Object.keys(CALLS).join(', ')}` });
-    emit({ ok: true, ...await CALLS[call](process.cwd()) });
+    if (!Object.hasOwn(SHAPES, call)) return emit({ ok: false, reason: 'usage', detail: `the calls are ${Object.keys(SHAPES).join(', ')}` });
+    emit({ ok: true, ...await run(call, process.cwd(), answersFromStdin()) });
   } catch (e) {
     if (e.refusal) emit(e.refusal);
     else emitCaught(e);

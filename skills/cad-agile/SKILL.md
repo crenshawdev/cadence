@@ -24,7 +24,6 @@ The first run asks the setup questions once, up front.
 <process>
 Execute end-to-end.
 
-Before you ask the user anything, send one `PushNotification` naming the command
-and what is needed, in one line under 200 characters. Skip it when the host has
-no such tool (`references/seam-ask-user.md`).
+Don't send the one `PushNotification` that `references/seam-ask-user.md` asks for.
+The user just typed the command.
 </process>
