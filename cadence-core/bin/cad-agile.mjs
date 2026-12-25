@@ -4,6 +4,7 @@
 // Usage: cad-agile.mjs panel   one round of the command, its questions in the panel's shape
 //        cad-agile.mjs box     the same, ready for AskUserQuestion
 //        cad-agile.mjs print   the same, as finished text
+//        cad-agile.mjs line    a line that was just typed: done, or whether it needs questions or Claude
 // Each reads one JSON object on stdin: what was typed after the command and every answer so far. An answer saves.
 // cad-backlog.mjs shares everything exported here.
 'use strict';
@@ -570,11 +571,12 @@ export async function setUp(dir, looked, given, lookUp) {
 export const NO_SETUP = { isBegun: true, questions: [], missing: '', saved: [] };
 
 /** What one round comes to. Its own questions are asked under the title, items is for code alone, and the rest goes out as it is.
- * @typedef {{ setup: typeof NO_SETUP, title: string, questions: any[], saved: string[], isDone: boolean, [told: string]: any }} Round */
+ * @typedef {{ setup: typeof NO_SETUP, title: string, questions: any[], saved: string[], isDone: boolean, needsClaude?: boolean, [told: string]: any }} Round */
 
 /** What a command brings to its round: the line, the answers so far if there are any, and what the database holds.
  * An edit can also bring the new text Claude wrote and the hash that came with the question about it.
- * @typedef {{ typed: string, given?: Record<string, string>, looked: Row, text?: any, hash?: any }} Asked */
+ * With isBusy, a panel is open already, so a line that isn't finished by itself saves nothing.
+ * @typedef {{ typed: string, given?: Record<string, string>, looked: Row, text?: any, hash?: any, isBusy?: boolean }} Asked */
 
 /** @typedef {{ names: string[], unsaved: (typed: string, looked?: Row) => string, round: (dir: string, asked: Asked, lookUp: LookUp) => Promise<Round> }} Command */
 
@@ -690,17 +692,18 @@ function readText(text, fields) {
 
 /** Change one item or epic: its flags at once, and its text once the user said yes to it. @param {Kind} kind @param {string} dir @param {Asked & { id: number, line: string }} asked @returns {Promise<Round>} */
 export async function edit(kind, dir, asked) {
-  const { id, line, given = {}, looked, text, hash } = asked;
+  const { id, line, given = {}, looked, text, hash, isBusy } = asked;
   const row = openOne(looked[kind.list], id, kind.kind);
   const name = `${kind.kind} ${id}, "${row.title}"`;
   const { found, words, needsText } = readChange(kind, line);
-  const round = { ...DONE, title: `Edit ${kind.kind} ${id}` };
+  const round = { ...DONE, title: `Edit ${kind.kind} ${id}`, needsClaude: needsText };
   const now = Object.fromEntries(kind.texts.map((field) => [field, textOf(row[field])]));
 
   // the flags were saved before Claude wrote anything, and another session may have changed them since
   if (text === undefined) {
     const { questions, fields, lines } = kind.change(found, row, given, looked);
-    const changed = Object.keys(fields).length ? lines(database('edit', dir, { kind: kind.kind, id, fields })) : [];
+    const isHeld = isBusy && (questions.length > 0 || needsText);
+    const changed = Object.keys(fields).length && !isHeld ? lines(database('edit', dir, { kind: kind.kind, id, fields })) : [];
     const saved = changed.length ? [`Changed ${name}`, ...changed] : [];
     const wish = given.Change ?? words;
     const open = questions.length || !needsText || wish ? questions : [CHANGE_QUESTION];
@@ -740,7 +743,10 @@ export async function edit(kind, dir, asked) {
 const asksOf = ({ setup, questions }) => (setup.questions.length && !setup.isBegun ? setup.questions : [...setup.questions, ...questions]);
 
 /** @param {Round} round */
-function toldOf({ setup, title, questions, saved, isDone, unsaved, items, ...rest }) {
+const titleOf = (round) => (asksOf(round) === round.setup.questions ? 'Set up this project' : round.title);
+
+/** @param {Round} round */
+function toldOf({ setup, title, questions, saved, isDone, needsClaude, unsaved, items, ...rest }) {
   return { missing: setup.missing, saved: [...setup.saved, ...saved].join('\n'), ...(isDone ? { done: true } : {}), ...rest };
 }
 
@@ -782,9 +788,8 @@ function boxed(question) {
 /** What each call gives back. @type {Record<string, (round: Round) => Record<string, any>>} */
 const SHAPES = {
   panel: (round) => {
-    const questions = asksOf(round);
-    const title = questions === round.setup.questions ? 'Set up this project' : round.title;
-    return { ask: questions.length ? { title, questions: questions.map(withVersions) } : null, unsaved: round.unsaved, items: round.items, ...toldOf(round) };
+    const questions = asksOf(round).map(withVersions);
+    return { ask: questions.length ? { title: titleOf(round), questions } : null, unsaved: round.unsaved, ...toldOf(round) };
   },
   box: (round) => {
     const calls = [];
@@ -798,18 +803,25 @@ const SHAPES = {
     const { missing, ...told } = toldOf(round);
     return { ...told, text: [missing, round.text, ...[...round.setup.questions, ...round.questions].map(printed)].filter(Boolean).join('\n\n') };
   },
+  line: (round) => ({
+    ...(round.isDone ? {} : { needs: round.needsClaude ? 'claude' : 'questions', title: titleOf(round), unsaved: round.unsaved }),
+    items: round.items,
+    ...toldOf(round),
+  }),
 };
 
 /** One round of a command. It remembers nothing, so what was typed and every answer so far come in each time.
  * @param {Command} command @returns {(call: string, dir: string, request: Record<string, any>, lookUp?: LookUp) => Promise<Record<string, any>>} */
-export const programOf = (command) => async (call, dir, { typed = '', answers, text, hash }, lookUp = (from) => askProviders(from, 'detect-models')) => {
+export const programOf = (command) => async (call, dir, { typed = '', answers, text, hash, isBusy }, lookUp = (from) => askProviders(from, 'detect-models')) => {
   if (typeof typed !== 'string') refuse('bad-answers', "what was typed isn't text", 'give it as text, then try again; nothing was saved');
   let unsaved = command.unsaved(typed);
   try {
     const given = answers === undefined ? undefined : readAnswers(answers, command.names);
     const looked = database('look', dir);
     unsaved = command.unsaved(typed, looked);
-    return SHAPES[call]({ ...await command.round(dir, { typed, given, looked, text, hash }, lookUp), unsaved });
+    // a typed line gets its answer at once, so no reviewer is looked up for it
+    const round = await command.round(dir, { typed, given, looked, text, hash, isBusy }, call === 'line' ? async () => ({}) : lookUp);
+    return SHAPES[call]({ ...round, unsaved });
   } catch (e) {
     // a line nobody can read has nothing to save
     if (e.refusal && e.refusal.reason !== 'unreadable') e.refusal.hint += `; ${unsaved}`;

@@ -643,6 +643,7 @@ export const CONTRACTS = {
     panel: {},
     box: {},
     print: {},
+    line: {},
   },
   // cad-backlog.mjs has the same calls
   'cad-backlog.mjs': {
@@ -650,6 +651,7 @@ export const CONTRACTS = {
     panel: {},
     box: {},
     print: {},
+    line: {},
   },
   // welcome.mjs is the session-start hook, no flags either
   'welcome.mjs': {

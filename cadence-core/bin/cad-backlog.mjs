@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 // cad-backlog.mjs - what /cad-backlog looks up and saves in the Cadence 7 database
-// Usage: cad-backlog.mjs panel|box|print   the same calls as cad-agile.mjs, which holds everything both commands share
+// Usage: cad-backlog.mjs panel|box|print|line   the same calls as cad-agile.mjs, which holds everything both commands share
 'use strict';
 
 import { realpathSync } from 'node:fs';
@@ -52,7 +52,8 @@ const epicLine = (answers, { id, title }) => `Saved Epic: ${id}, ${title}${answe
 const isEpicName = (/** @type {string} */ name) => EPIC_NAMES.includes(name);
 
 /** @param {string} dir @param {Asked & { line: string }} asked @param {LookUp} lookUp @returns {Promise<Round>} */
-async function add(dir, { line, given = {}, looked }, lookUp) {
+async function add(dir, { line, given: answered, looked }, lookUp) {
+  const given = answered ?? {};
   const { found, words } = readFlags(line, FLAGS);
   const { answers: flagged, doubts } = readItemFlags(found);
   /** @type {Record<string, string>} */
@@ -61,7 +62,7 @@ async function add(dir, { line, given = {}, looked }, lookUp) {
   // answers about a new epic count even when another session has just added one
   const isNewEpic = !epics.length || Object.keys(given).some(isEpicName);
   const noEpic = isNewEpic && found['--epic']?.length ? { Title: `${found['--epic'].join(' and ')} isn't an open epic of this project, and it has none yet, so this one is new.` } : {};
-  const setup = !looked.has_project || Object.keys(given).some(isSetupName) ? await setUp(dir, looked, given, lookUp) : NO_SETUP;
+  const setup = !looked.has_project || Object.keys(given).some(isSetupName) ? await setUp(dir, looked, answered, lookUp) : NO_SETUP;
   const questions = [
     ...(isNewEpic ? stillOpen(epicQuestions(answers, initiatives), answers, noEpic) : []),
     ...stillOpen([ITEM_QUESTION, TYPE_QUESTION, ...(isNewEpic ? [] : epicQuestion({ answers, doubts }, epics))], answers, doubts),
@@ -96,10 +97,10 @@ const show = async (_, { looked: { items } }) => ({ ...DONE, saved: [], text: it
 // --- move ---
 
 /** @param {string} dir @param {Asked & { id: number, to: Record<string, number> }} asked @returns {Promise<Round>} */
-async function move(dir, { id, to }) {
+async function move(dir, { id, to, looked }) {
+  const { title } = openOne(looked.items, id, 'item');
   const { place } = database('move-item', dir, { id, ...to });
-  const { items } = database('look', dir);
-  return { ...DONE, saved: [`Moved item ${id}, "${items.find((/** @type {Row} */ item) => item.id === id)?.title}", to place ${place}`], items };
+  return { ...DONE, saved: [`Moved item ${id}, "${title}", to place ${place}`], items: database('look', dir).items };
 }
 
 // --- drop ---
