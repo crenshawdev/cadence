@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // @ts-check
 // cad-agile.mjs - what /cad-agile looks up and saves in the Cadence 7 database
-// Usage: cad-agile.mjs look         the open setup questions and initiatives; writes nothing
+// Usage: cad-agile.mjs panel        one round of the command: the title and every answer so far in, the next questions out
+//        cad-agile.mjs look         the open setup questions and initiatives; writes nothing
 //        cad-agile.mjs save-setup   saves the answers, each under its question's name, and what needed no question
 //        cad-agile.mjs add-epic     saves an epic
-// The last two read one line of JSON on stdin.
+// All but look read one line of JSON on stdin.
 'use strict';
 
 import { execFile, spawnSync } from 'node:child_process';
@@ -53,10 +54,10 @@ function database(call, dir, request = {}) {
     }),
   });
   if (/** @type {any} */ (run.error)?.code === 'ENOENT') {
-    refuse('no-database-program', `${PROGRAM} isn't there`, `run cargo build --release in ${DATABASE}, then try again; nothing was saved`);
+    refuse('no-database-program', `${PROGRAM} isn't there`, `run cargo build --release in ${DATABASE}, then try again; no epic was saved`);
   }
   if (run.status !== 0) {
-    refuse('database', run.error?.message ?? run.stderr.trim().replace(/^cadence-database: /, ''), 'fix what the detail names, then try again; nothing was saved');
+    refuse('database', run.error?.message ?? run.stderr.trim().replace(/^cadence-database: /, ''), 'fix what the detail names, then try again; no epic was saved');
   }
   return JSON.parse(run.stdout);
 }
@@ -143,6 +144,13 @@ function readReviewers(answer) {
     }
   }
   return changes;
+}
+
+/** @param {string} dir */
+async function hasNoKeys(dir) {
+  const keys = Object.values(await askProviders(dir, 'key-check'));
+  // a settings file that doesn't parse can hide where the keys are
+  return !readLayer(GLOBAL_CONFIG).warning && keys.every((key) => key.has_key === false);
 }
 
 // --- code host ---
@@ -280,10 +288,14 @@ const READ = {
   'Git name': () => ({}), 'Git email': () => ({}),
 };
 
-/** @param {any[]} questions */
-const panel = (questions) => (questions.length ? { title: 'Set up this project', questions } : null);
+const SETUP_TITLE = 'Set up this project';
 
-/** @param {string} dir @param {(dir: string) => Promise<Record<string, any>>} [lookUp] */
+/** @param {any[]} questions */
+const panel = (questions) => (questions.length ? { title: SETUP_TITLE, questions } : null);
+
+/** @typedef {(dir: string) => Promise<Record<string, any>>} LookUp */
+
+/** @param {string} dir @param {LookUp} [lookUp] */
 export async function look(dir, lookUp = (from) => askProviders(from, 'detect-models')) {
   const { settings, initiatives } = database('look', dir);
   const isOpen = (/** @type {string} */ key) => settings[key] === undefined;
@@ -318,11 +330,7 @@ async function saveSetup(dir, answers) {
     Object.assign(changes, READ[name](answer.trim(), address));
   }
   const isOpen = (/** @type {string} */ key) => settings[key] === undefined && changes[key] === undefined;
-  if (isOpen('review.reviewers')) {
-    const keys = Object.values(await askProviders(dir, 'key-check'));
-    // a settings file that doesn't parse can hide where the keys are
-    if (!readLayer(GLOBAL_CONFIG).warning && keys.every((key) => key.has_key === false)) changes['review.reviewers'] = ['claude-subagent'];
-  }
+  if (isOpen('review.reviewers') && await hasNoKeys(dir)) changes['review.reviewers'] = ['claude-subagent'];
   const { provider } = originDefaults(classifyOrigin(address));
   if (isOpen('git.forge_provider') && provider) Object.assign(changes, hostSettings(provider, address));
   database('save-settings', dir, { settings: changes });
@@ -338,7 +346,216 @@ async function saveSetup(dir, answers) {
   return { saved: changes, ask: panel(isAddressMissing ? [ADDRESS_QUESTION] : []) };
 }
 
+// --- epic ---
+
+const HAVE_ONE = 'One you already have';
+const NEW_ONE = 'A new one';
+
+const TITLE_QUESTION = { name: 'Title', ask: 'What is this epic called?', required: true };
+const DATE_QUESTION = { name: 'Review date', ask: 'When should this epic be reviewed? Write the date like 2026-12-24.', required: true };
+const WHICH_QUESTION = { name: 'Which one', ask: 'Which initiative? Type its number.', required: true };
+const EPIC_QUESTIONS = [
+  { name: 'Description', ask: 'What should this epic achieve?' },
+  {
+    name: 'Catch-all',
+    ask: 'Is this a catch-all epic, one that never finishes on its own?',
+    choices: ['No', 'Yes'],
+    reasons: 'Most epics finish.',
+    downside: 'Nothing brings this one up for review.',
+  },
+  {
+    name: 'Initiative',
+    ask: 'Is this epic part of an initiative?',
+    choices: ['None', HAVE_ONE, NEW_ONE],
+    reasons: 'Initiatives are for really large work.',
+    downside: 'If this grows into one, you have to change the epic later.',
+  },
+];
+const NEW_QUESTIONS = [
+  { name: 'New title', ask: 'What is this initiative called?', required: true },
+  { name: 'New purpose', ask: 'What is this initiative for?' },
+];
+const EPIC_NAMES = [TITLE_QUESTION, ...EPIC_QUESTIONS, DATE_QUESTION, WHICH_QUESTION, ...NEW_QUESTIONS].map((q) => q.name);
+
+/** @typedef {{ id: number, title: string }} Initiative */
+
+/** The questions these answers call for. @param {Record<string, string>} answers @param {Initiative[]} initiatives @returns {any[]} */
+function epicQuestions(answers, initiatives) {
+  // the bullet keeps Markdown from renumbering them
+  const list = initiatives.map(({ id, title }) => `- ${id}: ${title}`).join('\n');
+  return [
+    TITLE_QUESTION,
+    ...EPIC_QUESTIONS.map((q) => (initiatives.length || !q.choices ? q : { ...q, choices: q.choices.filter((choice) => choice !== HAVE_ONE) })),
+    ...(answers['Catch-all'] === 'Yes' ? [DATE_QUESTION] : []),
+    ...(answers.Initiative === HAVE_ONE && initiatives.length ? [{ ...WHICH_QUESTION, reasons: list }] : []),
+    ...(answers.Initiative === NEW_ONE ? NEW_QUESTIONS : []),
+  ];
+}
+
+/** @param {string} text */
+function isRealDate(text) {
+  const date = new Date(`${text}T00:00:00Z`);
+  // JavaScript rolls 2026-02-30 over to March, so only a real date comes back unchanged
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
+}
+
+/** Why an answer can't be used, or nothing when it can. @param {any} question @param {string} answer @param {Initiative[]} initiatives */
+function whyRefused({ name, choices }, answer, initiatives) {
+  if (choices && !choices.includes(answer)) return `"${answer}" isn't one of the choices.`;
+  if (name === DATE_QUESTION.name && !isRealDate(answer)) return `"${answer}" isn't a real date like 2026-12-24.`;
+  if (name === WHICH_QUESTION.name && !initiatives.some(({ id }) => String(id) === answer)) return `"${answer}" isn't the number of an open initiative.`;
+}
+
+/** @param {any} question @param {string} why */
+const askAgain = (question, why) => ({ ...question, reasons: [why, question.reasons].filter(Boolean).join('\n\n') });
+
+/** The epic questions still open. @param {Record<string, string>} answers @param {Initiative[]} initiatives */
+function openEpic(answers, initiatives) {
+  return epicQuestions(answers, initiatives).flatMap((question) => {
+    const answer = answers[question.name];
+    if (answer === undefined) return [question];
+    const why = whyRefused(question, answer, initiatives);
+    return why ? [askAgain(question, why)] : [];
+  });
+}
+
+/** @param {string} dir @param {Record<string, string>} answers @param {Initiative[]} initiatives */
+function saveEpic(dir, answers, initiatives) {
+  const chosen = { [HAVE_ONE]: Number(answers['Which one']), [NEW_ONE]: { title: answers['New title'], description: answers['New purpose'] } };
+  const isCatchAll = answers['Catch-all'] === 'Yes';
+  const { epic, initiative } = database('add-epic', dir, {
+    epic: {
+      title: answers.Title,
+      description: answers.Description,
+      catch_all: isCatchAll,
+      review_date: isCatchAll ? answers['Review date'] : null,
+      initiative: chosen[answers.Initiative] ?? null,
+    },
+  });
+  const name = initiatives.find(({ id }) => id === initiative)?.title ?? answers['New title'];
+  return { epic, line: `Saved epic ${epic}: ${answers.Title}, ${initiative ? `in initiative ${initiative}: ${name}` : 'in no initiative'}` };
+}
+
+// --- one round ---
+
+const OPTIONAL = ['Description', 'New purpose'];
+const AS_TYPED = [...OPTIONAL, 'Title', 'New title'];
+
+/** The answers given so far, without the blank ones that aren't answers. @param {any} answers @returns {Record<string, string>} */
+function readAnswers(answers) {
+  if (!isPlainObject(answers)) refuse('bad-answers', "the answers aren't a JSON object", "give each one under its question's name, then try again; no epic was saved");
+  const given = {};
+  for (const [name, answer] of Object.entries(answers)) {
+    if (!Object.hasOwn(READ, name) && !EPIC_NAMES.includes(name)) refuse('bad-answers', `"${name}" isn't one of the questions`, "give each answer under its question's name, then try again; no epic was saved");
+    if (typeof answer !== 'string') refuse('bad-answers', `the answer to "${name}" isn't text`, 'give it as text, then try again; no epic was saved');
+    if (answer.trim() || OPTIONAL.includes(name)) given[name] = AS_TYPED.includes(name) ? answer : answer.trim();
+  }
+  return given;
+}
+
+/** Save the setup answers and what needs no question. A refused answer doesn't stop the rest. @param {string} dir @param {Record<string, any>} settings @param {Record<string, string>} answers */
+async function saveAnswers(dir, settings, answers) {
+  const address = addressOf(dir);
+  /** @type {Record<string, any>} */
+  const changes = {};
+  /** @type {Record<string, string>} */
+  const refused = {};
+  const saved = [];
+  const keep = (/** @type {string} */ name, /** @type {string} */ shown, /** @type {Record<string, any>} */ next) => {
+    Object.assign(changes, next);
+    // every answer comes back each round, so only a new one is told
+    if (Object.keys(next).some((key) => JSON.stringify(next[key]) !== JSON.stringify(settings[key]))) saved.push(`Saved ${name}: ${shown}`);
+  };
+  for (const [name, readAnswer] of Object.entries(READ)) {
+    if (!answers[name]) continue;
+    try {
+      keep(name, answers[name], readAnswer(answers[name], address));
+    } catch (e) {
+      if (!e.refusal) throw e;
+      refused[name] = `${e.message}.`;
+    }
+  }
+  const isOpen = (/** @type {string} */ key) => settings[key] === undefined && changes[key] === undefined;
+  if (isOpen('review.reviewers') && await hasNoKeys(dir)) keep('Reviewers', ALONE, { 'review.reviewers': ['claude-subagent'] });
+  const { provider } = originDefaults(classifyOrigin(address));
+  if (isOpen('git.forge_provider') && provider) {
+    keep('Code host', Object.keys(HOSTS).find((name) => HOSTS[name] === provider), hostSettings(provider, address));
+  }
+  database('save-settings', dir, { settings: changes });
+
+  for (const what of ['name', 'email']) {
+    const name = `Git ${what}`;
+    if (!answers[name] || git(dir, 'config', '--local', `user.${what}`).stdout.trim() === answers[name]) continue;
+    const run = git(dir, 'config', '--local', `user.${what}`, answers[name]);
+    if (run.status === 0) saved.push(`Saved ${name}: ${answers[name]}`);
+    else refused[name] = `Git couldn't save it: ${run.stderr.trim()}`;
+  }
+  return { settings: { ...settings, ...changes }, refused, saved };
+}
+
+/** The setup questions still open, and what's missing. @param {string} dir @param {Record<string, any>} settings @param {Record<string, string>} answers @param {Record<string, string>} refused @param {LookUp} lookUp */
+async function openSetup(dir, settings, answers, refused, lookUp) {
+  // from the first epic answer on, only a refused one is asked again and the rest waits for the next run
+  const isBegun = EPIC_NAMES.some((name) => answers[name] !== undefined);
+  const canAsk = (/** @type {string} */ name, /** @type {boolean} */ isOpen) => Object.hasOwn(refused, name) || (isOpen && !isBegun);
+  const isUnset = (/** @type {string} */ key) => settings[key] === undefined;
+  const address = addressOf(dir);
+  const isHostOpen = isUnset('git.forge_provider') && !originDefaults(classifyOrigin(address)).provider;
+  const isAddressOpen = settings['git.forge_provider'] === 'forgejo' && isUnset('git.forge_host');
+  const reviewers = canAsk('Reviewers', isUnset('review.reviewers')) ? reviewersFrom(await lookUp(dir)) : { questions: [], failures: [] };
+  const identity = identityOf(dir);
+  const questions = [
+    ...reviewers.questions,
+    ...(canAsk('Code host', isHostOpen) ? [hostQuestion(address)] : []),
+    ...(canAsk('Forgejo address', isAddressOpen) || (isAddressOpen && answers['Code host'] === 'Forgejo') ? [ADDRESS_QUESTION] : []),
+    ...(canAsk('Risky areas', isUnset('review.triggers.risk_surface.surfaces')) ? [AREAS_QUESTION] : []),
+    ...identity.questions.filter(({ name }) => canAsk(name, true)),
+    ...(canAsk('Tests', isUnset('testing.write_tests')) ? [TESTS_QUESTION] : []),
+  ];
+  return {
+    isBegun,
+    questions: questions.map((q) => (Object.hasOwn(refused, q.name) ? askAgain(q, refused[q.name]) : q)),
+    missing: [
+      ...reviewers.failures.map(({ reviewer, why }) => `${reviewer} can't review: ${why}`),
+      ...[readLayer(GLOBAL_CONFIG).warning].filter(Boolean),
+      ...(identity.git_problem ? [`Git can't say who commits here: ${identity.git_problem}`] : []),
+    ].join('\n'),
+  };
+}
+
+/** Save what came in, then work out what to ask next. It remembers nothing, so every answer so far comes in each time.
+ * @param {string} dir @param {Record<string, any>} request @param {LookUp} lookUp */
+async function nextRound(dir, { title = '', answers }, lookUp) {
+  if (typeof title !== 'string') refuse('bad-answers', "the title isn't text", 'give it as text, then try again; no epic was saved');
+  const given = readAnswers(answers ?? {});
+  const looked = database('look', dir);
+  const { settings, refused, saved } = answers === undefined ? { ...looked, refused: {}, saved: [] } : await saveAnswers(dir, looked.settings, given);
+  const setup = await openSetup(dir, settings, given, refused, lookUp);
+  const all = title.trim() ? { Title: title, ...given } : given;
+  const epic = openEpic(all, looked.initiatives);
+  const done = setup.questions.length || epic.length ? null : saveEpic(dir, all, looked.initiatives);
+  return {
+    setup, epic,
+    told: { missing: setup.missing, saved: [...saved, ...(done ? [done.line] : [])].join('\n'), ...(done ? { epic: done.epic } : {}) },
+  };
+}
+
+/** What each call gives back. @type {Record<string, (round: Awaited<ReturnType<typeof nextRound>>) => Record<string, any>>} */
+const SHAPES = {
+  panel: ({ setup, epic, told }) => {
+    const isSetup = setup.questions.length > 0 && !setup.isBegun;
+    const questions = isSetup ? setup.questions : [...setup.questions, ...epic];
+    return { ask: questions.length ? { title: isSetup ? SETUP_TITLE : 'Add an epic', questions } : null, ...told };
+  },
+};
+
+/** @param {string} call @param {string} dir @param {Record<string, any>} request @param {LookUp} [lookUp] */
+export async function run(call, dir, request, lookUp = (from) => askProviders(from, 'detect-models')) {
+  return SHAPES[call](await nextRound(dir, request, lookUp));
+}
+
 const CALLS = {
+  panel: (/** @type {string} */ dir) => run('panel', dir, answersFromStdin()),
   look: (/** @type {string} */ dir) => look(dir),
   'save-setup': (/** @type {string} */ dir) => saveSetup(dir, answersFromStdin()),
   'add-epic': (/** @type {string} */ dir) => database('add-epic', dir, { epic: answersFromStdin() }),

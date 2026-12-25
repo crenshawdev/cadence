@@ -640,6 +640,7 @@ export const CONTRACTS = {
   // cad-agile.mjs takes its answers as JSON on stdin, so its calls have no flags
   'cad-agile.mjs': {
     '*': {},
+    panel: {},
     look: {},
     'save-setup': {},
     'add-epic': {},
