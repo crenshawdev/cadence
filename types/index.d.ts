@@ -12,7 +12,7 @@ export type Question = {
   status: 'open' | 'done'
   answer: string
 }
-export type Asking = { title: string; questions: Question[] }
+export type Asking = { title: string; questions: Question[]; note?: string; trouble?: string }
 
 declare module 'claude-code' {
   interface PluginState {

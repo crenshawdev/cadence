@@ -6,6 +6,7 @@ import type { Asking, Question } from '../types'
 const PANE = 'ask'
 const TOOL = 'mcp__cadence__ask'
 const LETTERS = 'abcdefghij'
+const COMMAND = 'cadence:cad-agile'
 
 const asking = atom({ plugin: 'cadence', key: 'asking' } as const, null)
 const current = atom({ plugin: 'cadence', key: 'current' } as const, 0)
@@ -22,8 +23,14 @@ let isRemote = false
 // Whether the keyboard is in the text box, for when one is open. ui.key doesn't say which element has it.
 let isInText = true
 
+// The run of /cad-agile that has the panel, when code opened it and not the tool.
+type Run = { title: string; answers: Record<string, string>; isRunning: boolean; talk: string }
+let agile: Run | null = null
+
 const BOX =
   'with AskUserQuestion, and send no second notification. Ask any typed question in plain text at the end of the turn.'
+
+const notOpened = (reason: string) => 'The panel could not open here: ' + reason + ' The user has not seen the questions. Ask them ' + BOX
 
 const shorten = (text: string, room: number) => (text.length <= room ? text : text.slice(0, Math.max(0, room - 1)) + '…')
 
@@ -45,14 +52,23 @@ const problem = (q: Asked) => {
 const height = (text: string, columns: number) =>
   text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / (columns * 0.75))), 0)
 
+const above = (all: Asking) => [all.trouble, all.note].filter((text): text is string => Boolean(text))
+
 // The rows the tallest question takes, with a blank line after each part.
 const tallest = (all: Asking, columns: number) =>
   Math.max(...all.questions.map(q =>
-    [all.title, q.ask, details(q), ...q.choices, 'Something else', 'buttons', 'keys']
+    [...above(all), all.title, q.ask, details(q), ...q.choices, 'Something else', 'buttons', 'keys']
       .reduce((sum, part) => sum + height(part, columns) + 1, all.questions.length)))
 
 // Every open sets all of this again, so coming back from the prompt has to pass the same.
 const pane = (all: Asking) => ({ id: PANE, title: all.title, focus: true, closeOnEscape: true, rows: tallest(all, 80) } as const)
+
+const unanswered = (title: string, questions: Asked[]): Asking => ({
+  title,
+  questions: questions.map(q => ({
+    ...q, choices: q.choices ?? [], recommended: q.several ? (q.recommended ?? []) : (q.choices ?? []).slice(0, 1), picks: [], status: 'open', answer: '',
+  })),
+})
 
 async function isOpen($: EngineInterface): Promise<boolean> {
   return (await $.ui.panes()).some(open => open.id === PANE)
@@ -108,6 +124,96 @@ async function type($: EngineInterface, index: number): Promise<void> {
   await focus($, 'text-' + index)
 }
 
+type Reply = { ok: boolean; ask?: { title: string; questions: Asked[] } | null; text?: string; missing?: string; saved?: string; detail?: string; hint?: string }
+
+// Two minutes, because looking up one reviewer alone can take 30 seconds.
+async function program($: EngineInterface, call: 'panel' | 'print', request: object): Promise<Reply> {
+  try {
+    const ran = await $.process.run(['node', $.plugin.root + '/cadence-core/bin/cad-agile.mjs', call], { stdin: JSON.stringify(request), timeoutMs: 120_000 })
+    if (ran.stdout.trim() === '') throw new Error(ran.stderr.trim() || 'the program gave no answer')
+    return JSON.parse(ran.stdout) as Reply
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+// The chat draws a line break in a log line as a broken character.
+const tell = ($: EngineInterface, text: string) => text.split('\n').filter(Boolean).forEach(line => $.ui.log(line))
+
+const whyFailed = ({ detail, hint }: Reply) => [detail, hint].filter(Boolean).join('\n')
+
+const withFinished = (run: Run) =>
+  ({ ...run.answers, ...Object.fromEntries((latest?.questions ?? []).filter(q => q.status === 'done').map(q => [q.name, q.answer])) })
+
+// A press only gets ten seconds, so nothing awaits this from one.
+async function round($: EngineInterface, run: Run): Promise<void> {
+  if (run.isRunning) return
+  run.isRunning = true
+  const before = latest
+  run.answers = withFinished(run)
+  try {
+    await update($, asking, () => null)
+    const reply = await program($, 'panel', { title: run.title, ...(before ? { answers: run.answers } : {}) })
+    tell($, reply.saved ?? '')
+    const all = reply.ask
+      ? { ...unanswered(reply.ask.title, reply.ask.questions), note: reply.missing }
+      : !reply.ok && before ? { ...before, trouble: whyFailed(reply) } : null
+    if (!all) {
+      agile = null
+      await $.ui.close({ id: PANE })
+      if (!reply.ok) tell($, whyFailed(reply))
+      return
+    }
+    latest = all
+    const index = reply.ok ? 0 : await read($, current)
+    await show($, index)
+    await update($, asking, () => all)
+    await $.ui.open(pane(all))
+    if (reply.ok) await go($, 0)
+    else await focus($, 'next')
+  } finally {
+    run.isRunning = false
+  }
+}
+
+async function start($: EngineInterface, title: string): Promise<boolean> {
+  const run: Run = { title, answers: {}, isRunning: false, talk: '' }
+  agile = run
+  latest = null
+  await update($, asking, () => null)
+  const opened = await $.ui.open({ id: PANE, title: 'Add an epic', focus: true, closeOnEscape: true })
+  if (opened.isPlaced) {
+    if (agile === run) void round($, run)
+    return true
+  }
+  agile = null
+  await $.ui.close({ id: PANE })
+  return false
+}
+
+async function hasBox($: EngineInterface): Promise<boolean> {
+  return (await $.tool.list()).some(tool => tool.name === 'AskUserQuestion')
+}
+
+async function handOver($: EngineInterface, call: 'box' | 'print', why: string, title: string, answers: Record<string, string>): Promise<string> {
+  const workflow = await $.fs.read($.plugin.root + '/cadence-core/workflows/agile.md')
+  return [
+    why,
+    workflow.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => $.plugin.root).replace(" box <<'", () => ' ' + call + " <<'").replace('`$ARGUMENTS`', () => 'the one below'),
+    'The title and the answers so far: ' + JSON.stringify({ title, ...(Object.keys(answers).length > 0 ? { answers } : {}) }),
+  ].join('\n\n')
+}
+
+// Escape in the chat box would close the panel too, so it opens again without that until → brings the user back.
+async function talk($: EngineInterface, run: Run, all: Asking, q: Question): Promise<void> {
+  run.talk = [
+    'The user wants to talk about this question, which is open in the panel of /cad-agile. They give the answer there, so don\'t ask for it or save it.',
+    q.ask, ...q.choices.map(choice => '- ' + choice + (q.recommended.includes(choice) ? ' (recommended)' : '')), details(q),
+  ].join('\n')
+  await $.ui.open({ id: PANE, title: all.title, focus: true, rows: tallest(all, 80) })
+  await $.prompt.fill({ text: 'About "' + q.ask + '" ' })
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // A claude -p run is offered every registered tool, and nobody there could answer this one.
@@ -149,16 +255,12 @@ export const register: Register = on => {
 
   // Answered here and not at tool.run, so nobody is asked for permission to be asked a question.
   on('tool.call', { tool: TOOL }, async ($, e) => {
+    if (agile) return { result: notOpened('It is open with the questions of /cad-agile.') }
     if (await isOpen($)) return { deny: 'The panel is open with something else. Wait until it is closed, then ask again.' }
     const input = e as unknown as { title: string; questions: Asked[] }
     const bad = input.questions.find(problem)
     if (bad) return { deny: '"' + bad.ask + '" ' + problem(bad) + '. Fix it and ask again.' }
-    const all: Asking = {
-      title: input.title,
-      questions: input.questions.map(q => ({
-        ...q, choices: q.choices ?? [], recommended: q.several ? (q.recommended ?? []) : (q.choices ?? []).slice(0, 1), picks: [], status: 'open', answer: '',
-      })),
-    }
+    const all = unanswered(input.title, input.questions)
     if (isRemote) return { result: 'The user is on their phone and has not seen the questions. Ask them ' + BOX }
     await update($, asking, () => all)
     latest = all
@@ -168,7 +270,7 @@ export const register: Register = on => {
     const opened = await $.ui.open(pane(all))
     if (!opened.isPlaced) {
       await $.ui.close({ id: PANE })
-      return { result: 'The panel could not open here: ' + opened.reason + ' The user has not seen the questions. Ask them ' + BOX }
+      return { result: notOpened(opened.reason) }
     }
     const closed = await $.ui.open({ ...pane(all), wait: true })
     const lines = latest.questions.map(q => '- ' + q.ask + '\n  ' + (q.status === 'done' ? 'Answer: ' + (q.answer || 'left empty') : 'Not answered.'))
@@ -183,9 +285,47 @@ export const register: Register = on => {
     return { result: ['The user answered in the panel:', ...lines, ending].join('\n') }
   })
 
+  on('command.run', { command: COMMAND }, async ($, e, next) => {
+    if (e.origin.kind === 'composer') {
+      isRemote = false
+      if (agile) return { text: 'The panel is already open with these questions, so nothing changed.', isTextDisplayOnly: true }
+      if (!(await isOpen($)) && (await start($, e.args))) return { text: 'The questions are in the panel.', isTextDisplayOnly: true }
+    }
+    if (await hasBox($)) return next(e)
+    const reply = await program($, 'print', { title: e.args })
+    if (!reply.ok) return { text: whyFailed(reply) }
+    return {
+      text: reply.text,
+      context: [await handOver($, 'print', 'The user ran /cad-agile, and code printed its questions. When their next message answers them, follow this:', e.args, {})],
+    }
+  })
+
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    if (!agile || e.origin.kind !== 'person') return next(e)
+    if (agile.isRunning) return { value: undefined }
+    agile = null
+    const closed = await next(e)
+    $.ui.log('The panel was closed, so no epic was saved.')
+    return closed
+  })
+
   on('prompt.submit', async ($, e, next) => {
     const from = e.origin.kind
     if (from === 'composer' || from === 'bridge') isRemote = from === 'bridge'
+    if (agile) {
+      const run = agile
+      let note = ''
+      if (from === 'bridge' && !run.isRunning) {
+        agile = null
+        const why = 'The panel of /cad-agile closed, because the user sent this message from their phone. Read the message first, then carry on with this:'
+        note = await handOver($, (await hasBox($)) ? 'box' : 'print', why, run.title, withFinished(run))
+        await $.ui.close({ id: PANE })
+      } else if (from === 'composer' && !e.command) {
+        note = run.talk
+        run.talk = ''
+      }
+      return next(note === '' ? e : { ...e, context: [...(e.context ?? []), note] })
+    }
     // The message goes in first, so Claude has it by the time the panel hands back.
     const entered = await next(e)
     if (from === 'bridge' && (await isOpen($))) await $.ui.close({ id: PANE, value: 'phone' })
@@ -278,6 +418,9 @@ export const register: Register = on => {
           <Text dimColor>{total === 1 ? '' : '  Question ' + String(index + 1) + ' of ' + String(total)}</Text>
         </Text>
 
+        {all.trouble && <Text color="error">✗ {all.trouble}</Text>}
+        {all.note && <Text dimColor>{all.note}</Text>}
+
         <Text bold color="suggestion">{question.ask}</Text>
         {details(question) !== '' && <Markdown text={details(question)} />}
 
@@ -320,13 +463,14 @@ export const register: Register = on => {
                 label={isLast ? 'Done' : 'Next'}
                 onPress={async () => {
                   if (question.several && isAnswered) await change($, index, { status: 'done', answer: question.picks.join('; ') })
+                  if (isLast && agile) return void round($, agile)
                   if (isLast) return $.ui.close({ id: PANE })
                   const after = all.questions.findIndex((q, i) => i > index && q.status === 'open')
                   return go($, after >= 0 ? after : isAnswered ? all.questions.findIndex((q, i) => i !== index && q.status === 'open') : (index + 1) % total)
                 }}
               />
             )}
-            <Button key="talk" label="Talk to Claude about it" onPress={() => $.ui.close({ id: PANE, value: index })} />
+            <Button key="talk" label="Talk to Claude about it" onPress={() => (agile ? talk($, agile, all, question) : $.ui.close({ id: PANE, value: index }))} />
             {isSaved && <Text color="success">✓ Saved</Text>}
           </Box>
         )}
