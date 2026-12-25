@@ -637,6 +637,12 @@ export const CONTRACTS = {
     '*': {},
     '': {},
   },
+  // cad-agile.mjs takes its answers as JSON on stdin, so its calls have no flags
+  'cad-agile.mjs': {
+    '*': {},
+    look: {},
+    'add-epic': {},
+  },
   // welcome.mjs is the session-start hook, no flags either
   'welcome.mjs': {
     '*': {},

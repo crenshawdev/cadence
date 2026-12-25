@@ -1,6 +1,8 @@
 CREATE TABLE project (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  folder TEXT
+  repository TEXT,
+  folder TEXT,
+  settings TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE state (
