@@ -12,6 +12,16 @@ export type Question = {
   status: 'open' | 'done'
   answer: string
 }
+export type Item = {
+  id: number
+  title: string
+  type: string
+  epic: { id: number; title: string }
+  description: string
+  has_tasks: boolean
+}
+// `count` goes up with every answer from the program, and `said` is what it said.
+export type Board = { items: Item[]; count: number; said: string; isRefused: boolean; wheel: number }
 export type Asking = { title: string; questions: Question[]; note?: string; trouble?: string }
 
 declare module 'claude-code' {
@@ -22,6 +32,8 @@ declare module 'claude-code' {
       typing: boolean
       saved: boolean
       missing: boolean
+      board: Omit<Board, 'wheel'>
+      wheel: number
     }
   }
 }

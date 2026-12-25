@@ -100,7 +100,7 @@ const show = async (_, { looked: { items } }) => ({ ...DONE, saved: [], text: it
 async function move(dir, { id, to, looked }) {
   const { title } = openOne(looked.items, id, 'item');
   const { place } = database('move-item', dir, { id, ...to });
-  return { ...DONE, saved: [`Moved item ${id}, "${title}", to place ${place}`], items: database('look', dir).items };
+  return { ...DONE, saved: [`Moved item ${id} to place ${place}: ${title}`], items: database('look', dir).items };
 }
 
 // --- drop ---

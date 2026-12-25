@@ -1,9 +1,11 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Asking, Question } from '../types'
+import type { Asking, Item, Question } from '../types'
+import { height, shorten } from './text'
 
 const PANE = 'ask'
+const BOARD = 'backlog'
 const TOOL = 'mcp__cadence__ask'
 const LETTERS = 'abcdefghij'
 
@@ -15,6 +17,8 @@ const current = atom({ plugin: 'cadence', key: 'current' } as const, 0)
 const typing = atom({ plugin: 'cadence', key: 'typing' } as const, false)
 const saved = atom({ plugin: 'cadence', key: 'saved' } as const, false)
 const missing = atom({ plugin: 'cadence', key: 'missing' } as const, false)
+const board = atom({ plugin: 'cadence', key: 'board' } as const, { items: [], count: 0, said: '', isRefused: false })
+const wheel = atom({ plugin: 'cadence', key: 'wheel' } as const, 0)
 
 // The waiting call reads its answers here: its own $.state reads stay as they were when it started.
 let latest: Asking | null = null
@@ -24,6 +28,9 @@ let isRemote = false
 
 // Whether the keyboard is in the text box, for when one is open. ui.key doesn't say which element has it.
 let isInText = true
+
+// Whether the backlog's window is open but out of the full seat, where its list can get old.
+let isAway = false
 
 // The run of a typed command that has the panel, when code opened it and not the tool.
 type Run = { name: string; typed: string; answers: Record<string, string>; unsaved: string; isRunning: boolean; talk: string }
@@ -41,8 +48,6 @@ const BOX =
 
 const notOpened = (reason: string) => 'The panel could not open here: ' + reason + ' The user has not seen the questions. Ask them ' + BOX
 
-const shorten = (text: string, room: number) => (text.length <= room ? text : text.slice(0, Math.max(0, room - 1)) + '…')
-
 const details = (q: Question) => [q.reasons, q.downside && '**Downside:** ' + q.downside].filter(Boolean).join('\n\n')
 
 type Asked = Omit<Question, 'choices' | 'recommended' | 'picks' | 'status' | 'answer'> & { choices?: string[]; recommended?: string[] }
@@ -57,17 +62,14 @@ const problem = (q: Asked) => {
   return ''
 }
 
-// Words wrap before the edge, so this counts on three quarters of each line.
-const height = (text: string, columns: number) =>
-  text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / (columns * 0.75))), 0)
-
 const above = (all: Asking) => [all.trouble, all.note].filter((text): text is string => Boolean(text))
 
 // The rows the tallest question takes, with a blank line after each part.
 const tallest = (all: Asking, columns: number) =>
   Math.max(...all.questions.map(q =>
     [...above(all), all.title, q.ask, details(q), ...q.choices, 'Something else', 'buttons', 'keys']
-      .reduce((sum, part) => sum + height(part, columns) + 1, all.questions.length)))
+      // Marks and notes join these texts, so they get three quarters of each line.
+      .reduce((sum, part) => sum + height(part, Math.floor(columns * 0.75)) + 1, all.questions.length)))
 
 // closeOnEscape closes from the chat box too, so a run of ours goes without and closes in ui.key.
 const escape = () => (ours ? {} : { closeOnEscape: true as const })
@@ -82,8 +84,8 @@ const unanswered = (title: string, questions: Asked[]): Asking => ({
   })),
 })
 
-async function isOpen($: EngineInterface): Promise<boolean> {
-  return (await $.ui.panes()).some(open => open.id === PANE)
+async function isOpen($: EngineInterface, id = PANE): Promise<boolean> {
+  return (await $.ui.panes()).some(open => open.id === id)
 }
 
 // The ui.focus hook hears the user's moves but not this one, so it's noted here too.
@@ -145,6 +147,7 @@ type Reply = {
   missing?: string
   saved?: string
   unsaved?: string
+  items?: Item[]
   detail?: string
   hint?: string
 }
@@ -228,11 +231,45 @@ async function handOver($: EngineInterface, call: 'box' | 'print', why: string, 
   ].join('\n\n')
 }
 
-const noteOrigin = (from: string) => {
+async function noteOrigin($: EngineInterface, from: string): Promise<void> {
   if (from === 'composer' || from === 'bridge') isRemote = from === 'bridge'
+  if (from === 'bridge' && (await isOpen($, BOARD))) await $.ui.close({ id: BOARD })
 }
 
 const shown = (text: string) => ({ text, isTextDisplayOnly: true as const })
+
+// A window gets no more than 100,000 characters, its other fields included.
+const MOST = 99_000
+const CUT = '… (cut, too long for this window)'
+
+// What the window draws. When it's too much, the longest descriptions are cut to the same length.
+const forBoard = (items: Item[]): Item[] => {
+  const cutTo = (most: number) => items.map(({ id, title, type, epic, description, has_tasks }) =>
+    ({ id, title, type, epic, has_tasks, description: description.length <= most ? description : description.slice(0, most) + CUT }))
+  let most = Math.max(0, ...items.map(item => item.description.length))
+  let cut = cutTo(most)
+  while (JSON.stringify(cut).length > MOST && most > 0) cut = cutTo((most = Math.floor(most * 0.9)))
+  return cut
+}
+
+const hear = ($: EngineInterface, items: Item[] | undefined, said: string, isRefused: boolean) =>
+  update($, board, now => ({ items: items ? forBoard(items) : now.items, count: now.count + 1, said, isRefused }))
+
+const listed = async ($: EngineInterface) => (await program($, 'cad-backlog', 'line', {})).items
+
+// The window sends the line a person would type. A refusal comes without the list, so that takes a second look.
+async function changeFromBoard($: EngineInterface, request: object): Promise<void> {
+  const reply = await program($, 'cad-backlog', 'line', request)
+  const items = reply.items ?? (await listed($))
+  await hear($, items, reply.ok ? reply.saved ?? '' : 'Not saved: ' + reply.detail, !reply.ok)
+}
+
+async function openBoard($: EngineInterface, items: Item[]): Promise<boolean> {
+  await hear($, items, '', false)
+  const opened = await $.ui.open({ id: BOARD, title: 'Backlog', focus: true, closeOnEscape: true, placement: 'full' })
+  if (!opened.isPlaced) await $.ui.close({ id: BOARD })
+  return opened.isPlaced
+}
 
 async function talk($: EngineInterface, run: Run, q: Question): Promise<void> {
   run.talk = [
@@ -284,6 +321,7 @@ export const register: Register = on => {
   // Answered here and not at tool.run, so nobody is asked for permission to be asked a question.
   on('tool.call', { tool: TOOL }, async ($, e) => {
     if (ours) return { result: notOpened('It is open with the questions of /' + ours.name + '.') }
+    if (await isOpen($, BOARD)) return { result: notOpened('The backlog is open in a full window.') }
     if (await isOpen($)) return { deny: 'The panel is open with something else. Wait until it is closed, then ask again.' }
     const input = e as unknown as { title: string; questions: Asked[] }
     const bad = input.questions.find(problem)
@@ -317,10 +355,15 @@ export const register: Register = on => {
   for (const [command, name] of Object.entries(PROGRAMS)) {
     on('command.run', { command }, async ($, e, next) => {
       const from = e.origin.kind
-      noteOrigin(from)
+      await noteOrigin($, from)
       const isBusy = from === 'composer' && (await isOpen($))
       const reply = await program($, name, 'line', { typed: e.args, ...(isBusy ? { isBusy } : {}) })
       if (!reply.ok) return shown(whyFailed(reply))
+      // Only the list itself comes with both a text and its items.
+      if (from === 'composer' && reply.text && reply.items?.length && e.presentation.isFullscreen) {
+        if (isBusy) return shown(BUSY)
+        if (await openBoard($, reply.items)) return shown('The backlog is open in a full window.')
+      }
       if (!reply.needs) return shown([reply.saved, reply.text].filter(Boolean).join('\n'))
       if (isBusy) return shown(BUSY)
       if (reply.needs === 'claude') {
@@ -351,7 +394,7 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     const from = e.origin.kind
-    noteOrigin(from)
+    await noteOrigin($, from)
     if (ours) {
       const run = ours
       let note = ''
@@ -410,6 +453,34 @@ export const register: Register = on => {
     if (!all || !(await isOpen($)) || (await $.prompt.read()).text !== '') return next(e)
     await $.ui.open(pane(all))
     return {}
+  })
+
+  on('ui.message', { element: BOARD }, async ($, e) => {
+    // The hook has ten seconds, and the program can take longer.
+    void changeFromBoard($, e.data as object)
+    return {}
+  })
+
+  // The window draws a list of its own, so the wheel reaches it as a count.
+  on('ui.scroll', { requestId: BOARD }, async ($, e, next) => {
+    if (e.origin.kind !== 'person') return next(e)
+    await update($, wheel, count => count + e.by)
+    return {}
+  })
+
+  on('ui.render', { component: 'Pane', requestId: BOARD }, async ($, e) => {
+    if (e.surface !== 'terminal' || e.props.placement !== 'full') {
+      isAway = true
+      const { Text } = $.ui.resolve(e)
+      return <Text>Click here to go back to the backlog. Escape closes it.</Text>
+    }
+    const { Client } = $.ui.resolve(e)
+    if (isAway) {
+      isAway = false
+      void listed($).then(items => hear($, items, '', false))
+    }
+    const props = { ...(await read($, board)), wheel: await read($, wheel) }
+    return <Client key={BOARD} module="./board.tsx" props={props} width={e.props.bodyColumns} height={e.props.scroll.bodyRows} autoFocus />
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
