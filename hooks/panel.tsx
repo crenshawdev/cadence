@@ -19,6 +19,9 @@ let latest: Asking | null = null
 // True from a message sent on the phone until something is typed in the terminal.
 let isRemote = false
 
+// Whether the keyboard is in the text box, for when one is open. ui.key doesn't say which element has it.
+let isInText = true
+
 const BOX =
   'with AskUserQuestion, and send no second notification. Ask any typed question in plain text at the end of the turn.'
 
@@ -54,7 +57,9 @@ async function isOpen($: EngineInterface): Promise<boolean> {
   return (await $.ui.panes()).some(open => open.id === PANE)
 }
 
+// The ui.focus hook hears the user's moves but not this one, so it's noted here too.
 async function focus($: EngineInterface, key: string): Promise<void> {
+  isInText = key.startsWith('text-')
   await $.ui.focus({ requestId: PANE, key })
 }
 
@@ -156,6 +161,7 @@ export const register: Register = on => {
     if (isRemote) return { result: 'The user is on their phone and has not seen the questions. Ask them ' + BOX }
     await update($, asking, () => all)
     latest = all
+    isInText = true
     await show($, 0)
     // Waiting on a pane that was never drawn would hang, so open it first and wait second.
     const opened = await $.ui.open(pane(all))
@@ -185,9 +191,16 @@ export const register: Register = on => {
     return entered
   })
 
+  on('ui.focus', { requestId: PANE }, async (_, e, next) => {
+    const moved = await next(e)
+    if (!moved.deny) isInText = e.element?.startsWith('text-') ?? false
+    return moved
+  })
+
   // Left would leave the conversation for the session list, so the panel keeps every key it has no use for.
   on('ui.key', { requestId: PANE }, async ($, e, next) => {
-    if (e.ctrl || e.meta || (await read($, typing))) return next(e)
+    const isTyping = await read($, typing)
+    if (e.ctrl || e.meta || (isTyping && isInText)) return next(e)
     const index = await read($, current)
     const questions = (await read($, asking))?.questions ?? []
     const question = questions[index]
@@ -199,7 +212,7 @@ export const register: Register = on => {
       if (index < questions.length - 1) await go($, index + 1)
       return {}
     }
-    const letters = LETTERS.slice(0, (question?.choices.length ?? 0) + (question?.several ? 0 : 1))
+    const letters = isTyping ? '' : LETTERS.slice(0, (question?.choices.length ?? 0) + (question?.several ? 0 : 1))
     return e.key.length === 1 && !letters.includes(e.key) ? {} : next(e)
   })
 
