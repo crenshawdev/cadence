@@ -6,7 +6,7 @@
 
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { EPIC_NAMES, NO_SETUP, NUMBER, database, epicLines, epicOf, epicQuestions, isSetupName, main, programOf, readFlags, refuse, setUp, settle, stillOpen, whichOf } from './cad-agile.mjs';
+import { EPIC_NAMES, NO_SETUP, NUMBER, database, epicLines, epicOf, epicQuestions, isSetupName, main, openOne, programOf, readFlags, refuse, setUp, settle, stillOpen, whichOf } from './cad-agile.mjs';
 
 /** @typedef {import('./cad-agile.mjs').Row} Row */
 /** @typedef {import('./cad-agile.mjs').Round} Round */
@@ -100,6 +100,26 @@ async function move(dir, { id, to }) {
   return { ...DONE, saved: [`Moved item ${id}, "${items.find((/** @type {Row} */ item) => item.id === id)?.title}", to place ${place}`], items };
 }
 
+// --- drop ---
+
+const DROP_QUESTION = {
+  name: 'Drop',
+  choices: ['Yes', 'No'],
+  reasons: 'You asked to drop it.',
+  downside: "It can't be brought back.",
+};
+
+/** @param {string} dir @param {Asked & { id: number }} asked @returns {Promise<Round>} */
+async function drop(dir, { id, given = {}, looked: { items } }) {
+  const { title, has_tasks } = openOne(items, id, 'item');
+  if (has_tasks) refuse('has-tasks', `Item ${id}, "${title}", has tasks, so it can't be dropped`, 'drop another one');
+  const questions = stillOpen([{ ...DROP_QUESTION, ask: `Drop item ${id}, "${title}"? This deletes it.` }], given);
+  if (questions.length) return { ...DONE, title: `Drop item ${id}`, questions, isDone: false, saved: [] };
+  if (given.Drop === 'No') return { ...DONE, saved: [`Item ${id}, "${title}", stays in the backlog`], items };
+  database('drop-item', dir, { id });
+  return { ...DONE, saved: [`Dropped item ${id}, "${title}"`], items: database('look', dir).items };
+}
+
 // --- the line ---
 
 const LINES = `Nothing was changed. These lines work:
@@ -108,7 +128,8 @@ const LINES = `Nothing was changed. These lines work:
 /cad-backlog 12 to top
 /cad-backlog 12 to 5
 /cad-backlog 12 before 9
-/cad-backlog 12 after 9`;
+/cad-backlog 12 after 9
+/cad-backlog drop 12`;
 
 const ADD = /^\s*add(?!\S)([^]*)$/;
 
@@ -121,6 +142,8 @@ function read(typed) {
   if (line === '') return { does: show };
   const [, id, place, side, other] = /^(\d+) (?:to (top|\d+)|(before|after) (\d+))$/.exec(line) ?? [];
   if (id) return { does: move, id: Number(id), to: side ? { [side]: Number(other) } : { place: place === 'top' ? 1 : Number(place) } };
+  const [, dropped] = /^drop (\d+)$/.exec(line) ?? [];
+  if (dropped) return { does: drop, id: Number(dropped) };
   return refuse('unreadable', `I can't read "${typed}"`, LINES);
 }
 
@@ -131,7 +154,7 @@ function unsaved(typed, looked) {
 }
 
 export const run = programOf({
-  names: [...EPIC_NAMES, ...ITEM_NAMES],
+  names: [...EPIC_NAMES, ...ITEM_NAMES, DROP_QUESTION.name],
   unsaved,
   async round(dir, asked, lookUp) {
     const { does, ...rest } = read(asked.typed);

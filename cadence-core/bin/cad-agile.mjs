@@ -341,6 +341,11 @@ export const whichOf = (question, rows, kind) => ({
   whyNot: (/** @type {string} */ answer) => (rows.some(({ id }) => String(id) === answer) ? '' : `"${answer}" isn't the number of an open ${kind} of this project.`),
 });
 
+/** The open one with this number, or a refusal, because numbers are shared across projects. @param {Row[]} rows @param {number} id @param {string} kind */
+export function openOne(rows, id, kind) {
+  return rows.find((row) => row.id === id) ?? refuse('not-open', `${id} isn't an open ${kind} of this project`, 'use the number of an open one');
+}
+
 /** The questions these answers call for. @param {Record<string, string>} answers @param {Row[]} initiatives @returns {any[]} */
 export const epicQuestions = (answers, initiatives) => [
   TITLE_QUESTION,

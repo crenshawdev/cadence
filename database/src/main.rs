@@ -31,6 +31,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         "add-epic" => change(&mut open()?, &request, add_epic)?,
         "add-item" => change(&mut open()?, &request, add_item)?,
         "move-item" => change(&mut open()?, &request, move_item)?,
+        "drop-item" => change(&mut open()?, &request, drop_item)?,
         _ => return Err(format!("{call} isn't a call this program knows").into()),
     };
     println!("{answer}");
@@ -311,6 +312,16 @@ fn move_item(transaction: &Transaction, request: &Value) -> Answer {
         )?;
     }
     Ok(json!({"place": place}))
+}
+
+fn drop_item(transaction: &Transaction, request: &Value) -> Answer {
+    let project = find_project(transaction, request)?.map(|(id, _)| id);
+    let item = find_open(transaction, project, "item", &request["id"])?;
+    if item["has_tasks"] == true {
+        return Err(format!("item {} has tasks, so it can't be dropped", item["id"]).into());
+    }
+    transaction.execute("DELETE FROM backlog WHERE id = ?1", [item["id"].as_i64()])?;
+    Ok(json!({}))
 }
 
 fn type_number(transaction: &Transaction, name: &Value) -> Result<i64, Box<dyn Error>> {
