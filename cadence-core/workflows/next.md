@@ -21,7 +21,7 @@ your own reading of the records.
 | `build` | Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build.md` and follow it, with the answer's `sprint`. |
 | `review` | Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/review.md` and follow it, with the answer's `sprint`. |
 | `retrospective` | Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/retrospective.md` and follow it, with the answer's `sprint`. |
-| `nothing` | Say that nothing is waiting. `/cad-agile` adds an epic, `/cad-capture` a single item, and `/cad-release` ships what was accepted. End. |
+| `nothing` | Say that nothing is waiting. `/cad-agile` adds an epic, `/cad-backlog add` a single item, and `/cad-release` ships what was accepted. End. |
 
 **The release's branch:** Read
 `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/release-branch.md` and do it. When that

@@ -53,7 +53,7 @@ In a new or existing repository:
 /cadence:cad-agile
 ```
 
-The first run asks the setup questions, then adds an epic from your answers. Both are saved in Cadence's database, which the other commands don't read yet. For now, `/cadence:cad-next`, `/cadence:cad-backlog` and `/cadence:cad-capture` need a project an earlier Cadence set up.
+The first run asks the setup questions, then adds an epic from your answers. Both are saved in Cadence's database, which the other commands don't read yet. For now, `/cadence:cad-next` and `/cadence:cad-release` need a project an earlier Cadence set up.
 
 ## The agile path
 
@@ -77,8 +77,7 @@ Cadence 7 starts fresh. It doesn't bring over a project that was planned in phas
 
 | Command | What it's for |
 |---|---|
-| `/cadence:cad-task` | An urgent fix. It branches off main, merges into main and is pulled into the open release. It pushes nothing. Work that isn't urgent goes to `/cadence:cad-capture`. |
-| `/cadence:cad-capture` | Anything that can wait. It goes to the bottom of the backlog. |
+| `/cadence:cad-task` | An urgent fix. It branches off main, merges into main and is pulled into the open release. It pushes nothing. Work that isn't urgent goes to `/cadence:cad-backlog add`. |
 | `/cadence:cad-debug` | Finding a bug's cause before changing anything. What it learns survives a `/clear`. |
 | `/cadence:cad-spike` | Answering one question with a throwaway experiment, inside a limit you agree on first. |
 | `/cadence:cad-decision-review` | Trying to prove one decision wrong before you build on it. |

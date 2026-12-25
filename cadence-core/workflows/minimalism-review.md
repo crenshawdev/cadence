@@ -52,4 +52,4 @@ were broken: call the four ranks most, much, some and little.
 With no findings, say that the pass read `<target>` and found nothing to delete.
 
 Close with one line: nothing was changed, and the user can delete what they pick or
-park it with `/cad-capture`.
+park it with `/cad-backlog add`.

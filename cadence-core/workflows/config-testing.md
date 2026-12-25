@@ -91,5 +91,6 @@ commands and what each tool needs are in
    A project whose CI job isn't built yet reports its commands and jobs as missing and the
    file as untracked. That is expected. Say that the job still has to be built, and on an
    agile project add it to the backlog, at the top, as "Build the CI coverage job the
-   testing policy asks for", unless an item for it is there. The call is
-   `agile.mjs backlog add`, as `/cad-capture` makes it, and then `agile.mjs backlog move`.
+   testing policy asks for", unless an item for it is there. The calls are
+   `agile.mjs backlog add --payload <file>`, with `{"name": "<the item>"}` in the file, and
+   then `agile.mjs backlog move`.

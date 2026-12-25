@@ -15,7 +15,7 @@ empty, ask: "What's the task? (one sentence)"
 - **Planned:** `--plan` was given, or the order of the steps matters, or stopping halfway
   would leave things broken. When unsure between the two, plan.
 - **Too big:** the size of a feature. Do none of it and stop. On an agile project
-  (`.planning/agile/` is there) print "This is bigger than a task. Run /cad-capture
+  (`.planning/agile/` is there) print "This is bigger than a task. Run /cad-backlog add
   <task> to keep it in the backlog." Anywhere else print "This is bigger than a
   task." Do the same when the work grows into this later, and say what is already committed.
 </step>
@@ -34,7 +34,7 @@ empty, ask: "What's the task? (one sentence)"
 
 2. **On an agile project,** say: "On this project a task is an urgent fix. It branches off
    main, merges into main and is pulled into the open release's branch, when a release is
-   open. Work that isn't urgent goes to /cad-capture." Note where you started, with
+   open. Work that isn't urgent goes to /cad-backlog add." Note where you started, with
    `git branch --show-current`, or the commit when that prints nothing. Then:
 
    ```

@@ -56,7 +56,7 @@ function cmdCapture(opts) {
   }
   if (typeof opts.file !== 'string' || opts.file.trim() === '') {
     return fail('bad-args', 'capture --file needs a path after it: --file <path to CAPTURE.md>',
-      'name the CAPTURE.md of Cadence\'s own queue; a project\'s captures are backlog items, which /cad-capture adds - nothing was captured');
+      'name the CAPTURE.md of Cadence\'s own queue; a project\'s captures are backlog items, which /cad-backlog add saves - nothing was captured');
   }
   const file = opts.file;
   if (!isAbsolute(file) || (process.env.CADENCE_GLOBAL_CONFIG && !isAbsolute(process.env.CADENCE_GLOBAL_CONFIG))) {
