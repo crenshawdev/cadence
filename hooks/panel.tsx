@@ -16,6 +16,12 @@ const missing = atom({ plugin: 'cadence', key: 'missing' } as const, false)
 // The waiting call reads its answers here: its own $.state reads stay as they were when it started.
 let latest: Asking | null = null
 
+// True from a message sent on the phone until something is typed in the terminal.
+let isRemote = false
+
+const BOX =
+  'with AskUserQuestion, and send no second notification. Ask any typed question in plain text at the end of the turn.'
+
 const shorten = (text: string, room: number) => (text.length <= room ? text : text.slice(0, Math.max(0, room - 1)) + '…')
 
 const details = (q: Question) => [q.reasons, q.downside && '**Downside:** ' + q.downside].filter(Boolean).join('\n\n')
@@ -147,6 +153,7 @@ export const register: Register = on => {
         ...q, choices: q.choices ?? [], recommended: q.several ? (q.recommended ?? []) : (q.choices ?? []).slice(0, 1), picks: [], status: 'open', answer: '',
       })),
     }
+    if (isRemote) return { result: 'The user is on their phone and has not seen the questions. Ask them ' + BOX }
     await update($, asking, () => all)
     latest = all
     await show($, 0)
@@ -154,17 +161,28 @@ export const register: Register = on => {
     const opened = await $.ui.open(pane(all))
     if (!opened.isPlaced) {
       await $.ui.close({ id: PANE })
-      return { result: 'The panel could not open here: ' + opened.reason + ' The user has not seen the questions.' }
+      return { result: 'The panel could not open here: ' + opened.reason + ' The user has not seen the questions. Ask them ' + BOX }
     }
     const closed = await $.ui.open({ ...pane(all), wait: true })
     const lines = latest.questions.map(q => '- ' + q.ask + '\n  ' + (q.status === 'done' ? 'Answer: ' + (q.answer || 'left empty') : 'Not answered.'))
     const talk = closed.isPlaced && typeof closed.value === 'number' ? all.questions[closed.value] : undefined
-    const ending = talk
-      ? 'The user closed the panel to talk about this one first: "' + talk.ask + '" Discuss it in the chat, then ask again.'
-      : latest.questions.some(q => q.status === 'open')
-        ? 'The user closed the panel early. Bring up what is not answered in the chat.'
-        : 'Every question is answered.'
+    const ending = closed.isPlaced && closed.value === 'phone'
+      ? 'The user sent a message from their phone, so the panel closed. Read the message first, then ask what is not answered ' + BOX
+      : talk
+        ? 'The user closed the panel to talk about this one first: "' + talk.ask + '" Discuss it in the chat, then ask again.'
+        : latest.questions.some(q => q.status === 'open')
+          ? 'The user closed the panel early. Bring up what is not answered in the chat.'
+          : 'Every question is answered.'
     return { result: ['The user answered in the panel:', ...lines, ending].join('\n') }
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    const from = e.origin.kind
+    if (from === 'composer' || from === 'bridge') isRemote = from === 'bridge'
+    // The message goes in first, so Claude has it by the time the panel hands back.
+    const entered = await next(e)
+    if (from === 'bridge' && (await isOpen($))) await $.ui.close({ id: PANE, value: 'phone' })
+    return entered
   })
 
   // Left would leave the conversation for the session list, so the panel keeps every key it has no use for.
