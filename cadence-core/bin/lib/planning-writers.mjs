@@ -49,11 +49,6 @@ export const FS_WRITE_EXCEPTIONS = Object.freeze([
     writes: 'a throwaway copy of the config layers for a preview, made and removed under the operating system temp directory',
     reason: 'the copy never touches the project tree, and the real config is written through the module',
   }),
-  Object.freeze({
-    path: 'cadence-core/bin/lib/git-signing.mjs',
-    writes: 'a scratch folder for one test signature, made and removed under the operating system temp directory',
-    reason: 'git writes the test commit there so the project gains nothing, and the folder is gone when the call answers',
-  }),
 ]);
 
 /** The node:fs functions that create, replace, append to, link, rename, copy, truncate or remove a path. */

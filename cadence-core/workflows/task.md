@@ -16,9 +16,8 @@ empty, ask: "What's the task? (one sentence)"
   would leave things broken. When unsure between the two, plan.
 - **Too big:** the size of a feature. Do none of it and stop. On an agile project
   (`.planning/agile/` is there) print "This is bigger than a task. Run /cad-capture
-  <task> to keep it in the backlog." Anywhere else print "This is bigger than a task, and
-  there is no Cadence project here yet. /cad-agile starts one." Do the same when the work
-  grows into this later, and say what is already committed.
+  <task> to keep it in the backlog." Anywhere else print "This is bigger than a
+  task." Do the same when the work grows into this later, and say what is already committed.
 </step>
 
 <step name="start">

@@ -66,9 +66,8 @@ function resolveForge(dir) {
     return { ok: false, reason: 'no-forge', warnings,
       detail: `this repository has no forge to file on: ${missing.join(', ')} `
         + `${missing.length === 1 ? 'is' : 'are'} unset`,
-      hint: 'run the forge setup step this repository never answered - it is part of '
-        + '`/cad-agile`, and it is what persists '
-        + 'git.forge_provider, git.forge_repo and git.forge_host - then re-run this step' };
+      hint: 'set git.forge_provider, git.forge_repo and, for Forgejo, git.forge_host with '
+        + '`/cad-config`, then re-run this step' };
   }
 
   const bin = PROVIDER_TABLE[provider];
@@ -733,7 +732,7 @@ try {
       emit({ ok: false, reason: 'agile-needs-converting', detail: converting.detail, hint: converting.hint });
     } else if (missing !== null) {
       emit({ ok: false, reason: 'no-release', detail: missing,
-        hint: 'finish the start, then re-run this step - nothing has been filed and no finding is lost' });
+        hint: 'put the folder back from git or your backup, then re-run this step - nothing has been filed and no finding is lost' });
     } else if (cmd === 'unfixed') cmdUnfixed(dir, payload);
     else cmdFile(dir, payload);
   } else {

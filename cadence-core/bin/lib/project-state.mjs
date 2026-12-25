@@ -1,13 +1,13 @@
 // @ts-check
 // project-state.mjs - the one reader and writer of `.planning/records/state.json`, which says what kind of project this is:
-// the agile marker, an empty stamp, or a state the phase path left, which only /cad-agile's move looks at
+// the agile marker, an empty stamp, or a state the phase path left
 // node: builtins plus the write module, on purpose: route.mjs and the log writers read the stamp through this file
 // the stamp is `layout`, a number of this file's own, never the plugin version
 // a read answers with a value and never throws; a write takes the lock and replaces the file atomically
 'use strict';
 
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
-import { atomicWrite, durableWrite, ensureRecordsDir, recordsDir, statePath, withPlanningFileLock } from './planning-store.mjs';
+import { atomicWrite, ensureRecordsDir, recordsDir, statePath, withPlanningFileLock } from './planning-store.mjs';
 
 export { statePath };
 
@@ -58,7 +58,7 @@ function judge(text) {
   }
   if (layout === LEGACY_AGILE_LAYOUT && raw.path === AGILE_PATH) {
     return { kind: 'invalid', reason: 'agile-needs-converting',
-      detail: "the agile path of Cadence 4.5.0 to 4.7.0 made this project and it needs converting" };
+      detail: "the agile path of Cadence 4.5.0 to 4.7.0 made this project" };
   }
   if (layout > STATE_LAYOUT) {
     return { kind: 'invalid', reason: 'newer-layout',
@@ -108,8 +108,7 @@ export function recordsReady(planningRoot) {
 
 /**
  * @typedef {{ok: true, changed: boolean} | {ok: false, reason: 'bad-shape' | 'newer-layout' | 'agile-path' | 'agile-needs-converting' | 'state-present'
- *   | 'records-unwritable' | 'state-locked' | 'write-failed'
- *   | 'state-absent' | 'old-path' | 'not-json' | 'no-stamp' | 'unreadable', detail: string}} StateWrite
+ *   | 'records-unwritable' | 'state-locked' | 'write-failed', detail: string}} StateWrite
  */
 
 /**
@@ -152,48 +151,21 @@ export function emptyState(s) {
 
 /**
  * Mark a project as on the agile path, which every old-path command then refuses. A marked project is left as it is, and
- * a project with a state that holds anything is refused untouched, since only a switch may replace an old-path state. A
- * switch passes `copyTo`: the old state is written there from the bytes this lock read, synced, and only then replaced.
- * @param {string} planningRoot @param {string} [copyTo] where a switch keeps the old state
+ * a project with a state that holds anything is refused untouched. Only the tests call it: no command sets a project up this way now.
+ * @param {string} planningRoot
  * @returns {StateWrite}
  */
-export function markAgile(planningRoot, copyTo) {
+export function markAgile(planningRoot) {
   return locked(planningRoot, (file) => {
     const was = readState(planningRoot);
-    // marked already, so whatever copy a first start left is the old state's and nothing here touches it
     if (was.kind === 'invalid' && was.reason === 'agile-path') return { ok: true, changed: false };
-    const switching = copyTo !== undefined && was.kind === 'valid';
-    if (!switching && (was.kind === 'invalid' || (was.kind === 'valid' && !emptyState(was.state)))) return { ok: false, reason: 'state-present', detail: `${file} is already there` };
-    // under the lock every old-path writer takes, so the copy is the state the marker replaces, byte for byte
-    if (switching) durableWrite(copyTo, readFileSync(file));
+    if (was.kind === 'invalid' || (was.kind === 'valid' && !emptyState(was.state))) return { ok: false, reason: 'state-present', detail: `${file} is already there` };
     atomicWrite(file, AGILE_MARKER);
     return { ok: true, changed: true };
   });
 }
 
-/**
- * The conversion's one write to the state file: the layout-2 agile marker becomes the layout-3 one, the bytes markAgile writes for a new project.
- * A marker that is already layout 3 is left as it is. Anything else, an absent file included, is refused untouched: no project but a 4.5.x agile one converts.
- * @param {string} planningRoot
- * @returns {StateWrite}
- */
-export function convertAgile(planningRoot) {
-  // an absent file is refused before the lock, which would make the records folder
-  if (readState(planningRoot).kind === 'absent') return { ok: false, reason: 'state-absent', detail: 'there is no state file, so no 4.5.x agile project to convert' };
-  return locked(planningRoot, (file) => {
-    const was = readState(planningRoot);
-    if (was.kind === 'invalid' && was.reason === 'agile-path') return { ok: true, changed: false };
-    if (was.kind === 'invalid' && was.reason === 'agile-needs-converting') {
-      atomicWrite(file, AGILE_MARKER);
-      return { ok: true, changed: true };
-    }
-    if (was.kind === 'absent') return { ok: false, reason: 'state-absent', detail: 'there is no state file, so no 4.5.x agile project to convert' };
-    if (was.kind === 'valid') return { ok: false, reason: 'old-path', detail: `${file} holds an old-path state, which a switch takes and a conversion never does` };
-    return { ok: false, reason: was.reason, detail: `${file}: ${was.detail}` };
-  });
-}
-
-/** The agile marker's bytes, which a new project and a converted one both hold. */
+/** The agile marker's bytes. */
 const AGILE_MARKER = `${JSON.stringify({ [STAMP_KEY]: AGILE_LAYOUT, path: AGILE_PATH }, null, 2)}\n`;
 
 /** The invalid states that are damage: ones it read and judged. A newer layout, an agile marker or a file it could not read is not one. */

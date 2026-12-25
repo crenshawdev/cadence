@@ -10,6 +10,9 @@ import { agileDeclinedFile, agileDir, agileFiledFile, agileTasksDir } from './ag
 import { declinedPath, ensureRecordsDir, filedPath, makeDir } from './planning-store.mjs';
 import { readState } from './project-state.mjs';
 
+/** What an older project is told, in one wording. */
+export const STARTS_FRESH = "Cadence 7 starts fresh and doesn't convert an older project";
+
 /** The tasks folder beside phases/ in an archived project. */
 export const TASKS_DIR = 'tasks';
 
@@ -32,10 +35,10 @@ export function invalidReason(why) {
 
 /** The next step for a state file that is there but not valid, by why it is not. @param {string} why */
 export function invalidHint(why) {
-  if (why === 'agile-needs-converting') return "the agile path of Cadence 4.5.0 to 4.7.0 made this project, so it needs converting before this Cadence can run it, and /cad-agile offers to convert it; nothing was changed";
+  if (why === 'agile-needs-converting') return `${STARTS_FRESH}; nothing was changed`;
   if (why === 'newer-layout') return 'this project was written by a newer Cadence - update the plugin; the file was not touched';
   if (why === 'unreadable') return 'make the state file readable and re-run - it was not touched, since a file that could not be read may still be valid';
-  return 'put the state file back from git or your backup, or remove it when the project is planned in phases, since /cad-agile reads those from their own files; nothing was changed';
+  return `put the state file back from git or your backup, unless the project is planned in phases: ${STARTS_FRESH}; nothing was changed`;
 }
 
 /** @param {string} planningRoot */
@@ -51,7 +54,7 @@ export function onAgilePath(planningRoot) {
 export function convertingRefusal(planningRoot) {
   if (projectPath(planningRoot) !== 'needs-converting') return null;
   return { detail: `${planningRoot} was made by Cadence 4.5.1's agile path`,
-    hint: "the agile path of Cadence 4.5.0 to 4.7.0 made this project, so it needs converting before this Cadence can run it, and /cad-agile offers to convert it; nothing was changed" };
+    hint: invalidHint('agile-needs-converting') };
 }
 
 /**
@@ -79,17 +82,17 @@ export function fromRoot(planningRoot, path) {
 }
 
 /**
- * Why an agile project has no folder to write into, or null. Nothing but a start may make that folder, so a seam that
- * finds it missing sends the user to `/cad-agile`. An old-path project is always null.
+ * Why an agile project has no folder to write into, or null. No call makes that folder, so a seam that finds it missing
+ * says to put it back. An old-path project is always null.
  * @param {string} planningRoot @returns {string | null}
  */
 export function missingRelease(planningRoot) {
   if (!onAgilePath(planningRoot)) return null;
   const agile = agileDir(planningRoot);
   let st = null;
-  try { st = lstatSync(agile); } catch { /* a start never got that far */ }
+  try { st = lstatSync(agile); } catch { /* it isn't there */ }
   if (st && st.isDirectory()) return null;
-  return `${agile} is not a real folder, so the agile folder isn't there - run /cad-agile, which makes it`;
+  return `${agile} is not a real folder, so the agile folder isn't there`;
 }
 
 /**

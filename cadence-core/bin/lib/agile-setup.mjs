@@ -1,17 +1,14 @@
 // @ts-check
-// agile-setup.mjs - which of a project's setup questions are still open, in the order a first /cad-agile run asks them
+// agile-setup.mjs - which of a project's setup questions are still open, in the order they're listed
 'use strict';
 
-import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { agileDir, backlogFile, epicFile, requirementsFile, sprintFile, storyRecord, tagSafeVersion } from './agile-paths.mjs';
-import { atomicWrite, makeDir, recordsPath, statePath } from './planning-store.mjs';
-import { boundedRun } from './bounded-run.mjs';
+import { recordsPath, statePath } from './planning-store.mjs';
 import { isBranchName } from './config-value.mjs';
 import { deepMerge, isAcceptedTestScope, isPlainObject } from './config-merge.mjs';
 import { forgeRecordComplete } from './forge-decision.mjs';
-import { saveProjectSettings } from './project-section.mjs';
 import { resolveProtectedBranches } from './protected-branches.mjs';
 import { answeredSurfaces } from './surface-scan.mjs';
 
@@ -68,7 +65,7 @@ export function releaseVersionOf(name) {
 }
 
 /**
- * The questions no layer answers, in the order they're asked. Testing is last because an answered surface is one of the
+ * The questions no layer answers, in order. Testing is last because an answered surface is one of the
  * places its policy tests harder. "Answered" is read off the config, never off a flag saying setup ran.
  * @param {{config: any, layers: {repo: any}}} merged what `mergeLayers` answered
  * @param {boolean} identified whether git can name who commits
@@ -105,43 +102,4 @@ export function setupRecords(dir, config, paths = [], archive = []) {
   const ignored = (result.stdout || '').split('\0').filter(Boolean);
   const checked = result.status === 0 || result.status === 1;
   return { ignored, commit: checked && config.planning?.commit_docs !== false && !ignored.some((p) => records.has(p)) };
-}
-
-// `stored` is what the project's own settings hold, which never has the testing policy in it: that lives in its own file
-export function setupFiles(dir, { config, layers, stored, warnings }, save) {
-  const root = dirname(resolve(dir));
-  const git = (...args) => boundedRun('git', args, { cwd: root, timeout: 10000 }).stdout.trim();
-  const current = git('symbolic-ref', '--quiet', '--short', 'HEAD');
-  const candidates = git('for-each-ref', '--format=%(refname:strip=2)', 'refs/heads').split('\n');
-  const remote = git('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD').replace(/^origin\//, '');
-  const protectedNames = resolveProtectedBranches(config.git);
-  const base = [config.git?.base_branch, remote, ...protectedNames, current]
-    .find((name) => isBranchName(name) && (candidates.includes(name) || (name === current && !candidates[0]))) || null;
-  const paths = [];
-  const file = join(dir, 'config.json');
-  if (save && !base) throw new Error('no local base branch found, initialize git or check out the project base first');
-  if (save && base && stored?.git?.base_branch !== base) {
-    if (warnings.length || (stored?.git != null && !isPlainObject(stored.git))) {
-      throw new Error(`repair the config before saving the base branch: ${warnings.join(', ') || file}`);
-    }
-    /** @param {any} layer the project's own settings, as they are */
-    const withBase = (layer) => {
-      const next = { ...layer, git: { ...layer?.git, base_branch: base } };
-      if (config.git?.protected_branches === undefined && base !== protectedNames[0]) {
-        next.git.protected_branches = [base, ...protectedNames.filter((name) => name !== base)];
-      }
-      return next;
-    };
-    // saved where the project's settings are: its section of the user's config, or the old file while it has no section
-    const saved = saveProjectSettings(file, (layer) => (layer?.git?.base_branch === base ? null : withBase(layer)));
-    if (saved.ok === false) throw new Error(`${saved.detail}; ${saved.hint}`);
-    if (saved.where === 'file') {
-      makeDir(dir);
-      atomicWrite(file, JSON.stringify(withBase(stored), null, 2) + '\n');
-      paths.push(relative(root, resolve(file)));
-    }
-  }
-  const policy_missing = isAcceptedTestScope(layers.repo?.testing?.scope)
-    && !existsSync(join(root, '.github', 'cadence', 'coverage-policy.json'));
-  return { base, paths, policy_missing };
 }

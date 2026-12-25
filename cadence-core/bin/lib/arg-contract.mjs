@@ -665,22 +665,10 @@ export const CONTRACTS = {
       '--agile': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
     },
   },
-  // check takes only --dir, and start adds --expect: a start needs no design, and it writes no release; the epic, story and sprint calls add their payload, id and story
+  // step takes only --dir; the epic, story and sprint calls add their payload, id and story
   'agile.mjs': {
     '*': {
       '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    check: {},
-    // --expect is the digest check answered: a start refuses a project that has changed since
-    start: {
-      '--expect': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'stage-switch': {},
-    // converts a project the 4.5.x agile path made (layout 2), once; a stopped run is finished by the next
-    convert: {},
-    // Setup can run before the switch and only writes the base when requested.
-    setup: {
-      '--save-base': { required: false, type: 'boolean', value: 'refuse', bare: 'refuse' },
     },
     // the next step /cad-next takes, read-only, and a refusal while a setup question is open
     step: {},

@@ -368,7 +368,7 @@ export function decideIssueCheck({ enabled, forge, loginName, logOk, bin, cliPre
     const missing = missingForgeKeys(forge);
     if (missing.length) {
       return skip(`this repository has no forge configured (${missing.join(', ')} unset - `
-        + '/cad-agile asks for them): no tracker report');
+        + '/cad-config sets them): no tracker report');
     }
   }
   // null: the login list was read and named none. undefined: not read yet, which is no reason to stop.

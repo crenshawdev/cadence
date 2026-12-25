@@ -626,7 +626,7 @@ async function previewRead(tokens) {
   const inPolicy = (key) => isTestingKey(key) && !shared && !holdsTesting;
   const policyText = pairs.some((p) => inPolicy(p.key)) ? readCopy(policyFile) : null;
   if (repoText === null && !sectioned && pairs.some((p) => layerOf(p.key) === 'repo' && !inPolicy(p.key))) {
-    fail('read', `cannot read ${repoFile}: no such file`, 'create this repo\'s config with /cad-agile, then re-run');
+    fail('read', `cannot read ${repoFile}: no such file`, 'set this project up with /cad-config, then re-run');
   }
   if (!GLOBAL_CONFIG && pairs.some((p) => layerOf(p.key) === 'global')) {
     fail('read', 'no user-global config path: the home directory could not be found', 'set CADENCE_GLOBAL_CONFIG to the file and re-run');
