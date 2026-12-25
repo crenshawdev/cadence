@@ -395,6 +395,7 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     const from = e.origin.kind
     await noteOrigin($, from)
+    const noted = (note: string) => (note === '' ? e : { ...e, context: [...(e.context ?? []), note] })
     if (ours) {
       const run = ours
       let note = ''
@@ -407,10 +408,12 @@ export const register: Register = on => {
         note = e.command || run.talk === '' ? inPanel(run) : inPanel(run) + '\n\n' + run.talk
         if (!e.command) run.talk = ''
       }
-      return next(note === '' ? e : { ...e, context: [...(e.context ?? []), note] })
+      return next(noted(note))
     }
+    // In code mode Claude has to search for the tool, and sometimes it doesn't bother, so it's told.
+    const isOurCommand = from === 'composer' && e.command?.name.startsWith('cadence:')
     // The message goes in first, so Claude has it by the time the panel hands back.
-    const entered = await next(e)
+    const entered = await next(noted(isOurCommand ? 'This session has the tool ' + TOOL + '.' : ''))
     if (from === 'bridge' && (await isOpen($))) await $.ui.close({ id: PANE, value: 'phone' })
     return entered
   })
