@@ -1,5 +1,6 @@
 New to Cadence? Run /cadence:cad-agile in your project to start.
-After that, /cadence:cad-next takes the next step each time you run it.
+It asks the setup questions once and adds an epic. The other commands
+don't read what it saves yet.
 
 Your settings now live in one file, ~/.claude/cadence/config.json. The
 first Cadence command you run in a project moves its
@@ -11,8 +12,8 @@ a command in it, and do the same on your other machines. Anyone who
 pulls the removal first loses the project's settings.
 
 Coming from Cadence 5? The phase commands, such as /cad-plan and
-/cad-execute, are gone. If your project was planned in phases, run
-/cadence:cad-agile in it. It asks before it moves anything.
+/cad-execute, are gone. Cadence 7 starts fresh, so /cadence:cad-agile
+doesn't bring over a project that was planned in phases.
 
 Need help? Ask in #tools-help on the Foundation Discord:
 https://jcrenshaw.dev/discord

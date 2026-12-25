@@ -1,8 +1,7 @@
 # /cad-config: the testing policy
 
-Part of `config.md`, and of `/cad-agile`'s setup. The project accepts one testing policy,
-and Cadence's agents follow it from then on. Running it again shows the policy in force
-beside what the project has today.
+Part of `config.md`. The project accepts one testing policy, and Cadence's agents follow it
+from then on. Running it again shows the policy in force beside what the project has today.
 
 The rules are in `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/test-policy.md`. The
 commands and what each tool needs are in
@@ -25,11 +24,28 @@ commands and what each tool needs are in
    needs the packaging job. With no code yet, go by the stack the user has named, and call
    every coverage figure unknown.
 
-   The policy is enforced with GitHub Actions only. With `--testing` and no
-   `git.forge_provider`, ask which service hosts the project: the **forge** question of
-   `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/agile-setup.md`, without its offer to
-   create a repository, and with its stops read as "leave it unset and go on". On another
-   service, say that the policy guides the agents and nothing enforces it.
+   The policy is enforced with GitHub Actions only. With no `git.forge_provider`, see which
+   service hosts the project:
+
+   ```
+   node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/forge.mjs" detect --dir .
+   ```
+
+   On `refuse`, print `reason` and `hint`, leave the host unset and go on. On `ask`, when
+   `installed` holds only `defaults.provider` and `defaults.repo` is there, say "This project
+   is {repo} on {provider}" and keep both. Otherwise ask what is missing:
+
+   - header: "Code host"
+   - question: "Which service hosts this project's repository?"
+   - options:
+     - "{provider} - uses the {binary} command" - one for each in `installed`, with `defaults.provider` first and labelled (recommended)
+     - "None of these - it stays unset"
+   - header: "Repository"
+   - question: "Which repository is this project on {provider}? Write it as owner/name."
+   - header: "Instance", only for Forgejo when `host` is null
+   - question: "What address do you use in a browser to reach your Forgejo instance? Type just the host name, with no https:// and no path, and add the port as host:port only if it isn't the default one. This is the address you browse to, not the one git uses over SSH."
+
+   On another service, say that the policy guides the agents and nothing enforces it.
 
 3. **One recommendation,** to accept or adjust
    (`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/seam-ask-user.md`). It holds:
@@ -60,7 +76,8 @@ commands and what each tool needs are in
 
 4. **Save it** in one call, as **Saving** in `config.md` says, each list as JSON from its own
    file: `testing.scope`, the three `testing.coverage` thresholds, `testing.coverage.include`,
-   `.exclude` and `.commands`, `testing.strong_areas` and `testing.required_jobs`. The
+   `.exclude` and `.commands`, `testing.strong_areas` and `testing.required_jobs`, with
+   `git.forge_provider`, `git.forge_repo` and Forgejo's `git.forge_host` when they were asked. The
    commands keep `{lines}`, `{branches}` and `{statements}` as they are. The call writes
    `.github/cadence/coverage-policy.json` and no other file: the policy lives there, CI reads
    it, it has to be committed, and no config file holds a copy.

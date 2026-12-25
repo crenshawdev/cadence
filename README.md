@@ -53,13 +53,13 @@ In a new or existing repository:
 /cadence:cad-agile
 ```
 
-The first run asks for the settings the project doesn't have yet, then adds an epic: a Seldon design with `--brief <design folder>`, or your own answers. After that, `/cadence:cad-next` takes the next step each time you run it.
+The first run asks the setup questions, then adds an epic from your answers. Both are saved in Cadence's database, which the other commands don't read yet. For now, `/cadence:cad-next`, `/cadence:cad-backlog` and `/cadence:cad-capture` need a project an earlier Cadence set up.
 
 ## The agile path
 
 | Step | Command | What you decide |
 |---|---|---|
-| Add an epic and its rough items | `/cadence:cad-agile` | What it should achieve, and what must be true when each item is done. |
+| Add an epic | `/cadence:cad-agile` | What it should achieve, whether it needs a review date, and whether it's part of an initiative. |
 | Order the backlog | `/cadence:cad-backlog` | What comes first. It also drops an item or changes its done-when lines. |
 | Refine the top of it into stories | `/cadence:cad-next` | Whether the stories, their acceptance lines and their sizes are right. |
 | Plan a sprint | `/cadence:cad-next` | Which ready stories go in. |
@@ -71,7 +71,7 @@ The first run asks for the settings the project doesn't have yet, then adds an e
 
 Each story is planned just before it's built, on the sprint's own branch. An accepted sprint is merged into the release's branch. `/cadence:cad-release` merges that into main and tags it with notes made from the stories. Nothing is pushed until `/cadence:cad-land`, apart from the release branch's delete on the remote.
 
-If your project was planned in phases, or made by Cadence 4.5.0 to 4.7.0, `/cadence:cad-agile` brings it over. It shows what it will move and asks first, archives the old files, and turns the unfinished work into backlog items.
+Cadence 7 starts fresh. It doesn't bring over a project that was planned in phases or made by Cadence 4.5.0 to 4.7.0.
 
 ### Outside the sprint
 

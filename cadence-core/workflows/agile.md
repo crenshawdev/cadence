@@ -1,125 +1,93 @@
 <purpose>
-Puts a project on Cadence's agile path the first time, and adds an epic every time. Show
-each `warnings[]` entry once.
+Asks the setup questions this project hasn't answered yet, then adds an epic. Both are saved
+in Cadence's database, except the git name and email, which go in this repository's git
+settings. It makes no commit, repository or file. Show each `warnings[]` entry once.
 </purpose>
 
 <process>
 
+On `ok:false` from any call, print `detail` and `hint` and end, except where a step says
+otherwise.
+
 <step name="look">
-Nothing is written here:
-
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" check
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" setup
-git rev-parse -q --verify HEAD >/dev/null 2>&1 || echo NO_COMMITS
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/cad-agile.mjs" look
 ```
 
-On `ok:false`, print `detail` and `hint` and stop, except for `agile-needs-converting`,
-which the next step handles. Keep the check's `digest`, and from `setup`: `open`, the
-questions nobody has answered; `base`, the main branch; `commit`, whether the records are to
-be committed; `ignored`, the records git ignores; and `policy_missing`.
-
-When anything will be committed (`commit` true) and the repository has a commit, apply the
-branch rule now, before the first write: `references/git-guard.md`, rail 1. Its answer holds
-for the whole run.
+It writes nothing. Name each reviewer in `failures` and say why it's missing. Show
+`git_problem` when it's there: git has a name and an email, and still can't say who commits.
 </step>
 
-<step name="move">
-**A project planned in phases** (`action: "switch"`). Print what moves, without a line whose
-list is empty:
+<step name="setup">
+When `ask` isn't null, ask it as `references/seam-ask-user.md` says. It is already in the
+shape `mcp__cadence__ask` takes, so pass it on unchanged.
+
+Then save, also when nothing was asked, because some settings need no question. Give each
+answer under its question's name, word for word and without "(recommended)", and several picks
+joined with "; ". Leave out what wasn't answered: the next run asks it. With no answers the
+line is `{}`. Keep the JSON on one line:
 
 ```
-Archived into .planning/_archive-old-path/: {switch.archive}
-Left where it is: {switch.leave}
-Copied into .planning/agile/:
-  {each line of switch.copy}
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/cad-agile.mjs" save-setup <<'CADENCE'
+{"Code host": "GitHub", "Tests": "Yes"}
+CADENCE
 ```
 
-- header: "Switch"
-- question: "Move this project to the agile path? Unfinished phases become backlog items."
-- options:
-  - "Switch - move them as listed"
-  - "Stop - nothing is written"
-
-**An agile project from an older Cadence** (`agile-needs-converting`). Say what converting
-does: the open release becomes one epic, unfinished stories and epics that were never cut
-become backlog items, and finished work is archived in `.planning/agile/`.
-
-- header: "Convert"
-- question: "Convert this project to the agile path of this Cadence? Its other commands refuse it until you do."
-- options:
-  - "Convert - as described"
-  - "Stop - nothing is written"
-
-None is recommended. On Stop, end.
-</step>
-
-<step name="ask">
-When `open` lists anything, or `policy_missing` is true, Read
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/agile-setup.md` and do its ask step. Every
-question is asked before anything is written.
-</step>
-
-<step name="start">
-After a yes to Convert:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" convert
-```
-
-Then, leaving out `--expect` after a convert, which has no digest:
-
-```
-git rev-parse --git-dir >/dev/null 2>&1 || git init
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" start --expect <the check's digest>
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" setup --save-base
-```
-
-The last one saves the main branch's name when it isn't `main`, so a project on `master` can
-open a release. On any `ok:false`, print `detail` and `hint` and end. Then do
-`agile-setup.md`'s write step when it was read.
-</step>
-
-<step name="commit">
-With `commit` false, commit nothing, and say why: the records are set to stay local, or git
-ignores the files in `ignored`. Otherwise:
-
-```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/agile.mjs" stage-switch
-git status --porcelain --untracked-files=all -- .planning/records/state.json .planning/records/.gitignore .github/cadence/coverage-policy.json
-```
-
-`stage-switch` stages what a move or a convert changed and answers it as `paths`. Commit
-those and the listed files by path, and nothing else the user has staged:
-
-```
-git add -- <each listed file>
-git --literal-pathspecs commit -m "<message>" -- <each listed file> <each of paths>
-```
-
-The message is "docs: convert to the agile path" after a convert, "docs: move to the agile
-path" when there were `paths`, and "docs: start the agile path" otherwise. With nothing
-listed and no `paths`, there is nothing to commit. When `stage-switch` or git refuses, print
-why, report what was written, and end: no epic is added.
+On `bad-answer`, say what `detail` says, ask that question again and save again. When the
+answer has an `ask`, ask that too and save it the same way. Say what was saved, from `saved`.
+A `review.reviewers` with only `claude-subagent` means Claude reviews alone.
 </step>
 
 <step name="epic">
-After a switch or a convert, the backlog holds the old work already, so say how many items
-it has and ask:
+`$ARGUMENTS`, when there is any, is the title, so don't ask for it. Ask the rest in one round:
 
-- header: "Epic"
-- question: "The unfinished work is in the backlog. Do you want to add a new epic now?"
+- header: "Title"
+- question: "What is this epic called?"
+- header: "Description"
+- question: "What should this epic achieve?"
+- header: "Catch-all"
+- question: "Is this a catch-all epic, one that never finishes on its own?"
 - options:
-  - "Not now - /cad-next goes on with the backlog"
-  - "Add one - from a design or from your own answers"
+  - "No" (recommended)
+  - "Yes"
+- reasons: "Most epics finish."
+- downside: "Nothing brings this one up for review."
+- header: "Initiative"
+- question: "Is this epic part of an initiative?"
+- options:
+  - "None" (recommended)
+  - "One you already have", only when `initiatives` lists any
+  - "A new one"
+- reasons: "Initiatives are for really large work."
+- downside: "If this grows into one, you have to change the epic later."
 
-With `--brief`, or with no move, don't ask. To add one, Read
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/agile-epic.md` and follow it.
+The title is required. Then ask only what those answers need, again in one round, all of it
+typed and required except the last:
+
+- header: "Review date", for a catch-all
+- question: "When should this epic be reviewed? Write the date like 2026-12-24."
+- header: "Initiative", for one they have
+- question: "Which initiative? Type its number." Show each one's number and title with it.
+- header: "New title", for a new one
+- question: "What is this initiative called?"
+- header: "New purpose", for a new one
+- question: "What is this initiative for?"
+
+Save it as one line of JSON. Keep the user's text exactly as typed, and escape only what JSON
+needs. `review_date` is null when it wasn't asked. `initiative` is null, the number, or
+`{"title": "...", "description": "..."}` for a new one:
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/cad-agile.mjs" add-epic <<'CADENCE'
+{"title": "Exports", "description": "Users can take their data with them", "catch_all": false, "review_date": null, "initiative": null}
+CADENCE
+```
+
+When it refuses the date or the initiative, say why, ask that again and save again.
 </step>
 
 <step name="report">
-Say what was moved or converted, with the counts; what was set up; the commit, or why there
-is none; the epic, when one was added, with its items; and that `/cad-next` is next.
+Give the epic's number, title and initiative.
 </step>
 
 </process>
