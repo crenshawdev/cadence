@@ -23,10 +23,13 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     let answer = match call.as_str() {
         // Looking saves nothing, so it doesn't make the database either.
-        "look" if !folder.join("cadence.db").exists() => json!({"initiatives": []}),
+        "look" if !folder.join("cadence.db").exists() => {
+            json!({"settings": {}, "initiatives": []})
+        }
         "look" => look(&open()?, &request)?,
+        "save-settings" => save_settings(&mut open()?, &request)?,
         "add-epic" => add_epic(&mut open()?, &request)?,
-        _ => return Err("the calls are look and add-epic".into()),
+        _ => return Err("the calls are look, save-settings and add-epic".into()),
     };
     println!("{answer}");
     Ok(())
@@ -87,6 +90,14 @@ fn find_or_make_project(transaction: &Transaction, request: &Value) -> Result<i6
 
 fn look(database: &Connection, request: &Value) -> Result<Value, Box<dyn Error>> {
     let project = find_project(database, request)?.map(|(id, _)| id);
+    let settings: Option<String> = database
+        .query_row(
+            "SELECT settings FROM project WHERE id = ?1",
+            [project],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let settings: Value = serde_json::from_str(settings.as_deref().unwrap_or("{}"))?;
     let initiatives = database
         .prepare(
             "SELECT i.id, i.title FROM initiative i JOIN state s ON s.id = i.state_id
@@ -96,7 +107,18 @@ fn look(database: &Connection, request: &Value) -> Result<Value, Box<dyn Error>>
             Ok(json!({"id": row.get::<_, i64>(0)?, "title": row.get::<_, String>(1)?}))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(json!({"initiatives": initiatives}))
+    Ok(json!({"settings": settings, "initiatives": initiatives}))
+}
+
+fn save_settings(database: &mut Connection, request: &Value) -> Result<Value, Box<dyn Error>> {
+    let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let project_id = find_or_make_project(&transaction, request)?;
+    transaction.execute(
+        "UPDATE project SET settings = json_patch(settings, ?2) WHERE id = ?1",
+        (project_id, request["settings"].to_string()),
+    )?;
+    transaction.commit()?;
+    Ok(json!({}))
 }
 
 fn add_epic(database: &mut Connection, request: &Value) -> Result<Value, Box<dyn Error>> {
