@@ -553,7 +553,7 @@ export async function setUp(dir, looked, given, lookUp) {
 /** @type {Awaited<ReturnType<typeof setUp>>} */
 export const NO_SETUP = { isBegun: true, questions: [], missing: '', saved: [] };
 
-/** What one round comes to. Its own questions are asked under the title, and the rest of it goes out as it is.
+/** What one round comes to. Its own questions are asked under the title, items is for code alone, and the rest goes out as it is.
  * @typedef {{ setup: typeof NO_SETUP, title: string, questions: any[], saved: string[], isDone: boolean, [told: string]: any }} Round */
 
 /** What a command brings to its round: the line, the answers so far if there are any, and what the database holds.
@@ -581,7 +581,7 @@ const ADD_EPIC = {
 const asksOf = ({ setup, questions }) => (setup.questions.length && !setup.isBegun ? setup.questions : [...setup.questions, ...questions]);
 
 /** @param {Round} round */
-function toldOf({ setup, title, questions, saved, isDone, unsaved, ...rest }) {
+function toldOf({ setup, title, questions, saved, isDone, unsaved, items, ...rest }) {
   return { missing: setup.missing, saved: [...setup.saved, ...saved].join('\n'), ...(isDone ? { done: true } : {}), ...rest };
 }
 
@@ -622,7 +622,7 @@ const SHAPES = {
   panel: (round) => {
     const questions = asksOf(round);
     const title = questions === round.setup.questions ? 'Set up this project' : round.title;
-    return { ask: questions.length ? { title, questions } : null, unsaved: round.unsaved, ...toldOf(round) };
+    return { ask: questions.length ? { title, questions } : null, unsaved: round.unsaved, items: round.items, ...toldOf(round) };
   },
   box: (round) => {
     const calls = [];
@@ -630,11 +630,11 @@ const SHAPES = {
       if (!calls.length || calls.at(-1).questions.length + parts.length > MOST) calls.push({ questions: [] });
       calls.at(-1).questions.push(...parts);
     }
-    return { ...toldOf(round), calls, text: asksOf(round).filter((q) => !q.choices).map(printed).join('\n\n') };
+    return { ...toldOf(round), calls, text: [round.text, ...asksOf(round).filter((q) => !q.choices).map(printed)].filter(Boolean).join('\n\n') };
   },
   print: (round) => {
     const { missing, ...told } = toldOf(round);
-    return { ...told, text: [missing, ...[...round.setup.questions, ...round.questions].map(printed)].filter(Boolean).join('\n\n') };
+    return { ...told, text: [missing, round.text, ...[...round.setup.questions, ...round.questions].map(printed)].filter(Boolean).join('\n\n') };
   },
 };
 

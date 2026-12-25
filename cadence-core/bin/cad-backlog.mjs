@@ -79,21 +79,64 @@ async function add(dir, { line, given = {}, looked }, lookUp) {
   };
 }
 
+// --- the list ---
+
+/** One item on one line, even when its title has a line break in it. @param {Row} item */
+const itemLine = ({ id, type, title, epic }) => `${id}  ${type}  ${title}  ${epic.id} ${epic.title}`.replaceAll(/[\r\n]+/g, ' ');
+
+const EMPTY = 'The backlog is empty. /cad-backlog add and your line adds an item.';
+
+const DONE = { setup: NO_SETUP, title: '', questions: [], isDone: true };
+
+/** @param {string} _ @param {Asked} asked @returns {Promise<Round>} */
+const show = async (_, { looked: { items } }) => ({ ...DONE, saved: [], text: items.map(itemLine).join('\n') || EMPTY, items });
+
+// --- move ---
+
+/** @param {string} dir @param {Asked & { id: number, to: Record<string, number> }} asked @returns {Promise<Round>} */
+async function move(dir, { id, to }) {
+  const { place } = database('move-item', dir, { id, ...to });
+  const { items } = database('look', dir);
+  return { ...DONE, saved: [`Moved item ${id}, "${items.find((/** @type {Row} */ item) => item.id === id)?.title}", to place ${place}`], items };
+}
+
 // --- the line ---
 
-const LINES = '/cad-backlog add and your line adds an item, and --story, --bug, --spike or --epic 3 can go before your line';
+const LINES = `Nothing was changed. These lines work:
+/cad-backlog
+/cad-backlog add Reset links expire too early, with --story, --bug, --spike or --epic 3 before your line
+/cad-backlog 12 to top
+/cad-backlog 12 to 5
+/cad-backlog 12 before 9
+/cad-backlog 12 after 9`;
 
-/** @param {string} typed */
+const ADD = /^\s*add(?!\S)([^]*)$/;
+
+/** What a typed line asks for. @param {string} typed @returns {{ does: (dir: string, asked: any, lookUp: LookUp) => Promise<Round>, [part: string]: any }} */
 function read(typed) {
-  const [, line] = /^\s*add(?!\S)([^]*)$/.exec(typed) ?? [];
-  if (line === undefined) refuse('unreadable', `I can't read "${typed}"`, LINES);
-  return line;
+  // an item keeps its words exactly as typed, so this one is read before the spaces go
+  const added = ADD.exec(typed);
+  if (added) return { does: add, line: added[1] };
+  const line = typed.trim().replaceAll(/\s+/g, ' ');
+  if (line === '') return { does: show };
+  const [, id, place, side, other] = /^(\d+) (?:to (top|\d+)|(before|after) (\d+))$/.exec(line) ?? [];
+  if (id) return { does: move, id: Number(id), to: side ? { [side]: Number(other) } : { place: place === 'top' ? 1 : Number(place) } };
+  return refuse('unreadable', `I can't read "${typed}"`, LINES);
+}
+
+/** @param {string} typed @param {Row} [looked] */
+function unsaved(typed, looked) {
+  if (!ADD.test(typed)) return 'no change was saved';
+  return looked && !looked.epics.length ? 'no epic or item was saved' : 'no item was saved';
 }
 
 export const run = programOf({
   names: [...EPIC_NAMES, ...ITEM_NAMES],
-  unsaved: (_, looked) => (looked && !looked.epics.length ? 'no epic or item was saved' : 'no item was saved'),
-  round: (dir, asked, lookUp) => add(dir, { ...asked, line: read(asked.typed) }, lookUp),
+  unsaved,
+  async round(dir, asked, lookUp) {
+    const { does, ...rest } = read(asked.typed);
+    return does(dir, { ...asked, ...rest }, lookUp);
+  },
 });
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main(run, process.argv[2]);

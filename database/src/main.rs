@@ -27,13 +27,28 @@ fn run() -> Result<(), Box<dyn Error>> {
             json!({"has_project": false, "settings": {}, "initiatives": [], "epics": [], "items": []})
         }
         "look" => look(&open()?, &request)?,
-        "save-settings" => save_settings(&mut open()?, &request)?,
-        "add-epic" => add_epic(&mut open()?, &request)?,
-        "add-item" => add_item(&mut open()?, &request)?,
-        _ => return Err("the calls are look, save-settings, add-epic and add-item".into()),
+        "save-settings" => change(&mut open()?, &request, save_settings)?,
+        "add-epic" => change(&mut open()?, &request, add_epic)?,
+        "add-item" => change(&mut open()?, &request, add_item)?,
+        "move-item" => change(&mut open()?, &request, move_item)?,
+        _ => return Err(format!("{call} isn't a call this program knows").into()),
     };
     println!("{answer}");
     Ok(())
+}
+
+type Answer = Result<Value, Box<dyn Error>>;
+
+/// Make one change whole or not at all. It locks before it looks, so what it reads is still true when it writes.
+fn change(
+    database: &mut Connection,
+    request: &Value,
+    make: fn(&Transaction, &Value) -> Answer,
+) -> Answer {
+    let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let answer = make(&transaction, request)?;
+    transaction.commit()?;
+    Ok(answer)
 }
 
 fn make_database(folder: &Path) -> Result<Connection, Box<dyn Error>> {
@@ -89,7 +104,7 @@ fn find_or_make_project(transaction: &Transaction, request: &Value) -> Result<i6
     Ok(transaction.last_insert_rowid())
 }
 
-fn look(database: &Connection, request: &Value) -> Result<Value, Box<dyn Error>> {
+fn look(database: &Connection, request: &Value) -> Answer {
     let project = find_project(database, request)?.map(|(id, _)| id);
     let settings: Option<String> = database
         .query_row(
@@ -148,42 +163,28 @@ fn open_rows(
 }
 
 /// Numbers are shared across projects, so one typed here can belong to another.
-fn find_open(
-    database: &Connection,
-    project_id: i64,
-    kind: &str,
-    number: &Value,
-) -> Result<Value, Box<dyn Error>> {
-    open_rows(database, Some(project_id), kind)?
+fn find_open(database: &Connection, project: Option<i64>, kind: &str, number: &Value) -> Answer {
+    open_rows(database, project, kind)?
         .into_iter()
         .find(|row| row["id"] == *number)
         .ok_or_else(|| format!("{number} isn't an open {kind} of this project").into())
 }
 
-fn save_settings(database: &mut Connection, request: &Value) -> Result<Value, Box<dyn Error>> {
-    let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let project_id = find_or_make_project(&transaction, request)?;
+fn save_settings(transaction: &Transaction, request: &Value) -> Answer {
+    let project_id = find_or_make_project(transaction, request)?;
     transaction.execute(
         "UPDATE project SET settings = json_patch(settings, ?2) WHERE id = ?1",
         (project_id, request["settings"].to_string()),
     )?;
-    transaction.commit()?;
     Ok(json!({}))
 }
 
-fn add_epic(database: &mut Connection, request: &Value) -> Result<Value, Box<dyn Error>> {
-    let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let project_id = find_or_make_project(&transaction, request)?;
-    let added = insert_epic(&transaction, project_id, &request["epic"])?;
-    transaction.commit()?;
-    Ok(added)
+fn add_epic(transaction: &Transaction, request: &Value) -> Answer {
+    let project_id = find_or_make_project(transaction, request)?;
+    insert_epic(transaction, project_id, &request["epic"])
 }
 
-fn insert_epic(
-    transaction: &Transaction,
-    project_id: i64,
-    epic: &Value,
-) -> Result<Value, Box<dyn Error>> {
+fn insert_epic(transaction: &Transaction, project_id: i64, epic: &Value) -> Answer {
     check_epic(transaction, epic)?;
     let initiative_id = find_or_make_initiative(transaction, project_id, &epic["initiative"])?;
     transaction.execute(
@@ -246,18 +247,19 @@ fn find_or_make_initiative(
             )?;
             Ok(Some(transaction.last_insert_rowid()))
         }
-        number => Ok(find_open(transaction, project_id, "initiative", number)?["id"].as_i64()),
+        number => {
+            Ok(find_open(transaction, Some(project_id), "initiative", number)?["id"].as_i64())
+        }
     }
 }
 
 /// An item's epic is the number of an open one, or a new one saved with the item.
-fn add_item(database: &mut Connection, request: &Value) -> Result<Value, Box<dyn Error>> {
-    let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let project_id = find_or_make_project(&transaction, request)?;
+fn add_item(transaction: &Transaction, request: &Value) -> Answer {
+    let project_id = find_or_make_project(transaction, request)?;
     let item = &request["item"];
     let mut added = match &item["epic"] {
-        new @ Value::Object(_) => insert_epic(&transaction, project_id, new)?,
-        number => json!({"epic": find_open(&transaction, project_id, "epic", number)?["id"]}),
+        new @ Value::Object(_) => insert_epic(transaction, project_id, new)?,
+        number => json!({"epic": find_open(transaction, Some(project_id), "epic", number)?["id"]}),
     };
     transaction.execute(
         "INSERT INTO backlog (epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, last_looked_at)
@@ -266,14 +268,49 @@ fn add_item(database: &mut Connection, request: &Value) -> Result<Value, Box<dyn
            ?4, '', '[]', date('now', 'localtime'))",
         (
             added["epic"].as_i64(),
-            type_number(&transaction, &item["type"])?,
+            type_number(transaction, &item["type"])?,
             project_id,
             title_of(item).ok_or("an item needs a title")?,
         ),
     )?;
     added["item"] = transaction.last_insert_rowid().into();
-    transaction.commit()?;
     Ok(added)
+}
+
+/// The new place counts from 1. All open items are numbered again from the order in the
+/// database, so a change from another session stays.
+fn move_item(transaction: &Transaction, request: &Value) -> Answer {
+    let project = find_project(transaction, request)?.map(|(id, _)| id);
+    let id = &find_open(transaction, project, "item", &request["id"])?["id"];
+    let mut order: Vec<Value> = open_rows(transaction, project, "item")?
+        .iter()
+        .map(|item| item["id"].clone())
+        .filter(|other| other != id)
+        .collect();
+    let last = order.len() + 1;
+    let place = if let Some(place) = request.get("place") {
+        place
+            .as_u64()
+            .map(|place| place as usize)
+            .filter(|place| (1..=last).contains(place))
+            .ok_or_else(|| format!("the list has no place {place}, it ends at {last}"))?
+    } else {
+        let is_after = request.get("after").is_some();
+        let other = &request[if is_after { "after" } else { "before" }];
+        if other == id {
+            return Err("an item can't go before or after itself".into());
+        }
+        find_open(transaction, project, "item", other)?;
+        order.iter().take_while(|one| *one != other).count() + 1 + usize::from(is_after)
+    };
+    order.insert(place - 1, id.clone());
+    for (at, id) in (1_i64..).zip(&order) {
+        transaction.execute(
+            "UPDATE backlog SET \"order\" = ?1 WHERE id = ?2",
+            (at, id.as_i64()),
+        )?;
+    }
+    Ok(json!({"place": place}))
 }
 
 fn type_number(transaction: &Transaction, name: &Value) -> Result<i64, Box<dyn Error>> {
