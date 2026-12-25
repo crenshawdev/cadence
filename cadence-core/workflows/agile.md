@@ -20,6 +20,7 @@ When there's no `AskUserQuestion`, call `print` instead of `box`.
   in the question box is the header. Leave `answers` out until there is one, and leave out
   every question the user didn't answer. Use `""` for one they chose to leave empty.
 - Keep the user's words exactly as typed, and escape only what JSON needs.
+- Send the JSON through this heredoc, never through a file.
 - Keep the JSON on one line. A line break could end the heredoc early.
 </step>
 
