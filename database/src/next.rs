@@ -7,14 +7,14 @@ use serde_json::{Map, Value, json};
 use crate::{
     database,
     edit::{
-        ITEM_TEXTS, Verdict, approval, has_some, hash_of, read_text, texts_of, to_save, verdict,
-        versions,
+        ITEM_TEXTS, Verdict, approval, has_some, read_text, texts_of, to_save, verdict, versions,
     },
     list::{bare_epics, item_line, one_line, window},
     project,
     round::{
         Answers, Asked, Command, Doubts, Draft, Here, NEW_ONE, Outcome, Question, Refusal, Round,
-        answered, as_number, choices, is_number, number, open_one, rows, still_open, with_number,
+        answered, as_number, choices, hash_of, is_number, number, open_one, rows, still_open,
+        with_number,
     },
 };
 

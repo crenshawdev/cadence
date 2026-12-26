@@ -763,6 +763,8 @@ fn refines_an_item_and_saves_only_what_gets_a_yes_the_first_part_keeping_its_num
         assert!(text.contains(part), "{text}");
     }
     assert_eq!(question(&shown, "Draft 2")["ask"], "Add this as a new bug?");
+    // what the panel works out for these questions, so it knows the program asked them
+    assert_eq!(shown["ask"]["seal"], "67f0497e");
     assert_eq!(item(1), json!(["Reset links break", "", 2, 1]));
     assert_eq!(order(&test), [1, 2]);
 

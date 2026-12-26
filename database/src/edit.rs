@@ -1,9 +1,6 @@
 //! Changing one item or epic: its flags at once, and its text once the user said yes to it.
 
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    path::Path,
-};
+use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
@@ -11,7 +8,7 @@ use crate::{
     database,
     round::{
         Answers, Asked, Flags, Found, Here, Outcome, Question, Refusal, Round, Text, answered,
-        as_number, choices, number, open_one, read_flags, rows,
+        as_number, choices, hash_of, number, open_one, read_flags, rows,
     },
 };
 
@@ -204,13 +201,6 @@ pub fn verdict(answer: &str) -> Verdict<'_> {
     } else {
         Verdict::Words(answer)
     }
-}
-
-/// Names everything that was shown, so an answer only counts for that.
-pub fn hash_of(shown: &Value) -> String {
-    let mut hasher = DefaultHasher::new();
-    shown.to_string().hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
 }
 
 /// What the database gets for these fields after a yes, and what was there when the user saw it.

@@ -69,6 +69,14 @@ const problem = (q: Asked) => {
   return ''
 }
 
+// The program seals its questions with the same sum, hash_of in round.rs, so change them together.
+const sealOf = (questions: Asked[]) => {
+  const text = JSON.stringify(questions.map(q => [q.name, q.ask]))
+  let sum = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) sum = Math.imul(sum ^ text.charCodeAt(i), 0x01000193)
+  return (sum >>> 0).toString(16).padStart(8, '0')
+}
+
 const above = (all: Asking) => [all.trouble, all.note].filter((text): text is string => Boolean(text))
 
 // The rows the tallest question takes, with a blank line after each part.
@@ -372,6 +380,7 @@ export const register: Register = on => {
             title: { type: 'string' },
             unsaved: { type: 'string', description: 'Only from the program: what closing leaves unsaved' },
             drafted: { type: 'boolean', description: 'Only from the program: the questions hold drafted text' },
+            seal: { type: 'string', description: 'Only from the program: pass it on as it came' },
             questions: {
               type: 'array', minItems: 1,
               items: {
@@ -403,10 +412,12 @@ export const register: Register = on => {
     if (ours) return { result: notOpened('It is open with the questions of /' + ours.name + '.') }
     if (await isOpen($, BOARD)) return { result: notOpened('The backlog is open in a full window.') }
     if (await isOpen($)) return { deny: 'The panel is open with something else. Wait until it is closed, then ask again.' }
-    const input = e as unknown as { title: string; questions: Asked[]; unsaved?: string; drafted?: boolean }
+    const input = e as unknown as { title: string; questions: Asked[]; unsaved?: string; drafted?: boolean; seal?: string }
     const bad = input.questions.find(problem)
     if (bad) return { deny: '"' + bad.ask + '" ' + problem(bad) + '. Fix it and ask again.' }
-    const all = { ...unanswered(input.title, input.questions), unsaved: input.unsaved, drafted: input.drafted }
+    // Claude fills these in for its own questions too, so they only count with the program's seal.
+    const fromProgram = input.seal === sealOf(input.questions) ? { unsaved: input.unsaved, drafted: input.drafted } : {}
+    const all: Asking = { ...unanswered(input.title, input.questions), ...fromProgram }
     if (isRemote) return { result: 'The user is on their phone and has not seen the questions. Ask them ' + BOX }
     await update($, asking, () => all)
     latest = all

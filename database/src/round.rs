@@ -937,6 +937,19 @@ fn box_calls(asks: &[Question]) -> Vec<Value> {
         .collect()
 }
 
+/// Names everything that was shown, so an answer only counts for that. The panel does the same sum
+/// in sealOf to know the program's questions, so change them together.
+pub fn hash_of(shown: &Value) -> String {
+    // FNV-1a over UTF-16, because that's what JavaScript counts in
+    let sum = shown
+        .to_string()
+        .encode_utf16()
+        .fold(0x811c_9dc5_u32, |sum, unit| {
+            (sum ^ u32::from(unit)).wrapping_mul(0x0100_0193)
+        });
+    format!("{sum:08x}")
+}
+
 /// Setup comes first, and once the command's own questions are under way they're asked together.
 fn asks(round: &Round) -> (&str, Vec<Question>) {
     let setup = &round.setup;
@@ -971,7 +984,11 @@ fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
             let drafted = asks.iter().any(|question| question.versions.is_some());
             let shown: Vec<Question> = asks.into_iter().map(with_versions).collect();
             let ask = (!shown.is_empty()).then(|| {
-                let mut ask = json!({"title": title, "questions": shown, "unsaved": unsaved});
+                // Claude can't make one up, so this is how the panel knows the program asked
+                let named: Vec<_> = shown.iter().map(|q| [&q.name, &q.ask]).collect();
+                let seal = hash_of(&json!(named));
+                let mut ask =
+                    json!({"title": title, "questions": shown, "unsaved": unsaved, "seal": seal});
                 if drafted {
                     ask["drafted"] = true.into();
                 }
