@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     agile, backlog, database,
     project::{self, Who},
-    round,
+    round::{self, Lookups},
 };
 
 /// A test's own folders: a project to type in, and a database beside it.
@@ -20,6 +20,8 @@ struct Test {
     base: PathBuf,
     /// What git says about who commits.
     who: fn(&Path) -> Option<Who>,
+    /// What the reviewers answer.
+    reviewers: fn(&str) -> Lookups,
 }
 
 impl Test {
@@ -35,6 +37,7 @@ impl Test {
         Self {
             base: dunce::canonicalize(base).unwrap(),
             who: |_| None,
+            reviewers: no_keys,
         }
     }
 
@@ -57,6 +60,8 @@ impl Test {
             folder,
             cadence: &cadence,
             who: &self.who,
+            settings: &self.base.join("config.json"),
+            reviewers: &self.reviewers,
         };
         round::answer(&outside, command, call, input.as_bytes())
     }
@@ -114,6 +119,66 @@ impl Drop for Test {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
     }
+}
+
+fn every_reviewer(answer: impl Fn(&str) -> Value) -> Lookups {
+    round::REVIEWERS
+        .map(|name| (name, answer(name)))
+        .into_iter()
+        .collect()
+}
+
+/// No reviewer has a key.
+fn no_keys(call: &str) -> Lookups {
+    every_reviewer(|_| match call {
+        "key-check" => json!({"ok": true, "has_key": false}),
+        _ => failed("no-key", json!(null)),
+    })
+}
+
+fn failed(reason: &str, detail: Value) -> Value {
+    json!({"ok": false, "reason": reason, "detail": detail})
+}
+
+/// OpenAI answers with models of every tier.
+fn openai_models() -> Value {
+    let model = |id: &str, tier: &str, high_effort: bool| json!({"id": id, "tier": tier, "high_effort": high_effort});
+    json!({"ok": true, "models": [
+        model("small-1", "cheap", false),
+        model("big-1", "flagship", false),
+        model("big-2", "flagship", true),
+        model("big-3", "flagship", true),
+        model("mid-1", "balanced", false),
+        model("mid-2", "balanced", false),
+    ]})
+}
+
+/// One reviewer answers, and each of the others fails in its own way.
+fn one_answers(_call: &str) -> Lookups {
+    every_reviewer(|name| match name {
+        "openai" => openai_models(),
+        "gemini" => failed(
+            "http",
+            json!({"status": 400, "body": "reason: API_KEY_INVALID"}),
+        ),
+        "deepseek" => failed("no-key", json!(null)),
+        _ => failed("http", json!({"status": 503, "body": "down for repairs"})),
+    })
+}
+
+fn none_answers(call: &str) -> Lookups {
+    let mut lookups = one_answers(call);
+    lookups[0].1 = failed("http", json!({"status": 401, "body": "bad key"}));
+    lookups[3].1 = failed("transport", json!("getaddrinfo ENOTFOUND"));
+    lookups
+}
+
+/// OpenAI has a key, and it can't be reached.
+fn offline(call: &str) -> Lookups {
+    every_reviewer(|name| match call {
+        "key-check" => json!({"ok": true, "has_key": name == "openai"}),
+        _ => failed("transport", json!("getaddrinfo ENOTFOUND")),
+    })
 }
 
 /// Make the folder a repository, with an address when one is given.
@@ -261,18 +326,18 @@ fn setup_asked(answer: &Value) -> Vec<String> {
 
 #[test]
 fn the_first_look_asks_the_setup_questions_and_no_folder_or_clone_asks_them_again() {
-    let test = Test::new();
+    let mut test = Test::new();
+    test.reviewers = one_answers;
     repository(&test.project(), Some(APP));
     let first = test.panel(&agile::COMMAND, json!({}));
     assert_eq!(first["ask"]["title"], "Set up this project");
-    assert_eq!(asked(&first), ["Code host", "Tests"]);
+    assert_eq!(asked(&first), ["Reviewers", "Code host", "Tests"]);
 
-    let answers =
-        json!({"Code host": "Forgejo", "Forgejo address": "git.example.com", "Tests": "Yes"});
+    let answers = json!({"Reviewers": "Claude alone", "Code host": "Forgejo", "Forgejo address": "git.example.com", "Tests": "Yes"});
     let answered = test.panel(&agile::COMMAND, json!({"answers": answers}));
     assert_eq!(
         answered["saved"],
-        "Saved Code host: Forgejo\nSaved Forgejo address: git.example.com\nSaved Tests: Yes"
+        "Saved Reviewers: Claude alone\nSaved Code host: Forgejo\nSaved Forgejo address: git.example.com\nSaved Tests: Yes"
     );
 
     let below = test.project().join("src/deep");
@@ -336,4 +401,63 @@ fn when_git_cannot_say_who_commits_its_reason_comes_with_the_question() {
         !asked.iter().any(|name| name.starts_with("Git ")),
         "{asked:?}"
     );
+}
+
+#[test]
+fn every_reviewer_that_could_not_be_looked_up_is_named_with_its_reason() {
+    let mut test = Test::new();
+    test.reviewers = one_answers;
+    let some = test.panel(&agile::COMMAND, json!({}));
+    assert_eq!(
+        some["missing"],
+        "gemini can't review: the key was refused\n\
+         deepseek can't review: no key\n\
+         deepinfra can't review: it answered 503: down for repairs"
+    );
+    assert!(asked(&some).contains(&"Reviewers".to_owned()));
+
+    test.reviewers = none_answers;
+    let none = test.panel(&agile::COMMAND, json!({}));
+    assert_eq!(
+        none["missing"],
+        "openai can't review: the key was refused\n\
+         gemini can't review: the key was refused\n\
+         deepseek can't review: no key\n\
+         deepinfra can't review: no connection"
+    );
+    assert!(!asked(&none).contains(&"Reviewers".to_owned()));
+}
+
+#[test]
+fn the_models_shown_are_saved_and_no_keys_saves_claude_alone_and_failed_lookups_nothing() {
+    let settings = |test: &Test| test.rows("json(settings)", "project")[0][0].clone();
+    let mut test = Test::new();
+    test.reviewers = one_answers;
+    let choices = question(&test.panel(&agile::COMMAND, json!({})), "Reviewers")["choices"].clone();
+    let openai = "openai - flagship big-2, balanced mid-1, cheap small-1";
+    assert_eq!(choices, json!([openai, "Claude alone"]));
+    test.panel(&agile::COMMAND, json!({"answers": {"Reviewers": openai}}));
+    assert_eq!(
+        settings(&test),
+        json!({
+            "review.reviewers": ["claude-subagent", "openai"],
+            "review.providers.openai.tiers.flagship": "big-2",
+            "review.providers.openai.tiers.balanced": "mid-1",
+            "review.providers.openai.tiers.cheap": "small-1",
+        })
+    );
+
+    let keyless = Test::new();
+    let first = keyless.panel(&agile::COMMAND, json!({}));
+    assert!(!asked(&first).contains(&"Reviewers".to_owned()));
+    keyless.panel(&agile::COMMAND, json!({"answers": {}}));
+    assert_eq!(
+        settings(&keyless),
+        json!({"review.reviewers": ["claude-subagent"]})
+    );
+
+    let mut unreached = Test::new();
+    unreached.reviewers = offline;
+    unreached.panel(&agile::COMMAND, json!({"answers": {}}));
+    assert_eq!(settings(&unreached), json!({}));
 }

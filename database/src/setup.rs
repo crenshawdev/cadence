@@ -1,13 +1,17 @@
 //! The questions a project is asked once, and saving their answers.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap, env, fs, io, path::Path, process::Command, thread, time::Duration,
+};
 
 use serde_json::{Map, Value, json};
 
 use crate::{
     database,
     project::{self, Who},
-    round::{Answers, Here, Outcome, Question, SETUP_NAMES, Setup, choices},
+    round::{
+        ALONE, Answers, Here, Lookups, Outcome, Question, REVIEWERS, SETUP_NAMES, Setup, choices,
+    },
 };
 
 /// What a code host is called here and in the settings.
@@ -17,6 +21,170 @@ const HOSTS: [(&str, &str); 4] = [
     ("Forgejo", "forgejo"),
     ("None", "none"),
 ];
+
+const TIERS: [&str; 3] = ["flagship", "balanced", "cheap"];
+const LOOKUP: Duration = Duration::from_secs(30);
+
+/// Ask review-provider.mjs one thing about every reviewer at once.
+pub fn ask_providers(folder: &Path, settings: &Path, call: &str) -> Lookups {
+    let settings = read_settings(settings).unwrap_or_default();
+    let key_file = settings["review"]["key_file"]
+        .as_str()
+        .filter(|file| !file.is_empty());
+    // the program sits in database/target/release of the plugin
+    let program = env::current_exe().unwrap_or_default();
+    let root = program.ancestors().nth(4).unwrap_or(Path::new("."));
+    let script = root.join("cadence-core/bin/review-provider.mjs");
+    let ask = |name: &str| {
+        let mut command = Command::new("node");
+        command.arg(&script).args([call, "--provider", name]);
+        if let Some(file) = key_file {
+            command.args(["--key-file", file]);
+        }
+        let none =
+            json!({"ok": false, "reason": "internal", "detail": "the lookup gave no answer"});
+        match project::within(command.current_dir(folder), LOOKUP) {
+            Ok(Some(run)) => serde_json::from_slice(&run.stdout).unwrap_or(none),
+            Ok(None) => json!({"ok": false, "reason": "transport"}),
+            Err(_) => none,
+        }
+    };
+    thread::scope(|scope| {
+        let asked = REVIEWERS.map(|name| (name, scope.spawn(move || ask(name))));
+        asked
+            .into_iter()
+            .map(|(name, answer)| (name, answer.join().expect("a lookup doesn't panic")))
+            .collect()
+    })
+}
+
+/// The settings file's JSON, null when there is none, or why it can't be read.
+fn read_settings(file: &Path) -> Result<Value, String> {
+    let why = |error: String| {
+        let file = file.display();
+        format!("config layer {file} failed to parse and was skipped: {error}")
+    };
+    match fs::read(file) {
+        Ok(text) => serde_json::from_slice(&text).map_err(|error| why(error.to_string())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Value::Null),
+        Err(error) => Err(why(error.to_string())),
+    }
+}
+
+fn why_missing(lookup: &Value) -> String {
+    let detail = &lookup["detail"];
+    let status = &detail["status"];
+    let body = detail["body"].as_str().unwrap_or_default();
+    match lookup["reason"].as_str() {
+        _ if lookup["ok"] == true => "it offers no model Cadence knows".to_owned(),
+        Some("no-key") => "no key".to_owned(),
+        Some("transport") => "no connection".to_owned(),
+        Some("http") if *status == 401 || *status == 403 => "the key was refused".to_owned(),
+        Some("http") if *status == 400 && body.contains("API_KEY_INVALID") => {
+            "the key was refused".to_owned()
+        }
+        Some("http") => format!("it answered {status}: {body}"),
+        _ => detail
+            .as_str()
+            .map_or_else(|| detail.to_string(), str::to_owned),
+    }
+}
+
+/// The first model of each tier, and the first flagship that takes high effort when there is one.
+fn choose_models(models: &[Value]) -> Vec<String> {
+    let choose = |tier: &&str| {
+        let fits = |model: &&Value| model["tier"] == *tier;
+        let strong = models
+            .iter()
+            .filter(fits)
+            .find(|model| *tier == "flagship" && model["high_effort"] == true);
+        let model = strong.or_else(|| models.iter().find(fits))?;
+        Some(format!("{tier} {}", model["id"].as_str()?))
+    };
+    TIERS.iter().filter_map(choose).collect()
+}
+
+/// The question about the reviewers that answered, and why each of the others didn't.
+fn reviewers_from(lookups: &Lookups) -> (Option<Question>, Vec<String>) {
+    let mut listed = Vec::new();
+    let mut missing = Vec::new();
+    for (name, lookup) in lookups {
+        let models = lookup["models"].as_array().filter(|_| lookup["ok"] == true);
+        let models = models.map_or_else(Vec::new, |models| choose_models(models));
+        if models.is_empty() {
+            missing.push(format!("{name} can't review: {}", why_missing(lookup)));
+        } else {
+            listed.push(format!("{name} - {}", models.join(", ")));
+        }
+    }
+    let question = (!listed.is_empty()).then(|| {
+        let mut all = listed.clone();
+        all.push(ALONE.to_owned());
+        Question {
+            choices: Some(all),
+            several: true,
+            none: Some(ALONE),
+            recommended: Some(listed),
+            reasons: Some("You set up a key for each of these, and a model from another company can catch what Claude misses.".into()),
+            downside: Some("Every review costs money on your account there, and your code goes to that company."),
+            ..Question::new("Reviewers", "Which outside models should review your work beside Claude?")
+        }
+    });
+    (question, missing)
+}
+
+/// Letters, digits and the given marks, and at least one of them.
+fn is_word(text: &str, marks: &str) -> bool {
+    let is_allowed = |c: char| c.is_ascii_alphanumeric() || marks.contains(c);
+    !text.is_empty() && text.chars().all(is_allowed)
+}
+
+/// The same rule review-provider.mjs holds a model's name to.
+fn is_model_id(id: &str) -> bool {
+    let is_part =
+        |part: &str| is_word(part, "._:-") && part.starts_with(|c: char| c.is_ascii_alphanumeric());
+    id.len() <= 128 && id.split('/').count() <= 2 && id.split('/').all(is_part)
+}
+
+/// The reviewers picked and the models each was shown with.
+fn read_reviewers(answer: &str) -> Result<Value, String> {
+    let picks: Vec<&str> = answer.split(';').map(str::trim).collect();
+    if picks.len() > 1 && picks.contains(&ALONE) {
+        return Err(format!("\"{ALONE}\" can't go with another choice"));
+    }
+    let mut settings = json!({});
+    let mut reviewers = vec!["claude-subagent"];
+    for pick in picks.into_iter().filter(|pick| *pick != ALONE) {
+        let mut parts = pick.split(" - ");
+        let name = parts.next().unwrap_or_default();
+        if !REVIEWERS.contains(&name) {
+            return Err(format!("\"{pick}\" isn't a reviewer Cadence knows"));
+        }
+        reviewers.push(name);
+        for model in parts.next().unwrap_or_default().split(", ") {
+            let mut words = model.split(' ');
+            match (words.next(), words.next()) {
+                (Some(tier), Some(id)) if TIERS.contains(&tier) && is_model_id(id) => {
+                    settings[format!("review.providers.{name}.tiers.{tier}")] = id.into();
+                }
+                _ => {
+                    return Err(format!(
+                        "\"{pick}\" doesn't name its models the way the choice did"
+                    ));
+                }
+            }
+        }
+    }
+    settings["review.reviewers"] = json!(reviewers);
+    Ok(settings)
+}
+
+/// A settings file that can't be read can hide where the keys are.
+fn has_no_keys(here: &Here) -> bool {
+    let keys = (here.outside.reviewers)("key-check");
+    read_settings(here.outside.settings).is_ok()
+        && keys.iter().all(|(_, key)| key["has_key"] == false)
+}
 
 /// Why a refused answer was refused, by the question's name.
 type Refused = BTreeMap<&'static str, String>;
@@ -69,6 +237,12 @@ fn save(
         }
     }
     let is_open =
+        !settings.contains_key("review.reviewers") && !changes.contains_key("review.reviewers");
+    if is_open && has_no_keys(here) {
+        let next = json!({"review.reviewers": ["claude-subagent"]});
+        keep(&mut changes, "Reviewers", ALONE, next);
+    }
+    let is_open =
         !settings.contains_key("git.forge_provider") && !changes.contains_key("git.forge_provider");
     if let Some(forge) = project::origin(&address).forge().filter(|_| is_open) {
         let (label, _) = HOSTS
@@ -105,6 +279,7 @@ fn save(
 /// The settings an answer saves, or why it can't be used.
 fn read(name: &str, answer: &str, address: &str) -> Result<Value, String> {
     match name {
+        "Reviewers" => read_reviewers(answer),
         "Code host" => match HOSTS.iter().find(|(label, _)| *label == answer) {
             Some((_, forge)) => Ok(host_settings(forge, address)),
             None => Err(format!("\"{answer}\" isn't a host Cadence knows")),
@@ -145,13 +320,8 @@ fn host_settings(forge: &str, address: &str) -> Value {
 
 /// owner/name, with no part that could be read as a flag or a folder.
 fn is_forge_slug(slug: &str) -> bool {
-    let is_part = |part: &str| {
-        !["", ".", ".."].contains(&part)
-            && !part.starts_with('-')
-            && part
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-    };
+    let is_part =
+        |part: &str| is_word(part, "._-") && !part.starts_with('-') && ![".", ".."].contains(&part);
     slug.len() <= 200 && slug.contains('/') && slug.split('/').all(is_part)
 }
 
@@ -161,12 +331,8 @@ fn is_forge_host(host: &str) -> bool {
         Some((name, port)) => (name, Some(port)),
         None => (host, None),
     };
-    let is_label = |label: &str| {
-        !label.is_empty()
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-    };
+    let is_label =
+        |label: &str| is_word(label, "-") && !label.starts_with('-') && !label.ends_with('-');
     let is_port = |port: &str| !port.starts_with(['0', '+']) && port.parse::<u16>().is_ok();
     host.len() <= 253 && name.split('.').all(is_label) && port.is_none_or(is_port)
 }
@@ -253,7 +419,12 @@ fn open(here: &Here, settings: &Map<String, Value>, answers: &Answers, refused: 
         .is_some_and(|host| host == "forgejo")
         && is_unset("git.forge_host");
     let who = (here.outside.who)(folder);
-    let mut questions = Vec::new();
+    let mut lookups = Vec::new();
+    if can_ask("Reviewers", is_unset("review.reviewers")) && !here.is_line {
+        lookups = (here.outside.reviewers)("detect-models");
+    }
+    let (reviewers, mut missing) = reviewers_from(&lookups);
+    let mut questions: Vec<Question> = reviewers.into_iter().collect();
     if can_ask("Code host", is_host_open) {
         questions.push(host_question(&address));
     }
@@ -279,7 +450,7 @@ fn open(here: &Here, settings: &Map<String, Value>, answers: &Answers, refused: 
             None => question,
         })
         .collect();
-    let mut missing = Vec::new();
+    missing.extend(read_settings(here.outside.settings).err());
     if let Some(who) = who.filter(|who| who.missing.is_empty()) {
         missing.push(format!("Git can't say who commits here: {}", who.problem));
     }

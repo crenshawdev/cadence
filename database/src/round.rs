@@ -32,13 +32,22 @@ pub const EPIC_NAMES: [&str; 8] = [
     "New purpose",
 ];
 /// The setup questions, in the order their answers are saved.
-pub const SETUP_NAMES: [&str; 5] = [
+pub const SETUP_NAMES: [&str; 6] = [
+    "Reviewers",
     "Code host",
     "Forgejo address",
     "Tests",
     "Git name",
     "Git email",
 ];
+
+/// The outside models that can review, in the order review-provider.mjs lists them.
+pub const REVIEWERS: [&str; 4] = ["openai", "gemini", "deepseek", "deepinfra"];
+/// The choice that picks none of them.
+pub const ALONE: &str = "Claude alone";
+
+/// What each reviewer answered.
+pub type Lookups = Vec<(&'static str, Value)>;
 
 pub const EDIT_NAMES: [&str; 2] = ["Change", "Save this"];
 
@@ -90,18 +99,28 @@ pub struct Outside<'a> {
     pub cadence: &'a Path,
     /// What git says about who commits in a folder.
     pub who: &'a dyn Fn(&Path) -> Option<Who>,
+    /// The settings file.
+    pub settings: &'a Path,
+    /// What review-provider.mjs says for one of its calls.
+    pub reviewers: &'a dyn Fn(&str) -> Lookups,
 }
 
 /// The database, as this project sees it.
 pub struct Here<'a> {
     pub outside: &'a Outside<'a>,
+    /// A line that was just typed gets its answer at once, so no models are looked up for it.
+    pub is_line: bool,
     places: Value,
 }
 
 impl<'a> Here<'a> {
-    pub fn new(outside: &'a Outside<'a>) -> Self {
+    pub fn new(outside: &'a Outside<'a>, is_line: bool) -> Self {
         let places = project::places(outside.folder);
-        Self { outside, places }
+        Self {
+            outside,
+            is_line,
+            places,
+        }
     }
 
     pub fn look(&self) -> database::Answer {
@@ -174,6 +193,12 @@ pub struct Question {
     pub ask: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub choices: Option<Vec<String>>,
+    /// More than one can be picked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub several: bool,
+    /// The choice that means none of the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub none: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recommended: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -478,7 +503,7 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
         }
     };
     let mut unsaved = (command.unsaved)(&request.typed, None);
-    match round(outside, command, request, &mut unsaved) {
+    match round(outside, command, call, request, &mut unsaved) {
         Ok(round) => shaped(call, round, unsaved),
         Err(error) => {
             let mut refusal = error.downcast::<Refusal>().map_or_else(
@@ -500,6 +525,7 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
 fn round(
     outside: &Outside,
     command: &Command,
+    call: &str,
     request: Request,
     unsaved: &mut &'static str,
 ) -> Outcome<Round> {
@@ -507,7 +533,7 @@ fn round(
         .answers
         .map(|answers| read_answers(answers, command));
     let given = given.transpose()?;
-    let here = Here::new(outside);
+    let here = Here::new(outside, call == "line");
     let looked = here.look()?;
     *unsaved = (command.unsaved)(&request.typed, Some(&looked));
     let asked = Asked {
@@ -538,12 +564,14 @@ const AS_TYPED: [&str; 6] = [
 /// The answers given so far, without the blank ones that aren't answers.
 fn read_answers(answers: Map<String, Value>, command: &Command) -> Outcome<Answers> {
     let mut given = Answers::new();
+    let mut parts: Vec<String> = Vec::new();
     for (name, answer) in answers {
+        let part = part_of(&name);
         let is_own = command
             .names
             .iter()
             .any(|some| some.contains(&name.as_str()));
-        if !is_own && !SETUP_NAMES.contains(&name.as_str()) {
+        if part.is_none() && !is_own && !SETUP_NAMES.contains(&name.as_str()) {
             let detail = format!("\"{name}\" isn't one of the questions");
             let hint = "give each answer under its question's name, then try again";
             return Err(Refusal::new("bad-answers", detail, hint).into());
@@ -557,14 +585,79 @@ fn read_answers(answers: Map<String, Value>, command: &Command) -> Outcome<Answe
         if answer.trim().is_empty() && !OPTIONAL.contains(&name.as_str()) {
             continue;
         }
-        let answer = if AS_TYPED.contains(&name.as_str()) {
+        if let Some((part, of)) = part {
+            parts.resize(parts.len().max(of), String::new());
+            if let Some(slot) = part.checked_sub(1).and_then(|at| parts.get_mut(at)) {
+                *slot = answer;
+            }
+            continue;
+        }
+        let answer = if name == "Reviewers" {
+            join_parts(&[answer])
+        } else if AS_TYPED.contains(&name.as_str()) {
             answer
         } else {
             unmarked(&answer).to_owned()
         };
         given.insert(name, answer);
     }
+    // the parts count only when all are there
+    if !parts.is_empty() && parts.iter().all(|part| !part.is_empty()) {
+        given.insert("Reviewers".into(), join_parts(&parts));
+    }
     Ok(given)
+}
+
+/// A header in the question box stops at 12 characters, and it carries the count so a missing part shows.
+fn part_name(name: &str, part: usize, of: usize) -> String {
+    let word = name.split(' ').next().unwrap_or_default();
+    format!("{word:.8} {part}/{of}")
+}
+
+/// Which part of how many this is, for the one question long enough to have parts.
+fn part_of(name: &str) -> Option<(usize, usize)> {
+    let (part, of) = name.strip_prefix("Reviewer ")?.split_once('/')?;
+    let digit = |text: &str| text.parse().ok().filter(|_| text.len() == 1 && text != "+");
+    Some((digit(part)?, digit(of)?))
+}
+
+/// The question box joins picks with commas, and some choices hold commas too: one ends a pick only before another choice's name.
+fn picks(part: &str) -> Vec<&str> {
+    let starts_a_choice = |rest: &str| {
+        let rest = rest.trim_start();
+        REVIEWERS.iter().chain(&[ALONE]).any(|name| {
+            rest.strip_prefix(name).is_some_and(|after| {
+                let next = after.trim_start();
+                after.starts_with(" - ") || next.is_empty() || next.starts_with(['(', ',', ';'])
+            })
+        })
+    };
+    let mut picks = Vec::new();
+    let mut start = 0;
+    for (at, c) in part.char_indices() {
+        if c == ';' || (c == ',' && starts_a_choice(&part[at + 1..])) {
+            picks.push(&part[start..at]);
+            start = at + 1;
+        }
+    }
+    picks.push(&part[start..]);
+    let picks = picks.into_iter().map(unmarked);
+    picks.filter(|pick| !pick.is_empty()).collect()
+}
+
+/// One answer from the parts of a question, joined as the panel joins picks. None in one part doesn't cancel picks in another.
+fn join_parts(parts: &[String]) -> String {
+    let picked: Vec<&str> = parts
+        .iter()
+        .map(|part| picks(part))
+        .filter(|some| some.len() > 1 || some.first() != Some(&ALONE))
+        .flatten()
+        .collect();
+    if picked.is_empty() {
+        ALONE.to_owned()
+    } else {
+        picked.join("; ")
+    }
 }
 
 // --- what goes out ---
@@ -575,7 +668,7 @@ fn marked(question: &Question) -> Vec<String> {
     let mark = |(at, choice): (usize, &String)| {
         let is_recommended = match &question.recommended {
             Some(recommended) => recommended.contains(choice),
-            None => at == 0,
+            None => at == 0 && !question.several,
         };
         let mark = if is_recommended { RECOMMENDED } else { "" };
         format!("{choice}{mark}")
@@ -601,7 +694,12 @@ fn printed(question: &Question) -> String {
     } else {
         ""
     };
-    let ask = format!("{}: {}{empty}", question.name, question.ask);
+    let several = if question.several {
+        " You can pick more than one."
+    } else {
+        ""
+    };
+    let ask = format!("{}: {}{several}{empty}", question.name, question.ask);
     let listed = marked(question)
         .iter()
         .map(|choice| format!("- {choice}"))
@@ -612,18 +710,49 @@ fn printed(question: &Question) -> String {
 
 const MOST: usize = 4; // options in one question, and questions in one AskUserQuestion call
 
-/// One question for the question box.
+/// One question for the question box, in parts when its list is too long.
 fn boxed(question: &Question) -> Vec<Value> {
-    let options: Vec<Value> = marked(question)
-        .iter()
-        .map(|label| json!({"label": label, "description": ""}))
-        .collect();
-    vec![json!({
-        "question": paragraphs([question.ask.clone(), why(question)]),
-        "header": question.name,
-        "multiSelect": false,
-        "options": options,
-    })]
+    let labels = marked(question);
+    let mut lists = Vec::new();
+    if labels.len() <= MOST {
+        lists.push(labels);
+    } else {
+        // every part ends with the choice that means none
+        let none = question.none.unwrap_or_default();
+        let choices = question.choices.as_deref().unwrap_or_default();
+        let others: Vec<&String> = labels
+            .iter()
+            .zip(choices)
+            .filter(|(_, choice)| *choice != none)
+            .map(|(label, _)| label)
+            .collect();
+        for some in others.chunks(MOST - 1) {
+            let mut list: Vec<String> = some.iter().map(|&label| label.clone()).collect();
+            list.push(none.to_owned());
+            lists.push(list);
+        }
+    }
+    let of = lists.len();
+    let part = |(at, list): (usize, Vec<String>)| {
+        let (ask, header) = if of > 1 {
+            let at = at + 1;
+            let ask = format!("{} ({at} of {of})", question.ask);
+            (ask, part_name(question.name, at, of))
+        } else {
+            (question.ask.clone(), question.name.to_owned())
+        };
+        let options: Vec<Value> = list
+            .iter()
+            .map(|label| json!({"label": label, "description": ""}))
+            .collect();
+        json!({
+            "question": paragraphs([ask, why(question)]),
+            "header": header,
+            "multiSelect": question.several,
+            "options": options,
+        })
+    };
+    lists.into_iter().enumerate().map(part).collect()
 }
 
 /// The questions with choices, gathered into as few calls of the question box as they fit.

@@ -8,7 +8,7 @@ mod setup;
 #[cfg(test)]
 mod tests;
 
-use std::{env, error::Error, io, process::ExitCode};
+use std::{env, error::Error, io, path::PathBuf, process::ExitCode};
 
 use database::{add_epic, add_item, changed, drop_item, edit, looked, move_item, save_settings};
 use serde_json::Value;
@@ -54,10 +54,15 @@ fn answer(command: &str, call: &str) -> Value {
         let hint = "fix what the detail names, then try again";
         return round::Refusal::new("database", "can't find your home folder", hint).to_json();
     };
+    let settings = env::var_os("CADENCE_GLOBAL_CONFIG")
+        .filter(|file| !file.is_empty())
+        .map_or_else(|| home.join(".claude/cadence/config.json"), PathBuf::from);
     let outside = round::Outside {
         folder: &folder,
         cadence: &home.join(".claude/cadence"),
         who: &project::who,
+        settings: &settings,
+        reviewers: &|call| setup::ask_providers(&folder, &settings, call),
     };
     round::answer(&outside, command, call, io::stdin())
 }
