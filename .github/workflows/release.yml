@@ -87,6 +87,7 @@ jobs:
       # Run the gates against the tagged SHA itself, not whatever test.yml did on some other commit.
       # typecheck is left out on purpose: it needs an ephemeral npm install.
       - run: node tests/test.mjs
+      - run: cargo test --locked --manifest-path database/Cargo.toml
       - run: node cadence-core/bin/self-verify.mjs
 
   publish:

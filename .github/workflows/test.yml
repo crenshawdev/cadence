@@ -230,6 +230,13 @@ jobs:
       - run: npm install --no-save --no-package-lock --ignore-scripts typescript@7.0.2 @types/node@26.6.5
       - run: node_modules/.bin/tsc -p tsconfig.ci.json
 
+  cargo-test:
+    # /cad-agile and /cad-backlog live in Rust now, so cargo tests them.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo test --locked --manifest-path database/Cargo.toml
+
   plugin-validate:
     # The host's own strict validator over both manifests, so a check Claude Code tightens fails
     # here before it fails someone's install. Then the plugin is installed from this checkout and its
