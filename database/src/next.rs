@@ -169,6 +169,8 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
     // Claude writes again for your own words, so you're on the branch before anything is saved
     let is_rewrite = |answer: &Option<Verdict>| matches!(answer, Some(Verdict::Words(_)));
     if answers.iter().any(is_rewrite) && !onto_branch(here, &asked, epic, &mut round)? {
+        // so your answers still count once the branch is settled
+        round.told.insert("hash".into(), seen.into());
         return Ok(round);
     }
 
