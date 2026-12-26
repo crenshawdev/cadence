@@ -356,6 +356,12 @@ async function dismiss($: EngineInterface): Promise<void> {
   if (run) $.ui.log(dropped(run))
 }
 
+// y closes it and any other key keeps it open, wherever the keyboard is.
+async function answerLeaving($: EngineInterface, key: string): Promise<void> {
+  if (key === 'y') await dismiss($)
+  else await update($, leaving, () => '')
+}
+
 async function talk($: EngineInterface, run: Run, q: Question): Promise<void> {
   run.talk = [
     'They want to talk about this one:',
@@ -528,8 +534,7 @@ export const register: Register = on => {
     if (ours?.isRunning && e.key === 'escape') return {}
     // while it asks, every key is the answer, so the text box keeps what's in it
     if ((await read($, leaving)) && !e.ctrl && !e.meta) {
-      if (e.key === 'y') await dismiss($)
-      else await update($, leaving, () => '')
+      await answerLeaving($, e.key)
       return {}
     }
     if (e.key === 'escape') {
@@ -551,6 +556,15 @@ export const register: Register = on => {
     }
     const letters = isTyping ? '' : LETTERS.slice(0, (question?.choices.length ?? 0) + (question?.several ? 0 : 1))
     return e.key.length === 1 && !letters.includes(e.key) ? {} : next(e)
+  })
+
+  // With text in the chat box the panel can't take the keyboard, so the answer is heard there too.
+  // First, so an Escape is an answer before it's the one below.
+  on('ui.key', { component: 'Prompt' }, async ($, e, next) => {
+    if (e.ctrl || e.meta || !(await read($, leaving)) || !(await isOpen($))) return next(e)
+    // a key that isn't answered in 50 ms goes on into the message, so don't wait here
+    void answerLeaving($, e.key)
+    return {}
   })
 
   on('ui.key', { component: 'Prompt', key: 'right' }, async ($, e, next) => {
