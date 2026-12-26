@@ -8,6 +8,7 @@ use crate::{
         ITEM_TEXTS, Verdict, approval, has_some, hash_of, read_text, texts_of, to_save, verdict,
         versions,
     },
+    list::{bare_epics, item_line, one_line, window},
     round::{
         Answers, Asked, Command, Draft, Here, Outcome, Question, Refusal, Round, as_number,
         is_number, number, open_one, rows, with_number,
@@ -21,6 +22,9 @@ pub const COMMAND: Command = Command {
     round,
 };
 
+const NO_PROJECT: &str = "There's no project here yet. /cad-agile adds your first epic.";
+const NOTHING: &str = "There's nothing to start. /cad-agile adds an epic, and /cad-backlog add and your line adds an item.";
+
 const LINES: &str = "Nothing was started. These lines work:
 /cad-next
 /cad-next 12
@@ -30,6 +34,7 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     let typed = asked.typed.clone();
     let words: Vec<&str> = typed.split_whitespace().collect();
     match words[..] {
+        [] => Ok(print(&asked.looked)),
         [id] if is_number(id) => refine(here, asked, Pick::Item(number(id))),
         ["epic", id] if is_number(id) => refine(here, asked, Pick::Epic(number(id))),
         _ => {
@@ -38,6 +43,45 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
         }
     }
 }
+
+// --- the list ---
+
+/// What can be started, in your order, with what's ready marked.
+fn print(looked: &Value) -> Round {
+    let items = rows(looked, "items").iter().map(|item| {
+        let mark = if item["is_ready"] == true { "✓" } else { " " };
+        format!("{mark} {}", item_line(item))
+    });
+    let epics = bare_epics(looked).map(|epic| {
+        let title = epic["title"].as_str().unwrap_or_default();
+        one_line(&format!("  {}  epic  {title}", epic["id"]))
+    });
+    let listed: Vec<String> = items.chain(epics).collect();
+    let top = rows(looked, "items").first().map(|item| {
+        let id = &item["id"];
+        format!("{id} starts the one on top, which is recommended because you put it there.")
+    });
+    let top = top.or_else(|| {
+        let first = bare_epics(looked).next();
+        first.map(|epic| {
+            format!(
+                "epic {} starts the first one, which is recommended.",
+                epic["id"]
+            )
+        })
+    });
+    let text = match top {
+        _ if looked["has_project"] != true => NO_PROJECT.to_owned(),
+        None => NOTHING.to_owned(),
+        Some(top) => format!("{}\n\n/cad-next {top}", listed.join("\n")),
+    };
+    let mut round = Round::done();
+    round.told.insert("text".into(), text.into());
+    round.window = Some(window(looked));
+    round
+}
+
+// --- refinement ---
 
 /// What was picked, by its number.
 #[derive(Clone, Copy)]

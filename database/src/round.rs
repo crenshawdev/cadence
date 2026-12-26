@@ -596,7 +596,8 @@ pub struct Round {
     pub saved: Vec<String>,
     pub is_done: bool,
     pub needs_claude: bool,
-    pub items: Option<Value>,
+    /// The rows the window draws, which only a typed line gets.
+    pub window: Option<Value>,
     /// What else the answer says: text, epic, item, write and hash.
     pub told: Map<String, Value>,
 }
@@ -611,7 +612,7 @@ impl Round {
             saved: Vec::new(),
             is_done: true,
             needs_claude: false,
-            items: None,
+            window: None,
             told: Map::new(),
         }
     }
@@ -983,8 +984,8 @@ fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
                 out.insert("title".into(), title.into());
                 out.insert("unsaved".into(), unsaved.into());
             }
-            if let Some(items) = round.items {
-                out.insert("items".into(), items);
+            if let Some(Value::Object(rows)) = round.window {
+                out.extend(rows);
             }
         }
     }

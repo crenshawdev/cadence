@@ -2,6 +2,7 @@ mod agile;
 mod backlog;
 mod database;
 mod edit;
+mod list;
 mod next;
 mod project;
 mod round;

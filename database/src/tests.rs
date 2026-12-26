@@ -863,3 +863,42 @@ fn breaks_an_epic_into_stories_and_saves_each_yes_at_the_bottom_in_build_order()
     assert_eq!(titles[4], json!(["Pick three columns", 1, 1]));
     assert_eq!(titles.len(), 5);
 }
+
+#[test]
+fn prints_what_can_be_started_in_your_order_and_says_what_to_do_when_there_is_nothing() {
+    let test = Test::new();
+    let project = test.project();
+    let line = || test.send(&project, &next::COMMAND, "line", "{}");
+    assert_eq!(
+        line()["text"],
+        "There's no project here yet. /cad-agile adds your first epic."
+    );
+    test.put(&project, database::save_settings, json!({"settings": {}}));
+    assert_eq!(
+        line()["text"],
+        "There's nothing to start. /cad-agile adds an epic, and /cad-backlog add and your line adds an item."
+    );
+
+    test.epic(
+        &project,
+        "Exports",
+        &[("story", "Write CSV"), ("bug", "Broken link")],
+    );
+    test.epic(&project, "Look around", &[("spike", "Try PDF")]);
+    let catch_all = json!({"title": "Upkeep", "catch_all": true, "review_date": "2027-03-01"});
+    test.put(&project, database::add_epic, json!({"epic": catch_all}));
+    test.epic(&project, "Logins", &[]);
+    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let ready = r#"UPDATE backlog SET acceptance_criteria = '[{"text":"It opens","met":false}]' WHERE id = 1"#;
+    database.execute(ready, []).unwrap();
+    assert_eq!(
+        line()["text"],
+        "  2  bug  Broken link  1 Exports\n\
+         ✓ 1  story  Write CSV  1 Exports\n\
+         ✓ 3  spike  Try PDF  2 Look around\n  \
+           2  epic  Look around\n  \
+           4  epic  Logins\n\
+         \n\
+         /cad-next 2 starts the one on top, which is recommended because you put it there."
+    );
+}

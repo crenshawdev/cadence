@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     database,
     edit::{Change, ITEM_TEXTS, Kind, edit, not_edited, read_edit},
+    list::{item_line, window},
     round::{
         Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Flags, Found, Here, Outcome,
         Question, Refusal, Round, SETUP_NAMES, Setup, answered, as_number, choices, epic_lines,
@@ -181,31 +182,6 @@ fn add(here: &Here, line: &str, asked: &Asked) -> Outcome<Round> {
 
 const EMPTY: &str = "The backlog is empty. /cad-backlog add and your line adds an item.";
 
-/// One item on one line, even when its title has a line break in it.
-fn item_line(item: &Value) -> String {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let whole = format!(
-        "{}  {}  {}  {} {}",
-        item["id"],
-        text(&item["type"]),
-        text(&item["title"]),
-        item["epic"]["id"],
-        text(&item["epic"]["title"]),
-    );
-    let mut line = String::new();
-    let mut is_broken = false;
-    for c in whole.chars() {
-        let is_break = c == '\r' || c == '\n';
-        if !is_break {
-            line.push(c);
-        } else if !is_broken {
-            line.push(' ');
-        }
-        is_broken = is_break;
-    }
-    line
-}
-
 fn show(looked: &Value) -> Round {
     let mut list = rows(looked, "items")
         .iter()
@@ -217,7 +193,7 @@ fn show(looked: &Value) -> Round {
     }
     let mut round = Round::done();
     round.told.insert("text".into(), json!(list));
-    round.items = Some(looked["items"].clone());
+    round.window = Some(window(looked));
     round
 }
 
@@ -234,7 +210,7 @@ fn move_to(here: &Here, id: &str, (to, other): To, looked: &Value) -> Outcome<Ro
     let title = title.as_str().unwrap_or_default();
     let mut round = Round::done();
     round.saved = vec![format!("Moved item {id} to place {place}: {title}")];
-    round.items = Some(here.look()?["items"].clone());
+    round.window = Some(window(&here.look()?));
     Ok(round)
 }
 
@@ -257,7 +233,6 @@ fn read_move<'a>(words: &[&'a str]) -> Option<(&'a str, To<'a>)> {
 
 /// Show the title, and delete only after a yes.
 fn drop_item(here: &Here, id: &str, asked: &Asked) -> Outcome<Round> {
-    let items = &asked.looked["items"];
     let item = open_one(rows(&asked.looked, "items"), id, "item")?;
     let title = item["title"].as_str().unwrap_or_default();
     let name = format!("item {id}, \"{title}\"");
@@ -280,11 +255,11 @@ fn drop_item(here: &Here, id: &str, asked: &Asked) -> Outcome<Round> {
         round.is_done = false;
     } else if answered(&answers, "Drop") == "No" {
         round.saved = vec![format!("Item {id}, \"{title}\", stays in the backlog")];
-        round.items = Some(items.clone());
+        round.window = Some(window(&asked.looked));
     } else {
         here.change(database::drop_item, json!({"id": as_number(id)}))?;
         round.saved = vec![format!("Dropped {name}")];
-        round.items = Some(here.look()?["items"].clone());
+        round.window = Some(window(&here.look()?));
     }
     Ok(round)
 }
