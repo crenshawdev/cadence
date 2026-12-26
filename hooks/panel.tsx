@@ -33,6 +33,9 @@ let isRemote = false
 // Whether the keyboard is in the text box, for when one is open. ui.key doesn't say which element has it.
 let isInText = true
 
+// The element the keyboard was last on in the panel, so opening it again can put it back.
+let held = ''
+
 // Whether the backlog's window is open but out of the full seat, where its list can get old.
 let isAway = false
 
@@ -104,7 +107,15 @@ async function isOpen($: EngineInterface, id = PANE): Promise<boolean> {
 // The ui.focus hook hears the user's moves but not this one, so it's noted here too.
 async function focus($: EngineInterface, key: string): Promise<void> {
   isInText = key.startsWith('text-')
+  held = key
   await $.ui.focus({ requestId: PANE, key })
+}
+
+// Opening it again lands on the first choice, where an Enter would pick it.
+async function reopen($: EngineInterface, all: Asking): Promise<void> {
+  const was = held
+  await $.ui.open(pane(all))
+  if (was) await focus($, was)
 }
 
 async function change($: EngineInterface, index: number, next: Partial<Question>): Promise<void> {
@@ -346,7 +357,7 @@ async function askFirst($: EngineInterface): Promise<boolean> {
   if (!lost || !all) return false
   await update($, leaving, () => lost)
   // this gives the panel the keyboard again, which the ✕ and the chat had taken
-  await $.ui.open(pane(all))
+  await reopen($, all)
   return true
 }
 
@@ -527,7 +538,10 @@ export const register: Register = on => {
 
   on('ui.focus', { requestId: PANE }, async (_, e, next) => {
     const moved = await next(e)
-    if (!moved.deny) isInText = e.element?.startsWith('text-') ?? false
+    if (!moved.deny) {
+      isInText = e.element?.startsWith('text-') ?? false
+      held = e.element ?? held
+    }
     return moved
   })
 
@@ -572,7 +586,7 @@ export const register: Register = on => {
   on('ui.key', { component: 'Prompt', key: 'right' }, async ($, e, next) => {
     const all = await read($, asking)
     if (!all || !(await isOpen($)) || (await $.prompt.read()).text !== '') return next(e)
-    await $.ui.open(pane(all))
+    await reopen($, all)
     return {}
   })
 
