@@ -902,3 +902,54 @@ fn prints_what_can_be_started_in_your_order_and_says_what_to_do_when_there_is_no
          /cad-next 2 starts the one on top, which is recommended because you put it there."
     );
 }
+
+#[test]
+fn says_why_a_pick_cannot_start_without_starting_claude() {
+    let test = Test::new();
+    let project = test.project();
+    let items = [
+        ("story", "Write CSV"),
+        ("bug", "Broken link"),
+        ("spike", "Try PDF"),
+    ];
+    test.epic(&project, "Exports", &items);
+    let catch_all = json!({"title": "Upkeep", "catch_all": true, "review_date": "2027-03-01"});
+    test.put(&project, database::add_epic, json!({"epic": catch_all}));
+    test.epic(
+        &project,
+        "Logins",
+        &[("story", "Sign in"), ("story", "Sign out")],
+    );
+    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let ready = r#"UPDATE backlog SET acceptance_criteria = '[{"text":"It opens","met":false}]' WHERE id IN (1, 2)"#;
+    database.execute(ready, []).unwrap();
+
+    let lines = "Nothing was started. These lines work:\n/cad-next\n/cad-next 12\n/cad-next epic 3";
+    for (typed, because) in [
+        ("1", "Item 1 is ready, and it can't be built yet"),
+        ("2", "Item 2 is ready, and it can't be built yet"),
+        ("3", "Item 3 is a spike, and a spike can't run yet"),
+        (
+            "epic 3",
+            "Epic 3 has stories already, and these are open: 4, 5",
+        ),
+        (
+            "epic 2",
+            "Epic 2 is a catch-all, so its items come one at a time",
+        ),
+        ("9", "9 isn't an open item of this project"),
+        ("epic 9", "9 isn't an open epic of this project"),
+        ("4 now", "I can't read \"4 now\""),
+    ] {
+        let input = json!({"typed": typed}).to_string();
+        let answer = test.send(&project, &next::COMMAND, "line", &input);
+        assert_eq!(
+            (answer["ok"].clone(), answer["detail"].clone()),
+            (json!(false), json!(because))
+        );
+        assert_eq!(answer.get("needs"), None, "{typed}");
+        if typed == "4 now" {
+            assert_eq!(answer["hint"], lines);
+        }
+    }
+}

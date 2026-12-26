@@ -116,9 +116,8 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
     let now = item.map(|item| texts_of(item, &ITEM_TEXTS));
     // drafts that come in are about what was picked, even when it has changed since
     let Some(sent) = &asked.drafts else {
-        if item.is_some_and(|item| item["is_ready"] == true) {
-            let detail = round.title.replace("Refine ", "") + " is ready already";
-            return Err(Refusal::new("ready", detail, "pick one that isn't").into());
+        if let Some(why) = cant_start(looked, item, epic) {
+            return Err(why.into());
         }
         let draft = match (item, now) {
             (Some(item), Some(mut now)) => {
@@ -225,6 +224,51 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
     round.is_done = true;
     round.needs_claude = false;
     Ok(round)
+}
+
+/// Why there's nothing to draft for this pick, when there isn't.
+fn cant_start(looked: &Value, item: Option<&Value>, epic: &Value) -> Option<Refusal> {
+    let refuse = |reason, detail, hint| Some(Refusal::new(reason, detail, hint));
+    if let Some(item) = item {
+        let id = &item["id"];
+        if item["type"] == "spike" {
+            let detail = format!("Item {id} is a spike, and a spike can't run yet");
+            return refuse("cant-run", detail, "pick something else");
+        }
+        if item["is_ready"] == true {
+            let detail = format!("Item {id} is ready, and it can't be built yet");
+            return refuse("cant-build", detail, "pick one that isn't ready");
+        }
+        return None;
+    }
+    let id = &epic["id"];
+    if epic["catch_all"] == true {
+        let detail = format!("Epic {id} is a catch-all, so its items come one at a time");
+        return refuse(
+            "catch-all",
+            detail,
+            "add one with /cad-backlog add and your line",
+        );
+    }
+    if epic["has_stories"] == true {
+        let open: Vec<String> = rows(looked, "items")
+            .iter()
+            .filter(|one| one["epic"]["id"] == *id && one["type"] == "story")
+            .map(|one| one["id"].to_string())
+            .collect();
+        let open = if open.is_empty() {
+            "none is open".to_owned()
+        } else {
+            format!("these are open: {}", open.join(", "))
+        };
+        let detail = format!("Epic {id} has stories already, and {open}");
+        return refuse(
+            "has-stories",
+            detail,
+            "add another with /cad-backlog add and your line",
+        );
+    }
+    None
 }
 
 /// What Claude drafts from: the epic, what else is in it, and the drafts to write.
