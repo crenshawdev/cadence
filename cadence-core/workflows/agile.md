@@ -7,14 +7,15 @@ The program decides what to ask, checks every answer and saves it.
 <process>
 
 <step name="call">
+`<command>` in the call is the command the user ran, without the slash: `cad-agile`, `cad-backlog`
+or `cad-next`.
+
 ```
-"${CLAUDE_PLUGIN_ROOT}/database/target/release/cadence-database" cad-agile box <<'CADENCE'
+"${CLAUDE_PLUGIN_ROOT}/database/target/release/cadence-database" <command> box <<'CADENCE'
 {"typed": "Exports", "answers": {"Tests": "Yes"}}
 CADENCE
 ```
 
-The command's name follows the program's: for `/cad-backlog`, pass `cad-backlog`, and for
-`/cad-next`, `cad-next`.
 When the program isn't there, say to run `cargo build --release` in the database folder, and stop.
 
 - For an edit and for `/cad-next`, call `panel` instead of `box` when the session has
