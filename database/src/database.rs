@@ -5,8 +5,27 @@ use serde_json::{Value, json};
 
 pub type Answer = Result<Value, Box<dyn Error>>;
 
+/// What there is to see of this project. Looking saves nothing, so it doesn't make the database either.
+pub fn looked(folder: &Path, request: &Value) -> Answer {
+    if !folder.join("cadence.db").exists() {
+        return Ok(
+            json!({"has_project": false, "settings": {}, "initiatives": [], "epics": [], "items": []}),
+        );
+    }
+    look(&open(folder)?, request)
+}
+
+pub fn changed(folder: &Path, request: &Value, make: fn(&Transaction, &Value) -> Answer) -> Answer {
+    change(&mut open(folder)?, request, make)
+}
+
+fn open(folder: &Path) -> Result<Connection, String> {
+    make_database(folder)
+        .map_err(|error| format!("can't make the database in {}: {error}", folder.display()))
+}
+
 /// Make one change whole or not at all. It locks before it looks, so what it reads is still true when it writes.
-pub fn change(
+fn change(
     database: &mut Connection,
     request: &Value,
     make: fn(&Transaction, &Value) -> Answer,
@@ -17,7 +36,7 @@ pub fn change(
     Ok(answer)
 }
 
-pub fn make_database(folder: &Path) -> Result<Connection, Box<dyn Error>> {
+fn make_database(folder: &Path) -> Result<Connection, Box<dyn Error>> {
     fs::create_dir_all(folder)?;
     let mut database = Connection::open(folder.join("cadence.db"))?;
     // Lock before looking, so two first runs can't both make the tables.
@@ -70,7 +89,7 @@ fn find_or_make_project(transaction: &Transaction, request: &Value) -> Result<i6
     Ok(transaction.last_insert_rowid())
 }
 
-pub fn look(database: &Connection, request: &Value) -> Answer {
+fn look(database: &Connection, request: &Value) -> Answer {
     let project = find_project(database, request)?.map(|(id, _)| id);
     let settings: Option<String> = database
         .query_row(

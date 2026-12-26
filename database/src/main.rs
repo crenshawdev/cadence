@@ -1,42 +1,76 @@
+mod backlog;
 mod database;
+mod project;
+mod round;
+
+#[cfg(test)]
+mod tests;
 
 use std::{env, error::Error, io, process::ExitCode};
 
-use database::{
-    add_epic, add_item, change, drop_item, edit, look, make_database, move_item, save_settings,
-};
-use serde_json::{Value, json};
+use database::{add_epic, add_item, changed, drop_item, edit, looked, move_item, save_settings};
+use serde_json::Value;
+
+/// The calls cad-agile.mjs and cad-backlog.mjs make.
+const OLD_CALLS: [&str; 7] = [
+    "look",
+    "save-settings",
+    "add-epic",
+    "add-item",
+    "move-item",
+    "drop-item",
+    "edit",
+];
 
 fn main() -> ExitCode {
-    if let Err(error) = run() {
-        eprintln!("cadence-database: {error}");
-        return ExitCode::FAILURE;
+    let mut args = env::args().skip(1);
+    let first = args.next().unwrap_or_default();
+    if OLD_CALLS.contains(&first.as_str()) {
+        if let Err(error) = run(&first) {
+            eprintln!("cadence-database: {error}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
     }
-    ExitCode::SUCCESS
+    let answer = answer(&first, &args.next().unwrap_or_default());
+    println!("{answer}");
+    if answer["ok"] == true {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
+/// One call of one command, such as cad-backlog panel.
+fn answer(command: &str, call: &str) -> Value {
+    let command = match command {
+        "cad-backlog" => &backlog::COMMAND,
+        _ => return round::usage("commands", &["cad-backlog"]),
+    };
+    let (Some(home), Ok(folder)) = (env::home_dir(), env::current_dir()) else {
+        let hint = "fix what the detail names, then try again";
+        return round::Refusal::new("database", "can't find your home folder", hint).to_json();
+    };
+    let outside = round::Outside {
+        folder: &folder,
+        cadence: &home.join(".claude/cadence"),
+    };
+    round::answer(&outside, command, call, io::stdin())
+}
+
+fn run(call: &str) -> Result<(), Box<dyn Error>> {
     let home = env::home_dir().ok_or("can't find your home folder")?;
     let folder = home.join(".claude/cadence");
-    let call = env::args().nth(1).unwrap_or_default();
     let request: Value = serde_json::from_reader(io::stdin())
         .map_err(|error| format!("the request isn't JSON: {error}"))?;
-    let open = || {
-        make_database(&folder)
-            .map_err(|error| format!("can't make the database in {}: {error}", folder.display()))
-    };
-    let answer = match call.as_str() {
-        // Looking saves nothing, so it doesn't make the database either.
-        "look" if !folder.join("cadence.db").exists() => {
-            json!({"has_project": false, "settings": {}, "initiatives": [], "epics": [], "items": []})
-        }
-        "look" => look(&open()?, &request)?,
-        "save-settings" => change(&mut open()?, &request, save_settings)?,
-        "add-epic" => change(&mut open()?, &request, add_epic)?,
-        "add-item" => change(&mut open()?, &request, add_item)?,
-        "move-item" => change(&mut open()?, &request, move_item)?,
-        "drop-item" => change(&mut open()?, &request, drop_item)?,
-        "edit" => change(&mut open()?, &request, edit)?,
+    let answer = match call {
+        "look" => looked(&folder, &request)?,
+        "save-settings" => changed(&folder, &request, save_settings)?,
+        "add-epic" => changed(&folder, &request, add_epic)?,
+        "add-item" => changed(&folder, &request, add_item)?,
+        "move-item" => changed(&folder, &request, move_item)?,
+        "drop-item" => changed(&folder, &request, drop_item)?,
+        "edit" => changed(&folder, &request, edit)?,
         _ => return Err(format!("{call} isn't a call this program knows").into()),
     };
     println!("{answer}");
