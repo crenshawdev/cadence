@@ -32,8 +32,9 @@ When the program isn't there, say to run `cargo build --release` in the database
 </step>
 
 <step name="pass-on">
-Show `missing` and `saved` word for word when they hold anything, and add nothing to the
-program's text, here or below. Then:
+When `missing` or `saved` holds anything, your first move is to show it to the user, before you
+read code, call anything or ask anything: every line word for word, each on its own line, never
+folded into a sentence of yours. Add nothing to the program's text, here or below. Then:
 
 - When `done` came back, show `text` too when there is one, and stop. It's saved, and another
   call could save it a second time.
