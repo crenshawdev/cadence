@@ -535,3 +535,65 @@ fn with_no_epic_its_questions_come_with_the_item_and_both_are_saved_together() {
         [json!(["Reset links expire too early", 1])]
     );
 }
+
+/// A project with one epic and these stories in it, numbered from 1.
+fn filled(test: &Test, titles: &[&str]) {
+    let items: Vec<(&str, &str)> = titles.iter().map(|&title| ("story", title)).collect();
+    test.epic(&test.project(), "Exports", &items);
+}
+
+/// A line that can't change anything, and why.
+fn refused(test: &Test, typed: &str, because: &str) {
+    let input = json!({"typed": typed}).to_string();
+    let answer = test.send(&test.project(), &backlog::COMMAND, "line", &input);
+    assert_eq!(answer["ok"], false, "{typed}");
+    let detail = answer["detail"].as_str().unwrap();
+    assert!(detail.contains(because), "{typed}: {detail}");
+    let hint = answer["hint"].as_str().unwrap();
+    assert!(hint.contains("no change was saved") || hint.starts_with("Nothing was changed"));
+}
+
+#[test]
+fn one_line_moves_an_item_or_says_why_it_changes_nothing() {
+    let test = Test::new();
+    filled(&test, &["One", "Two", "Three", "Four"]);
+    let other = test.base.join("other");
+    fs::create_dir(&other).unwrap();
+    test.epic(&other, "Not ours", &[("story", "Not ours either")]);
+    let line = |typed: &str| {
+        test.send(
+            &test.project(),
+            &backlog::COMMAND,
+            "line",
+            &json!({"typed": typed}).to_string(),
+        )
+    };
+    let order = || {
+        let items = line("")["items"].as_array().unwrap().clone();
+        items
+            .iter()
+            .map(|item| item["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    for (typed, saved, after) in [
+        ("3 to top", "Moved item 3 to place 1: Three", [3, 1, 2, 4]),
+        ("3 to 3", "Moved item 3 to place 3: Three", [1, 2, 3, 4]),
+        ("4 before 2", "Moved item 4 to place 2: Four", [1, 4, 2, 3]),
+        ("1 after 2", "Moved item 1 to place 3: One", [4, 2, 1, 3]),
+    ] {
+        assert_eq!(line(typed)["saved"], saved, "{typed}");
+        assert_eq!(order(), after, "{typed}");
+    }
+    refused(&test, "5 to top", "5 isn't an open item of this project");
+    refused(&test, "1 before 5", "5 isn't an open item of this project");
+    refused(&test, "1 to 5", "no place 5");
+    refused(
+        &test,
+        "1 to 99999999999999999999",
+        "no place 99999999999999999999,",
+    );
+    refused(&test, "1 after 1", "itself");
+    refused(&test, "1 up a bit", "I can't read \"1 up a bit\"");
+    assert_eq!(order(), [4, 2, 1, 3]);
+}

@@ -7,7 +7,8 @@ use crate::{
     round::{
         Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Flags, Found, Here, Outcome,
         Question, Refusal, Round, SETUP_NAMES, Setup, answered, choices, epic_lines, epic_of,
-        epic_questions, is_number, read_flags, rows, settle, still_open, which_of,
+        epic_questions, is_number, number, open_one, read_flags, rows, settle, still_open,
+        which_of,
     },
     setup::set_up,
 };
@@ -218,6 +219,46 @@ fn show(looked: &Value) -> Round {
     round
 }
 
+// --- move ---
+
+/// Where a line puts an item: at a place, or before or after another one.
+type To<'a> = (&'static str, &'a str);
+
+/// A number too big to be one stays text, so it can be shown as typed.
+fn as_number(digits: &str) -> Value {
+    let digits = number(digits);
+    digits
+        .parse::<u64>()
+        .map_or_else(|_| digits.into(), Value::from)
+}
+
+fn move_to(here: &Here, id: &str, (to, other): To, looked: &Value) -> Outcome<Round> {
+    let title = &open_one(rows(looked, "items"), id, "item")?["title"];
+    let mut request = json!({"id": as_number(id)});
+    request[to] = as_number(other);
+    let place = here.change(database::move_item, request)?["place"].clone();
+    let title = title.as_str().unwrap_or_default();
+    let mut round = Round::done();
+    round.saved = vec![format!("Moved item {id} to place {place}: {title}")];
+    round.items = Some(here.look()?["items"].clone());
+    Ok(round)
+}
+
+/// The number, and where to: "to top", "to 5", "before 9" or "after 9".
+fn read_move<'a>(words: &[&'a str]) -> Option<(&'a str, To<'a>)> {
+    let [id, how, place] = words[..] else {
+        return None;
+    };
+    let to = match how {
+        "to" if place == "top" => ("place", "1"),
+        "to" if is_number(place) => ("place", place),
+        "before" if is_number(place) => ("before", place),
+        "after" if is_number(place) => ("after", place),
+        _ => return None,
+    };
+    is_number(id).then(|| (number(id), to))
+}
+
 // --- the line ---
 
 const LINES: &str = "Nothing was changed. These lines work:
@@ -252,8 +293,12 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     if let Some(line) = added(&asked.typed) {
         return add(here, line, &asked);
     }
-    if asked.typed.trim().is_empty() {
+    let words: Vec<&str> = asked.typed.split_whitespace().collect();
+    if words.is_empty() {
         return Ok(show(&asked.looked));
+    }
+    if let Some((id, to)) = read_move(&words) {
+        return move_to(here, id, to, &asked.looked);
     }
     let detail = format!("I can't read \"{}\"", asked.typed);
     Err(Refusal::new("unreadable", detail, LINES).into())

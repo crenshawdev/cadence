@@ -152,7 +152,14 @@ fn find_open(database: &Connection, project: Option<i64>, kind: &str, number: &V
     open_rows(database, project, kind)?
         .into_iter()
         .find(|row| row["id"] == *number)
-        .ok_or_else(|| format!("{number} isn't an open {kind} of this project").into())
+        .ok_or_else(|| format!("{} isn't an open {kind} of this project", shown(number)).into())
+}
+
+/// A number too big for the database comes in as text, and is shown as typed.
+fn shown(number: &Value) -> String {
+    number
+        .as_str()
+        .map_or_else(|| number.to_string(), str::to_owned)
 }
 
 pub fn save_settings(transaction: &Transaction, request: &Value) -> Answer {
@@ -306,7 +313,7 @@ pub fn move_item(transaction: &Transaction, request: &Value) -> Answer {
             .as_u64()
             .map(|place| place as usize)
             .filter(|place| (1..=last).contains(place))
-            .ok_or_else(|| format!("the list has no place {place}, it ends at {last}"))?
+            .ok_or_else(|| format!("the list has no place {}, it ends at {last}", shown(place)))?
     } else {
         let is_after = request.get("after").is_some();
         let other = &request[if is_after { "after" } else { "before" }];

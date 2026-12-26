@@ -524,6 +524,23 @@ pub fn rows<'a>(looked: &'a Value, kind: &str) -> &'a [Value] {
         .unwrap_or_default()
 }
 
+/// Digits as a number reads them.
+pub fn number(digits: &str) -> &str {
+    match digits.trim_start_matches('0') {
+        "" => "0",
+        number => number,
+    }
+}
+
+/// The open one with this number, or a refusal, because numbers are shared across projects.
+pub fn open_one<'a>(rows: &'a [Value], id: &str, kind: &str) -> Result<&'a Value, Refusal> {
+    let row = rows.iter().find(|row| row["id"].to_string() == id);
+    row.ok_or_else(|| {
+        let detail = format!("{id} isn't an open {kind} of this project");
+        Refusal::new("not-open", detail, "use the number of an open one")
+    })
+}
+
 /// What one round comes to.
 pub struct Round {
     pub setup: Setup,
