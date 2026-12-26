@@ -44,8 +44,9 @@ program's text, here or below. Then:
 - When `text` holds anything, show it word for word, last, and end the turn. The user's next
   message holds the answers.
 
-Then make the call again, with the new answers added to the earlier ones. When `hash` came
-back, send it unchanged with the same `text`. Never make up an answer.
+Then make the call again, with the new answers added to the earlier ones. When a question
+comes back, leave out its earlier answer. When `hash` came back, send it unchanged with the
+same `text`. Never make up an answer.
 
 On `ok:false`, correct the JSON and call again when `reason` is `bad-answers`. Otherwise show
 `detail` and `hint` and stop.
