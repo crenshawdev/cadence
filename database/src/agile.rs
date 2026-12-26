@@ -6,7 +6,7 @@ use crate::{
     database,
     round::{
         Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Here, Outcome, Round, epic_lines,
-        epic_of, epic_questions, still_open,
+        epic_of, epic_questions, rows, still_open,
     },
     setup::set_up,
 };
@@ -29,10 +29,7 @@ fn add_epic(here: &Here, asked: Asked) -> Outcome<Round> {
         answers.insert("Title".into(), asked.typed);
     }
     answers.extend(asked.given.unwrap_or_default());
-    let initiatives = asked.looked["initiatives"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let initiatives = rows(&asked.looked, "initiatives");
     let questions = still_open(
         epic_questions(&answers, initiatives),
         &answers,

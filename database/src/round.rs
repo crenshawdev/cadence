@@ -429,6 +429,70 @@ pub fn epic_lines(answers: &Answers, added: &Value, initiatives: &[Value]) -> Ve
     lines
 }
 
+// --- a line's flags ---
+
+/// Each flag, with what its value looks like, or None when it takes none.
+pub type Flags = &'static [(&'static str, Option<fn(&str) -> bool>)];
+
+/// The flags a line had, each with the values it was given.
+pub type Found<'a> = BTreeMap<&'static str, Vec<&'a str>>;
+
+pub fn is_number(word: &str) -> bool {
+    !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn first_word(text: &str) -> &str {
+    text.split(char::is_whitespace).next().unwrap_or_default()
+}
+
+/// The flags a line starts with, and the words after them exactly as typed.
+pub fn read_flags(line: &str, flags: Flags) -> (Found<'_>, &str) {
+    let mut found = Found::new();
+    let mut rest = line;
+    loop {
+        rest = rest.trim_start();
+        let word = first_word(rest);
+        let Some(&(flag, takes)) = flags.iter().find(|(flag, _)| *flag == word) else {
+            return (found, rest);
+        };
+        rest = &rest[word.len()..];
+        let values = found.entry(flag).or_default();
+        if let Some(looks_right) = takes {
+            // a value has to look like one, or it's the first of the words
+            let after = rest.trim_start();
+            let value = first_word(after);
+            if after.len() < rest.len() && looks_right(value) {
+                values.push(value);
+                rest = &after[value.len()..];
+            }
+        }
+    }
+}
+
+/// The answers the flags give, and why one gives none.
+pub fn settle(values: &[(&'static str, Vec<&str>)]) -> (Answers, Doubts) {
+    let mut answers = Answers::new();
+    let mut doubts = Doubts::new();
+    for (name, given) in values {
+        let mut different: Vec<&str> = Vec::new();
+        for &value in given {
+            if !different.contains(&value) {
+                different.push(value);
+            }
+        }
+        match different[..] {
+            [] => {}
+            [one] => {
+                answers.insert((*name).to_owned(), one.to_owned());
+            }
+            _ => {
+                doubts.insert(name, format!("You gave {}.", different.join(" and ")));
+            }
+        }
+    }
+    (answers, doubts)
+}
+
 // --- one round ---
 
 /// What setup comes to in one round.
@@ -450,6 +514,14 @@ impl Default for Setup {
             saved: Vec::new(),
         }
     }
+}
+
+/// The rows of one kind in what the database holds: initiatives, epics or items.
+pub fn rows<'a>(looked: &'a Value, kind: &str) -> &'a [Value] {
+    looked[kind]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
 }
 
 /// What one round comes to.

@@ -2,7 +2,15 @@
 
 use serde_json::{Value, json};
 
-use crate::round::{Asked, Command, EDIT_NAMES, EPIC_NAMES, Here, Outcome, Refusal, Round};
+use crate::{
+    database,
+    round::{
+        Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Flags, Found, Here, Outcome,
+        Question, Refusal, Round, SETUP_NAMES, Setup, answered, choices, epic_lines, epic_of,
+        epic_questions, is_number, read_flags, rows, settle, still_open, which_of,
+    },
+    setup::set_up,
+};
 
 pub const COMMAND: Command = Command {
     names: &[&EPIC_NAMES, &["Item", "Type", "Epic", "Drop"], &EDIT_NAMES],
@@ -10,29 +18,165 @@ pub const COMMAND: Command = Command {
     round,
 };
 
-const EMPTY: &str = "The backlog is empty. /cad-backlog add and your line adds an item.";
+// --- item ---
 
-const LINES: &str = "Nothing was changed. These lines work:
-/cad-backlog
-/cad-backlog add Reset links expire too early, with --story, --bug, --spike or --epic 3 before your line
-/cad-backlog 12 to top
-/cad-backlog 12 to 5
-/cad-backlog 12 before 9
-/cad-backlog 12 after 9
-/cad-backlog drop 12
-/cad-backlog edit 12 --bug --epic 3 and what should change, in your own words";
+const TYPES: [&str; 3] = ["Story", "Bug", "Spike"];
 
-fn unsaved(_typed: &str, _looked: Option<&Value>) -> &'static str {
-    "no change was saved"
-}
+const FLAGS: Flags = &[
+    ("--story", None),
+    ("--bug", None),
+    ("--spike", None),
+    ("--epic", Some(is_number)),
+];
 
-fn round(_here: &Here, asked: Asked) -> Outcome<Round> {
-    if asked.typed.trim().is_empty() {
-        return Ok(show(&asked.looked));
+fn item_question() -> Question {
+    Question {
+        required: true,
+        ..Question::new("Item", "What's the item? One line is enough.")
     }
-    let detail = format!("I can't read \"{}\"", asked.typed);
-    Err(Refusal::new("unreadable", detail, LINES).into())
 }
+
+fn type_question() -> Question {
+    Question {
+        choices: choices(&TYPES),
+        reasons: Some("Most items are stories.".into()),
+        downside: Some("If it's a bug or a spike, you have to change it later."),
+        ..Question::new("Type", "Is it a story, a bug or a spike?")
+    }
+}
+
+/// With one open epic and nothing said about another, the item goes there and there's nothing to ask.
+fn epic_question(answers: &Answers, doubts: &Doubts, epics: &[Value]) -> Option<Question> {
+    let is_settled =
+        epics.len() == 1 && !answers.contains_key("Epic") && !doubts.contains_key("Epic");
+    let question = Question {
+        required: true,
+        ..Question::new("Epic", "Which epic? Type its number.")
+    };
+    (!is_settled).then(|| which_of(question, epics, "epic"))
+}
+
+/// What an item's flags say about its type and epic.
+fn read_item_flags(found: &Found) -> (Answers, Doubts) {
+    let is_given = |kind: &&str| found.contains_key(format!("--{}", kind.to_lowercase()).as_str());
+    let types = TYPES.into_iter().filter(is_given).collect();
+    let epics = found.get("--epic").cloned().unwrap_or_default();
+    settle(&[("Type", types), ("Epic", epics)])
+}
+
+fn epic_from<'a>(answers: &Answers, epics: &'a [Value]) -> Option<&'a Value> {
+    match answers.get("Epic") {
+        Some(number) => epics.iter().find(|epic| epic["id"].to_string() == *number),
+        None => epics.first(),
+    }
+}
+
+fn type_line(answers: &Answers) -> String {
+    format!("Saved Type: {}", answered(answers, "Type"))
+}
+
+fn epic_line(answers: &Answers, epic: &Value) -> String {
+    let only = if answers.contains_key("Epic") {
+        ""
+    } else {
+        " (the only open one)"
+    };
+    let title = epic["title"].as_str().unwrap_or_default();
+    format!("Saved Epic: {}, {title}{only}", epic["id"])
+}
+
+// --- add ---
+
+fn add(here: &Here, line: &str, asked: &Asked) -> Outcome<Round> {
+    let looked = &asked.looked;
+    let given = asked.given.clone().unwrap_or_default();
+    let (found, words) = read_flags(line, FLAGS);
+    let (flagged, doubts) = read_item_flags(&found);
+    let mut answers = Answers::new();
+    if !words.trim().is_empty() {
+        answers.insert("Item".into(), words.to_owned());
+    }
+    answers.extend(flagged);
+    answers.extend(given.clone());
+    let epics = rows(looked, "epics");
+    let initiatives = rows(looked, "initiatives");
+    // answers about a new epic count even when another session has just added one
+    let is_new_epic =
+        epics.is_empty() || given.keys().any(|name| EPIC_NAMES.contains(&name.as_str()));
+    let mut no_epic = Doubts::new();
+    if let Some(numbers) = found
+        .get("--epic")
+        .filter(|numbers| is_new_epic && !numbers.is_empty())
+    {
+        let numbers = numbers.join(" and ");
+        let why = format!(
+            "{numbers} isn't an open epic of this project, and it has none yet, so this one is new."
+        );
+        no_epic.insert("Title", why);
+    }
+    let is_setup_due = looked["has_project"] != true
+        || given
+            .keys()
+            .any(|name| SETUP_NAMES.contains(&name.as_str()));
+    let setup = if is_setup_due {
+        set_up(here, looked, asked.given.as_ref())?
+    } else {
+        Setup::default()
+    };
+    let mut questions = Vec::new();
+    if is_new_epic {
+        questions = still_open(epic_questions(&answers, initiatives), &answers, &no_epic);
+    }
+    let mut of_item = vec![item_question(), type_question()];
+    if !is_new_epic {
+        of_item.extend(epic_question(&answers, &doubts, epics));
+    }
+    questions.extend(still_open(of_item, &answers, &doubts));
+    let title = if is_new_epic {
+        "Add an epic and an item"
+    } else {
+        "Add an item"
+    };
+    let mut round = Round {
+        title: title.into(),
+        is_done: false,
+        setup,
+        questions,
+        ..Round::done()
+    };
+    if !round.setup.questions.is_empty() || !round.questions.is_empty() {
+        return Ok(round);
+    }
+
+    let epic = epic_from(&answers, epics).filter(|_| !is_new_epic);
+    let item = json!({
+        "title": answered(&answers, "Item"),
+        "type": answered(&answers, "Type").to_lowercase(),
+        "epic": epic.map_or_else(|| epic_of(&answers), |epic| epic["id"].clone()),
+    });
+    let added = here.change(database::add_item, json!({"item": item}))?;
+    round.is_done = true;
+    round.saved = vec![
+        format!(
+            "Saved item {}: {}",
+            added["item"],
+            answered(&answers, "Item")
+        ),
+        type_line(&answers),
+    ];
+    match epic {
+        Some(epic) => round.saved.push(epic_line(&answers, epic)),
+        None => round
+            .saved
+            .extend(epic_lines(&answers, &added, initiatives)),
+    }
+    round.told.insert("item".into(), added["item"].clone());
+    Ok(round)
+}
+
+// --- the list ---
+
+const EMPTY: &str = "The backlog is empty. /cad-backlog add and your line adds an item.";
 
 /// One item on one line, even when its title has a line break in it.
 fn item_line(item: &Value) -> String {
@@ -60,11 +204,11 @@ fn item_line(item: &Value) -> String {
 }
 
 fn show(looked: &Value) -> Round {
-    let items = looked["items"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let mut list = items.iter().map(item_line).collect::<Vec<_>>().join("\n");
+    let mut list = rows(looked, "items")
+        .iter()
+        .map(item_line)
+        .collect::<Vec<_>>()
+        .join("\n");
     if list.is_empty() {
         list = EMPTY.to_owned();
     }
@@ -72,4 +216,45 @@ fn show(looked: &Value) -> Round {
     round.told.insert("text".into(), json!(list));
     round.items = Some(looked["items"].clone());
     round
+}
+
+// --- the line ---
+
+const LINES: &str = "Nothing was changed. These lines work:
+/cad-backlog
+/cad-backlog add Reset links expire too early, with --story, --bug, --spike or --epic 3 before your line
+/cad-backlog 12 to top
+/cad-backlog 12 to 5
+/cad-backlog 12 before 9
+/cad-backlog 12 after 9
+/cad-backlog drop 12
+/cad-backlog edit 12 --bug --epic 3 and what should change, in your own words";
+
+/// The line after add, which keeps its words exactly as typed.
+fn added(typed: &str) -> Option<&str> {
+    let line = typed.trim_start().strip_prefix("add")?;
+    let is_whole = line.is_empty() || line.starts_with(char::is_whitespace);
+    is_whole.then_some(line)
+}
+
+fn unsaved(typed: &str, looked: Option<&Value>) -> &'static str {
+    if added(typed).is_none() {
+        return "no change was saved";
+    }
+    if looked.is_some_and(|looked| rows(looked, "epics").is_empty()) {
+        "no epic or item was saved"
+    } else {
+        "no item was saved"
+    }
+}
+
+fn round(here: &Here, asked: Asked) -> Outcome<Round> {
+    if let Some(line) = added(&asked.typed) {
+        return add(here, line, &asked);
+    }
+    if asked.typed.trim().is_empty() {
+        return Ok(show(&asked.looked));
+    }
+    let detail = format!("I can't read \"{}\"", asked.typed);
+    Err(Refusal::new("unreadable", detail, LINES).into())
 }

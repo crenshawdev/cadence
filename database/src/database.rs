@@ -261,7 +261,37 @@ pub fn add_item(transaction: &Transaction, request: &Value) -> Answer {
         ),
     )?;
     added["item"] = transaction.last_insert_rowid().into();
+    // a bug goes to the top, everything else stays at the bottom
+    if item["type"] == "bug" {
+        let mut order = other_items(transaction, Some(project_id), &added["item"])?;
+        order.insert(0, added["item"].clone());
+        renumber(transaction, &order)?;
+    }
     Ok(added)
+}
+
+/// The open items of a project but this one, top first.
+fn other_items(
+    database: &Connection,
+    project: Option<i64>,
+    id: &Value,
+) -> Result<Vec<Value>, Box<dyn Error>> {
+    Ok(open_rows(database, project, "item")?
+        .iter()
+        .map(|item| item["id"].clone())
+        .filter(|other| other != id)
+        .collect())
+}
+
+/// Number these items again, in this order.
+fn renumber(transaction: &Transaction, order: &[Value]) -> rusqlite::Result<()> {
+    for (at, id) in (1_i64..).zip(order) {
+        transaction.execute(
+            "UPDATE backlog SET \"order\" = ?1 WHERE id = ?2",
+            (at, id.as_i64()),
+        )?;
+    }
+    Ok(())
 }
 
 /// The new place counts from 1. All open items are numbered again from the order in the
@@ -269,11 +299,7 @@ pub fn add_item(transaction: &Transaction, request: &Value) -> Answer {
 pub fn move_item(transaction: &Transaction, request: &Value) -> Answer {
     let project = find_project(transaction, request)?.map(|(id, _)| id);
     let id = &find_open(transaction, project, "item", &request["id"])?["id"];
-    let mut order: Vec<Value> = open_rows(transaction, project, "item")?
-        .iter()
-        .map(|item| item["id"].clone())
-        .filter(|other| other != id)
-        .collect();
+    let mut order = other_items(transaction, project, id)?;
     let last = order.len() + 1;
     let place = if let Some(place) = request.get("place") {
         place
@@ -291,12 +317,7 @@ pub fn move_item(transaction: &Transaction, request: &Value) -> Answer {
         order.iter().take_while(|one| *one != other).count() + 1 + usize::from(is_after)
     };
     order.insert(place - 1, id.clone());
-    for (at, id) in (1_i64..).zip(&order) {
-        transaction.execute(
-            "UPDATE backlog SET \"order\" = ?1 WHERE id = ?2",
-            (at, id.as_i64()),
-        )?;
-    }
+    renumber(transaction, &order)?;
     Ok(json!({"place": place}))
 }
 

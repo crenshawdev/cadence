@@ -461,3 +461,77 @@ fn the_models_shown_are_saved_and_no_keys_saves_claude_alone_and_failed_lookups_
     unreached.panel(&agile::COMMAND, json!({"answers": {}}));
     assert_eq!(settings(&unreached), json!({}));
 }
+
+#[test]
+fn an_item_is_saved_as_typed_a_bug_on_top_and_only_what_is_missing_is_asked() {
+    let test = Test::new();
+    let add = |typed: &str| test.panel(&backlog::COMMAND, json!({"typed": typed}));
+    test.epic(&test.project(), "Exports", &[]);
+    let spike = add("add --spike Look into CSV");
+    let saved = spike["saved"].as_str().unwrap();
+    assert!(saved.ends_with("Saved Epic: 1, Exports (the only open one)"));
+
+    test.epic(&test.project(), "Logins", &[]);
+    let line = r#"Reset "links"  expire --bug \ $(too) early "#;
+    let bug = add(&format!("add --epic 2 --bug {line}"));
+    assert_eq!((asked(&bug), bug["item"].clone()), (vec![], json!(2)));
+    add("add --story --epic 1 Export to CSV");
+    assert_eq!(
+        test.rows(r#"title, epic_id, "order""#, "backlog"),
+        [
+            json!(["Look into CSV", 1, 2]),
+            json!([line, 2, 1]),
+            json!(["Export to CSV", 1, 3]),
+        ]
+    );
+
+    assert_eq!(asked(&add("add --bug Slow page")), ["Epic"]);
+    assert_eq!(asked(&add("add --epic 1 Slow page")), ["Type"]);
+    let foreign = question(&add("add --bug --epic 9 Slow page"), "Epic");
+    assert_eq!(
+        foreign["reasons"],
+        "\"9\" isn't the number of an open epic of this project.\n\n- 1: Exports\n- 2: Logins"
+    );
+    assert_eq!(test.rows("title", "backlog").len(), 3);
+}
+
+#[test]
+fn with_no_epic_its_questions_come_with_the_item_and_both_are_saved_together() {
+    let test = Test::new();
+    let typed = "add --bug Reset links expire too early";
+    let ask = |answers: &Value| {
+        let request = json!({"typed": typed, "answers": answers});
+        test.panel(&backlog::COMMAND, request)
+    };
+    let first = test.panel(&backlog::COMMAND, json!({"typed": typed}));
+    assert_eq!(first["ask"]["title"], "Set up this project");
+    assert_eq!(asked(&first), ["Code host", "Tests"]);
+
+    let mut answers = json!({"Code host": "None", "Tests": "Yes"});
+    let next = ask(&answers);
+    assert_eq!(next["ask"]["title"], "Add an epic and an item");
+    assert_eq!(
+        asked(&next),
+        ["Title", "Description", "Catch-all", "Initiative"]
+    );
+
+    for (name, answer) in [
+        ("Title", "Logins"),
+        ("Description", ""),
+        ("Catch-all", "Yes"),
+        ("Initiative", "None"),
+    ] {
+        answers[name] = json!(answer);
+    }
+    assert_eq!(asked(&ask(&answers)), ["Review date"]);
+    assert!(test.rows("title", "epic").is_empty());
+    assert!(test.rows("title", "backlog").is_empty());
+
+    answers["Review date"] = json!("2027-03-01");
+    assert_eq!(ask(&answers)["done"], true);
+    assert_eq!(test.rows("title", "epic"), [json!(["Logins"])]);
+    assert_eq!(
+        test.rows("title, epic_id", "backlog"),
+        [json!(["Reset links expire too early", 1])]
+    );
+}
