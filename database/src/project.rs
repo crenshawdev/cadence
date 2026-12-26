@@ -53,6 +53,47 @@ pub fn said(output: Option<Output>) -> Option<String> {
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// The folder this many up from here, counted the way the places are.
+pub fn above(folder: &Path, up: usize) -> PathBuf {
+    let here = real(folder);
+    let above = here.ancestors().nth(up);
+    above.map_or_else(|| here.clone(), Path::to_path_buf)
+}
+
+/// The branches that hold what's released, so no work goes on them.
+pub const RELEASED: [&str; 2] = ["main", "master"];
+
+fn has_ref(folder: &Path, name: &str) -> bool {
+    said(git(folder, &["show-ref", "--verify", "--quiet", name])).is_some()
+}
+
+pub fn has_local_branch(folder: &Path, name: &str) -> bool {
+    has_ref(folder, &format!("refs/heads/{name}"))
+}
+
+/// Here, or in what git last fetched from a remote.
+pub fn has_branch(folder: &Path, name: &str) -> bool {
+    let remotes = said(git(folder, &["remote"])).unwrap_or_default();
+    has_local_branch(folder, name)
+        || remotes
+            .lines()
+            .any(|remote| has_ref(folder, &format!("refs/remotes/{remote}/{name}")))
+}
+
+pub fn why_released(name: &str) -> Option<String> {
+    RELEASED
+        .contains(&name)
+        .then(|| format!("{name} holds only what's been released, so work doesn't go on it."))
+}
+
+/// Why a name can't be an epic's branch: it has to exist, and it can't be main or master.
+pub fn why_not_branch(folder: &Path, name: &str) -> Option<String> {
+    why_released(name).or_else(|| {
+        (!has_branch(folder, name))
+            .then(|| format!("There's no branch \"{name}\" here or in your last fetch."))
+    })
+}
+
 /// This repository's address, or nothing.
 pub fn address(folder: &Path) -> String {
     said(git(folder, &["remote", "get-url", "origin"])).unwrap_or_default()

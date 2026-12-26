@@ -953,3 +953,97 @@ fn says_why_a_pick_cannot_start_without_starting_claude() {
         }
     }
 }
+
+#[test]
+fn asks_for_the_branch_once_and_switches_to_it_before_claude_reads_the_code() {
+    let test = Test::new();
+    let project = test.project();
+    filled(&test, &["One"]);
+    let git = |folder: &Path, args: &[&str]| {
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        let run = project::git(folder, &[&who, args].concat()).unwrap();
+        assert!(run.status.success(), "{args:?}");
+        String::from_utf8(run.stdout).unwrap().trim().to_owned()
+    };
+    let current = |folder: &Path| git(folder, &["branch", "--show-current"]);
+    let ask =
+        |answers: Value| test.panel(&next::COMMAND, json!({"typed": "1", "answers": answers}));
+    let branch = || test.rows("branch", "epic")[0][0].clone();
+    let without = ask(json!({}));
+    assert_eq!(
+        (asked(&without), without["write"].is_object()),
+        (vec![], true)
+    );
+
+    let start = |folder: &Path| {
+        repository(folder, None);
+        git(folder, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        git(folder, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    };
+    start(&project);
+    let first = ask(json!({}));
+    assert_eq!(
+        (asked(&first), first.get("write")),
+        (vec!["New branch".to_owned()], None)
+    );
+    assert_eq!(asked(&ask(json!({"New branch": "main"}))), ["New branch"]);
+    let made = ask(json!({"New branch": "v7"}));
+    assert_eq!(
+        made["saved"],
+        "Made v7 from main and switched to it\nSaved Branch: v7"
+    );
+    assert_eq!(
+        (current(&project), branch()),
+        ("v7".to_owned(), json!("v7"))
+    );
+
+    git(&project, &["switch", "-q", "main"]);
+    let line = test.send(&project, &next::COMMAND, "line", r#"{"typed": "1"}"#);
+    assert_eq!(
+        (line["saved"].clone(), current(&project)),
+        (json!("Switched to v7"), "v7".to_owned())
+    );
+    let again = ask(json!({}));
+    assert_eq!((asked(&again), again["saved"].clone()), (vec![], json!("")));
+
+    git(&project, &["switch", "-q", "main"]);
+    git(&project, &["branch", "-q", "-D", "v7"]);
+    let gone = ask(json!({}));
+    assert_eq!(
+        question(&gone, "New branch")["reasons"],
+        "The epic's branch, v7, is gone."
+    );
+    git(&project, &["switch", "-q", "-c", "work"]);
+    let offered = ask(json!({}));
+    assert_eq!(
+        question(&offered, "Branch")["choices"],
+        json!(["work", "A new one"])
+    );
+    assert_eq!(asked(&ask(json!({"Branch": "nowhere"}))), ["Branch"]);
+    assert_eq!(asked(&ask(json!({"Branch": "A new one"}))), ["New branch"]);
+    assert_eq!(
+        ask(json!({"Branch": "work"}))["saved"],
+        "Saved Branch: work"
+    );
+
+    git(&project, &["switch", "-q", "--detach"]);
+    git(&project, &["branch", "-q", "-D", "work"]);
+    git(&project, &["commit", "-q", "--allow-empty", "-m", "loose"]);
+    let from = git(&project, &["rev-parse", "--short", "HEAD"]);
+    let made = ask(json!({"New branch": "v8"}));
+    assert_eq!(
+        made["saved"],
+        format!("Made v8 from {from} and switched to it\nSaved Branch: v8")
+    );
+    assert_eq!(git(&project, &["log", "-1", "--format=%s", "v8"]), "loose");
+
+    let inner = project.join("tests");
+    start(&inner);
+    git(&project, &["switch", "-q", "main"]);
+    let inside = test.panel_in(&inner, &next::COMMAND, json!({"typed": "1"}));
+    assert_eq!(inside["saved"], "Switched to v8");
+    assert_eq!(
+        (current(&project), current(&inner)),
+        ("v8".to_owned(), "main".to_owned())
+    );
+}

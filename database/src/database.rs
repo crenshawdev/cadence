@@ -90,7 +90,13 @@ fn find_or_make_project(transaction: &Transaction, request: &Value) -> Result<i6
 }
 
 fn look(database: &Connection, request: &Value) -> Answer {
-    let project = find_project(database, request)?.map(|(id, _)| id);
+    let found = find_project(database, request)?;
+    let project = found.map(|(id, _)| id);
+    // how many folders up from where you typed the project was found
+    let found_at = found.and_then(|(_, place)| {
+        let places = request["places"].as_array()?;
+        places.iter().position(|one| one == place)
+    });
     let settings: Option<String> = database
         .query_row(
             "SELECT settings FROM project WHERE id = ?1",
@@ -101,6 +107,7 @@ fn look(database: &Connection, request: &Value) -> Answer {
     let settings: Value = serde_json::from_str(settings.as_deref().unwrap_or("{}"))?;
     Ok(json!({
         "has_project": project.is_some(),
+        "found_at": found_at,
         "settings": settings,
         "initiatives": open_rows(database, project, "initiative")?,
         "epics": open_rows(database, project, "epic")?,
@@ -123,7 +130,7 @@ fn open_rows(
         "epic" => {
             "SELECT json_object('id', e.id, 'title', e.title, 'description', e.description,
                'initiative', e.initiative_id, 'catch_all', json(iif(e.catch_all, 'true', 'false')),
-               'review_date', e.review_date, 'last_looked_at', e.last_looked_at,
+               'review_date', e.review_date, 'last_looked_at', e.last_looked_at, 'branch', e.branch,
                'has_stories', json(iif(EXISTS (SELECT 1 FROM backlog b JOIN type t ON t.id = b.type_id
                  WHERE b.epic_id = e.id AND t.name = 'story'), 'true', 'false')))
              FROM epic e JOIN state s ON s.id = e.state_id
@@ -426,7 +433,7 @@ pub fn edit(transaction: &Transaction, request: &Value) -> Answer {
         };
     }
     transaction.execute(
-        "UPDATE epic SET initiative_id = ?2, title = ?3, description = ?4, catch_all = ?5, review_date = ?6 WHERE id = ?1",
+        "UPDATE epic SET initiative_id = ?2, title = ?3, description = ?4, catch_all = ?5, review_date = ?6, branch = ?7 WHERE id = ?1",
         (
             row["id"].as_i64(),
             row["initiative"].as_i64(),
@@ -434,6 +441,7 @@ pub fn edit(transaction: &Transaction, request: &Value) -> Answer {
             row["description"].as_str(),
             row["catch_all"].as_bool(),
             row["review_date"].as_str(),
+            row["branch"].as_str(),
         ),
     )?;
     Ok(json!({"initiative": row["initiative"]}))

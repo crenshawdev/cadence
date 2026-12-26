@@ -32,7 +32,8 @@ CREATE TABLE epic (
   description TEXT,
   catch_all INTEGER NOT NULL CHECK (catch_all IN (0, 1)),
   review_date TEXT CHECK (catch_all = 0 OR review_date IS NOT NULL),
-  last_looked_at TEXT
+  last_looked_at TEXT,
+  branch TEXT
 );
 
 CREATE TABLE backlog (

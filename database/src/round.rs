@@ -287,14 +287,13 @@ pub fn still_open(questions: Vec<Question>, answers: &Answers, doubts: &Doubts) 
                 None => question,
             });
         };
-        let why = match &question.choices {
-            Some(choices) if !choices.contains(answer) => {
+        // a question with its own check takes words beside its choices
+        let why = match (&question.why_not, &question.choices) {
+            (Some(why_not), _) => why_not(answer),
+            (None, Some(choices)) if !choices.contains(answer) => {
                 Some(format!("\"{answer}\" isn't one of the choices."))
             }
-            _ => question
-                .why_not
-                .as_ref()
-                .and_then(|why_not| why_not(answer)),
+            _ => None,
         };
         why.map(|why| question.asked_again(&why))
     };
@@ -325,7 +324,7 @@ pub fn which_of(question: Question, rows: &[Value], kind: &'static str) -> Quest
 
 // --- the epic questions, which come with a new item too ---
 
-const NEW_ONE: &str = "A new one";
+pub const NEW_ONE: &str = "A new one";
 
 fn date_question() -> Question {
     let why_not = |answer: &str| {
