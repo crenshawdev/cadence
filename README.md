@@ -22,7 +22,7 @@ You decide what you're building and the constraints it needs to respect. Cadence
 | What can be built now? | The stories that build on nothing unfinished and share no file with each other. Two or more can be built side by side, each in its own worktree. That needs Claude Code's `worktree.baseRef` set to `head`, which `/cadence:cad-config` offers to do. When a condition isn't met, Cadence says which and builds them one at a time. |
 | When is a story done? | When another agent has checked every acceptance line against the commits that were built, and all of them passed. The script that records that result is the only way a story gets marked done. |
 | What if it fails? | It gets one repair and a second check. If that fails too, the story is held for you and the others carry on. |
-| What has to be reviewed? | A script scans each story's commits for the risky areas you picked at setup, such as logins, secrets or deletes. A match gets a blocking review, and no setting turns that off. |
+| What has to be reviewed? | A script scans each story's commits for the risky areas Cadence watches, such as logins, secrets or deletes. A match gets a blocking review, and no setting turns that off. |
 
 Some of this still rests on a model's judgment. An agent writes the code, and another one rules on each acceptance line. Scripts control what happens with the answer, and they can't prove the answer is right. [Controls and limits](https://crenshawdev.github.io/cadence/how-it-works/controls.html) says which rules are code and which are instructions.
 
