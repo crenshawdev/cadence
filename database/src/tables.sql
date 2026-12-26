@@ -35,19 +35,11 @@ CREATE TABLE epic (
   last_looked_at TEXT
 );
 
-CREATE TABLE sprint (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id INTEGER NOT NULL REFERENCES project(id),
-  state_id INTEGER NOT NULL REFERENCES state(id),
-  goal TEXT
-);
-
 CREATE TABLE backlog (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   epic_id INTEGER NOT NULL REFERENCES epic(id),
   type_id INTEGER NOT NULL REFERENCES type(id),
   state_id INTEGER NOT NULL REFERENCES state(id),
-  sprint_id INTEGER REFERENCES sprint(id),
   "order" INTEGER,
   title TEXT,
   description TEXT,
