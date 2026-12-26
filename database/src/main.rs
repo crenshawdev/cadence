@@ -1,3 +1,4 @@
+mod agile;
 mod backlog;
 mod database;
 mod project;
@@ -44,8 +45,9 @@ fn main() -> ExitCode {
 /// One call of one command, such as cad-backlog panel.
 fn answer(command: &str, call: &str) -> Value {
     let command = match command {
+        "cad-agile" => &agile::COMMAND,
         "cad-backlog" => &backlog::COMMAND,
-        _ => return round::usage("commands", &["cad-backlog"]),
+        _ => return round::usage("commands", &["cad-agile", "cad-backlog"]),
     };
     let (Some(home), Ok(folder)) = (env::home_dir(), env::current_dir()) else {
         let hint = "fix what the detail names, then try again";

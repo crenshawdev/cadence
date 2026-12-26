@@ -9,7 +9,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::{backlog, database, project, round};
+use crate::{agile, backlog, database, project, round};
 
 /// A test's own folders: a project to type in, and a database beside it.
 struct Test {
@@ -53,6 +53,26 @@ impl Test {
         round::answer(&outside, command, call, input.as_bytes())
     }
 
+    /// A panel call typed in the project, which has to work.
+    fn panel(&self, command: &round::Command, request: Value) -> Value {
+        let answer = self.send(&self.project(), command, "panel", &request.to_string());
+        assert_eq!(answer["ok"], true, "{answer}");
+        answer
+    }
+
+    /// These columns of every row of a table.
+    fn rows(&self, columns: &str, table: &str) -> Vec<Value> {
+        if !self.has_database() {
+            return Vec::new();
+        }
+        let database = rusqlite::Connection::open(self.cadence().join("cadence.db")).unwrap();
+        let query = format!("SELECT json_array({columns}) FROM {table} ORDER BY id");
+        let mut query = database.prepare(&query).unwrap();
+        let rows = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        rows.map(|row| serde_json::from_str(&row.unwrap()).unwrap())
+            .collect()
+    }
+
     /// Put something in the database, as this folder's project.
     fn put(
         &self,
@@ -84,30 +104,61 @@ impl Drop for Test {
     }
 }
 
+/// The questions of a panel answer.
+fn questions(answer: &Value) -> Vec<Value> {
+    let questions = answer["ask"]["questions"].as_array();
+    questions.cloned().unwrap_or_default()
+}
+
+fn asked(answer: &Value) -> Vec<String> {
+    let name = |question: &Value| question["name"].as_str().unwrap().to_owned();
+    questions(answer).iter().map(name).collect()
+}
+
+fn question(answer: &Value, name: &str) -> Value {
+    let mut all = questions(answer).into_iter();
+    all.find(|question| question["name"] == name).unwrap()
+}
+
 #[test]
 fn an_unknown_name_or_a_wrong_type_is_refused_and_nothing_is_saved() {
     let test = Test::new();
+    let answers = json!({"Description": "", "Catch-all": "No", "Initiative": "None"});
+    let good = json!({"typed": "Exports", "answers": answers});
+    let with = |name: &str, value: Value| {
+        let mut request = good.clone();
+        request[name] = value;
+        request.to_string()
+    };
+    let answering = |name: &str, value: Value| {
+        let mut answers = answers.clone();
+        answers[name] = value;
+        with("answers", answers)
+    };
     for input in [
-        r#"{"typo": 1}"#,
-        r#"{"typed": 1}"#,
-        r#"{"typed": null}"#,
-        r#"{"answers": null}"#,
-        r#"{"answers": []}"#,
-        r#"{"answers": {"Nope": "x"}}"#,
-        r#"{"answers": {"Item": 1}}"#,
-        r#"{"text": []}"#,
-        r#"{"text": {"other": "x"}}"#,
-        r#"{"text": {"title": null}}"#,
-        r#"{"hash": 1}"#,
-        r#"{"isBusy": "yes"}"#,
-        r#"[]"#,
-        "typed",
+        with("typo", json!(1)),
+        with("typed", json!(1)),
+        with("typed", json!(null)),
+        with("answers", json!(null)),
+        with("answers", json!([])),
+        answering("Nope", json!("x")),
+        answering("Title", json!(1)),
+        answering("Title", json!(null)),
+        with("text", json!([])),
+        with("text", json!({"other": "x"})),
+        with("text", json!({"title": null})),
+        with("hash", json!(1)),
+        with("isBusy", json!("yes")),
+        "[]".into(),
+        "typed".into(),
     ] {
-        let answer = test.send(&test.project(), &backlog::COMMAND, "panel", input);
+        let answer = test.send(&test.project(), &agile::COMMAND, "panel", &input);
         assert_eq!(answer["reason"], "bad-answers", "{input}");
         assert_eq!(answer["ok"], false, "{input}");
     }
     assert!(!test.has_database());
+    let saved = test.send(&test.project(), &agile::COMMAND, "panel", &good.to_string());
+    assert_eq!(saved["epic"], 1);
 }
 
 #[test]
@@ -129,4 +180,49 @@ fn the_backlog_is_printed_top_first_and_says_when_it_is_empty() {
         print(),
         "3  spike  Two  2 Exports\n2  story  One  2 Exports"
     );
+}
+
+#[test]
+fn a_title_is_kept_as_typed_and_an_initiative_is_offered_once_there_is_one() {
+    let test = Test::new();
+    let title = r#" "Exports" and 'imports' \ $(x)  (recommended) "#;
+    let ask = |answers: Value| {
+        let request = json!({"typed": title, "answers": answers});
+        test.panel(&agile::COMMAND, request)
+    };
+    let first = ask(json!({"Description": ""}));
+    assert_eq!(asked(&first), ["Catch-all", "Initiative"]);
+    let offered = |answer: &Value| question(answer, "Initiative")["choices"].clone();
+    assert_eq!(offered(&first), json!(["None", "A new one"]));
+
+    let added = ask(json!({"Description": "", "Catch-all": "No (recommended)",
+        "Initiative": "A new one", "New title": "Version 7", "New purpose": "The rewrite"}));
+    assert_eq!(added["epic"], 1);
+    assert_eq!(test.rows("title", "epic"), [json!([title])]);
+    let again = ask(json!({"Description": ""}));
+    assert_eq!(
+        offered(&again),
+        json!(["None", "One you already have", "A new one"])
+    );
+}
+
+#[test]
+fn a_catch_all_epic_asks_for_its_date_and_one_that_does_not_exist_saves_nothing() {
+    let test = Test::new();
+    let mut answers = json!({"Description": "", "Catch-all": "Yes",
+        "Initiative": "A new one", "New title": "Upkeep", "New purpose": ""});
+    let ask = |answers: &Value| {
+        let request = json!({"typed": "Small fixes", "answers": answers});
+        test.panel(&agile::COMMAND, request)
+    };
+    assert_eq!(asked(&ask(&answers)), ["Review date"]);
+    answers["Review date"] = json!("2027-02-30");
+    let again = ask(&answers);
+    assert_eq!(asked(&again), ["Review date"]);
+    assert_eq!(
+        question(&again, "Review date")["reasons"],
+        "\"2027-02-30\" isn't a real date like 2026-12-24."
+    );
+    assert!(test.rows("title", "epic").is_empty());
+    assert!(test.rows("title", "initiative").is_empty());
 }

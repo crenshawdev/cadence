@@ -1,13 +1,17 @@
-//! One round of a command: the JSON that comes in, and the answer in the four forms it goes out in.
+//! One round of a command: the JSON that comes in, the questions, the answers and the four forms they go out in.
 
-use std::{collections::BTreeMap, error::Error, fmt, io::Read, path::Path};
+use std::{collections::BTreeMap, error::Error, fmt, io::Read, path::Path, rc::Rc};
 
-use serde::{Deserialize, Deserializer, de::DeserializeOwned, de::Error as _};
+use rusqlite::{Connection, Transaction};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
 use serde_json::{Map, Value, json};
 
 use crate::{database, project};
 
 pub type Answers = BTreeMap<String, String>;
+
+/// Why what was typed gave a question no answer.
+pub type Doubts = BTreeMap<&'static str, String>;
 
 pub type Outcome<T> = Result<T, Box<dyn Error>>;
 
@@ -89,6 +93,17 @@ impl<'a> Here<'a> {
     pub fn look(&self) -> database::Answer {
         database::looked(self.outside.cadence, &self.places)
     }
+
+    /// Make one change, with what it takes beside the places.
+    pub fn change(
+        &self,
+        make: fn(&Transaction, &Value) -> database::Answer,
+        mut request: Value,
+    ) -> database::Answer {
+        request["places"] = self.places["places"].clone();
+        request["new_project"] = self.places["new_project"].clone();
+        database::changed(self.outside.cadence, &request, make)
+    }
 }
 
 /// Why nothing happened, and what to do about it.
@@ -139,9 +154,248 @@ pub struct Asked {
     pub looked: Value,
 }
 
+#[derive(Serialize, Clone, Default)]
+pub struct Question {
+    pub name: &'static str,
+    pub ask: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recommended: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasons: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub downside: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+    /// Why an answer can't be used.
+    #[serde(skip)]
+    pub why_not: Option<Rc<dyn Fn(&str) -> Option<String>>>,
+}
+
+impl Question {
+    pub fn new(name: &'static str, ask: impl Into<String>) -> Self {
+        Self {
+            name,
+            ask: ask.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn asked_again(mut self, why: &str) -> Self {
+        self.reasons = Some(paragraphs([
+            why,
+            self.reasons.as_deref().unwrap_or_default(),
+        ]));
+        self
+    }
+}
+
+pub fn choices(choices: &[&str]) -> Option<Vec<String>> {
+    Some(choices.iter().map(|&choice| choice.to_owned()).collect())
+}
+
+/// The ones that hold something, with a blank line between.
+fn paragraphs<S: AsRef<str>>(all: impl IntoIterator<Item = S>) -> String {
+    let all = all.into_iter().filter(|one| !one.as_ref().is_empty());
+    all.map(|one| one.as_ref().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The questions without an answer that can be used.
+pub fn still_open(questions: Vec<Question>, answers: &Answers, doubts: &Doubts) -> Vec<Question> {
+    let open = |question: Question| {
+        let Some(answer) = answers.get(question.name) else {
+            return Some(match doubts.get(question.name) {
+                Some(doubt) => question.asked_again(doubt),
+                None => question,
+            });
+        };
+        let why = match &question.choices {
+            Some(choices) if !choices.contains(answer) => {
+                Some(format!("\"{answer}\" isn't one of the choices."))
+            }
+            _ => question
+                .why_not
+                .as_ref()
+                .and_then(|why_not| why_not(answer)),
+        };
+        why.map(|why| question.asked_again(&why))
+    };
+    questions.into_iter().filter_map(open).collect()
+}
+
+/// A question for the number of one of these rows of the database, which are listed under it.
+pub fn which_of(question: Question, rows: &[Value], kind: &'static str) -> Question {
+    let ids: Vec<String> = rows.iter().map(|row| row["id"].to_string()).collect();
+    // the bullet keeps Markdown from renumbering them
+    let listed = rows
+        .iter()
+        .map(|row| {
+            let title = row["title"].as_str().unwrap_or_default();
+            format!("- {}: {title}", row["id"])
+        })
+        .collect::<Vec<_>>();
+    Question {
+        reasons: Some(listed.join("\n")),
+        why_not: Some(Rc::new(move |answer| {
+            (!ids.iter().any(|id| id == answer)).then(|| {
+                format!("\"{answer}\" isn't the number of an open {kind} of this project.")
+            })
+        })),
+        ..question
+    }
+}
+
+// --- the epic questions, which come with a new item too ---
+
+const HAVE_ONE: &str = "One you already have";
+const NEW_ONE: &str = "A new one";
+
+fn date_question() -> Question {
+    let why_not = |answer: &str| {
+        let is_real = Connection::open_in_memory()
+            .and_then(|memory| database::is_real_date(&memory, answer))
+            .unwrap_or(false);
+        (!is_real).then(|| format!("\"{answer}\" isn't a real date like 2026-12-24."))
+    };
+    let ask = "When should this epic be reviewed? Write the date like 2026-12-24.";
+    Question {
+        required: true,
+        why_not: Some(Rc::new(why_not)),
+        ..Question::new("Review date", ask)
+    }
+}
+
+/// The questions these answers call for.
+pub fn epic_questions(answers: &Answers, initiatives: &[Value]) -> Vec<Question> {
+    let is = |name: &str, answer: &str| answers.get(name).is_some_and(|given| given == answer);
+    let kinds: &[&str] = if initiatives.is_empty() {
+        &["None", NEW_ONE]
+    } else {
+        &["None", HAVE_ONE, NEW_ONE]
+    };
+    let mut questions = vec![
+        Question {
+            required: true,
+            ..Question::new("Title", "What is this epic called?")
+        },
+        Question::new("Description", "What should this epic achieve?"),
+        Question {
+            choices: choices(&["No", "Yes"]),
+            reasons: Some("Most epics finish.".into()),
+            downside: Some("Nothing brings this one up for review."),
+            ..Question::new(
+                "Catch-all",
+                "Is this a catch-all epic, one that never finishes on its own?",
+            )
+        },
+        Question {
+            choices: choices(kinds),
+            reasons: Some("Initiatives are for really large work.".into()),
+            downside: Some("If this grows into one, you have to change the epic later."),
+            ..Question::new("Initiative", "Is this epic part of an initiative?")
+        },
+    ];
+    if is("Catch-all", "Yes") {
+        questions.push(date_question());
+    }
+    if is("Initiative", HAVE_ONE) && !initiatives.is_empty() {
+        let question = Question {
+            required: true,
+            ..Question::new("Which one", "Which initiative? Type its number.")
+        };
+        questions.push(which_of(question, initiatives, "initiative"));
+    }
+    if is("Initiative", NEW_ONE) {
+        questions.push(Question {
+            required: true,
+            ..Question::new("New title", "What is this initiative called?")
+        });
+        questions.push(Question::new("New purpose", "What is this initiative for?"));
+    }
+    questions
+}
+
+pub fn answered<'a>(answers: &'a Answers, name: &str) -> &'a str {
+    answers.get(name).map_or("", String::as_str)
+}
+
+/// None, the number of one, or a new one to make.
+fn initiative_of(answers: &Answers) -> Value {
+    match answered(answers, "Initiative") {
+        HAVE_ONE => json!(answered(answers, "Which one").parse::<i64>().ok()),
+        NEW_ONE => json!({
+            "title": answered(answers, "New title"),
+            "description": answered(answers, "New purpose"),
+        }),
+        _ => Value::Null,
+    }
+}
+
+/// What the database gets for a new epic.
+pub fn epic_of(answers: &Answers) -> Value {
+    let is_catch_all = answered(answers, "Catch-all") == "Yes";
+    json!({
+        "title": answered(answers, "Title"),
+        "description": answered(answers, "Description"),
+        "catch_all": is_catch_all,
+        "review_date": is_catch_all.then(|| answered(answers, "Review date")),
+        "initiative": initiative_of(answers),
+    })
+}
+
+fn or_empty(text: &str) -> &str {
+    if text.trim().is_empty() {
+        "left empty"
+    } else {
+        text
+    }
+}
+
+fn initiative_lines(answers: &Answers, id: &Value, initiatives: &[Value]) -> Vec<String> {
+    let name = initiatives
+        .iter()
+        .find(|initiative| initiative["id"] == *id)
+        .and_then(|initiative| initiative["title"].as_str())
+        .unwrap_or_else(|| answered(answers, "New title"));
+    let is_new = answered(answers, "Initiative") == NEW_ONE;
+    let mark = if is_new { " (new)" } else { "" };
+    let shown = if id.is_null() {
+        "None".to_owned()
+    } else {
+        format!("{id}, {name}{mark}")
+    };
+    let mut lines = vec![format!("Saved Initiative: {shown}")];
+    if is_new {
+        let purpose = or_empty(answered(answers, "New purpose"));
+        lines.push(format!("Saved New purpose: {purpose}"));
+    }
+    lines
+}
+
+/// What was saved with a new epic. The database's answer has the numbers.
+pub fn epic_lines(answers: &Answers, added: &Value, initiatives: &[Value]) -> Vec<String> {
+    let answer = |name| answered(answers, name);
+    let mut lines = vec![
+        format!("Saved epic {}: {}", added["epic"], answer("Title")),
+        format!("Saved Description: {}", or_empty(answer("Description"))),
+        format!("Saved Catch-all: {}", answer("Catch-all")),
+    ];
+    if answer("Catch-all") == "Yes" {
+        lines.push(format!("Saved Review date: {}", answer("Review date")));
+    }
+    lines.extend(initiative_lines(answers, &added["initiative"], initiatives));
+    lines
+}
+
+// --- one round ---
+
 /// What one round comes to.
 pub struct Round {
     pub title: String,
+    pub questions: Vec<Question>,
     pub saved: Vec<String>,
     pub is_done: bool,
     pub needs_claude: bool,
@@ -155,6 +409,7 @@ impl Round {
     pub fn done() -> Self {
         Self {
             title: String::new(),
+            questions: Vec::new(),
             saved: Vec::new(),
             is_done: true,
             needs_claude: false,
@@ -275,6 +530,80 @@ fn read_answers(answers: Map<String, Value>, command: &Command) -> Outcome<Answe
     Ok(given)
 }
 
+// --- what goes out ---
+
+/// The choices as they're shown, with the recommended ones marked.
+fn marked(question: &Question) -> Vec<String> {
+    let choices = question.choices.as_deref().unwrap_or_default();
+    let mark = |(at, choice): (usize, &String)| {
+        let is_recommended = match &question.recommended {
+            Some(recommended) => recommended.contains(choice),
+            None => at == 0,
+        };
+        let mark = if is_recommended { RECOMMENDED } else { "" };
+        format!("{choice}{mark}")
+    };
+    choices.iter().enumerate().map(mark).collect()
+}
+
+fn why(question: &Question) -> String {
+    let downside = question
+        .downside
+        .map(|downside| format!("Downside: {downside}"));
+    paragraphs([
+        question.reasons.as_deref().unwrap_or_default(),
+        &downside.unwrap_or_default(),
+    ])
+}
+
+/// One question in full.
+fn printed(question: &Question) -> String {
+    let is_optional = question.choices.is_none() && !question.required;
+    let empty = if is_optional {
+        " You can leave this one empty."
+    } else {
+        ""
+    };
+    let ask = format!("{}: {}{empty}", question.name, question.ask);
+    let listed = marked(question)
+        .iter()
+        .map(|choice| format!("- {choice}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    paragraphs([ask, listed, why(question)])
+}
+
+const MOST: usize = 4; // options in one question, and questions in one AskUserQuestion call
+
+/// One question for the question box.
+fn boxed(question: &Question) -> Vec<Value> {
+    let options: Vec<Value> = marked(question)
+        .iter()
+        .map(|label| json!({"label": label, "description": ""}))
+        .collect();
+    vec![json!({
+        "question": paragraphs([question.ask.clone(), why(question)]),
+        "header": question.name,
+        "multiSelect": false,
+        "options": options,
+    })]
+}
+
+/// The questions with choices, gathered into as few calls of the question box as they fit.
+fn box_calls(asks: &[Question]) -> Vec<Value> {
+    let mut calls: Vec<Vec<Value>> = Vec::new();
+    for parts in asks.iter().filter(|q| q.choices.is_some()).map(boxed) {
+        match calls.last_mut() {
+            Some(call) if call.len() + parts.len() <= MOST => call.extend(parts),
+            _ => calls.push(parts),
+        }
+    }
+    calls
+        .into_iter()
+        .map(|questions| json!({"questions": questions}))
+        .collect()
+}
+
 /// What each call gives back.
 fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
     let mut out = round.told;
@@ -289,17 +618,22 @@ fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
     if round.is_done {
         out.insert("done".into(), true.into());
     }
+    let asks = &round.questions;
     match call {
         "panel" => {
-            out.insert("ask".into(), Value::Null);
+            let ask = (!asks.is_empty()).then(|| json!({"title": round.title, "questions": asks}));
+            out.insert("ask".into(), json!(ask));
             out.insert("unsaved".into(), unsaved.into());
         }
         "box" => {
-            out.insert("calls".into(), json!([]));
+            let written = asks.iter().filter(|q| q.choices.is_none()).map(printed);
+            let text = paragraphs([text].into_iter().chain(written));
+            out.insert("calls".into(), box_calls(asks).into());
             out.insert("text".into(), text.into());
         }
         "print" => {
             out.remove("missing");
+            let text = paragraphs([text].into_iter().chain(asks.iter().map(printed)));
             out.insert("text".into(), text.into());
         }
         _ => {

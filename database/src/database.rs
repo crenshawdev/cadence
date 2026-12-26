@@ -200,16 +200,18 @@ fn check_epic(transaction: &Transaction, epic: &Value) -> Result<(), Box<dyn Err
             Ok(())
         };
     }
-    // SQLite rolls 2026-02-30 over to March, so only a real date comes back unchanged.
-    let real_date = |date: &str| {
-        transaction.query_row("SELECT date(?1) IS ?1", [date], |row| row.get::<_, bool>(0))
-    };
+    let real_date = |date| is_real_date(transaction, date);
     if !review_date.as_str().map_or(Ok(false), real_date)? {
         return Err(
             format!("the review date {review_date} isn't a real date like 2026-12-24").into(),
         );
     }
     Ok(())
+}
+
+/// SQLite rolls 2026-02-30 over to March, so only a real date comes back unchanged.
+pub fn is_real_date(database: &Connection, date: &str) -> rusqlite::Result<bool> {
+    database.query_row("SELECT date(?1) IS ?1", [date], |row| row.get(0))
 }
 
 /// None, the number of an open one, or a new one to make.
