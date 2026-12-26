@@ -1,12 +1,14 @@
 //! What belongs to /cad-agile.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
     database,
+    edit::{Change, Kind, edit, not_edited, read_edit},
     round::{
-        Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Here, Outcome, Round, epic_lines,
-        epic_of, epic_questions, rows, still_open,
+        Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Flags, Found, HAVE_ONE, Here,
+        Outcome, Round, answered, epic_lines, epic_of, epic_questions, initiative_lines,
+        initiative_of, is_number, rows, settle, still_open,
     },
     setup::set_up,
 };
@@ -14,11 +16,22 @@ use crate::{
 pub const COMMAND: Command = Command {
     names: &[&EPIC_NAMES, &EDIT_NAMES],
     unsaved,
-    round: add_epic,
+    round,
 };
 
-fn unsaved(_typed: &str, _looked: Option<&Value>) -> &'static str {
-    "no epic was saved"
+fn unsaved(typed: &str, _looked: Option<&Value>) -> &'static str {
+    match read_edit(typed) {
+        Some((_, line)) => not_edited(&EPIC, line),
+        None => "no epic was saved",
+    }
+}
+
+fn round(here: &Here, asked: Asked) -> Outcome<Round> {
+    let typed = asked.typed.clone();
+    match read_edit(&typed) {
+        Some((id, line)) => edit(&EPIC, here, asked, id, line),
+        None => add_epic(here, asked),
+    }
 }
 
 /// Every answer so far. A typed line is the title.
@@ -49,4 +62,150 @@ fn add_epic(here: &Here, asked: Asked) -> Outcome<Round> {
         round.told.insert("epic".into(), added["epic"].clone());
     }
     Ok(round)
+}
+
+// --- edit ---
+
+const FLAGS: Flags = &[
+    (
+        "--initiative",
+        Some(|word| word == "none" || is_number(word)),
+    ),
+    ("--catch-all", Some(|word| word == "yes" || word == "no")),
+    ("--review", Some(looks_like_a_date)),
+];
+
+fn looks_like_a_date(word: &str) -> bool {
+    let is_dated = |word: &str| {
+        word.starts_with(|c: char| c.is_ascii_digit())
+            && word.chars().all(|c| c.is_ascii_digit() || c == '-')
+    };
+    word == "none" || is_dated(word)
+}
+
+const EPIC: Kind = Kind {
+    kind: "epic",
+    list: "epics",
+    flags: FLAGS,
+    texts: &["title", "description"],
+    change,
+};
+
+const INITIATIVE_NAMES: [&str; 4] = ["Initiative", "Which one", "New title", "New purpose"];
+
+/// What an epic's flags change.
+fn change(found: &Found, row: &Value, given: &Answers, looked: &Value) -> Change {
+    let initiatives = rows(looked, "initiatives").to_vec();
+    let flag = |name: &str| found.get(name).cloned().unwrap_or_default();
+    let (said, mut doubts) = settle(&[
+        ("Initiative", flag("--initiative")),
+        ("Catch-all", flag("--catch-all")),
+        ("Review date", flag("--review")),
+    ]);
+    let initiative = said.get("Initiative").map(String::as_str);
+    let review = said.get("Review date").map(String::as_str);
+    let mut answers = Answers::new();
+    match initiative {
+        Some("none") => {
+            answers.insert("Initiative".into(), "None".into());
+        }
+        Some(number) if initiatives.is_empty() => {
+            let why =
+                format!("\"{number}\" isn't the number of an open initiative of this project.");
+            doubts.insert("Initiative", why);
+        }
+        Some(number) => {
+            answers.insert("Initiative".into(), HAVE_ONE.into());
+            answers.insert("Which one".into(), number.into());
+        }
+        None => {}
+    }
+    if let Some(catch_all) = said.get("Catch-all") {
+        let answer = if catch_all == "yes" { "Yes" } else { "No" };
+        answers.insert("Catch-all".into(), answer.into());
+    }
+    if let Some(date) = review.filter(|date| *date != "none") {
+        answers.insert("Review date".into(), date.into());
+    }
+    answers.extend(given.clone());
+    let has = |name: &str| found.contains_key(name);
+    let was_catch_all = row["catch_all"] == true;
+    let is_catch_all = match answers.get("Catch-all") {
+        Some(answer) if has("--catch-all") => answer == "Yes",
+        _ => was_catch_all,
+    };
+    // null is no date, and nothing at all is a --review without a usable one
+    let date = match answers.get("Review date") {
+        Some(date) => Some(json!(date)),
+        None if review == Some("none") => Some(Value::Null),
+        None if has("--review") => None,
+        None => Some(row["review_date"].clone()),
+    };
+    if is_catch_all {
+        let why = "A catch-all epic needs a review date.";
+        doubts.entry("Review date").or_insert_with(|| why.into());
+    }
+
+    let is_changed = date.as_ref() != Some(&row["review_date"]);
+    let is_dated = date.as_ref().is_some_and(|date| !date.is_null());
+    let mut asked = Vec::new();
+    if has("--catch-all") {
+        asked.push("Catch-all");
+    }
+    if (date != Some(Value::Null) && (has("--review") || is_changed)) || (is_catch_all && !is_dated)
+    {
+        asked.push("Review date");
+    }
+    if has("--initiative") {
+        asked.extend(INITIATIVE_NAMES);
+    }
+    // a yes brings in the question for the review date, which is there to be asked with any epic
+    let mut with_date = answers.clone();
+    with_date.insert("Catch-all".into(), "Yes".into());
+    let mut possible = epic_questions(&with_date, &initiatives);
+    possible.retain(|question| asked.contains(&question.name));
+    let questions = still_open(possible, &answers, &doubts);
+    let is_ready = |names: &[&str]| !questions.iter().any(|q| names.contains(&q.name));
+    let can_switch = has("--catch-all")
+        && is_ready(&["Catch-all"])
+        && (!is_catch_all || is_ready(&["Review date"]))
+        && is_catch_all != was_catch_all;
+    let has_new_date = is_ready(&["Review date"]) && is_changed;
+    let old = row["initiative"].clone();
+    let is_new_initiative =
+        has("--initiative") && is_ready(&INITIATIVE_NAMES) && initiative_of(&answers) != old;
+
+    let mut fields = Map::new();
+    if can_switch {
+        fields.insert("catch_all".into(), is_catch_all.into());
+    }
+    let date = date.unwrap_or_default();
+    if has_new_date {
+        fields.insert("review_date".into(), date.clone());
+    }
+    if is_new_initiative {
+        fields.insert("initiative".into(), initiative_of(&answers));
+    }
+    let lines = Box::new(move |saved: &Value| {
+        let mut lines = Vec::new();
+        if can_switch {
+            let answer = answered(&answers, "Catch-all");
+            lines.push(format!("Saved Catch-all: {answer}"));
+        }
+        if has_new_date {
+            let date = date.as_str().unwrap_or("None");
+            lines.push(format!("Saved Review date: {date}"));
+        }
+        // the database keeps the one it made when the same edit comes again
+        let id = &saved["initiative"];
+        if is_new_initiative && *id != old {
+            lines.extend(initiative_lines(&answers, id, &initiatives));
+        }
+        lines
+    });
+    Change {
+        questions,
+        fields,
+        lines,
+    }
 }

@@ -50,6 +50,7 @@ pub const ALONE: &str = "Claude alone";
 pub type Lookups = Vec<(&'static str, Value)>;
 
 pub const EDIT_NAMES: [&str; 2] = ["Change", "Save this"];
+pub const HAVE_ONE: &str = "One you already have";
 
 /// What comes in on standard input. Any name can be left out, but null isn't the same as leaving it out.
 #[derive(Deserialize, Default)]
@@ -185,6 +186,11 @@ pub struct Asked {
     pub typed: String,
     pub given: Option<Answers>,
     pub looked: Value,
+    /// The new text Claude wrote for an edit, and the hash that came with the question about it.
+    pub text: Option<Text>,
+    pub hash: String,
+    /// A panel is open already, so a line that isn't finished by itself saves nothing.
+    pub is_busy: bool,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -207,6 +213,9 @@ pub struct Question {
     pub downside: Option<&'static str>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
+    /// The old and new text, which go above the reasons.
+    #[serde(skip)]
+    pub versions: Option<String>,
     /// Why an answer can't be used.
     #[serde(skip)]
     pub why_not: Option<Rc<dyn Fn(&str) -> Option<String>>>,
@@ -289,7 +298,6 @@ pub fn which_of(question: Question, rows: &[Value], kind: &'static str) -> Quest
 
 // --- the epic questions, which come with a new item too ---
 
-const HAVE_ONE: &str = "One you already have";
 const NEW_ONE: &str = "A new one";
 
 fn date_question() -> Question {
@@ -362,7 +370,7 @@ pub fn answered<'a>(answers: &'a Answers, name: &str) -> &'a str {
 }
 
 /// None, the number of one, or a new one to make.
-fn initiative_of(answers: &Answers) -> Value {
+pub fn initiative_of(answers: &Answers) -> Value {
     match answered(answers, "Initiative") {
         HAVE_ONE => json!(answered(answers, "Which one").parse::<i64>().ok()),
         NEW_ONE => json!({
@@ -393,7 +401,7 @@ fn or_empty(text: &str) -> &str {
     }
 }
 
-fn initiative_lines(answers: &Answers, id: &Value, initiatives: &[Value]) -> Vec<String> {
+pub fn initiative_lines(answers: &Answers, id: &Value, initiatives: &[Value]) -> Vec<String> {
     let name = initiatives
         .iter()
         .find(|initiative| initiative["id"] == *id)
@@ -532,6 +540,14 @@ pub fn number(digits: &str) -> &str {
     }
 }
 
+/// A number too big to be one stays text, so it can be shown as typed.
+pub fn as_number(digits: &str) -> Value {
+    let digits = number(digits);
+    digits
+        .parse::<u64>()
+        .map_or_else(|_| digits.into(), Value::from)
+}
+
 /// The open one with this number, or a refusal, because numbers are shared across projects.
 pub fn open_one<'a>(rows: &'a [Value], id: &str, kind: &str) -> Result<&'a Value, Refusal> {
     let row = rows.iter().find(|row| row["id"].to_string() == id);
@@ -629,6 +645,9 @@ fn round(
         typed: request.typed,
         given,
         looked,
+        text: request.text,
+        hash: request.hash,
+        is_busy: request.is_busy,
     };
     (command.round)(&here, asked)
 }
@@ -775,6 +794,15 @@ fn why(question: &Question) -> String {
     ])
 }
 
+/// The panel and the question box show only the reasons above the choices, so the old and new text goes in with them.
+fn with_versions(mut question: Question) -> Question {
+    if let Some(versions) = question.versions.take() {
+        let reasons = question.reasons.take().unwrap_or_default();
+        question.reasons = Some(paragraphs([versions, reasons]));
+    }
+    question
+}
+
 /// One question in full.
 fn printed(question: &Question) -> String {
     let is_optional = question.choices.is_none() && !question.required;
@@ -794,7 +822,8 @@ fn printed(question: &Question) -> String {
         .map(|choice| format!("- {choice}"))
         .collect::<Vec<_>>()
         .join("\n");
-    paragraphs([ask, listed, why(question)])
+    let versions = question.versions.clone().unwrap_or_default();
+    paragraphs([ask, versions, listed, why(question)])
 }
 
 const MOST: usize = 4; // options in one question, and questions in one AskUserQuestion call
@@ -889,14 +918,16 @@ fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
     }
     match call {
         "panel" => {
-            let ask = (!asks.is_empty()).then(|| json!({"title": title, "questions": asks}));
+            let shown: Vec<Question> = asks.into_iter().map(with_versions).collect();
+            let ask = (!shown.is_empty()).then(|| json!({"title": title, "questions": shown}));
             out.insert("ask".into(), json!(ask));
             out.insert("unsaved".into(), unsaved.into());
         }
         "box" => {
             let written = asks.iter().filter(|q| q.choices.is_none()).map(printed);
             let text = paragraphs([text].into_iter().chain(written));
-            out.insert("calls".into(), box_calls(&asks).into());
+            let shown: Vec<Question> = asks.into_iter().map(with_versions).collect();
+            out.insert("calls".into(), box_calls(&shown).into());
             out.insert("text".into(), text.into());
         }
         "print" => {

@@ -1,13 +1,14 @@
 //! What belongs to /cad-backlog.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
     database,
+    edit::{Change, Kind, edit, not_edited, read_edit},
     round::{
         Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Flags, Found, Here, Outcome,
-        Question, Refusal, Round, SETUP_NAMES, Setup, answered, choices, epic_lines, epic_of,
-        epic_questions, is_number, number, open_one, read_flags, rows, settle, still_open,
+        Question, Refusal, Round, SETUP_NAMES, Setup, answered, as_number, choices, epic_lines,
+        epic_of, epic_questions, is_number, number, open_one, read_flags, rows, settle, still_open,
         which_of,
     },
     setup::set_up,
@@ -224,14 +225,6 @@ fn show(looked: &Value) -> Round {
 /// Where a line puts an item: at a place, or before or after another one.
 type To<'a> = (&'static str, &'a str);
 
-/// A number too big to be one stays text, so it can be shown as typed.
-fn as_number(digits: &str) -> Value {
-    let digits = number(digits);
-    digits
-        .parse::<u64>()
-        .map_or_else(|_| digits.into(), Value::from)
-}
-
 fn move_to(here: &Here, id: &str, (to, other): To, looked: &Value) -> Outcome<Round> {
     let title = &open_one(rows(looked, "items"), id, "item")?["title"];
     let mut request = json!({"id": as_number(id)});
@@ -295,6 +288,59 @@ fn drop_item(here: &Here, id: &str, asked: &Asked) -> Outcome<Round> {
     Ok(round)
 }
 
+// --- edit ---
+
+const ITEM: Kind = Kind {
+    kind: "item",
+    list: "items",
+    flags: FLAGS,
+    texts: &["title", "description", "acceptance_criteria"],
+    change,
+};
+
+/// What an item's flags change.
+fn change(found: &Found, row: &Value, given: &Answers, looked: &Value) -> Change {
+    let epics = rows(looked, "epics");
+    let (mut answers, doubts) = read_item_flags(found);
+    answers.extend(given.clone());
+    let has_type = TYPES
+        .iter()
+        .any(|kind| found.contains_key(format!("--{}", kind.to_lowercase()).as_str()));
+    let has_epic = found.contains_key("--epic");
+    let mut asked = Vec::new();
+    if has_type {
+        asked.push(type_question());
+    }
+    if has_epic {
+        asked.extend(epic_question(&answers, &doubts, epics));
+    }
+    let questions = still_open(asked, &answers, &doubts);
+    let is_open = |name: &str| questions.iter().any(|question| question.name == name);
+    let kind = if has_type && !is_open("Type") {
+        json!(answered(&answers, "Type").to_lowercase())
+    } else {
+        row["type"].clone()
+    };
+    let epic = epic_from(&answers, epics).filter(|_| has_epic && !is_open("Epic"));
+    let epic = epic.unwrap_or(&row["epic"]);
+
+    let mut fields = Map::new();
+    let mut lines = Vec::new();
+    if kind != row["type"] {
+        fields.insert("type".into(), kind);
+        lines.push(type_line(&answers));
+    }
+    if epic["id"] != row["epic"]["id"] {
+        fields.insert("epic".into(), epic["id"].clone());
+        lines.push(epic_line(&answers, epic));
+    }
+    Change {
+        questions,
+        fields,
+        lines: Box::new(move |_| lines),
+    }
+}
+
 // --- the line ---
 
 const LINES: &str = "Nothing was changed. These lines work:
@@ -315,6 +361,9 @@ fn added(typed: &str) -> Option<&str> {
 }
 
 fn unsaved(typed: &str, looked: Option<&Value>) -> &'static str {
+    if let Some((_, line)) = read_edit(typed) {
+        return not_edited(&ITEM, line);
+    }
     if added(typed).is_none() {
         return "no change was saved";
     }
@@ -328,6 +377,10 @@ fn unsaved(typed: &str, looked: Option<&Value>) -> &'static str {
 fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     if let Some(line) = added(&asked.typed) {
         return add(here, line, &asked);
+    }
+    let typed = asked.typed.clone();
+    if let Some((id, line)) = read_edit(&typed) {
+        return edit(&ITEM, here, asked, id, line);
     }
     let words: Vec<&str> = asked.typed.split_whitespace().collect();
     if words.is_empty() {

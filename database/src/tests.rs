@@ -630,3 +630,82 @@ fn drop_shows_the_title_and_deletes_only_after_a_yes_and_never_an_item_with_task
     }
     assert_eq!(left(), [json!([2])]);
 }
+
+#[test]
+fn an_edit_saves_its_flags_at_once_and_new_text_only_after_a_yes_to_what_was_shown() {
+    let test = Test::new();
+    filled(&test, &["Reset links expire too early"]);
+    test.epic(&test.project(), "Logins", &[]);
+    let database = || rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let change = |statement: &str| database().execute(statement, []).unwrap();
+    let ask = |command: &round::Command, request: Value| test.panel(command, request);
+    let item = || {
+        test.rows(
+            "type_id, epic_id, description, json(acceptance_criteria)",
+            "backlog",
+        )[0]
+        .clone()
+    };
+
+    let flagged = ask(
+        &backlog::COMMAND,
+        json!({"typed": "edit 1 --spike --epic 2"}),
+    );
+    assert_eq!(flagged["done"], true);
+    assert_eq!((item()[0].clone(), item()[1].clone()), (json!(3), json!(2)));
+    let flagged = ask(
+        &agile::COMMAND,
+        json!({"typed": "edit 1 --catch-all yes --review 2027-03-01"}),
+    );
+    assert_eq!(flagged["done"], true);
+    assert_eq!(
+        test.rows("catch_all, review_date", "epic")[0],
+        json!([1, "2027-03-01"])
+    );
+
+    change(r#"UPDATE backlog SET acceptance_criteria = '[{"text":"It lasts a day","met":true}]'"#);
+    let typed = "edit 1 --bug say how long";
+    let written = ask(&backlog::COMMAND, json!({"typed": typed}));
+    assert_eq!(
+        written["write"],
+        json!({"words": "say how long", "now": {"title": "Reset links expire too early",
+            "description": "", "acceptance_criteria": ["It lasts a day"]}})
+    );
+    let text = json!({"description": "After ten minutes.",
+        "acceptance_criteria": ["It lasts a day", "The mail says so"]});
+    let shown = ask(&backlog::COMMAND, json!({"typed": typed, "text": text}));
+    let reasons = question(&shown, "Save this")["reasons"].clone();
+    for part in ["It lasts a day", "After ten minutes.", "The mail says so"] {
+        assert!(reasons.as_str().unwrap().contains(part), "{reasons}");
+    }
+    let yes = |text: &Value, hash: &Value| {
+        let request =
+            json!({"typed": typed, "text": text, "hash": hash, "answers": {"Save this": "Yes"}});
+        ask(&backlog::COMMAND, request)
+    };
+    let other = yes(&json!({"description": "Something else"}), &shown["hash"]);
+    assert_eq!(asked(&other), ["Save this"]);
+    change("UPDATE backlog SET description = 'From another session'");
+    let again = yes(&text, &shown["hash"]);
+    let reasons = question(&again, "Save this")["reasons"].clone();
+    assert!(reasons.as_str().unwrap().contains("From another session"));
+    assert_eq!(item()[2], "From another session");
+
+    assert_eq!(yes(&text, &again["hash"])["done"], true);
+    assert_eq!(item()[2], "After ten minutes.");
+    assert_eq!(
+        item()[3],
+        json!([{"text": "It lasts a day", "met": true}, {"text": "The mail says so", "met": false}])
+    );
+
+    let text = json!({"title": "Sign in", "description": "Everyone gets in."});
+    let request = json!({"typed": "edit 2 name it better", "text": text});
+    let shown = ask(&agile::COMMAND, request.clone());
+    let epic = || test.rows("title, description", "epic")[1].clone();
+    assert_eq!(epic(), json!(["Logins", ""]));
+    let mut yes = request;
+    yes["hash"] = shown["hash"].clone();
+    yes["answers"] = json!({"Save this": "Yes"});
+    assert_eq!(ask(&agile::COMMAND, yes)["done"], true);
+    assert_eq!(epic(), json!(["Sign in", "Everyone gets in."]));
+}
