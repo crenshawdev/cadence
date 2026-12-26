@@ -1,5 +1,7 @@
 //! What belongs to /cad-backlog.
 
+use std::path::Path;
+
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -275,7 +277,7 @@ const ITEM: Kind = Kind {
 };
 
 /// What an item's flags change.
-fn change(found: &Found, row: &Value, given: &Answers, looked: &Value) -> Change {
+fn change(found: &Found, row: &Value, given: &Answers, looked: &Value, _: &Path) -> Change {
     let epics = rows(looked, "epics");
     let (mut answers, doubts) = read_item_flags(found);
     answers.extend(given.clone());

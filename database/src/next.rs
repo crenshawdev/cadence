@@ -312,9 +312,7 @@ fn onto_branch(here: &Here, asked: &Asked, epic: &Value, round: &mut Round) -> O
     if asked.is_busy {
         return Ok(true);
     }
-    // the project's own repository, not one inside it
-    let up = asked.looked["found_at"].as_u64().unwrap_or_default();
-    let folder = project::above(here.outside.folder, up as usize);
+    let folder = here.project_folder(&asked.looked);
     let head = |args: &[&str]| project::said(project::git(&folder, args));
     // nothing to switch without a repository, or before its first commit
     if head(&["rev-parse", "--verify", "--quiet", "HEAD"]).is_none() {

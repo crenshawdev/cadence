@@ -1,7 +1,7 @@
 ---
 name: cad-agile
 description: "Adds an epic from your answers, on its own or as part of an initiative, or changes one; the first run asks the setup questions once"
-argument-hint: "[<title> | edit <epic> [--initiative <number or none>] [--catch-all <yes or no>] [--review <date or none>] [<what should change>]]"
+argument-hint: "[<title> | edit <epic> [--initiative <number or none>] [--catch-all <yes or no>] [--review <date or none>] [--branch <name>] [<what should change>]]"
 allowed-tools:
   - Read
   - Write

@@ -1,6 +1,13 @@
 //! One round of a command: the JSON that comes in, the questions, the answers and the four forms they go out in.
 
-use std::{collections::BTreeMap, error::Error, fmt, io::Read, path::Path, rc::Rc};
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fmt,
+    io::Read,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use rusqlite::{Connection, Transaction};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
@@ -149,6 +156,12 @@ impl<'a> Here<'a> {
 
     pub fn look(&self) -> database::Answer {
         database::looked(self.outside.cadence, &self.places)
+    }
+
+    /// Where git runs: the folder the project was found at, not a repository inside it.
+    pub fn project_folder(&self, looked: &Value) -> PathBuf {
+        let up = looked["found_at"].as_u64().unwrap_or_default();
+        project::above(self.outside.folder, up as usize)
     }
 
     /// Make one change, with what it takes beside the places.

@@ -1,20 +1,23 @@
 //! What belongs to /cad-agile.
 
+use std::{path::Path, rc::Rc};
+
 use serde_json::{Map, Value, json};
 
 use crate::{
     database,
     edit::{Change, Kind, edit, not_edited, read_edit},
+    project,
     round::{
         Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Flags, Found, HAVE_ONE, Here,
-        Outcome, Round, answered, epic_lines, epic_of, epic_questions, initiative_lines,
+        Outcome, Question, Round, answered, epic_lines, epic_of, epic_questions, initiative_lines,
         initiative_of, is_number, rows, settle, still_open,
     },
     setup::set_up,
 };
 
 pub const COMMAND: Command = Command {
-    names: &[&EPIC_NAMES, &EDIT_NAMES],
+    names: &[&EPIC_NAMES, &EDIT_NAMES, &["Branch"]],
     takes_drafts: false,
     unsaved,
     round,
@@ -74,6 +77,10 @@ const FLAGS: Flags = &[
     ),
     ("--catch-all", Some(|word| word == "yes" || word == "no")),
     ("--review", Some(looks_like_a_date)),
+    (
+        "--branch",
+        Some(|word| !word.is_empty() && !word.starts_with('-')),
+    ),
 ];
 
 fn looks_like_a_date(word: &str) -> bool {
@@ -94,14 +101,28 @@ const EPIC: Kind = Kind {
 
 const INITIATIVE_NAMES: [&str; 4] = ["Initiative", "Which one", "New title", "New purpose"];
 
+fn branch_question(folder: &Path) -> Question {
+    let folder = folder.to_path_buf();
+    let why_not = move |answer: &str| project::why_not_branch(&folder, answer);
+    Question {
+        required: true,
+        why_not: Some(Rc::new(why_not)),
+        ..Question::new(
+            "Branch",
+            "Which branch does this epic's work go on? Type its name.",
+        )
+    }
+}
+
 /// What an epic's flags change.
-fn change(found: &Found, row: &Value, given: &Answers, looked: &Value) -> Change {
+fn change(found: &Found, row: &Value, given: &Answers, looked: &Value, folder: &Path) -> Change {
     let initiatives = rows(looked, "initiatives").to_vec();
     let flag = |name: &str| found.get(name).cloned().unwrap_or_default();
     let (said, mut doubts) = settle(&[
         ("Initiative", flag("--initiative")),
         ("Catch-all", flag("--catch-all")),
         ("Review date", flag("--review")),
+        ("Branch", flag("--branch")),
     ]);
     let initiative = said.get("Initiative").map(String::as_str);
     let review = said.get("Review date").map(String::as_str);
@@ -127,6 +148,12 @@ fn change(found: &Found, row: &Value, given: &Answers, looked: &Value) -> Change
     }
     if let Some(date) = review.filter(|date| *date != "none") {
         answers.insert("Review date".into(), date.into());
+    }
+    if let Some(branch) = said.get("Branch") {
+        answers.insert("Branch".into(), branch.clone());
+    } else if found.contains_key("--branch") {
+        let why = "--branch came without a name.";
+        doubts.entry("Branch").or_insert_with(|| why.into());
     }
     answers.extend(given.clone());
     let has = |name: &str| found.contains_key(name);
@@ -165,6 +192,9 @@ fn change(found: &Found, row: &Value, given: &Answers, looked: &Value) -> Change
     with_date.insert("Catch-all".into(), "Yes".into());
     let mut possible = epic_questions(&with_date, &initiatives);
     possible.retain(|question| asked.contains(&question.name.as_str()));
+    if has("--branch") {
+        possible.push(branch_question(folder));
+    }
     let questions = still_open(possible, &answers, &doubts);
     let is_ready = |names: &[&str]| !questions.iter().any(|q| names.contains(&q.name.as_str()));
     let can_switch = has("--catch-all")
@@ -175,6 +205,8 @@ fn change(found: &Found, row: &Value, given: &Answers, looked: &Value) -> Change
     let old = row["initiative"].clone();
     let is_new_initiative =
         has("--initiative") && is_ready(&INITIATIVE_NAMES) && initiative_of(&answers) != old;
+    let branch = json!(answered(&answers, "Branch"));
+    let is_new_branch = has("--branch") && is_ready(&["Branch"]) && branch != row["branch"];
 
     let mut fields = Map::new();
     if can_switch {
@@ -186,6 +218,9 @@ fn change(found: &Found, row: &Value, given: &Answers, looked: &Value) -> Change
     }
     if is_new_initiative {
         fields.insert("initiative".into(), initiative_of(&answers));
+    }
+    if is_new_branch {
+        fields.insert("branch".into(), branch);
     }
     let lines = Box::new(move |saved: &Value| {
         let mut lines = Vec::new();
@@ -201,6 +236,9 @@ fn change(found: &Found, row: &Value, given: &Answers, looked: &Value) -> Change
         let id = &saved["initiative"];
         if is_new_initiative && *id != old {
             lines.extend(initiative_lines(&answers, id, &initiatives));
+        }
+        if is_new_branch {
+            lines.push(format!("Saved Branch: {}", answered(&answers, "Branch")));
         }
         lines
     });

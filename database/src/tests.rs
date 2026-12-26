@@ -1046,4 +1046,19 @@ fn asks_for_the_branch_once_and_switches_to_it_before_claude_reads_the_code() {
         (current(&project), current(&inner)),
         ("v8".to_owned(), "main".to_owned())
     );
+
+    git(&project, &["branch", "-q", "v9"]);
+    let edit = |typed: &str| test.panel(&agile::COMMAND, json!({"typed": typed}));
+    let missing = edit("edit 1 --branch nowhere");
+    assert_eq!(
+        question(&missing, "Branch")["reasons"],
+        "There's no branch \"nowhere\" here or in your last fetch."
+    );
+    let changed = edit("edit 1 --branch v9");
+    assert_eq!(
+        changed["saved"],
+        "Changed epic 1, \"Exports\"\nSaved Branch: v9"
+    );
+    assert_eq!(current(&project), "v8");
+    assert_eq!(ask(json!({}))["saved"], "Switched to v9");
 }
