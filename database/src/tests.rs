@@ -901,7 +901,7 @@ fn prints_what_can_be_started_in_your_order_and_says_what_to_do_when_there_is_no
            2  epic  Look around\n  \
            4  epic  Logins\n\
          \n\
-         /cad-next 2 starts the one on top, which is recommended because you put it there."
+         /cad-next 2 starts the one on top, which is recommended because it's first in your backlog."
     );
 }
 

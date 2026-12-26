@@ -23,6 +23,7 @@ const BRANCH_NAMES: [&str; 2] = ["Branch", "New branch"];
 pub const COMMAND: Command = Command {
     names: &[&BRANCH_NAMES],
     takes_drafts: true,
+    takes_picks: true,
     unsaved: |_, _| "nothing was saved",
     round,
 };
@@ -64,7 +65,9 @@ fn print(looked: &Value) -> Round {
     let listed: Vec<String> = items.chain(epics).collect();
     let top = rows(looked, "items").first().map(|item| {
         let id = &item["id"];
-        format!("{id} starts the one on top, which is recommended because you put it there.")
+        format!(
+            "{id} starts the one on top, which is recommended because it's first in your backlog."
+        )
     });
     let top = top.or_else(|| {
         let first = bare_epics(looked).next();
@@ -326,7 +329,11 @@ fn onto_branch(here: &Here, asked: &Asked, epic: &Value, round: &mut Round) -> O
     if let Some(name) = saved.filter(|name| project::has_branch(&folder, name)) {
         if name != current {
             let line = switch(&folder, name, &current).map_err(|said| {
-                Refusal::new("git-refused", said, "sort that out, then pick it again")
+                let detail = format!(
+                    "Cadence couldn't switch to {name}, the branch for {}. Git said:\n{said}",
+                    named(epic)
+                );
+                Refusal::new("git-refused", detail, "Sort that out, then pick it again.")
             })?;
             round.saved.push(line);
         }
@@ -340,7 +347,7 @@ fn onto_branch(here: &Here, asked: &Asked, epic: &Value, round: &mut Round) -> O
         Some(current.as_str()).filter(|name| !name.is_empty() && !project::RELEASED.contains(name));
     let is_new = offered.is_none() || answered(&answers, "Branch") == NEW_ONE;
     let existing = offered.map(|current| branch_question(&folder, current, &gone));
-    let new = is_new.then(|| new_branch_question(&gone));
+    let new = is_new.then(|| new_branch_question(epic, &current, &gone));
     let questions: Vec<Question> = existing.iter().chain(&new).cloned().collect();
     let open = still_open(questions, &answers, &Doubts::new());
     if !open.is_empty() {
@@ -392,15 +399,25 @@ fn branch_question(folder: &Path, current: &str, gone: &str) -> Question {
     }
 }
 
-fn new_branch_question(gone: &str) -> Question {
+/// The epic the way a sentence names it: epic 3, Reports.
+fn named(epic: &Value) -> String {
+    let title = epic["title"].as_str().unwrap_or_default();
+    one_line(&format!("epic {}, {title}", epic["id"]))
+}
+
+fn new_branch_question(epic: &Value, current: &str, gone: &str) -> Question {
+    let mut ask = format!("What should the branch for {}, be called?", named(epic));
+    // only true while you're standing on a released one
+    if project::RELEASED.contains(&current) {
+        ask = format!(
+            "You're on {current}, and new work stays off {current} until it's released. {ask}"
+        );
+    }
     Question {
         required: true,
         reasons: (!gone.is_empty()).then(|| gone.to_owned()),
         why_not: Some(Rc::new(project::why_released)),
-        ..Question::new(
-            "New branch",
-            "What should the new branch for this epic be called?",
-        )
+        ..Question::new("New branch", ask)
     }
 }
 
@@ -412,7 +429,9 @@ fn git_switch(folder: &Path, args: &[&str]) -> Result<String, String> {
     if run.status.success() {
         Ok(said)
     } else {
-        Err(said)
+        // git's hints are for somebody typing git, which you aren't
+        let kept = said.lines().filter(|line| !line.starts_with("hint:"));
+        Err(kept.collect::<Vec<_>>().join("\n"))
     }
 }
 

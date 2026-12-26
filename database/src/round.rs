@@ -635,6 +635,8 @@ pub struct Command {
     pub names: &'static [&'static [&'static str]],
     /// Whether it also asks about drafts, as Draft 1, Draft 2 and so on.
     pub takes_drafts: bool,
+    /// Whether a line can just pick something to start.
+    pub takes_picks: bool,
     /// What wasn't saved, when something goes wrong.
     pub unsaved: fn(&str, Option<&Value>) -> &'static str,
     pub round: fn(&Here, Asked) -> Outcome<Round>,
@@ -654,6 +656,10 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
         }
     };
     let mut unsaved = (command.unsaved)(&request.typed, None);
+    let is_only_a_pick = command.takes_picks
+        && !request.typed.trim().is_empty()
+        && request.drafts.is_none()
+        && request.answers.as_ref().is_none_or(Map::is_empty);
     match round(outside, command, call, request, &mut unsaved) {
         Ok(round) => shaped(call, round, unsaved),
         Err(error) => {
@@ -664,9 +670,10 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
                 },
                 |refusal| *refusal,
             );
-            // a line nobody can read has nothing to save
-            if refusal.reason != "unreadable" {
-                refusal.hint = format!("{}; {unsaved}", refusal.hint);
+            // a line nobody can read has nothing to save, and neither does a bare pick
+            if refusal.reason != "unreadable" && !is_only_a_pick {
+                // the ending carries the hint's sentence on, so its full stop goes
+                refusal.hint = format!("{}; {unsaved}", refusal.hint.trim_end_matches('.'));
             }
             refusal.to_json()
         }

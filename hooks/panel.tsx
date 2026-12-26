@@ -48,8 +48,8 @@ const inPanel = ({ name }: Run) =>
 
 const dropped = ({ unsaved }: Run) => 'The panel was closed, so ' + unsaved + '.'
 
-const closedUnsaved = (unsaved: string) =>
-  'The panel was closed, so ' + unsaved + '. Nothing from it was saved. Stop here: don\'t ask again or call the program.'
+const CLOSED_UNSAVED =
+  'The panel was closed. Nothing from it was saved. What was saved earlier stays saved. Stop here: don\'t ask again or call the program.'
 
 const BUSY = 'The panel is open with questions. Finish them or close it, then type this again. Nothing on this line was saved.'
 
@@ -453,7 +453,7 @@ export const register: Register = on => {
     const talk = closed.isPlaced && typeof closed.value === 'number' ? all.questions[closed.value] : undefined
     // The program's questions closed any other way than these end the run, and no answer goes over.
     if (all.unsaved && !talk && !(closed.isPlaced && (closed.value === 'done' || closed.value === 'phone')))
-      return { result: closedUnsaved(all.unsaved) }
+      return { result: CLOSED_UNSAVED }
     const ending = closed.isPlaced && closed.value === 'phone'
       ? 'The user sent a message from their phone, so the panel closed. Read the message first, then ask what is not answered ' + BOX
       : talk
@@ -728,7 +728,7 @@ export const register: Register = on => {
               />
             )}
             <Button key="talk" label="Talk to Claude about it" onPress={() => (ours ? talk($, ours, question) : $.ui.close({ id: PANE, value: index }))} />
-            {isSaved && <Text color="success">✓ Saved</Text>}
+            {isSaved && <Text color="success">✓ Answered</Text>}
           </Box>
         )}
 

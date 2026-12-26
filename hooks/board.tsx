@@ -55,7 +55,7 @@ const Board: ClientModule<Props, State> = (props, surface) => {
     const about = row.type + ' ' + row.id + ', epic: ' + row.epic.id + ' ' + oneLine(row.epic.title)
     if (!props.canStart) return about
     const isTop = row.id === props.items[0]?.id
-    return about + (row.is_ready ? ', ready' : ', not ready yet') + (isTop ? ', recommended because you put it there' : '')
+    return about + (row.is_ready ? ', ready' : ', not ready yet') + (isTop ? ", recommended because it's first in your backlog" : '')
   }
   const detailRows = (row: Row | undefined) =>
     side > 0 || !row ? 0 : Math.min(Math.floor(surface.rows / 2), 1 + height(oneLine(row.title), columns) + height(aboutOf(row), columns) + height(textOf(row), columns))
