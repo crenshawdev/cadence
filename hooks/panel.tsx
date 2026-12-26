@@ -10,7 +10,7 @@ const TOOL = 'mcp__cadence__ask'
 const LETTERS = 'abcdefghij'
 
 // The commands code answers, and what the program calls each.
-const PROGRAMS = { 'cadence:cad-agile': 'cad-agile', 'cadence:cad-backlog': 'cad-backlog' }
+const PROGRAMS = { 'cadence:cad-agile': 'cad-agile', 'cadence:cad-backlog': 'cad-backlog', 'cadence:cad-next': 'cad-next' }
 
 const asking = atom({ plugin: 'cadence', key: 'asking' } as const, null)
 const current = atom({ plugin: 'cadence', key: 'current' } as const, 0)
@@ -300,12 +300,13 @@ export const register: Register = on => {
           properties: {
             title: { type: 'string' },
             questions: {
-              type: 'array', minItems: 1, maxItems: 8,
+              type: 'array', minItems: 1,
               items: {
                 type: 'object',
                 required: ['name', 'ask'],
                 properties: {
                   name: { type: 'string', description: 'Two to four words for the list of questions' },
+                  title: { type: 'string', description: 'What the list shows in place of the name' },
                   ask: { type: 'string' },
                   choices: { type: 'array', minItems: 2, maxItems: 10, items: { type: 'string' } },
                   reasons: { type: 'string' },
@@ -507,7 +508,10 @@ export const register: Register = on => {
     const isLast = isAnswered && all.questions.every((q, i) => i === index || q.status === 'done')
     const isShort = e.props.scroll.bodyRows < tallest(all, e.props.bodyColumns)
     const gap = isShort ? 0 : 1
-    const widest = Math.max(...all.questions.map(q => q.name.length))
+    const isTitled = all.questions.some(q => q.title)
+    // A title can be long, so it's cut to leave room for the mark and a short answer.
+    const listed = (q: Question) => shorten(q.title ?? q.name, e.props.bodyColumns - 12)
+    const widest = Math.max(...all.questions.map(q => listed(q).length))
     const isTyped = question.choices.length === 0
     const isOwn = question.status === 'done' && !question.choices.includes(question.answer)
 
@@ -527,10 +531,10 @@ export const register: Register = on => {
           const isHere = i === index
           const isDone = q.status === 'done'
           return (
-            <Text>
+            <Text wrap="truncate-end">
               <Text color={isDone ? 'success' : isHere ? 'suggestion' : undefined}>{isDone ? '✓' : isHere ? '▶' : '·'} </Text>
               <Text bold={isHere} color={isHere ? 'suggestion' : undefined} dimColor={!isHere && !isDone}>
-                {q.name.padEnd(widest + 2)}
+                {listed(q).padEnd(widest + 2)}
               </Text>
               <Text dimColor>{shorten(q.answer, e.props.bodyColumns - widest - 6)}</Text>
             </Text>
@@ -603,7 +607,7 @@ export const register: Register = on => {
           </Box>
         )}
 
-        {!isShort && total > 1 && steps}
+        {(!isShort || isTitled) && total > 1 && steps}
         {e.props.isFocused ? (
           <Text dimColor>↑↓ move   Enter {isTyping ? 'save' : question.several ? 'tick' : 'choose'}   {total > 1 && !isTyping ? '← → other questions   ' : ''}Esc close</Text>
         ) : (

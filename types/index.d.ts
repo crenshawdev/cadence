@@ -1,5 +1,6 @@
 export type Question = {
   name: string
+  title?: string
   ask: string
   reasons?: string
   downside?: string

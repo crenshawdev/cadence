@@ -1,5 +1,6 @@
 <purpose>
-Passes the questions of `/cad-agile` and `/cad-backlog` to the user and their answers back.
+Passes the questions of `/cad-agile`, `/cad-backlog` and `/cad-next` to the user and their answers
+back.
 The program decides what to ask, checks every answer and saves it.
 </purpose>
 
@@ -12,11 +13,12 @@ The program decides what to ask, checks every answer and saves it.
 CADENCE
 ```
 
-The command's name follows the program's: for `/cad-backlog`, pass `cad-backlog`.
+The command's name follows the program's: for `/cad-backlog`, pass `cad-backlog`, and for
+`/cad-next`, `cad-next`.
 When the program isn't there, say to run `cargo build --release` in the database folder, and stop.
 
-- For an edit, call `panel` instead of `box` when the session has `mcp__cadence__ask`. Load
-  that tool by name when the host lists it as deferred.
+- For an edit and for `/cad-next`, call `panel` instead of `box` when the session has
+  `mcp__cadence__ask`. Load that tool by name when the host lists it as deferred.
 - When there's no `AskUserQuestion`, call `print` instead of `box`.
 - `typed` is what the user typed after the command: `$ARGUMENTS`. Leave it out when they
   typed nothing.
@@ -34,10 +36,13 @@ program's text, here or below. Then:
 
 - When `done` came back, show `text` too when there is one, and stop. It's saved, and another
   call could save it a second time.
-- When `write` came back, write the new text yourself: `write.words` is what the user wants,
+- When `write` came back for an edit, write the new text yourself: `write.words` is what the user wants,
   and `write.now` holds the texts as they are. Change only what they asked for. Call again with
   `"text": {"title": "..."}` beside `typed` and `answers`, holding only the fields you
   changed, each one whole. `acceptance_criteria` is a list with one text for each.
+- When `write` came back for `/cad-next`, draft as refine.md says and call again with `drafts`
+  beside `typed`. Leave out the earlier answers to drafts. When the user says in the chat what
+  to change about a draft, those words are its answer.
 - When `ask` came back, give it to `mcp__cadence__ask` unchanged. When that says to use
   `AskUserQuestion`, make the same call with `box`.
 - Give each of `calls` to `AskUserQuestion` unchanged.
@@ -46,7 +51,7 @@ program's text, here or below. Then:
 
 Then make the call again, with the new answers added to the earlier ones. When a question
 comes back, leave out its earlier answer. When `hash` came back, send it unchanged with the
-same `text`. Never make up an answer.
+same `text` or `drafts`. Never make up an answer.
 
 On `ok:false`, correct the JSON and call again when `reason` is `bad-answers`. Otherwise show
 `detail` and `hint` and stop.
