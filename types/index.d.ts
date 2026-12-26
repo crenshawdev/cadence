@@ -20,9 +20,13 @@ export type Item = {
   epic: { id: number; title: string }
   description: string
   has_tasks: boolean
+  is_ready: boolean
 }
+// An epic with no stories yet, which /cad-next lists under the items.
+export type Epic = { id: number; title: string; description: string; type: 'epic' }
 // `count` goes up with every answer from the program, and `said` is what it said.
-export type Board = { items: Item[]; count: number; said: string; isRefused: boolean; wheel: number }
+// `canStart` is set when /cad-next opened the window.
+export type Board = { items: Item[]; epics: Epic[]; canStart: boolean; count: number; said: string; isRefused: boolean; wheel: number }
 export type Asking = { title: string; questions: Question[]; note?: string; trouble?: string }
 
 declare module 'claude-code' {

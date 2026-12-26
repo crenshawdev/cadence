@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Asking, Item, Question } from '../types'
+import type { Asking, Epic, Item, Question } from '../types'
 import { height, shorten } from './text'
 
 const PANE = 'ask'
@@ -17,7 +17,7 @@ const current = atom({ plugin: 'cadence', key: 'current' } as const, 0)
 const typing = atom({ plugin: 'cadence', key: 'typing' } as const, false)
 const saved = atom({ plugin: 'cadence', key: 'saved' } as const, false)
 const missing = atom({ plugin: 'cadence', key: 'missing' } as const, false)
-const board = atom({ plugin: 'cadence', key: 'board' } as const, { items: [], count: 0, said: '', isRefused: false })
+const board = atom({ plugin: 'cadence', key: 'board' } as const, { items: [], epics: [], canStart: false, count: 0, said: '', isRefused: false })
 const wheel = atom({ plugin: 'cadence', key: 'wheel' } as const, 0)
 
 // The waiting call reads its answers here: its own $.state reads stay as they were when it started.
@@ -148,6 +148,7 @@ type Reply = {
   saved?: string
   unsaved?: string
   items?: Item[]
+  epics?: Omit<Epic, 'type'>[]
   detail?: string
   hint?: string
 }
@@ -249,29 +250,54 @@ const MOST = 99_000
 const CUT = '… (cut, too long for this window)'
 
 // What the window draws. When it's too much, the longest descriptions are cut to the same length.
-const forBoard = (items: Item[]): Item[] => {
-  const cutTo = (most: number) => items.map(({ id, title, type, epic, description, has_tasks }) =>
-    ({ id, title, type, epic, has_tasks, description: description.length <= most ? description : description.slice(0, most) + CUT }))
-  let most = Math.max(0, ...items.map(item => item.description.length))
-  let cut = cutTo(most)
-  while (JSON.stringify(cut).length > MOST && most > 0) cut = cutTo((most = Math.floor(most * 0.9)))
-  return cut
+const forBoard = (items: Item[], epics: Omit<Epic, 'type'>[]) => {
+  const cutTo = (most: number) => {
+    const cut = (text: string) => (text.length <= most ? text : text.slice(0, most) + CUT)
+    return {
+      items: items.map(({ id, title, type, epic, description, has_tasks, is_ready }) =>
+        ({ id, title, type, epic, has_tasks, is_ready, description: cut(description) })),
+      epics: epics.map(({ id, title, description }) => ({ id, title, type: 'epic' as const, description: cut(description) })),
+    }
+  }
+  let most = Math.max(0, ...[...items, ...epics].map(row => row.description.length))
+  let rows = cutTo(most)
+  while (JSON.stringify(rows).length > MOST && most > 0) rows = cutTo((most = Math.floor(most * 0.9)))
+  return rows
 }
 
-const hear = ($: EngineInterface, items: Item[] | undefined, said: string, isRefused: boolean) =>
-  update($, board, now => ({ items: items ? forBoard(items) : now.items, count: now.count + 1, said, isRefused }))
+const hear = ($: EngineInterface, { items, epics = [] }: Reply, said: string, isRefused: boolean) =>
+  update($, board, now => ({ ...now, ...(items ? forBoard(items, epics) : {}), count: now.count + 1, said, isRefused }))
 
-const listed = async ($: EngineInterface) => (await program($, 'cad-backlog', 'line', {})).items
+const listed = ($: EngineInterface) => program($, 'cad-backlog', 'line', {})
 
-// The window sends the line a person would type. A refusal comes without the list, so that takes a second look.
+// A refusal comes without the list, so that takes a second look.
+const hearBack = async ($: EngineInterface, reply: Reply, said: string) =>
+  hear($, reply.items ? reply : await listed($), said, !reply.ok)
+
+// The window sends the line a person would type.
 async function changeFromBoard($: EngineInterface, request: object): Promise<void> {
   const reply = await program($, 'cad-backlog', 'line', request)
-  const items = reply.items ?? (await listed($))
-  await hear($, items, reply.ok ? reply.saved ?? '' : 'Not saved: ' + reply.detail, !reply.ok)
+  await hearBack($, reply, reply.ok ? reply.saved ?? '' : 'Not saved: ' + reply.detail)
 }
 
-async function openBoard($: EngineInterface, items: Item[]): Promise<boolean> {
-  await hear($, items, '', false)
+// c starts what's selected. The window stays when it can't, and says why.
+async function startFromBoard($: EngineInterface, typed: string): Promise<void> {
+  const reply = await program($, 'cad-next', 'line', { typed })
+  if (reply.needs === 'claude') {
+    // first, so you see a switched branch before Claude starts
+    tell($, reply.saved ?? '')
+    await $.ui.close({ id: BOARD })
+    await $.command.run({ command: 'cadence:cad-next', args: typed })
+    return
+  }
+  // the window has one row for it, and git can take several
+  if (!reply.ok) tell($, whyFailed(reply))
+  await hearBack($, reply, (reply.ok ? reply.saved : reply.detail) ?? '')
+}
+
+async function openBoard($: EngineInterface, reply: Reply, canStart: boolean): Promise<boolean> {
+  await update($, board, now => ({ ...now, canStart }))
+  await hear($, reply, '', false)
   const opened = await $.ui.open({ id: BOARD, title: 'Backlog', focus: true, closeOnEscape: true, placement: 'full' })
   if (!opened.isPlaced) await $.ui.close({ id: BOARD })
   return opened.isPlaced
@@ -366,10 +392,12 @@ export const register: Register = on => {
       const isBusy = from === 'composer' && (await isOpen($))
       const reply = await program($, name, 'line', { typed: e.args, ...(isBusy ? { isBusy } : {}) })
       if (!reply.ok) return shown(whyFailed(reply))
-      // Only the list itself comes with both a text and its items.
-      if (from === 'composer' && reply.text && reply.items?.length && e.presentation.isFullscreen) {
+      // Only the list itself comes with both a text and its items. /cad-next has a window for epics alone too.
+      const canStart = name === 'cad-next'
+      const rows = (reply.items?.length ?? 0) + (canStart ? reply.epics?.length ?? 0 : 0)
+      if (from === 'composer' && reply.text && rows > 0 && e.presentation.isFullscreen) {
         if (isBusy) return shown(BUSY)
-        if (await openBoard($, reply.items)) return shown('The backlog is open in a full window.')
+        if (await openBoard($, reply, canStart)) return shown('The backlog is open in a full window.')
       }
       if (!reply.needs) return shown([reply.saved, reply.text].filter(Boolean).join('\n'))
       if (isBusy) return shown(BUSY)
@@ -418,7 +446,7 @@ export const register: Register = on => {
       return next(noted(note))
     }
     // In code mode Claude has to search for the tool, and sometimes it doesn't bother, so it's told.
-    const isOurCommand = from === 'composer' && e.command?.name.startsWith('cadence:')
+    const isOurCommand = (from === 'composer' || from === 'plugin') && e.command?.name.startsWith('cadence:')
     // The message goes in first, so Claude has it by the time the panel hands back.
     const entered = await next(noted(isOurCommand ? 'This session has the tool ' + TOOL + '.' : ''))
     if (from === 'bridge' && (await isOpen($))) await $.ui.close({ id: PANE, value: 'phone' })
@@ -467,7 +495,8 @@ export const register: Register = on => {
 
   on('ui.message', { element: BOARD }, async ($, e) => {
     // The hook has ten seconds, and the program can take longer.
-    void changeFromBoard($, e.data as object)
+    const { start } = e.data as { start?: string }
+    void (start ? startFromBoard($, start) : changeFromBoard($, e.data as object))
     return {}
   })
 
@@ -487,7 +516,7 @@ export const register: Register = on => {
     const { Client } = $.ui.resolve(e)
     if (isAway) {
       isAway = false
-      void listed($).then(items => hear($, items, '', false))
+      void listed($).then(reply => hear($, reply, '', false))
     }
     const props = { ...(await read($, board)), wheel: await read($, wheel) }
     return <Client key={BOARD} module="./board.tsx" props={props} width={e.props.bodyColumns} height={e.props.scroll.bodyRows} autoFocus />

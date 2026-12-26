@@ -1,7 +1,11 @@
 import type { ClientModule } from 'claude-code'
 
-import type { Board as Props, Item } from '../types'
+import type { Board as Props, Epic, Item } from '../types'
 import { fit, height, shorten } from './text'
+
+// An epic can have the same number as an item, so a number alone never names a row.
+type Row = Item | Epic
+const isEpic = (row: Row): row is Epic => row.type === 'epic'
 
 // `order` is there only while an item is carried, and `held` is that item.
 type State = {
@@ -12,7 +16,8 @@ type State = {
   from: number
   isScrolled: boolean
   isAsking: boolean
-  isSaving: boolean
+  // what's being waited for, such as Saving…
+  doing: string
   isTold: boolean
   follow: number
   note: string
@@ -29,22 +34,31 @@ const Board: ClientModule<Props, State> = (props, surface) => {
   // Before the first layout there's no room to divide.
   if (surface.columns === 0) return <Box />
   const start: State = {
-    at: 0, top: 0, order: null, held: 0, from: 0, isScrolled: false, isAsking: false, isSaving: false, isTold: false, follow: 0, note: '',
+    at: 0, top: 0, order: null, held: 0, from: 0, isScrolled: false, isAsking: false, doing: '', isTold: false, follow: 0, note: '',
     wheel: props.wheel, count: props.count,
   }
   // The keys can come faster than the drawing, so each one reads the state again.
   const read = () => surface.state ?? start
-  const listOf = (now: State) => now.order ?? props.items
+  const itemsOf = (now: State) => now.order ?? props.items
+  // The epics come after the items, and only /cad-next lists them.
+  const listOf = (now: State): Row[] => [...itemsOf(now), ...(props.canStart ? props.epics : [])]
 
   const columns = surface.columns
   const side = columns >= 130 ? Math.floor(columns * 0.35) : 0
   const room = Math.max(3, surface.rows - 3)
 
-  const clamp = (at: number, list: Item[]) => Math.max(0, Math.min(list.length - 1, at))
-  const textOf = (item: Item) => item.description || 'No description yet. /cad-backlog edit ' + item.id + ' adds one.'
-  const aboutOf = (item: Item) => item.type + ' ' + item.id + ', epic: ' + item.epic.id + ' ' + oneLine(item.epic.title)
-  const detailRows = (item: Item | undefined) =>
-    side > 0 || !item ? 0 : Math.min(Math.floor(surface.rows / 2), 1 + height(oneLine(item.title), columns) + height(aboutOf(item), columns) + height(textOf(item), columns))
+  const clamp = (at: number, list: Row[]) => Math.max(0, Math.min(list.length - 1, at))
+  const textOf = (row: Row) => row.description || 'No description yet. ' + (isEpic(row) ? '/cad-agile' : '/cad-backlog') + ' edit ' + row.id + ' adds one.'
+  const aboutOf = (row: Row) => {
+    // the top item is the one to start, or the first epic when there's no item
+    if (isEpic(row)) return 'epic ' + row.id + ', no stories yet' + (props.items.length === 0 && row.id === props.epics[0]?.id ? ', recommended' : '')
+    const about = row.type + ' ' + row.id + ', epic: ' + row.epic.id + ' ' + oneLine(row.epic.title)
+    if (!props.canStart) return about
+    const isTop = row.id === props.items[0]?.id
+    return about + (row.is_ready ? ', ready' : ', not ready yet') + (isTop ? ', recommended because you put it there' : '')
+  }
+  const detailRows = (row: Row | undefined) =>
+    side > 0 || !row ? 0 : Math.min(Math.floor(surface.rows / 2), 1 + height(oneLine(row.title), columns) + height(aboutOf(row), columns) + height(textOf(row), columns))
   const rowsFor = (now: State) => Math.max(1, room - detailRows(listOf(now)[now.at]))
   // The wheel leaves the selected item behind, and the next key brings it back in sight.
   const topOf = (now: State) => {
@@ -59,19 +73,19 @@ const Board: ClientModule<Props, State> = (props, surface) => {
   }
 
   const carried = (now: State, to: number): State => {
-    const list = listOf(now)
+    const list = itemsOf(now)
     const at = clamp(to, list)
     const item = list[now.at]!
     const rest = list.filter(one => one.id !== item.id)
     return { ...now, order: [...rest.slice(0, at), item, ...rest.slice(at)], at }
   }
   const save = (now: State, request: object) => {
-    settle({ ...now, held: 0, isAsking: false, isSaving: true })
+    settle({ ...now, held: 0, isAsking: false, doing: 'Saving…' })
     surface.post({ ...request })
   }
   // It says where the item goes next to another one, so an order another session changed is kept.
   const keep = (now: State) => {
-    const list = listOf(now)
+    const list = itemsOf(now)
     const item = list[now.at]!
     if (props.items[now.at]?.id === item.id) return settle({ ...now, order: null, held: 0 })
     const below = list[now.at + 1]
@@ -84,7 +98,8 @@ const Board: ClientModule<Props, State> = (props, surface) => {
   const now = read()
   if (props.count !== now.count) {
     const followed = props.items.findIndex(one => one.id === now.follow)
-    settle({ ...now, count: props.count, order: null, held: 0, isSaving: false, isTold: true, follow: 0, at: clamp(followed >= 0 ? followed : now.at, props.items) })
+    const list = listOf({ ...now, order: null })
+    settle({ ...now, count: props.count, order: null, held: 0, doing: '', isTold: true, follow: 0, at: clamp(followed >= 0 ? followed : now.at, list) })
   } else if (props.wheel !== now.wheel) {
     const next = { ...now, top: topOf(now) + props.wheel - now.wheel, isScrolled: true, wheel: props.wheel }
     surface.setState({ ...next, top: topOf(next) })
@@ -94,7 +109,7 @@ const Board: ClientModule<Props, State> = (props, surface) => {
     const now = { ...read(), isTold: false, note: '' }
     const list = listOf(now)
     const item = list[now.at]
-    if (now.isSaving || !item || key.ctrl || key.meta) return
+    if (now.doing || !item || key.ctrl || key.meta) return
     if (now.isAsking) {
       if (key.key === 'y') save(now, { typed: 'drop ' + item.id, answers: { Drop: 'Yes' } })
       else settle({ ...now, isAsking: false })
@@ -103,11 +118,17 @@ const Board: ClientModule<Props, State> = (props, surface) => {
     const step = STEPS[key.key]
     if (step !== undefined) {
       if (now.held) return settle(carried(now, now.at + step))
-      if (key.shift) return keep(carried(now, now.at + step))
+      if (key.shift && !isEpic(item)) return keep(carried(now, now.at + step))
       return settle({ ...now, at: clamp(now.at + step, list) })
     }
+    if (key.key === 'c' && props.canStart && !now.held) {
+      settle({ ...now, doing: 'Starting…' })
+      return surface.post({ start: (isEpic(item) ? 'epic ' : '') + item.id })
+    }
+    // an epic can't be moved or dropped
+    if (isEpic(item)) return settle(now)
     if (key.key === 't') return now.held ? settle(carried(now, 0)) : keep(carried(now, 0))
-    if (key.key === 'm' || key.key === 'return') return now.held ? keep(now) : settle({ ...now, order: list, held: item.id, from: now.at })
+    if (key.key === 'm' || key.key === 'return') return now.held ? keep(now) : settle({ ...now, order: itemsOf(now), held: item.id, from: now.at })
     if (key.key === 'u' && now.held) return settle({ ...now, order: null, held: 0, at: now.from })
     if (key.key === 'd' && !now.held) {
       return settle(item.has_tasks ? { ...now, note: 'Item ' + item.id + " has tasks, so it can't be dropped" } : { ...now, isAsking: true })
@@ -116,8 +137,9 @@ const Board: ClientModule<Props, State> = (props, surface) => {
   })
 
   const drawn = read()
-  const items = listOf(drawn)
-  const here = items[drawn.at]
+  const items = itemsOf(drawn)
+  const list = listOf(drawn)
+  const here = list[drawn.at]
   const heading = (
     <Text wrap="truncate-end">
       <Text bold>Backlog</Text>
@@ -138,10 +160,16 @@ const Board: ClientModule<Props, State> = (props, surface) => {
   const rows = rowsFor(drawn)
   const top = topOf(drawn)
   const width = columns - side
-  const digits = String(Math.max(...items.map(one => one.id))).length
+  const digits = String(Math.max(...list.map(one => one.id))).length
   const epicRoom = width >= 90 ? 32 : 16
-  const titleRoom = Math.max(10, width - digits - 2 - 7 - epicRoom - 4)
-  const below = items.length - top - rows
+  const titleRoom = Math.max(10, width - digits - 2 - 7 - epicRoom - 4 - (props.canStart ? 2 : 0))
+  const below = list.length - top - rows
+  const mark = (row: Row) => (!props.canStart ? '' : !isEpic(row) && row.is_ready ? '✓ ' : '  ')
+  const line = (row: Row) => {
+    const start = mark(row) + String(row.id).padStart(digits) + '  ' + row.type.padEnd(7)
+    if (isEpic(row)) return start + shorten(oneLine(row.title), titleRoom)
+    return start + shorten(oneLine(row.title), titleRoom).padEnd(titleRoom + 2) + shorten(row.epic.id + ' ' + oneLine(row.epic.title), epicRoom).padEnd(epicRoom)
+  }
   const refusal = drawn.note || (drawn.isTold && props.isRefused ? props.said : '')
 
   // Some characters are two columns wide, so the box cuts what still doesn't fit.
@@ -161,9 +189,9 @@ const Board: ClientModule<Props, State> = (props, surface) => {
       {heading}
       <Box flexDirection="row">
         <Box flexDirection="column" width={width} height={rows}>
-          {items.slice(top, top + rows).map((one, i) => (
-            <Text inverse={top + i === drawn.at} color={one.id === drawn.held ? 'warning' : undefined} wrap="truncate-end">
-              {String(one.id).padStart(digits) + '  ' + one.type.padEnd(7) + shorten(oneLine(one.title), titleRoom).padEnd(titleRoom + 2) + shorten(one.epic.id + ' ' + oneLine(one.epic.title), epicRoom).padEnd(epicRoom)}
+          {list.slice(top, top + rows).map((one, i) => (
+            <Text inverse={top + i === drawn.at} color={!isEpic(one) && one.id === drawn.held ? 'warning' : undefined} wrap="truncate-end">
+              {line(one)}
             </Text>
           ))}
         </Box>
@@ -179,7 +207,9 @@ const Board: ClientModule<Props, State> = (props, surface) => {
       ) : drawn.held ? (
         <Text color="warning" wrap="truncate-end">{drawn.held + ' moving:  ↑↓ PgUp PgDn   t top   Enter keep   u put back'}</Text>
       ) : (
-        <Text dimColor wrap="truncate-end">{drawn.isSaving ? 'Saving…' : '↑↓ look   m move   t to the top   Shift+↑↓ one place   d drop   Esc close'}</Text>
+        <Text dimColor wrap="truncate-end">
+          {drawn.doing || (props.canStart ? 'c start   ' : '') + '↑↓ look   ' + (isEpic(here) ? '' : 'm move   t to the top   Shift+↑↓ one place   d drop   ') + 'Esc close'}
+        </Text>
       )}
     </Box>
   )
