@@ -9,7 +9,7 @@ use crate::{
         Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Flags, Found, Here, Outcome,
         Question, Refusal, Round, SETUP_NAMES, Setup, answered, as_number, choices, epic_lines,
         epic_of, epic_questions, is_number, number, open_one, read_flags, rows, settle, still_open,
-        which_of,
+        which_of, with_number,
     },
     setup::set_up,
 };
@@ -68,7 +68,7 @@ fn read_item_flags(found: &Found) -> (Answers, Doubts) {
 
 fn epic_from<'a>(answers: &Answers, epics: &'a [Value]) -> Option<&'a Value> {
     match answers.get("Epic") {
-        Some(number) => epics.iter().find(|epic| epic["id"].to_string() == *number),
+        Some(number) => with_number(epics, number),
         None => epics.first(),
     }
 }

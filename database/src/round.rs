@@ -18,6 +18,9 @@ pub type Doubts = BTreeMap<&'static str, String>;
 
 pub type Outcome<T> = Result<T, Box<dyn Error>>;
 
+/// Says why an answer can't be used.
+pub type WhyNot = Rc<dyn Fn(&str) -> Option<String>>;
+
 /// The calls, one for each form an answer goes out in.
 const CALLS: [&str; 4] = ["panel", "box", "print", "line"];
 
@@ -216,9 +219,8 @@ pub struct Question {
     /// The old and new text, which go above the reasons.
     #[serde(skip)]
     pub versions: Option<String>,
-    /// Why an answer can't be used.
     #[serde(skip)]
-    pub why_not: Option<Rc<dyn Fn(&str) -> Option<String>>>,
+    pub why_not: Option<WhyNot>,
 }
 
 impl Question {
@@ -548,10 +550,14 @@ pub fn as_number(digits: &str) -> Value {
         .map_or_else(|_| digits.into(), Value::from)
 }
 
+pub fn with_number<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
+    let is_it = |row: &&Value| row["id"].as_i64().is_some_and(|own| own.to_string() == id);
+    rows.iter().find(is_it)
+}
+
 /// The open one with this number, or a refusal, because numbers are shared across projects.
 pub fn open_one<'a>(rows: &'a [Value], id: &str, kind: &str) -> Result<&'a Value, Refusal> {
-    let row = rows.iter().find(|row| row["id"].to_string() == id);
-    row.ok_or_else(|| {
+    with_number(rows, id).ok_or_else(|| {
         let detail = format!("{id} isn't an open {kind} of this project");
         Refusal::new("not-open", detail, "use the number of an open one")
     })

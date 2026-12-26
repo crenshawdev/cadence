@@ -12,12 +12,14 @@ use crate::{
     },
 };
 
+/// The lines that say what changed, once the database has answered.
+pub type Lines = Box<dyn FnOnce(&Value) -> Vec<String>>;
+
 /// What a line's flags change: what they still have to ask, and the fields that are ready.
 pub struct Change {
     pub questions: Vec<Question>,
     pub fields: Map<String, Value>,
-    /// The lines that say what changed, once the database has answered.
-    pub lines: Box<dyn FnOnce(&Value) -> Vec<String>>,
+    pub lines: Lines,
 }
 
 /// What an edit has to know about items or epics.
