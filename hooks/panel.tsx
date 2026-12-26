@@ -141,6 +141,8 @@ async function show($: EngineInterface, index: number): Promise<void> {
   await update($, leaving, () => '')
   await update($, unsent, () => '')
   await update($, current, () => index)
+  // The scrolled part stays where the last question left it. It's only the view, so a failure stops nothing.
+  await $.ui.scroll({ in: PANE, to: 'start' }).catch(() => {})
 }
 
 async function go($: EngineInterface, index: number): Promise<void> {
@@ -630,6 +632,9 @@ export const register: Register = on => {
     const widest = Math.max(...all.questions.map(q => listed(q).length))
     const isTyped = question.choices.length === 0
     const isOwn = question.status === 'done' && !question.choices.includes(question.answer)
+    // The answers stay put below the story only while that leaves it some rows. The 4 are the title, "Something else", the buttons and the keys.
+    const pinned = question.choices.length + 4 + (isTitled ? total : 0)
+    const isRoomy = !isShort || e.props.scroll.bodyRows - pinned >= 6
 
     const option = (key: string, hotkey: string | undefined, isPicked: boolean, text: string, note: string, onPress: () => Promise<void>) => (
       <Button key={key} hotkey={hotkey} plain label={text} {...(key === 'choice-0' ? { autoFocus: true as const } : {})} onPress={onPress}>
@@ -659,19 +664,8 @@ export const register: Register = on => {
       </Box>
     )
 
-    return (
+    const answering = (
       <Box flexDirection="column" rowGap={gap}>
-        <Text>
-          <Text bold>{all.title}</Text>
-          <Text dimColor>{total === 1 ? '' : '  Question ' + String(index + 1) + ' of ' + String(total)}</Text>
-        </Text>
-
-        {all.trouble && <Text color="error">✗ {all.trouble}</Text>}
-        {all.note && <Text dimColor>{all.note}</Text>}
-
-        <Text bold color="suggestion">{question.ask}</Text>
-        {details(question) !== '' && <Markdown text={details(question)} />}
-
         {!isTyping && (
           <Box flexDirection="column" rowGap={gap}>
             {question.choices.map((choice, i) =>
@@ -725,13 +719,35 @@ export const register: Register = on => {
         )}
 
         {(!isShort || isTitled) && total > 1 && steps}
-        {lost !== '' ? (
-          <Text color="warning">Close and lose {lost}? y closes it, any other key keeps it open.</Text>
-        ) : e.props.isFocused ? (
+        {lost === '' && (e.props.isFocused ? (
           <Text dimColor>↑↓ move   Enter {isTyping ? 'save' : question.several ? 'tick' : 'choose'}   {total > 1 && !isTyping ? '← → other questions   ' : ''}Esc close</Text>
         ) : (
           <Text color="warning">You're typing in the chat. Press → in an empty prompt to come back here.</Text>
-        )}
+        ))}
+      </Box>
+    )
+
+    return (
+      <Box flexDirection="column" rowGap={gap}>
+        <Text>
+          <Text bold>{all.title}</Text>
+          <Text dimColor>{total === 1 ? '' : '  Question ' + String(index + 1) + ' of ' + String(total)}</Text>
+        </Text>
+
+        {!isRoomy && question.title && <Text bold wrap="truncate-end">{question.title}</Text>}
+
+        {/* Only this part scrolls, so a long story can't push the title or the closing question out of view. */}
+        <Box flexDirection="column" rowGap={gap} overflowY="scroll">
+          {all.trouble && <Text color="error">✗ {all.trouble}</Text>}
+          {all.note && <Text dimColor>{all.note}</Text>}
+
+          <Text bold color="suggestion">{question.ask}</Text>
+          {details(question) !== '' && <Markdown text={details(question)} />}
+          {!isRoomy && answering}
+        </Box>
+
+        {isRoomy && answering}
+        {lost !== '' && <Text color="warning">Close and lose {lost}? y closes it, any other key keeps it open.</Text>}
       </Box>
     )
   })
