@@ -10,7 +10,7 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    agile, backlog, database,
+    agile, backlog, database, next,
     project::{self, Who},
     round::{self, Lookups},
 };
@@ -708,4 +708,103 @@ fn an_edit_saves_its_flags_at_once_and_new_text_only_after_a_yes_to_what_was_sho
     yes["answers"] = json!({"Save this": "Yes"});
     assert_eq!(ask(&agile::COMMAND, yes)["done"], true);
     assert_eq!(epic(), json!(["Sign in", "Everyone gets in."]));
+}
+
+/// The open items' numbers, top first.
+fn order(test: &Test) -> Vec<i64> {
+    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let query = "SELECT id FROM backlog ORDER BY \"order\", id";
+    let mut query = database.prepare(query).unwrap();
+    let ids = query.query_map([], |row| row.get(0)).unwrap();
+    ids.map(Result::unwrap).collect()
+}
+
+/// A story as Claude drafts it.
+fn drafted(place: &str, title: &str) -> Value {
+    json!({"place": place, "title": title, "description": format!("About {title}."),
+        "acceptance_criteria": [format!("{title} works")]})
+}
+
+#[test]
+fn refines_an_item_and_saves_only_what_gets_a_yes_the_first_part_keeping_its_number_and_place() {
+    let test = Test::new();
+    let items = [("bug", "Reset links break"), ("story", "Slow page")];
+    test.epic(&test.project(), "Logins", &items);
+    let ask = |request: Value| test.panel(&next::COMMAND, request);
+    let item =
+        |id: usize| test.rows("title, description, type_id, epic_id", "backlog")[id - 1].clone();
+
+    let write = ask(json!({"typed": "1"}))["write"].clone();
+    assert_eq!(write["epic"], json!({"title": "Logins", "description": ""}));
+    assert_eq!(write["other_items"], json!(["Slow page"]));
+    assert_eq!(
+        write["drafts"],
+        json!([{"place": "item 1", "title": "Reset links break", "description": "",
+            "acceptance_criteria": []}])
+    );
+
+    let split = json!([
+        drafted("item 1", "Links last"),
+        drafted("item 1", "Links work once"),
+        drafted("item 1", "Links say why"),
+    ]);
+    let shown = ask(json!({"typed": "1", "drafts": split}));
+    assert_eq!(asked(&shown), ["Draft 1", "Draft 2", "Draft 3"]);
+    let first = question(&shown, "Draft 1");
+    assert_eq!(first["ask"], "Change item 1 to this?");
+    assert_eq!(first["title"], "Links last");
+    let text = first["reasons"].as_str().unwrap();
+    for part in [
+        "Reset links break",
+        "Links last",
+        "About Links last.",
+        "- Links last works",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+    assert_eq!(question(&shown, "Draft 2")["ask"], "Add this as a new bug?");
+    assert_eq!(item(1), json!(["Reset links break", "", 2, 1]));
+    assert_eq!(order(&test), [1, 2]);
+
+    let answers = json!({"Draft 1": "Yes", "Draft 2": "say for how long", "Draft 3": "Yes"});
+    let some =
+        ask(json!({"typed": "1", "drafts": split, "hash": shown["hash"], "answers": answers}));
+    assert_eq!(
+        some["saved"],
+        "Saved item 1: Links last\nSaved item 3: Links say why"
+    );
+    assert_eq!(some.get("done"), None);
+    assert_eq!(order(&test), [1, 3, 2]);
+    let mut back = drafted("before 3", "Links work once");
+    back["words"] = json!("say for how long");
+    assert_eq!(some["write"]["drafts"], json!([back]));
+
+    let redraft = json!([drafted("before 3", "Links work once, for a day")]);
+    let shown = ask(json!({"typed": "1", "drafts": redraft}));
+    let done = ask(
+        json!({"typed": "1", "drafts": redraft, "hash": shown["hash"],
+        "answers": {"Draft 1": "Yes"}}),
+    );
+    assert_eq!(done["done"], true);
+    assert_eq!(
+        done["saved"],
+        "Saved item 4: Links work once, for a day\nIt's ready, and it can't be built yet."
+    );
+    assert_eq!(order(&test), [1, 4, 3, 2]);
+    assert_eq!(
+        item(4),
+        json!([
+            "Links work once, for a day",
+            "About Links work once, for a day.",
+            2,
+            1
+        ])
+    );
+
+    // a yes to what was shown doesn't count for anything else
+    let other = json!([drafted("item 1", "Something else")]);
+    let again = ask(json!({"typed": "1", "drafts": other, "hash": shown["hash"],
+        "answers": {"Draft 1": "Yes"}}));
+    assert_eq!(asked(&again), ["Draft 1"]);
+    assert_eq!(item(1), json!(["Links last", "About Links last.", 2, 1]));
 }

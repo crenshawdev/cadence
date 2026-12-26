@@ -12,6 +12,9 @@ use crate::{
     },
 };
 
+/// The texts of an item Claude may write.
+pub const ITEM_TEXTS: [&str; 3] = ["title", "description", "acceptance_criteria"];
+
 /// The lines that say what changed, once the database has answered.
 pub type Lines = Box<dyn FnOnce(&Value) -> Vec<String>>;
 
@@ -62,11 +65,23 @@ pub fn not_edited(kind: &Kind, line: &str) -> &'static str {
     }
 }
 
-/// A field as Claude reads and writes it. An acceptance criterion is its text.
-fn text_of(value: &Value) -> Value {
-    match value.as_array() {
+/// A row's texts as Claude reads and writes them. An acceptance criterion is its text.
+pub fn texts_of(row: &Value, fields: &[&str]) -> Map<String, Value> {
+    let text_of = |value: &Value| match value.as_array() {
         Some(criteria) => criteria.iter().map(|one| one["text"].clone()).collect(),
         None => value.clone(),
+    };
+    fields
+        .iter()
+        .map(|&field| (field.to_owned(), text_of(&row[field])))
+        .collect()
+}
+
+/// Whether a text or a list holds anything.
+pub fn has_some(text: &Value) -> bool {
+    match text.as_array() {
+        Some(lines) => !lines.is_empty(),
+        None => text.as_str().is_some_and(|text| !text.trim().is_empty()),
     }
 }
 
@@ -92,7 +107,7 @@ fn label_of(field: &str) -> String {
 }
 
 /// The new text Claude wrote, once it's usable.
-fn read_text(text: &Text, fields: &[&str]) -> Result<Map<String, Value>, Refusal> {
+pub fn read_text(text: &Text, fields: &[&str]) -> Result<Map<String, Value>, Refusal> {
     let refuse = |detail: String| {
         let hint = "correct the new text, then try again";
         Refusal::new("bad-answers", detail, hint)
@@ -134,6 +149,93 @@ fn read_text(text: &Text, fields: &[&str]) -> Result<Map<String, Value>, Refusal
     Ok(next)
 }
 
+/// Each field's new text in full, with the old text above it where one is given.
+pub fn versions<'a>(
+    fields: impl Iterator<Item = (&'a str, Option<&'a Value>, &'a Value)>,
+) -> String {
+    fields
+        .map(|(field, old, new)| {
+            let (label, new) = (label_of(field), shown(new));
+            match old {
+                Some(old) => {
+                    let old = shown(old);
+                    format!("{label}, old:\n\n{old}\n\n{label}, new:\n\n{new}")
+                }
+                None => format!("{label}:\n\n{new}"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The question that shows new text. Only a yes saves it.
+pub fn approval(
+    name: impl Into<String>,
+    ask: impl Into<String>,
+    reasons: &str,
+    downside: &'static str,
+    versions: String,
+) -> Question {
+    Question {
+        choices: choices(&["Yes", "No"]),
+        reasons: Some(reasons.into()),
+        downside: Some(downside),
+        versions: Some(versions),
+        ..Question::new(name, ask)
+    }
+}
+
+/// What an answer to an approval says.
+pub enum Verdict<'a> {
+    Yes,
+    No,
+    /// What to change, in the user's own words.
+    Words(&'a str),
+}
+
+pub fn verdict(answer: &str) -> Verdict<'_> {
+    if answer.eq_ignore_ascii_case("yes") {
+        Verdict::Yes
+    } else if answer.eq_ignore_ascii_case("no") {
+        Verdict::No
+    } else {
+        Verdict::Words(answer)
+    }
+}
+
+/// Names everything that was shown, so an answer only counts for that.
+pub fn hash_of(shown: &Value) -> String {
+    let mut hasher = DefaultHasher::new();
+    shown.to_string().hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// What the database gets for these fields after a yes, and what was there when the user saw it.
+/// A row that isn't there yet is null.
+pub fn to_save(row: &Value, next: &Map<String, Value>, fields: &[&str]) -> (Value, Value) {
+    // a criterion that was met and keeps its words stays met
+    let is_met = |criterion: &Value| {
+        let old = row["acceptance_criteria"].as_array().into_iter().flatten();
+        old.into_iter()
+            .any(|old| old["text"] == *criterion && old["met"] == true)
+    };
+    let value_of = |value: &Value| match value.as_array() {
+        Some(criteria) => criteria
+            .iter()
+            .map(|criterion| json!({"text": criterion, "met": is_met(criterion)}))
+            .collect(),
+        None => value.clone(),
+    };
+    let pick = |from: &dyn Fn(&str) -> Value| -> Value {
+        let picked = fields.iter().map(|&field| (field.to_owned(), from(field)));
+        picked.collect::<Map<_, _>>().into()
+    };
+    (
+        pick(&|field| value_of(&next[field])),
+        pick(&|field| row[field].clone()),
+    )
+}
+
 pub fn edit(kind: &Kind, here: &Here, asked: Asked, id: &str, line: &str) -> Outcome<Round> {
     let row = open_one(rows(&asked.looked, kind.list), id, kind.kind)?;
     let title = row["title"].as_str().unwrap_or_default();
@@ -144,11 +246,7 @@ pub fn edit(kind: &Kind, here: &Here, asked: Asked, id: &str, line: &str) -> Out
         needs_claude: needs_text,
         ..Round::done()
     };
-    let now: Map<String, Value> = kind
-        .texts
-        .iter()
-        .map(|&field| (field.to_owned(), text_of(&row[field])))
-        .collect();
+    let now = texts_of(row, kind.texts);
     let save = |fields: Value, was: Value| {
         let request = json!({"kind": kind.kind, "id": as_number(id), "fields": fields, "was": was});
         here.change(database::edit, request)
@@ -202,70 +300,44 @@ pub fn edit(kind: &Kind, here: &Here, asked: Asked, id: &str, line: &str) -> Out
         return Ok(round);
     }
     // an answer only counts for the two versions it was given for
-    let versions: Vec<_> = fields
+    let of_each: Vec<_> = fields
         .iter()
         .map(|&field| (field, &now[field], &next[field]))
         .collect();
-    let mut hasher = DefaultHasher::new();
-    json!([kind.kind, id, versions])
-        .to_string()
-        .hash(&mut hasher);
-    let seen = format!("{:016x}", hasher.finish());
+    let seen = hash_of(&json!([kind.kind, id, of_each]));
     let answer = (asked.hash == seen)
         .then(|| given.get("Save this"))
         .flatten();
     let Some(_) = answer else {
-        let versions = versions
+        let of_each = of_each
             .iter()
-            .map(|(field, now, next)| {
-                let label = label_of(field);
-                let (now, next) = (shown(now), shown(next));
-                format!("{label}, old:\n\n{now}\n\n{label}, new:\n\n{next}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        round.questions = vec![Question {
-            choices: choices(&["Yes", "No"]),
-            reasons: Some("It's what you asked for, in Claude's words.".into()),
-            downside: Some("The old text is gone."),
-            versions: Some(versions),
-            ..Question::new("Save this", "Save this?")
-        }];
+            .map(|&(field, now, next)| (field, Some(now), next));
+        round.questions = vec![approval(
+            "Save this",
+            "Save this?",
+            "It's what you asked for, in Claude's words.",
+            "The old text is gone.",
+            versions(of_each),
+        )];
         round.is_done = false;
         round.told.insert("hash".into(), seen.into());
         return Ok(round);
     };
-    let answer = answered(given, "Save this");
-    if answer.eq_ignore_ascii_case("no") {
-        round.saved = vec![format!("The text of {name}, stays as it was")];
-        return Ok(round);
-    }
-    if !answer.eq_ignore_ascii_case("yes") {
-        round.is_done = false;
-        let write = json!({"words": answer, "now": now});
-        round.told.insert("write".into(), write);
-        return Ok(round);
+    match verdict(answered(given, "Save this")) {
+        Verdict::Yes => {}
+        Verdict::No => {
+            round.saved = vec![format!("The text of {name}, stays as it was")];
+            return Ok(round);
+        }
+        Verdict::Words(words) => {
+            round.is_done = false;
+            let write = json!({"words": words, "now": now});
+            round.told.insert("write".into(), write);
+            return Ok(round);
+        }
     }
 
-    // a criterion that was met and keeps its words stays met
-    let is_met = |criterion: &Value| {
-        let old = row["acceptance_criteria"].as_array().into_iter().flatten();
-        old.into_iter()
-            .any(|old| old["text"] == *criterion && old["met"] == true)
-    };
-    let value_of = |value: &Value| match value.as_array() {
-        Some(criteria) => criteria
-            .iter()
-            .map(|criterion| json!({"text": criterion, "met": is_met(criterion)}))
-            .collect(),
-        None => value.clone(),
-    };
-    let pick = |from: &dyn Fn(&str) -> Value| -> Value {
-        let picked = fields.iter().map(|&field| (field.to_owned(), from(field)));
-        picked.collect::<Map<_, _>>().into()
-    };
-    let new = pick(&|field| value_of(&next[field]));
-    let was = pick(&|field| row[field].clone());
+    let (new, was) = to_save(row, &next, &fields);
     if save(new, was)?["is_stale"] == true {
         let looked = here.look()?;
         return edit(kind, here, Asked { looked, ..asked }, id, line);

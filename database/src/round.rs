@@ -64,6 +64,8 @@ pub struct Request {
     pub answers: Option<Map<String, Value>>,
     #[serde(deserialize_with = "new_text")]
     pub text: Option<Text>,
+    #[serde(deserialize_with = "new_drafts")]
+    pub drafts: Option<Vec<Draft>>,
     pub hash: String,
     pub is_busy: bool,
 }
@@ -80,6 +82,12 @@ pub struct Text {
     pub acceptance_criteria: Option<Vec<String>>,
 }
 
+/// One story Claude drafted for /cad-next, and where it goes: `item 12`, `before 31` or `bottom`.
+pub struct Draft {
+    pub place: String,
+    pub text: Text,
+}
+
 fn some<'de, D: Deserializer<'de>, T: Deserialize<'de>>(given: D) -> Result<Option<T>, D::Error> {
     T::deserialize(given).map(Some)
 }
@@ -93,6 +101,18 @@ fn new_text<'de, D: Deserializer<'de>>(given: D) -> Result<Option<Text>, D::Erro
     from_object(Map::deserialize(given)?)
         .map(Some)
         .map_err(D::Error::custom)
+}
+
+fn new_drafts<'de, D: Deserializer<'de>>(given: D) -> Result<Option<Vec<Draft>>, D::Error> {
+    let read = |mut object: Map<String, Value>| {
+        let place = serde_json::from_value(object.remove("place").unwrap_or_default())?;
+        let text = from_object(object)?;
+        Ok(Draft { place, text })
+    };
+    let drafts = Vec::<Map<String, Value>>::deserialize(given)?;
+    let drafts = drafts.into_iter().map(read);
+    let drafts: serde_json::Result<_> = drafts.collect();
+    drafts.map(Some).map_err(D::Error::custom)
 }
 
 /// What a round gets from outside it, so a test can hand in its own.
@@ -191,6 +211,8 @@ pub struct Asked {
     pub looked: Value,
     /// The new text Claude wrote for an edit, and the hash that came with the question about it.
     pub text: Option<Text>,
+    /// The stories Claude drafted, with the same kind of hash.
+    pub drafts: Option<Vec<Draft>>,
     pub hash: String,
     /// A panel is open already, so a line that isn't finished by itself saves nothing.
     pub is_busy: bool,
@@ -198,7 +220,10 @@ pub struct Asked {
 
 #[derive(Serialize, Clone, Default)]
 pub struct Question {
-    pub name: &'static str,
+    pub name: String,
+    /// What the panel lists it under, in place of the name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub ask: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub choices: Option<Vec<String>>,
@@ -224,9 +249,9 @@ pub struct Question {
 }
 
 impl Question {
-    pub fn new(name: &'static str, ask: impl Into<String>) -> Self {
+    pub fn new(name: impl Into<String>, ask: impl Into<String>) -> Self {
         Self {
-            name,
+            name: name.into(),
             ask: ask.into(),
             ..Self::default()
         }
@@ -256,8 +281,8 @@ fn paragraphs<S: AsRef<str>>(all: impl IntoIterator<Item = S>) -> String {
 /// The questions without an answer that can be used.
 pub fn still_open(questions: Vec<Question>, answers: &Answers, doubts: &Doubts) -> Vec<Question> {
     let open = |question: Question| {
-        let Some(answer) = answers.get(question.name) else {
-            return Some(match doubts.get(question.name) {
+        let Some(answer) = answers.get(&question.name) else {
+            return Some(match doubts.get(question.name.as_str()) {
                 Some(doubt) => question.asked_again(doubt),
                 None => question,
             });
@@ -595,6 +620,8 @@ impl Round {
 pub struct Command {
     /// The names of the command's own questions.
     pub names: &'static [&'static [&'static str]],
+    /// Whether it also asks about drafts, as Draft 1, Draft 2 and so on.
+    pub takes_drafts: bool,
     /// What wasn't saved, when something goes wrong.
     pub unsaved: fn(&str, Option<&Value>) -> &'static str,
     pub round: fn(&Here, Asked) -> Outcome<Round>,
@@ -652,6 +679,7 @@ fn round(
         given,
         looked,
         text: request.text,
+        drafts: request.drafts,
         hash: request.hash,
         is_busy: request.is_busy,
     };
@@ -681,10 +709,12 @@ fn read_answers(answers: Map<String, Value>, command: &Command) -> Outcome<Answe
     let mut parts: Vec<String> = Vec::new();
     for (name, answer) in answers {
         let part = part_of(&name);
-        let is_own = command
-            .names
-            .iter()
-            .any(|some| some.contains(&name.as_str()));
+        let is_draft = command.takes_drafts && name.strip_prefix("Draft ").is_some_and(is_number);
+        let is_own = is_draft
+            || command
+                .names
+                .iter()
+                .any(|some| some.contains(&name.as_str()));
         if part.is_none() && !is_own && !SETUP_NAMES.contains(&name.as_str()) {
             let detail = format!("\"{name}\" isn't one of the questions");
             let hint = "give each answer under its question's name, then try again";
@@ -861,9 +891,9 @@ fn boxed(question: &Question) -> Vec<Value> {
         let (ask, header) = if of > 1 {
             let at = at + 1;
             let ask = format!("{} ({at} of {of})", question.ask);
-            (ask, part_name(question.name, at, of))
+            (ask, part_name(&question.name, at, of))
         } else {
-            (question.ask.clone(), question.name.to_owned())
+            (question.ask.clone(), question.name.clone())
         };
         let options: Vec<Value> = list
             .iter()

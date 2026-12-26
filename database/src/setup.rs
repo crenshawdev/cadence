@@ -438,14 +438,14 @@ fn open(here: &Here, settings: &Map<String, Value>, answers: &Answers, refused: 
         });
     }
     if let Some(who) = &who {
-        questions.extend(who_questions(who).filter(|question| can_ask(question.name, true)));
+        questions.extend(who_questions(who).filter(|question| can_ask(&question.name, true)));
     }
     if can_ask("Tests", is_unset("testing.write_tests")) {
         questions.push(tests_question());
     }
     let questions = questions
         .into_iter()
-        .map(|question| match refused.get(question.name) {
+        .map(|question| match refused.get(question.name.as_str()) {
             Some(why) => question.asked_again(why),
             None => question,
         })

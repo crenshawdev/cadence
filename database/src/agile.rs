@@ -15,6 +15,7 @@ use crate::{
 
 pub const COMMAND: Command = Command {
     names: &[&EPIC_NAMES, &EDIT_NAMES],
+    takes_drafts: false,
     unsaved,
     round,
 };
@@ -163,9 +164,9 @@ fn change(found: &Found, row: &Value, given: &Answers, looked: &Value) -> Change
     let mut with_date = answers.clone();
     with_date.insert("Catch-all".into(), "Yes".into());
     let mut possible = epic_questions(&with_date, &initiatives);
-    possible.retain(|question| asked.contains(&question.name));
+    possible.retain(|question| asked.contains(&question.name.as_str()));
     let questions = still_open(possible, &answers, &doubts);
-    let is_ready = |names: &[&str]| !questions.iter().any(|q| names.contains(&q.name));
+    let is_ready = |names: &[&str]| !questions.iter().any(|q| names.contains(&q.name.as_str()));
     let can_switch = has("--catch-all")
         && is_ready(&["Catch-all"])
         && (!is_catch_all || is_ready(&["Review date"]))

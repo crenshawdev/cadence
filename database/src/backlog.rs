@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     database,
-    edit::{Change, Kind, edit, not_edited, read_edit},
+    edit::{Change, ITEM_TEXTS, Kind, edit, not_edited, read_edit},
     round::{
         Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Flags, Found, Here, Outcome,
         Question, Refusal, Round, SETUP_NAMES, Setup, answered, as_number, choices, epic_lines,
@@ -16,6 +16,7 @@ use crate::{
 
 pub const COMMAND: Command = Command {
     names: &[&EPIC_NAMES, &["Item", "Type", "Epic", "Drop"], &EDIT_NAMES],
+    takes_drafts: false,
     unsaved,
     round,
 };
@@ -294,7 +295,7 @@ const ITEM: Kind = Kind {
     kind: "item",
     list: "items",
     flags: FLAGS,
-    texts: &["title", "description", "acceptance_criteria"],
+    texts: &ITEM_TEXTS,
     change,
 };
 

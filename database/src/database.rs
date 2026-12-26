@@ -131,6 +131,7 @@ fn open_rows(
             "SELECT json_object('id', b.id, 'title', b.title, 'description', b.description,
                'acceptance_criteria', json(b.acceptance_criteria), 'type', t.name,
                'epic', json_object('id', e.id, 'title', e.title),
+               'is_ready', json(iif(t.name = 'spike' OR json_array_length(b.acceptance_criteria) > 0, 'true', 'false')),
                'has_tasks', json(iif(EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id), 'true', 'false')))
              FROM backlog b JOIN epic e ON e.id = b.epic_id
              JOIN type t ON t.id = b.type_id JOIN state s ON s.id = b.state_id
@@ -248,6 +249,7 @@ fn find_or_make_initiative(
 }
 
 /// An item's epic is the number of an open one, or a new one saved with the item.
+/// `before` is the number of the one it goes in front of, or null for the bottom.
 pub fn add_item(transaction: &Transaction, request: &Value) -> Answer {
     let project_id = find_or_make_project(transaction, request)?;
     let item = &request["item"];
@@ -259,22 +261,53 @@ pub fn add_item(transaction: &Transaction, request: &Value) -> Answer {
         "INSERT INTO backlog (epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, last_looked_at)
          VALUES (?1, ?2, (SELECT id FROM state WHERE name = 'open'),
            (SELECT COALESCE(MAX(b.\"order\"), 0) + 1 FROM backlog b JOIN epic e ON e.id = b.epic_id WHERE e.project_id = ?3),
-           ?4, '', '[]', date('now', 'localtime'))",
+           ?4, ?5, ?6, date('now', 'localtime'))",
         (
             added["epic"].as_i64(),
             type_number(transaction, &item["type"])?,
             project_id,
             title_of(item).ok_or("an item needs a title")?,
+            item["description"].as_str().unwrap_or(""),
+            item.get("acceptance_criteria")
+                .map_or_else(|| "[]".to_owned(), Value::to_string),
         ),
     )?;
     added["item"] = transaction.last_insert_rowid().into();
-    // a bug goes to the top, everything else stays at the bottom
-    if item["type"] == "bug" {
-        let mut order = other_items(transaction, Some(project_id), &added["item"])?;
-        order.insert(0, added["item"].clone());
+    let mut order = other_items(transaction, Some(project_id), &added["item"])?;
+    // a place wins, then a bug goes to the top and everything else stays at the bottom
+    let at = match item.get("before") {
+        Some(before) => order.iter().position(|one| one == before),
+        None => (item["type"] == "bug").then_some(0),
+    };
+    if let Some(at) = at {
+        order.insert(at, added["item"].clone());
         renumber(transaction, &order)?;
     }
     Ok(added)
+}
+
+/// Save every draft one Done said yes to, whole or not at all. Each is an edit of an item, or
+/// holds a new `item` the way adding takes it. The numbers come back in the same order.
+pub fn save_drafts(transaction: &Transaction, request: &Value) -> Answer {
+    let mut drafts = request["drafts"].as_array().cloned().unwrap_or_default();
+    for draft in &mut drafts {
+        draft["places"] = request["places"].clone();
+        draft["new_project"] = request["new_project"].clone();
+    }
+    // the edit goes first, so a stale one stops everything before anything is written
+    for draft in drafts.iter().filter(|draft| draft.get("item").is_none()) {
+        if edit(transaction, draft)?["is_stale"] == true {
+            return Ok(json!({"is_stale": true}));
+        }
+    }
+    let mut items = Vec::new();
+    for draft in &drafts {
+        items.push(match draft.get("item") {
+            Some(_) => add_item(transaction, draft)?["item"].clone(),
+            None => draft["id"].clone(),
+        });
+    }
+    Ok(json!({"items": items}))
 }
 
 /// The open items of a project but this one, top first.

@@ -2,6 +2,7 @@ mod agile;
 mod backlog;
 mod database;
 mod edit;
+mod next;
 mod project;
 mod round;
 mod setup;
@@ -30,7 +31,8 @@ fn answer(command: &str, call: &str) -> Value {
     let command = match command {
         "cad-agile" => &agile::COMMAND,
         "cad-backlog" => &backlog::COMMAND,
-        _ => return round::usage("commands", &["cad-agile", "cad-backlog"]),
+        "cad-next" => &next::COMMAND,
+        _ => return round::usage("commands", &["cad-agile", "cad-backlog", "cad-next"]),
     };
     let (Some(home), Ok(folder)) = (env::home_dir(), env::current_dir()) else {
         let hint = "fix what the detail names, then try again";
