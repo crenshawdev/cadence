@@ -597,3 +597,36 @@ fn one_line_moves_an_item_or_says_why_it_changes_nothing() {
     refused(&test, "1 up a bit", "I can't read \"1 up a bit\"");
     assert_eq!(order(), [4, 2, 1, 3]);
 }
+
+#[test]
+fn drop_shows_the_title_and_deletes_only_after_a_yes_and_never_an_item_with_tasks() {
+    let test = Test::new();
+    filled(&test, &["Reset links expire too early", "Slow page"]);
+    let drop = |typed: &str, answers: Value| {
+        let request = json!({"typed": typed, "answers": answers});
+        test.panel(&backlog::COMMAND, request)
+    };
+    let left = || test.rows("id", "backlog");
+
+    let first = drop("drop 1", json!({}));
+    assert_eq!(
+        question(&first, "Drop")["ask"],
+        "Drop item 1, \"Reset links expire too early\"? This deletes it."
+    );
+    drop("drop 1", json!({"Drop": "No"}));
+    assert_eq!(left(), [json!([1]), json!([2])]);
+    drop("drop 1", json!({"Drop": "Yes"}));
+    assert_eq!(left(), [json!([2])]);
+
+    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let task = "INSERT INTO task (backlog_id, state_id, \"order\", description) VALUES (2, 1, 1, 'Measure it')";
+    database.execute(task, []).unwrap();
+    for answers in [json!({}), json!({"Drop": "Yes"})] {
+        let input = json!({"typed": "drop 2", "answers": answers}).to_string();
+        let answer = test.send(&test.project(), &backlog::COMMAND, "panel", &input);
+        assert_eq!(answer["reason"], "has-tasks");
+        let detail = answer["detail"].as_str().unwrap();
+        assert!(detail.contains("\"Slow page\", has tasks"), "{detail}");
+    }
+    assert_eq!(left(), [json!([2])]);
+}

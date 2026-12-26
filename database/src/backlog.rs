@@ -259,6 +259,42 @@ fn read_move<'a>(words: &[&'a str]) -> Option<(&'a str, To<'a>)> {
     is_number(id).then(|| (number(id), to))
 }
 
+// --- drop ---
+
+/// Show the title, and delete only after a yes.
+fn drop_item(here: &Here, id: &str, asked: &Asked) -> Outcome<Round> {
+    let items = &asked.looked["items"];
+    let item = open_one(rows(&asked.looked, "items"), id, "item")?;
+    let title = item["title"].as_str().unwrap_or_default();
+    let name = format!("item {id}, \"{title}\"");
+    if item["has_tasks"] == true {
+        let detail = format!("Item {id}, \"{title}\", has tasks, so it can't be dropped");
+        return Err(Refusal::new("has-tasks", detail, "drop another one").into());
+    }
+    let question = Question {
+        choices: choices(&["Yes", "No"]),
+        reasons: Some("You asked to drop it.".into()),
+        downside: Some("It can't be brought back."),
+        ..Question::new("Drop", format!("Drop {name}? This deletes it."))
+    };
+    let answers = asked.given.clone().unwrap_or_default();
+    let questions = still_open(vec![question], &answers, &Doubts::new());
+    let mut round = Round::done();
+    if !questions.is_empty() {
+        round.title = format!("Drop item {id}");
+        round.questions = questions;
+        round.is_done = false;
+    } else if answered(&answers, "Drop") == "No" {
+        round.saved = vec![format!("Item {id}, \"{title}\", stays in the backlog")];
+        round.items = Some(items.clone());
+    } else {
+        here.change(database::drop_item, json!({"id": as_number(id)}))?;
+        round.saved = vec![format!("Dropped {name}")];
+        round.items = Some(here.look()?["items"].clone());
+    }
+    Ok(round)
+}
+
 // --- the line ---
 
 const LINES: &str = "Nothing was changed. These lines work:
@@ -299,6 +335,11 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     }
     if let Some((id, to)) = read_move(&words) {
         return move_to(here, id, to, &asked.looked);
+    }
+    if let ["drop", id] = words[..]
+        && is_number(id)
+    {
+        return drop_item(here, number(id), &asked);
     }
     let detail = format!("I can't read \"{}\"", asked.typed);
     Err(Refusal::new("unreadable", detail, LINES).into())
