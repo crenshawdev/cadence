@@ -8,6 +8,7 @@ use crate::{
         Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Here, Outcome, Round, epic_lines,
         epic_of, epic_questions, still_open,
     },
+    setup::set_up,
 };
 
 pub const COMMAND: Command = Command {
@@ -22,6 +23,7 @@ fn unsaved(_typed: &str, _looked: Option<&Value>) -> &'static str {
 
 /// Every answer so far. A typed line is the title.
 fn add_epic(here: &Here, asked: Asked) -> Outcome<Round> {
+    let setup = set_up(here, &asked.looked, asked.given.as_ref())?;
     let mut answers = Answers::new();
     if !asked.typed.trim().is_empty() {
         answers.insert("Title".into(), asked.typed);
@@ -38,7 +40,8 @@ fn add_epic(here: &Here, asked: Asked) -> Outcome<Round> {
     );
     let mut round = Round {
         title: "Add an epic".into(),
-        is_done: questions.is_empty(),
+        is_done: setup.questions.is_empty() && questions.is_empty(),
+        setup,
         questions,
         ..Round::done()
     };

@@ -3,6 +3,7 @@ mod backlog;
 mod database;
 mod project;
 mod round;
+mod setup;
 
 #[cfg(test)]
 mod tests;
@@ -56,6 +57,7 @@ fn answer(command: &str, call: &str) -> Value {
     let outside = round::Outside {
         folder: &folder,
         cadence: &home.join(".claude/cadence"),
+        who: &project::who,
     };
     round::answer(&outside, command, call, io::stdin())
 }

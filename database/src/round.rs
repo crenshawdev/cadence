@@ -6,7 +6,10 @@ use rusqlite::{Connection, Transaction};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
 use serde_json::{Map, Value, json};
 
-use crate::{database, project};
+use crate::{
+    database,
+    project::{self, Who},
+};
 
 pub type Answers = BTreeMap<String, String>;
 
@@ -28,6 +31,15 @@ pub const EPIC_NAMES: [&str; 8] = [
     "New title",
     "New purpose",
 ];
+/// The setup questions, in the order their answers are saved.
+pub const SETUP_NAMES: [&str; 5] = [
+    "Code host",
+    "Forgejo address",
+    "Tests",
+    "Git name",
+    "Git email",
+];
+
 pub const EDIT_NAMES: [&str; 2] = ["Change", "Save this"];
 
 /// What comes in on standard input. Any name can be left out, but null isn't the same as leaving it out.
@@ -76,6 +88,8 @@ pub struct Outside<'a> {
     pub folder: &'a Path,
     /// Where the database is.
     pub cadence: &'a Path,
+    /// What git says about who commits in a folder.
+    pub who: &'a dyn Fn(&Path) -> Option<Who>,
 }
 
 /// The database, as this project sees it.
@@ -392,8 +406,30 @@ pub fn epic_lines(answers: &Answers, added: &Value, initiatives: &[Value]) -> Ve
 
 // --- one round ---
 
+/// What setup comes to in one round.
+pub struct Setup {
+    /// The command's own questions have an answer, so setup only asks again what it refused.
+    pub is_begun: bool,
+    pub questions: Vec<Question>,
+    pub missing: String,
+    pub saved: Vec<String>,
+}
+
+impl Default for Setup {
+    /// A round that leaves setup alone.
+    fn default() -> Self {
+        Self {
+            is_begun: true,
+            questions: Vec::new(),
+            missing: String::new(),
+            saved: Vec::new(),
+        }
+    }
+}
+
 /// What one round comes to.
 pub struct Round {
+    pub setup: Setup,
     pub title: String,
     pub questions: Vec<Question>,
     pub saved: Vec<String>,
@@ -408,6 +444,7 @@ impl Round {
     /// A round that asks nothing and has nothing left to do.
     pub fn done() -> Self {
         Self {
+            setup: Setup::default(),
             title: String::new(),
             questions: Vec::new(),
             saved: Vec::new(),
@@ -502,11 +539,11 @@ const AS_TYPED: [&str; 6] = [
 fn read_answers(answers: Map<String, Value>, command: &Command) -> Outcome<Answers> {
     let mut given = Answers::new();
     for (name, answer) in answers {
-        if !command
+        let is_own = command
             .names
             .iter()
-            .any(|some| some.contains(&name.as_str()))
-        {
+            .any(|some| some.contains(&name.as_str()));
+        if !is_own && !SETUP_NAMES.contains(&name.as_str()) {
             let detail = format!("\"{name}\" isn't one of the questions");
             let hint = "give each answer under its question's name, then try again";
             return Err(Refusal::new("bad-answers", detail, hint).into());
@@ -604,36 +641,50 @@ fn box_calls(asks: &[Question]) -> Vec<Value> {
         .collect()
 }
 
+/// Setup comes first, and once the command's own questions are under way they're asked together.
+fn asks(round: &Round) -> (&str, Vec<Question>) {
+    let setup = &round.setup;
+    if !setup.questions.is_empty() && !setup.is_begun {
+        return ("Set up this project", setup.questions.clone());
+    }
+    let all = setup.questions.iter().chain(&round.questions);
+    (&round.title, all.cloned().collect())
+}
+
 /// What each call gives back.
 fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
+    let (title, asks) = asks(&round);
+    let title = title.to_owned();
     let mut out = round.told;
     let text = out
         .get("text")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    let missing = round.setup.missing;
+    let saved: Vec<String> = round.setup.saved.into_iter().chain(round.saved).collect();
     out.insert("ok".into(), true.into());
-    out.insert("missing".into(), "".into());
-    out.insert("saved".into(), round.saved.join("\n").into());
+    out.insert("missing".into(), missing.clone().into());
+    out.insert("saved".into(), saved.join("\n").into());
     if round.is_done {
         out.insert("done".into(), true.into());
     }
-    let asks = &round.questions;
     match call {
         "panel" => {
-            let ask = (!asks.is_empty()).then(|| json!({"title": round.title, "questions": asks}));
+            let ask = (!asks.is_empty()).then(|| json!({"title": title, "questions": asks}));
             out.insert("ask".into(), json!(ask));
             out.insert("unsaved".into(), unsaved.into());
         }
         "box" => {
             let written = asks.iter().filter(|q| q.choices.is_none()).map(printed);
             let text = paragraphs([text].into_iter().chain(written));
-            out.insert("calls".into(), box_calls(asks).into());
+            out.insert("calls".into(), box_calls(&asks).into());
             out.insert("text".into(), text.into());
         }
         "print" => {
             out.remove("missing");
-            let text = paragraphs([text].into_iter().chain(asks.iter().map(printed)));
+            let all = round.setup.questions.iter().chain(&round.questions);
+            let text = paragraphs([missing, text].into_iter().chain(all.map(printed)));
             out.insert("text".into(), text.into());
         }
         _ => {
@@ -644,7 +695,7 @@ fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
                     "questions"
                 };
                 out.insert("needs".into(), needs.into());
-                out.insert("title".into(), round.title.into());
+                out.insert("title".into(), title.into());
                 out.insert("unsaved".into(), unsaved.into());
             }
             if let Some(items) = round.items {

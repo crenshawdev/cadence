@@ -53,6 +53,47 @@ pub fn said(output: Option<Output>) -> Option<String> {
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// This repository's address, or nothing.
+pub fn address(folder: &Path) -> String {
+    said(git(folder, &["remote", "get-url", "origin"])).unwrap_or_default()
+}
+
+/// What git says when it can't tell who commits here.
+pub struct Who {
+    pub problem: String,
+    /// Which of name and email nothing sets.
+    pub missing: Vec<&'static str>,
+}
+
+/// None when git can say, or there's no repository to commit in.
+pub fn who(folder: &Path) -> Option<Who> {
+    said(git(folder, &["rev-parse", "--git-dir"]))?;
+    let failed = ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]
+        .map(|who| git(folder, &["var", who]))
+        .into_iter()
+        .flatten()
+        .find(|run| !run.status.success())?;
+    let printed = String::from_utf8_lossy(&failed.stderr);
+    let problem = printed
+        .lines()
+        .find(|line| line.starts_with("fatal:"))
+        .unwrap_or_else(|| printed.trim());
+    let is_set =
+        |key: String| said(git(folder, &["config", &key])).is_some_and(|set| !set.is_empty());
+    let is_missing = |what: &&str| {
+        ["author", "committer"].iter().any(|who| {
+            let variable = format!("GIT_{who}_{what}").to_uppercase();
+            std::env::var_os(variable).is_none_or(|set| set.is_empty())
+                && !is_set(format!("{who}.{what}"))
+                && !is_set(format!("user.{what}"))
+        })
+    };
+    Some(Who {
+        problem: problem.to_owned(),
+        missing: ["name", "email"].into_iter().filter(is_missing).collect(),
+    })
+}
+
 /// The variables that would aim git at some other repository.
 fn local_variables() -> Vec<String> {
     said(git(Path::new("."), &["rev-parse", "--local-env-vars"])).map_or_else(
@@ -133,6 +174,21 @@ pub struct Origin {
     pub port: Option<String>,
     /// owner/name, when there are both.
     pub slug: Option<String>,
+}
+
+impl Origin {
+    /// github or gitlab, when the host says so and there's an owner and a name.
+    pub fn forge(&self) -> Option<&'static str> {
+        let host = self.host.as_deref()?;
+        self.slug.as_ref()?;
+        [("github.com", "github"), ("gitlab.com", "gitlab")]
+            .into_iter()
+            .find(|(home, _)| {
+                let under = host.strip_suffix(home);
+                under.is_some_and(|under| under.is_empty() || under.ends_with('.'))
+            })
+            .map(|(_, forge)| forge)
+    }
 }
 
 /// Read https://host[:port]/owner/name and the user@host:owner/name form.

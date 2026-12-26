@@ -9,11 +9,17 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::{agile, backlog, database, project, round};
+use crate::{
+    agile, backlog, database,
+    project::{self, Who},
+    round,
+};
 
 /// A test's own folders: a project to type in, and a database beside it.
 struct Test {
     base: PathBuf,
+    /// What git says about who commits.
+    who: fn(&Path) -> Option<Who>,
 }
 
 impl Test {
@@ -28,6 +34,7 @@ impl Test {
         fs::create_dir_all(base.join("project")).unwrap();
         Self {
             base: dunce::canonicalize(base).unwrap(),
+            who: |_| None,
         }
     }
 
@@ -49,13 +56,18 @@ impl Test {
         let outside = round::Outside {
             folder,
             cadence: &cadence,
+            who: &self.who,
         };
         round::answer(&outside, command, call, input.as_bytes())
     }
 
     /// A panel call typed in the project, which has to work.
     fn panel(&self, command: &round::Command, request: Value) -> Value {
-        let answer = self.send(&self.project(), command, "panel", &request.to_string());
+        self.panel_in(&self.project(), command, request)
+    }
+
+    fn panel_in(&self, folder: &Path, command: &round::Command, request: Value) -> Value {
+        let answer = self.send(folder, command, "panel", &request.to_string());
         assert_eq!(answer["ok"], true, "{answer}");
         answer
     }
@@ -101,6 +113,16 @@ impl Test {
 impl Drop for Test {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+/// Make the folder a repository, with an address when one is given.
+fn repository(folder: &Path, address: Option<&str>) {
+    fs::create_dir_all(folder).unwrap();
+    let git = |args: &[&str]| assert!(project::git(folder, args).unwrap().status.success());
+    git(&["init", "-q"]);
+    if let Some(address) = address {
+        git(&["remote", "add", "origin", address]);
     }
 }
 
@@ -225,4 +247,93 @@ fn a_catch_all_epic_asks_for_its_date_and_one_that_does_not_exist_saves_nothing(
     );
     assert!(test.rows("title", "epic").is_empty());
     assert!(test.rows("title", "initiative").is_empty());
+}
+
+const APP: &str = "https://git.example.com/team/app.git";
+
+/// What setup still asks, out of everything the first round of an epic asks.
+fn setup_asked(answer: &Value) -> Vec<String> {
+    let epic = ["Title", "Description", "Catch-all", "Initiative"];
+    let mut asked = asked(answer);
+    asked.retain(|name| !epic.contains(&name.as_str()));
+    asked
+}
+
+#[test]
+fn the_first_look_asks_the_setup_questions_and_no_folder_or_clone_asks_them_again() {
+    let test = Test::new();
+    repository(&test.project(), Some(APP));
+    let first = test.panel(&agile::COMMAND, json!({}));
+    assert_eq!(first["ask"]["title"], "Set up this project");
+    assert_eq!(asked(&first), ["Code host", "Tests"]);
+
+    let answers =
+        json!({"Code host": "Forgejo", "Forgejo address": "git.example.com", "Tests": "Yes"});
+    let answered = test.panel(&agile::COMMAND, json!({"answers": answers}));
+    assert_eq!(
+        answered["saved"],
+        "Saved Code host: Forgejo\nSaved Forgejo address: git.example.com\nSaved Tests: Yes"
+    );
+
+    let below = test.project().join("src/deep");
+    fs::create_dir_all(&below).unwrap();
+    let clone = test.base.join("clone");
+    repository(&clone, Some("git@git.example.com:team/app.git"));
+    for folder in [below, clone] {
+        let again = test.panel_in(&folder, &agile::COMMAND, json!({}));
+        assert!(setup_asked(&again).is_empty(), "{again}");
+    }
+}
+
+#[test]
+fn a_github_address_is_saved_without_a_question_and_any_other_is_asked_about() {
+    let test = Test::new();
+    repository(&test.project(), Some("git@github.com:team/app.git"));
+    let first = test.panel(&agile::COMMAND, json!({}));
+    assert!(!asked(&first).contains(&"Code host".to_owned()));
+    test.panel(&agile::COMMAND, json!({"answers": {}}));
+    let settings = test.rows("json(settings)", "project");
+    assert_eq!(settings[0][0]["git.forge_provider"], "github");
+    assert_eq!(settings[0][0]["git.forge_repo"], "team/app");
+
+    let other = test.base.join("other");
+    repository(&other, Some("https://git.example.com/team/other.git"));
+    let first = test.panel_in(&other, &agile::COMMAND, json!({}));
+    assert!(asked(&first).contains(&"Code host".to_owned()));
+    test.panel_in(
+        &other,
+        &agile::COMMAND,
+        json!({"answers": {"Code host": "None"}}),
+    );
+    let settings = test.rows("json(settings)", "project");
+    assert_eq!(settings[1][0]["git.forge_provider"], "none");
+    let again = test.panel_in(&other, &agile::COMMAND, json!({}));
+    assert!(!asked(&again).contains(&"Code host".to_owned()));
+}
+
+#[test]
+fn when_git_cannot_say_who_commits_its_reason_comes_with_the_question() {
+    let mut test = Test::new();
+    test.who = |_| {
+        Some(Who {
+            problem: "fatal: no email was given".into(),
+            missing: vec!["name", "email"],
+        })
+    };
+    let inside = test.panel(&agile::COMMAND, json!({}));
+    for name in ["Git name", "Git email"] {
+        assert_eq!(
+            question(&inside, name)["reasons"],
+            "Git can't say who commits here: `fatal: no email was given`"
+        );
+    }
+
+    // the real look at git, in a folder that's no repository
+    test.who = project::who;
+    let plain = test.panel(&agile::COMMAND, json!({}));
+    let asked = asked(&plain);
+    assert!(
+        !asked.iter().any(|name| name.starts_with("Git ")),
+        "{asked:?}"
+    );
 }
