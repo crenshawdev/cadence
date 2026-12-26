@@ -967,8 +967,16 @@ fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
     }
     match call {
         "panel" => {
+            // closing the panel would lose drafted text too, so it has to hear of it
+            let drafted = asks.iter().any(|question| question.versions.is_some());
             let shown: Vec<Question> = asks.into_iter().map(with_versions).collect();
-            let ask = (!shown.is_empty()).then(|| json!({"title": title, "questions": shown}));
+            let ask = (!shown.is_empty()).then(|| {
+                let mut ask = json!({"title": title, "questions": shown, "unsaved": unsaved});
+                if drafted {
+                    ask["drafted"] = true.into();
+                }
+                ask
+            });
             out.insert("ask".into(), json!(ask));
             out.insert("unsaved".into(), unsaved.into());
         }

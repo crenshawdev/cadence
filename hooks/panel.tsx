@@ -17,6 +17,10 @@ const current = atom({ plugin: 'cadence', key: 'current' } as const, 0)
 const typing = atom({ plugin: 'cadence', key: 'typing' } as const, false)
 const saved = atom({ plugin: 'cadence', key: 'saved' } as const, false)
 const missing = atom({ plugin: 'cadence', key: 'missing' } as const, false)
+// What closing would lose, while the panel asks about it.
+const leaving = atom({ plugin: 'cadence', key: 'leaving' } as const, '')
+// What's in the text box and not saved.
+const unsent = atom({ plugin: 'cadence', key: 'unsent' } as const, '')
 const board = atom({ plugin: 'cadence', key: 'board' } as const, { items: [], epics: [], canStart: false, count: 0, said: '', isRefused: false })
 const wheel = atom({ plugin: 'cadence', key: 'wheel' } as const, 0)
 
@@ -40,6 +44,9 @@ const inPanel = ({ name }: Run) =>
   'The questions of /' + name + ' are open in the panel, and the user answers them there. Don\'t start /' + name + ', ask its questions or save anything for it.'
 
 const dropped = ({ unsaved }: Run) => 'The panel was closed, so ' + unsaved + '.'
+
+const closedUnsaved = (unsaved: string) =>
+  'The panel was closed, so ' + unsaved + '. Nothing from it was saved. Stop here: don\'t ask again or call the program.'
 
 const BUSY = 'The panel is open with questions. Finish them or close it, then type this again. Nothing on this line was saved.'
 
@@ -71,11 +78,9 @@ const tallest = (all: Asking, columns: number) =>
       // Marks and notes join these texts, so they get three quarters of each line.
       .reduce((sum, part) => sum + height(part, Math.floor(columns * 0.75)) + 1, all.questions.length)))
 
-// closeOnEscape closes from the chat box too, so a run of ours goes without and closes in ui.key.
-const escape = () => (ours ? {} : { closeOnEscape: true as const })
-
 // Every open sets all of this again, so coming back from the prompt has to pass the same.
-const pane = (all: Asking) => ({ id: PANE, title: all.title, focus: true, ...escape(), rows: tallest(all, 80) } as const)
+// The engine doesn't get to close it on Escape, because that has to ask first when there's something to lose.
+const pane = (all: Asking) => ({ id: PANE, title: all.title, focus: true, rows: tallest(all, 80) } as const)
 
 const unanswered = (title: string, questions: Asked[]): Asking => ({
   title,
@@ -97,6 +102,7 @@ async function focus($: EngineInterface, key: string): Promise<void> {
 async function change($: EngineInterface, index: number, next: Partial<Question>): Promise<void> {
   await update($, asking, all => all && { ...all, questions: all.questions.map((q, i) => (i === index ? { ...q, ...next } : q)) })
   latest = await read($, asking)
+  await update($, leaving, () => '')
 }
 
 async function save($: EngineInterface, index: number, text: string): Promise<void> {
@@ -105,6 +111,7 @@ async function save($: EngineInterface, index: number, text: string): Promise<vo
   await update($, missing, () => isMissing)
   if (isMissing) return
   await change($, index, { status: 'done', answer: text.trim() })
+  await update($, unsent, () => '')
   await update($, typing, () => false)
   await update($, saved, () => true)
   await focus($, 'next')
@@ -123,6 +130,8 @@ async function show($: EngineInterface, index: number): Promise<void> {
   await update($, typing, () => q?.choices.length === 0 && q.status === 'open')
   await update($, saved, () => false)
   await update($, missing, () => false)
+  await update($, leaving, () => '')
+  await update($, unsent, () => '')
   await update($, current, () => index)
 }
 
@@ -303,6 +312,42 @@ async function openBoard($: EngineInterface, reply: Reply, canStart: boolean): P
   return opened.isPlaced
 }
 
+// What closing the panel would throw away, in words, and '' when that's nothing.
+async function atStake($: EngineInterface): Promise<string> {
+  const all = await read($, asking)
+  if (!all) return ''
+  const text = (await read($, unsent)).trim()
+  const answer = all.questions[await read($, current)]?.answer
+  // Claude's own questions hand over what's answered, so there only what isn't saved gets lost.
+  const isProgram = Boolean(ours || all.unsaved)
+  const lost = [
+    all.drafted && 'the drafted text',
+    isProgram && all.questions.some(q => q.status === 'done') && 'your answers',
+    all.questions.some(q => q.several && q.status === 'open' && q.picks.length > 0) && 'your ticks',
+    text !== '' && text !== answer && 'what you typed',
+  ].filter(Boolean)
+  return lost.length < 2 ? String(lost[0] ?? '') : lost.slice(0, -1).join(', ') + ' and ' + lost.at(-1)
+}
+
+// Escape and the ✕ both ask here first. False when there's nothing to lose.
+async function askFirst($: EngineInterface): Promise<boolean> {
+  const lost = await atStake($)
+  const all = await read($, asking)
+  if (!lost || !all) return false
+  await update($, leaving, () => lost)
+  // this gives the panel the keyboard again, which the ✕ and the chat had taken
+  await $.ui.open(pane(all))
+  return true
+}
+
+async function dismiss($: EngineInterface): Promise<void> {
+  await update($, leaving, () => '')
+  const run = ours
+  ours = null
+  await $.ui.close({ id: PANE })
+  if (run) $.ui.log(dropped(run))
+}
+
 async function talk($: EngineInterface, run: Run, q: Question): Promise<void> {
   run.talk = [
     'They want to talk about this one:',
@@ -325,6 +370,8 @@ export const register: Register = on => {
           required: ['title', 'questions'],
           properties: {
             title: { type: 'string' },
+            unsaved: { type: 'string', description: 'Only from the program: what closing leaves unsaved' },
+            drafted: { type: 'boolean', description: 'Only from the program: the questions hold drafted text' },
             questions: {
               type: 'array', minItems: 1,
               items: {
@@ -356,10 +403,10 @@ export const register: Register = on => {
     if (ours) return { result: notOpened('It is open with the questions of /' + ours.name + '.') }
     if (await isOpen($, BOARD)) return { result: notOpened('The backlog is open in a full window.') }
     if (await isOpen($)) return { deny: 'The panel is open with something else. Wait until it is closed, then ask again.' }
-    const input = e as unknown as { title: string; questions: Asked[] }
+    const input = e as unknown as { title: string; questions: Asked[]; unsaved?: string; drafted?: boolean }
     const bad = input.questions.find(problem)
     if (bad) return { deny: '"' + bad.ask + '" ' + problem(bad) + '. Fix it and ask again.' }
-    const all = unanswered(input.title, input.questions)
+    const all = { ...unanswered(input.title, input.questions), unsaved: input.unsaved, drafted: input.drafted }
     if (isRemote) return { result: 'The user is on their phone and has not seen the questions. Ask them ' + BOX }
     await update($, asking, () => all)
     latest = all
@@ -374,6 +421,9 @@ export const register: Register = on => {
     const closed = await $.ui.open({ ...pane(all), wait: true })
     const lines = latest.questions.map(q => '- ' + q.ask + '\n  ' + (q.status === 'done' ? 'Answer: ' + (q.answer || 'left empty') : 'Not answered.'))
     const talk = closed.isPlaced && typeof closed.value === 'number' ? all.questions[closed.value] : undefined
+    // The program's questions closed any other way than these end the run, and no answer goes over.
+    if (all.unsaved && !talk && !(closed.isPlaced && (closed.value === 'done' || closed.value === 'phone')))
+      return { result: closedUnsaved(all.unsaved) }
     const ending = closed.isPlaced && closed.value === 'phone'
       ? 'The user sent a message from their phone, so the panel closed. Read the message first, then ask what is not answered ' + BOX
       : talk
@@ -418,8 +468,11 @@ export const register: Register = on => {
   }
 
   on('ui.close', { id: PANE }, async ($, e, next) => {
-    if (!ours || e.origin.kind !== 'person') return next(e)
-    if (ours.isRunning) return { value: undefined }
+    if (e.origin.kind !== 'person') return next(e)
+    if (ours?.isRunning) return { value: undefined }
+    // answering without next keeps the panel open
+    if (await askFirst($)) return { value: undefined }
+    if (!ours) return next(e)
     const run = ours
     ours = null
     const closed = await next(e)
@@ -461,12 +514,15 @@ export const register: Register = on => {
 
   // Left would leave the conversation for the session list, so the panel keeps every key it has no use for.
   on('ui.key', { requestId: PANE }, async ($, e, next) => {
-    if (ours && e.key === 'escape') {
-      if (ours.isRunning) return {}
-      const run = ours
-      ours = null
-      await $.ui.close({ id: PANE })
-      $.ui.log(dropped(run))
+    if (ours?.isRunning && e.key === 'escape') return {}
+    // while it asks, every key is the answer, so the text box keeps what's in it
+    if ((await read($, leaving)) && !e.ctrl && !e.meta) {
+      if (e.key === 'y') await dismiss($)
+      else await update($, leaving, () => '')
+      return {}
+    }
+    if (e.key === 'escape') {
+      if (!(await askFirst($))) await dismiss($)
       return {}
     }
     const isTyping = await read($, typing)
@@ -492,6 +548,11 @@ export const register: Register = on => {
     await $.ui.open(pane(all))
     return {}
   })
+
+  // While Claude waits for the panel, this Escape would stop it and take the panel along.
+  on('ui.key', { component: 'Prompt', key: 'escape' }, async ($, e, next) =>
+    !ours && (await isOpen($)) && (await askFirst($)) ? {} : next(e),
+  )
 
   on('ui.message', { element: BOARD }, async ($, e) => {
     // The hook has ten seconds, and the program can take longer.
@@ -529,6 +590,7 @@ export const register: Register = on => {
     const isTyping = await read($, typing)
     const isSaved = await read($, saved)
     const isMissing = await read($, missing)
+    const lost = await read($, leaving)
     const question = all?.questions[index]
     if (!all || !question) return <Text dimColor>Loading the questions…</Text>
 
@@ -608,6 +670,7 @@ export const register: Register = on => {
               value={isOwn ? question.answer : undefined}
               submitLabel="save"
               autoFocus
+              onInput={text => update($, unsent, () => text)}
               onSubmit={text => save($, index, text)}
             />
             {isMissing && <Text color="error">✗ Not saved: this one needs an answer</Text>}
@@ -625,7 +688,7 @@ export const register: Register = on => {
                 onPress={async () => {
                   if (question.several && isAnswered) await change($, index, { status: 'done', answer: question.picks.join('; ') })
                   if (isLast && ours) return void round($, ours)
-                  if (isLast) return $.ui.close({ id: PANE })
+                  if (isLast) return $.ui.close({ id: PANE, value: 'done' })
                   const after = all.questions.findIndex((q, i) => i > index && q.status === 'open')
                   return go($, after >= 0 ? after : isAnswered ? all.questions.findIndex((q, i) => i !== index && q.status === 'open') : (index + 1) % total)
                 }}
@@ -637,7 +700,9 @@ export const register: Register = on => {
         )}
 
         {(!isShort || isTitled) && total > 1 && steps}
-        {e.props.isFocused ? (
+        {lost !== '' ? (
+          <Text color="warning">Close and lose {lost}? y closes it, any other key keeps it open.</Text>
+        ) : e.props.isFocused ? (
           <Text dimColor>↑↓ move   Enter {isTyping ? 'save' : question.several ? 'tick' : 'choose'}   {total > 1 && !isTyping ? '← → other questions   ' : ''}Esc close</Text>
         ) : (
           <Text color="warning">You're typing in the chat. Press → in an empty prompt to come back here.</Text>
