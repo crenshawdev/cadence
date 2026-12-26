@@ -123,7 +123,9 @@ fn open_rows(
         "epic" => {
             "SELECT json_object('id', e.id, 'title', e.title, 'description', e.description,
                'initiative', e.initiative_id, 'catch_all', json(iif(e.catch_all, 'true', 'false')),
-               'review_date', e.review_date, 'last_looked_at', e.last_looked_at)
+               'review_date', e.review_date, 'last_looked_at', e.last_looked_at,
+               'has_stories', json(iif(EXISTS (SELECT 1 FROM backlog b JOIN type t ON t.id = b.type_id
+                 WHERE b.epic_id = e.id AND t.name = 'story'), 'true', 'false')))
              FROM epic e JOIN state s ON s.id = e.state_id
              WHERE e.project_id = ?1 AND s.name = 'open' ORDER BY e.id"
         }

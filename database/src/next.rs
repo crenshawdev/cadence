@@ -30,7 +30,8 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     let typed = asked.typed.clone();
     let words: Vec<&str> = typed.split_whitespace().collect();
     match words[..] {
-        [id] if is_number(id) => refine(here, asked, number(id)),
+        [id] if is_number(id) => refine(here, asked, Pick::Item(number(id))),
+        ["epic", id] if is_number(id) => refine(here, asked, Pick::Epic(number(id))),
         _ => {
             let detail = format!("I can't read \"{typed}\"");
             Err(Refusal::new("unreadable", detail, LINES).into())
@@ -38,36 +39,60 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     }
 }
 
-/// Get an item ready: have Claude draft it, then save what gets a yes.
-fn refine(here: &Here, asked: Asked, id: &str) -> Outcome<Round> {
+/// What was picked, by its number.
+#[derive(Clone, Copy)]
+enum Pick<'a> {
+    Item(&'a str),
+    /// One with no stories yet.
+    Epic(&'a str),
+}
+
+/// Get what was picked ready: have Claude draft it, then save what gets a yes.
+fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
     let looked = &asked.looked;
-    let item = open_one(rows(looked, "items"), id, "item")?;
-    let epic_id = item["epic"]["id"].to_string();
-    let epic = with_number(rows(looked, "epics"), &epic_id).unwrap_or(&item["epic"]);
-    let round = Round {
-        title: format!("Refine item {id}"),
+    let epics = rows(looked, "epics");
+    let (title, item, epic) = match pick {
+        Pick::Item(id) => {
+            let item = open_one(rows(looked, "items"), id, "item")?;
+            let epic = with_number(epics, &item["epic"]["id"].to_string());
+            let title = format!("Refine item {id}");
+            (title, Some(item), epic.unwrap_or(&item["epic"]))
+        }
+        Pick::Epic(id) => {
+            let title = format!("Break up epic {id}");
+            (title, None, open_one(epics, id, "epic")?)
+        }
+    };
+    let mut round = Round {
+        title,
         is_done: false,
         needs_claude: true,
         ..Round::done()
     };
+    let now = item.map(|item| texts_of(item, &ITEM_TEXTS));
+    // drafts that come in are about what was picked, even when it has changed since
     let Some(sent) = &asked.drafts else {
-        if item["is_ready"] == true {
-            let detail = format!("item {id} is ready already");
+        if item.is_some_and(|item| item["is_ready"] == true) {
+            let detail = round.title.replace("Refine ", "") + " is ready already";
             return Err(Refusal::new("ready", detail, "pick one that isn't").into());
         }
-        let mut draft = texts_of(item, &ITEM_TEXTS);
-        draft.insert("place".into(), format!("item {id}").into());
-        return Ok(write(round, looked, epic, Some(item), vec![draft.into()]));
+        let draft = match (item, now) {
+            (Some(item), Some(mut now)) => {
+                now.insert("place".into(), own_place(item).into());
+                now.into()
+            }
+            _ => json!({"place": "bottom"}),
+        };
+        return Ok(write(round, looked, epic, item, vec![draft]));
     };
 
     let drafts = read_drafts(sent, item, rows(looked, "items"))?;
-    let now = texts_of(item, &ITEM_TEXTS);
     let listed: Vec<_> = sent
         .iter()
         .zip(&drafts)
         .map(|(sent, draft)| (&sent.place, &draft.next))
         .collect();
-    let seen = hash_of(&json!([id, listed, now]));
+    let seen = hash_of(&json!([round.title, listed, now]));
     let none = Answers::new();
     // an answer only counts for the list it was given for
     let given = asked.given.as_ref().filter(|_| asked.hash == seen);
@@ -84,7 +109,6 @@ fn refine(here: &Here, asked: Asked, id: &str) -> Outcome<Round> {
         .filter(|(_, (_, answer))| answer.is_none())
         .map(|(at, (draft, _))| draft_question(at, draft, item))
         .collect();
-    let mut round = round;
     if !open.is_empty() {
         round.questions = open;
         round.told.insert("hash".into(), seen.into());
@@ -103,7 +127,7 @@ fn refine(here: &Here, asked: Asked, id: &str) -> Outcome<Round> {
         let answer = here.change(database::save_drafts, json!({"drafts": yes}))?;
         if answer["is_stale"] == true {
             let looked = here.look()?;
-            return refine(here, Asked { looked, ..asked }, id);
+            return refine(here, Asked { looked, ..asked }, pick);
         }
         saved = answer["items"].as_array().cloned().unwrap_or_default();
     }
@@ -134,17 +158,19 @@ fn refine(here: &Here, asked: Asked, id: &str) -> Outcome<Round> {
             back.insert("words".into(), (*words).into());
             // a new one stays in front of whatever was saved after it
             let after = numbered[at + 1..].iter().flatten().next();
-            let before = draft
-                .before
-                .as_ref()
-                .map(|before| after.map_or(before, |&id| id));
-            back.insert("place".into(), place_of(before, item).into());
+            let place = match (&draft.before, item) {
+                (None, Some(item)) => own_place(item),
+                (before, _) => {
+                    place_before(after.copied().or(before.as_ref()).unwrap_or(&Value::Null))
+                }
+            };
+            back.insert("place".into(), place.into());
             Some(back.into())
         })
         .collect();
     if !again.is_empty() {
         let looked = here.look()?;
-        return Ok(write(round, &looked, epic, Some(item), again));
+        return Ok(write(round, &looked, epic, item, again));
     }
     let closing = match saved.len() {
         0 => "Nothing was saved.",
@@ -189,27 +215,42 @@ struct Checked {
     before: Option<Value>,
 }
 
-fn place_of(before: Option<&Value>, item: &Value) -> String {
-    match before {
-        None => format!("item {}", item["id"]),
-        Some(Value::Null) => "bottom".to_owned(),
-        Some(before) => format!("before {before}"),
+impl Checked {
+    /// The item this one changes, and None for a new one.
+    fn row<'a>(&self, item: Option<&'a Value>) -> Option<&'a Value> {
+        item.filter(|_| self.before.is_none())
+    }
+}
+
+fn own_place(item: &Value) -> String {
+    format!("item {}", item["id"])
+}
+
+fn place_before(before: &Value) -> String {
+    if before.is_null() {
+        "bottom".to_owned()
+    } else {
+        format!("before {before}")
     }
 }
 
 /// Check each draft's text and place. The first one for the item is the item, and the rest of them follow it.
-fn read_drafts(sent: &[Draft], item: &Value, items: &[Value]) -> Result<Vec<Checked>, Refusal> {
+fn read_drafts(
+    sent: &[Draft],
+    item: Option<&Value>,
+    items: &[Value],
+) -> Result<Vec<Checked>, Refusal> {
     let refuse =
         |detail: String| Refusal::new("bad-answers", detail, "correct the drafts, then try again");
     if sent.is_empty() {
         return Err(refuse("there are no drafts".to_owned()));
     }
-    let below = items
-        .iter()
-        .skip_while(|one| one["id"] != item["id"])
-        .nth(1)
-        .map_or(Value::Null, |one| one["id"].clone());
-    let own = place_of(None, item);
+    let below = item.and_then(|item| {
+        let mut from_it = items.iter().skip_while(|one| one["id"] != item["id"]);
+        from_it.nth(1)
+    });
+    let below = below.map_or(Value::Null, |one| one["id"].clone());
+    let own = item.map(own_place);
     let mut is_taken = false;
     sent.iter()
         .map(|draft| {
@@ -222,7 +263,7 @@ fn read_drafts(sent: &[Draft], item: &Value, items: &[Value]) -> Result<Vec<Chec
                 return Err(refuse(detail.to_owned()));
             }
             let place = draft.place.as_str();
-            let before = if place == own {
+            let before = if own.as_deref() == Some(place) {
                 let is_new = std::mem::replace(&mut is_taken, true);
                 is_new.then(|| below.clone())
             } else if place == "bottom" {
@@ -240,23 +281,22 @@ fn read_drafts(sent: &[Draft], item: &Value, items: &[Value]) -> Result<Vec<Chec
 }
 
 /// The whole story, under what saving it would do.
-fn draft_question(at: usize, draft: &Checked, item: &Value) -> Question {
-    let now = texts_of(item, &ITEM_TEXTS);
-    let is_item = draft.before.is_none();
+fn draft_question(at: usize, draft: &Checked, item: Option<&Value>) -> Question {
+    let row = draft.row(item);
+    let now = row.map(|row| texts_of(row, &ITEM_TEXTS));
     let fields = ITEM_TEXTS.iter().map(|&field| {
         let new = &draft.next[field];
-        let old = is_item.then(|| &now[field]);
+        let old = now.as_ref().map(|now| &now[field]);
         (field, old.filter(|&old| has_some(old) && old != new), new)
     });
-    let (ask, downside) = if is_item {
+    let (ask, downside) = if let Some(row) = row {
         (
-            format!("Change item {} to this?", item["id"]),
+            format!("Change item {} to this?", row["id"]),
             "Once it's saved, it counts as ready to build. The old text is gone.",
         )
     } else {
-        let kind = item["type"].as_str().unwrap_or_default();
         (
-            format!("Add this as a new {kind}?"),
+            format!("Add this as a new {}?", type_of(item)),
             "Once it's saved, it counts as ready to build.",
         )
     };
@@ -275,23 +315,21 @@ fn draft_question(at: usize, draft: &Checked, item: &Value) -> Question {
 }
 
 /// What the database gets for one draft that got a yes.
-fn to_change(draft: &Checked, item: &Value, epic: &Value) -> Value {
-    let row = if draft.before.is_none() {
-        item
-    } else {
-        &Value::Null
-    };
-    let (mut new, was) = to_save(row, &draft.next, &ITEM_TEXTS);
-    match &draft.before {
-        None => {
-            let id = as_number(&item["id"].to_string());
-            json!({"kind": "item", "id": id, "fields": new, "was": was})
-        }
-        Some(before) => {
-            new["type"] = item["type"].clone();
-            new["epic"] = epic["id"].clone();
-            new["before"] = before.clone();
-            json!({"item": new})
-        }
+fn to_change(draft: &Checked, item: Option<&Value>, epic: &Value) -> Value {
+    let row = draft.row(item);
+    let (mut new, was) = to_save(row.unwrap_or(&Value::Null), &draft.next, &ITEM_TEXTS);
+    if let Some(row) = row {
+        let id = as_number(&row["id"].to_string());
+        return json!({"kind": "item", "id": id, "fields": new, "was": was});
     }
+    new["type"] = type_of(item).into();
+    new["epic"] = epic["id"].clone();
+    new["before"] = draft.before.clone().unwrap_or_default();
+    json!({"item": new})
+}
+
+/// A new one is of the picked item's type, and an epic is broken up into stories.
+fn type_of(item: Option<&Value>) -> &str {
+    item.and_then(|item| item["type"].as_str())
+        .unwrap_or("story")
 }

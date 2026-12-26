@@ -808,3 +808,58 @@ fn refines_an_item_and_saves_only_what_gets_a_yes_the_first_part_keeping_its_num
     assert_eq!(asked(&again), ["Draft 1"]);
     assert_eq!(item(1), json!(["Links last", "About Links last.", 2, 1]));
 }
+
+#[test]
+fn breaks_an_epic_into_stories_and_saves_each_yes_at_the_bottom_in_build_order() {
+    let test = Test::new();
+    test.epic(&test.project(), "Exports", &[("bug", "Old bug")]);
+    test.epic(&test.project(), "Logins", &[("story", "Sign in")]);
+    let ask = |request: Value| test.panel(&next::COMMAND, request);
+
+    let write = ask(json!({"typed": "epic 1"}))["write"].clone();
+    assert_eq!(write["epic"]["title"], "Exports");
+    assert_eq!(write["other_items"], json!(["Old bug"]));
+    assert_eq!(write["drafts"], json!([{"place": "bottom"}]));
+
+    let drafts = json!([
+        drafted("bottom", "Write CSV"),
+        drafted("bottom", "Pick columns"),
+        drafted("bottom", "Write PDF"),
+        drafted("bottom", "Send by mail"),
+    ]);
+    let shown = ask(json!({"typed": "epic 1", "drafts": drafts}));
+    assert_eq!(asked(&shown), ["Draft 1", "Draft 2", "Draft 3", "Draft 4"]);
+    let first = question(&shown, "Draft 1");
+    assert_eq!(first["ask"], "Add this as a new story?");
+    let text = first["reasons"].as_str().unwrap();
+    for part in ["Write CSV", "About Write CSV.", "- Write CSV works"] {
+        assert!(text.contains(part), "{text}");
+    }
+
+    let answers = json!({"Draft 1": "Yes", "Draft 2": "only the three we use",
+        "Draft 3": "No", "Draft 4": "Yes"});
+    let some = ask(
+        json!({"typed": "epic 1", "drafts": drafts, "hash": shown["hash"],
+        "answers": answers}),
+    );
+    assert_eq!(
+        some["saved"],
+        "Saved item 3: Write CSV\nSaved item 4: Send by mail"
+    );
+    let mut back = drafted("before 4", "Pick columns");
+    back["words"] = json!("only the three we use");
+    assert_eq!(some["write"]["drafts"], json!([back]));
+
+    let redraft = json!([drafted("before 4", "Pick three columns")]);
+    let shown = ask(json!({"typed": "epic 1", "drafts": redraft}));
+    assert_eq!(asked(&shown), ["Draft 1"]);
+    let done = ask(
+        json!({"typed": "epic 1", "drafts": redraft, "hash": shown["hash"],
+        "answers": {"Draft 1": "Yes"}}),
+    );
+    assert_eq!(done["done"], true);
+    assert_eq!(order(&test), [1, 2, 3, 5, 4]);
+    let titles = test.rows("title, type_id, epic_id", "backlog");
+    assert_eq!(titles[4], json!(["Pick three columns", 1, 1]));
+    assert_eq!(titles.len(), 5);
+}
