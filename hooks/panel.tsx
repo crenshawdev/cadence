@@ -9,7 +9,7 @@ const BOARD = 'backlog'
 const TOOL = 'mcp__cadence__ask'
 const LETTERS = 'abcdefghij'
 
-// The commands code answers, and the program of each.
+// The commands code answers, and what the program calls each.
 const PROGRAMS = { 'cadence:cad-agile': 'cad-agile', 'cadence:cad-backlog': 'cad-backlog' }
 
 const asking = atom({ plugin: 'cadence', key: 'asking' } as const, null)
@@ -154,11 +154,17 @@ type Reply = {
 
 // Two minutes, because looking up one reviewer alone can take 30 seconds.
 async function program($: EngineInterface, name: string, call: 'panel' | 'print' | 'line', request: object): Promise<Reply> {
+  const database = $.plugin.root + '/database'
+  let path = ''
   try {
-    const ran = await $.process.run(['node', $.plugin.root + '/cadence-core/bin/' + name + '.mjs', call], { stdin: JSON.stringify(request), timeoutMs: 120_000 })
+    const { platform } = await $.session.info()
+    path = database + '/target/release/cadence-database' + (platform === 'windows' ? '.exe' : '')
+    const ran = await $.process.run([path, name, call], { stdin: JSON.stringify(request), timeoutMs: 120_000 })
     if (ran.stdout.trim() === '') throw new Error(ran.stderr.trim() || 'the program gave no answer')
     return JSON.parse(ran.stdout) as Reply
   } catch (error) {
+    // a program nobody built can't say so itself
+    if (path && !(await $.fs.exists(path))) return { ok: false, detail: path + " isn't there", hint: 'run cargo build --release in ' + database + ', then try again' }
     return { ok: false, detail: error instanceof Error ? error.message : String(error) }
   }
 }
@@ -226,7 +232,7 @@ async function handOver($: EngineInterface, call: 'box' | 'print', why: string, 
   const workflow = await $.fs.read($.plugin.root + '/cadence-core/workflows/agile.md')
   return [
     why,
-    workflow.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => $.plugin.root).replace("cad-agile.mjs\" box <<'", () => name + '.mjs" ' + call + " <<'").replace('`$ARGUMENTS`', () => 'the one below'),
+    workflow.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => $.plugin.root).replace("cad-agile box <<'", () => name + ' ' + call + " <<'").replace('`$ARGUMENTS`', () => 'the one below'),
     'What they typed and the answers so far: ' + JSON.stringify({ typed, ...(Object.keys(answers).length > 0 ? { answers } : {}) }),
   ].join('\n\n')
 }

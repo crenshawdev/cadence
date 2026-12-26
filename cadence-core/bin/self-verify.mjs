@@ -426,6 +426,7 @@ function makeLintProse(root, problems, v) {
     for (const m of text.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([A-Za-z0-9_\-./]+)/g)) {
       const p = m[1].replace(/[.,;:]+$/, '');
       if (p.includes('{')) continue; // templated path, not checkable
+      if (p.startsWith('database/target/')) continue; // nothing is built where CI runs this
       if (!existsSync(join(root, p))) {
         problems.push({ kind: 'missing-path', file: rel, detail: tag + p });
       }

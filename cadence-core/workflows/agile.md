@@ -7,12 +7,13 @@ The program decides what to ask, checks every answer and saves it.
 
 <step name="call">
 ```
-node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/cad-agile.mjs" box <<'CADENCE'
-{"typed": "Exports", "answers": {"Tests": "Yes", "Risky 1/3": "None"}}
+"${CLAUDE_PLUGIN_ROOT}/database/target/release/cadence-database" cad-agile box <<'CADENCE'
+{"typed": "Exports", "answers": {"Tests": "Yes"}}
 CADENCE
 ```
 
-The program is named after the command: for `/cad-backlog`, call `cad-backlog.mjs`.
+The command's name follows the program's: for `/cad-backlog`, pass `cad-backlog`.
+When the program isn't there, say to run `cargo build --release` in the database folder, and stop.
 
 - For an edit, call `panel` instead of `box` when the session has `mcp__cadence__ask`. Load
   that tool by name when the host lists it as deferred.
