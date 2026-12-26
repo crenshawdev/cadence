@@ -18,7 +18,7 @@ You decide what you're building and the constraints it needs to respect. Cadence
 
 | Question | How it's settled |
 |---|---|
-| What comes next? | `/cadence:cad-next` runs a script that reads the records and names the step. The model is told to go by that answer, never by its own reading of the records. |
+| What comes next? | `/cadence:cad-next` shows what you can start, with code marking what's ready, and you pick. |
 | What can be built now? | The stories that build on nothing unfinished and share no file with each other. Two or more can be built side by side, each in its own worktree. That needs Claude Code's `worktree.baseRef` set to `head`, which `/cadence:cad-config` offers to do. When a condition isn't met, Cadence says which and builds them one at a time. |
 | When is a story done? | When another agent has checked every acceptance line against the commits that were built, and all of them passed. The script that records that result is the only way a story gets marked done. |
 | What if it fails? | It gets one repair and a second check. If that fails too, the story is held for you and the others carry on. |
@@ -26,9 +26,8 @@ You decide what you're building and the constraints it needs to respect. Cadence
 
 Some of this still rests on a model's judgment. An agent writes the code, and another one rules on each acceptance line. Scripts control what happens with the answer, and they can't prove the answer is right. [Controls and limits](https://crenshawdev.github.io/cadence/how-it-works/controls.html) says which rules are code and which are instructions.
 
-Cadence also does three things a single session can't do well by itself:
+Cadence also does two things a single session can't do well by itself:
 
-- **Lessons stick.** Each sprint ends with a look back. When the same lesson comes up in a second sprint, you confirm it and a commit shows it, it becomes a standing rule that every later story is planned and built by.
 - **Code can be explained.** `/cadence:cad-why <path>:<line>` shows the commits behind a line, with the story, task, decision and review each one belongs to.
 - **Another model can check the work.** Claude reviews in a fresh context by default. OpenAI, Gemini, DeepSeek and DeepInfra models can review too, on your own key, once you set one up with `/cadence:cad-config --review`.
 
@@ -53,7 +52,7 @@ In a new or existing repository:
 /cadence:cad-agile
 ```
 
-The first run asks the setup questions, then adds an epic from your answers. `/cadence:cad-backlog add` and a line puts work in it. Both commands save in Cadence's database, and no other command reads it yet, so `/cadence:cad-next` doesn't see what you add here. For now, `/cadence:cad-next` needs a project an earlier Cadence set up.
+The first run asks the setup questions, then adds an epic from your answers. `/cadence:cad-backlog add` and a line puts work in it. Both commands save in Cadence's database, and `/cadence:cad-next` reads it too: it shows what you can start and gets what you pick refined. It can't build yet.
 
 ## The agile path
 
@@ -61,15 +60,12 @@ The first run asks the setup questions, then adds an epic from your answers. `/c
 |---|---|---|
 | Add an epic | `/cadence:cad-agile` | What it should achieve, whether it needs a review date, and whether it's part of an initiative. |
 | Fill and order the backlog | `/cadence:cad-backlog` | What's in it and what comes first. You add, move, drop and change items, in a full window or with one line. |
-| Refine the top of it into stories | `/cadence:cad-next` | Whether the stories, their acceptance lines and their sizes are right. |
-| Plan a sprint | `/cadence:cad-next` | Which ready stories go in. |
-| Build it | `/cadence:cad-next` | Only what the plan couldn't settle. |
-| Review the sprint | `/cadence:cad-next` | Whether you accept it, send it back or have it fixed. |
-| Look back | `/cadence:cad-next` | What to change next. Each change joins the backlog. |
+| Pick what's next and refine it | `/cadence:cad-next` | What to start, which branch its epic's work goes on, and whether each drafted story is right. |
+| Build it | `/cadence:cad-next` | It isn't there yet. |
 | Cut a release | `/cadence:cad-release` | When. |
 | Publish it | `/cadence:cad-land` | How. |
 
-Each story is planned just before it's built, on the sprint's own branch. An accepted sprint is merged into the release's branch. `/cadence:cad-release` merges that into main and tags it with notes made from the stories. Nothing is pushed until `/cadence:cad-land`, apart from the release branch's delete on the remote.
+Accepted work collects on the release's branch. `/cadence:cad-release` merges that into main and tags it with notes made from the stories, and for now needs a project that Cadence 6 set up. Nothing is pushed until `/cadence:cad-land`, apart from the release branch's delete on the remote.
 
 Cadence 7 starts fresh. It doesn't bring over a project that was planned in phases or made by Cadence 4.5.0 to 4.7.0.
 
