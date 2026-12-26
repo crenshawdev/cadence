@@ -734,7 +734,7 @@ export const register: Register = on => {
 
         {(!isShort || isTitled) && total > 1 && steps}
         {lost === '' && (e.props.isFocused ? (
-          <Text dimColor>↑↓ move   Enter {isTyping ? 'save' : question.several ? 'tick' : 'choose'}   {total > 1 && !isTyping ? '← → other questions   ' : ''}Esc close</Text>
+          <Text dimColor>↑↓ {isTyping ? 'move' : 'move or scroll   Tab next answer'}   Enter {isTyping ? 'save' : question.several ? 'tick' : 'choose'}   {total > 1 && !isTyping ? '← → other questions   ' : ''}Esc close</Text>
         ) : (
           <Text color="warning">You're typing in the chat. Press → in an empty prompt to come back here.</Text>
         ))}
