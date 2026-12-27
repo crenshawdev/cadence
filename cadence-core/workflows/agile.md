@@ -8,19 +8,21 @@ The program decides what to ask, checks every answer and saves it.
 
 <step name="call">
 `<command>` in the call is the command the user ran, without the slash: `cad-agile`, `cad-backlog`
-or `cad-next`.
+or `cad-next`. `<call>` is the first of these that fits:
+
+- `panel`, for an edit and for `/cad-next`, when the session has `mcp__cadence__ask`. Load that tool
+  by name when the host lists it as deferred.
+- `print`, when there's no `AskUserQuestion`.
+- `box`.
 
 ```
-"${CLAUDE_PLUGIN_ROOT}/database/target/release/cadence-database" <command> box <<'CADENCE'
+"${CLAUDE_PLUGIN_ROOT}/database/target/release/cadence-database" <command> <call> <<'CADENCE'
 {"typed": "Exports", "answers": {"Tests": "Yes"}}
 CADENCE
 ```
 
 When the program isn't there, say to run `cargo build --release` in the database folder, and stop.
 
-- For an edit and for `/cad-next`, call `panel` instead of `box` when the session has
-  `mcp__cadence__ask`. Load that tool by name when the host lists it as deferred.
-- When there's no `AskUserQuestion`, call `print` instead of `box`.
 - `typed` is what the user typed after the command: `$ARGUMENTS`. Leave it out when they
   typed nothing.
 - `answers` holds every answer given so far in this run, each under its question's name, which

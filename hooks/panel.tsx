@@ -276,7 +276,7 @@ async function handOver($: EngineInterface, call: 'box' | 'print', why: string, 
   const workflow = await $.fs.read($.plugin.root + '/cadence-core/workflows/agile.md')
   return [
     why,
-    workflow.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => $.plugin.root).replace("<command> box <<'", () => name + ' ' + call + " <<'").replace('`$ARGUMENTS`', () => 'the one below'),
+    workflow.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => $.plugin.root).replace("<command> <call> <<'", () => name + ' ' + call + " <<'").replace('`$ARGUMENTS`', () => 'the one below'),
     'What they typed and the answers so far: ' + JSON.stringify({ typed, ...(Object.keys(answers).length > 0 ? { answers } : {}) }),
   ].join('\n\n')
 }
