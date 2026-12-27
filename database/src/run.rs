@@ -281,11 +281,8 @@ fn code_step(item: &Value, settings: &Value, state: Unsettled, standing: Standin
     if !state.left.is_empty() {
         return Step::Left(state.left, state.look.count);
     }
-    let is_open = rows(item, "tasks")
-        .iter()
-        .any(|task| task["state"] == "open");
-    let is_broken = state.fix.iter().any(|thing| !thing.is_done);
-    if is_open || is_broken || standing.uncommitted || state.suite != standing.heads {
+    let is_unbuilt = database::is_unbuilt(item, &state);
+    if is_unbuilt || standing.uncommitted || state.suite != standing.heads {
         return Step::Build;
     }
     let at = Looked {

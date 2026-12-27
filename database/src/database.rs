@@ -421,7 +421,7 @@ pub struct Unsettled {
     pub failing: Vec<Thing>,
     /// What the builder can't get past.
     pub stuck: Option<Stuck>,
-    /// What you answered it, which it gets until it hands back.
+    /// What you answered it, which every builder gets until the tasks and fixes are done.
     pub told: Vec<String>,
     /// What the builder has to fix, and what's still wrong that you haven't answered.
     pub fix: Vec<Thing>,
@@ -438,6 +438,13 @@ pub struct Unsettled {
 pub struct Looked {
     pub commits: BTreeMap<String, String>,
     pub criteria: Vec<String>,
+}
+
+/// Whether a task or a fix of this item still has to be built.
+pub fn is_unbuilt(item: &Value, state: &Unsettled) -> bool {
+    let tasks = item["tasks"].as_array().into_iter().flatten();
+    state.fix.iter().any(|thing| !thing.is_done)
+        || tasks.into_iter().any(|task| task["state"] == "open")
 }
 
 /// The one thing a builder is stuck on.

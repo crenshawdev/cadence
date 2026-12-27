@@ -422,7 +422,7 @@ fn take_report(
     if is_work {
         check_committed(item, &folder, &repos)?;
     }
-    here.settle(&id, |transaction, _, state| {
+    here.settle(&id, |transaction, item, state| {
         let new = branch::untracked(&folder, &repos);
         leave_out(state, &new, report.not_mine)?;
         if !is_work {
@@ -457,7 +457,10 @@ fn take_report(
             let failing = report.failing.into_iter();
             state.failing = failing.map(|thing| Thing { is_test: true, ..thing }).collect();
         }
-        state.told.clear();
+        // what you said can be about anything still to be built, so it stays until that's done
+        if !database::is_unbuilt(item, state) {
+            state.told.clear();
+        }
         state.is_committing = false;
         state.started.retain(|started| started != BUILDER);
         Ok(())

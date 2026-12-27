@@ -1670,6 +1670,10 @@ fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
         told.as_str().unwrap().starts_with("Leave task 2 as it is"),
         "{told}"
     );
+    // one that only commits what was left hands back, and the next one still hears it
+    hand_in(&test, "cad-executor", json!({"committed": true}));
+    assert_eq!(starts(&ask()), ["cad-executor"]);
+    assert_eq!(order_of(&test, "cad-executor")["told"][0], told);
     hand_in(&test, "cad-executor", json!({"task": 2}));
     hand_in(&test, "cad-executor", json!({"suite": "passed"}));
 
@@ -1679,6 +1683,7 @@ fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
     assert_eq!(starts(&ask()), ["cad-executor"]);
     let order = order_of(&test, "cad-executor");
     assert_eq!(order["fix"].as_array().unwrap().len(), 2);
+    assert_eq!(order["told"], json!([]));
     commit(&project, "header.txt");
     hand_in(&test, "cad-executor", json!({"fix": 1}));
     hand_in(&test, "cad-executor", json!({"fix": 2}));
