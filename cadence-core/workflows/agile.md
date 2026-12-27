@@ -26,6 +26,7 @@ When the program isn't there, say to run `cargo build --release` in the database
 - `answers` holds every answer given so far in this run, each under its question's name, which
   in the question box is the header. Leave `answers` out until there is one, and leave out
   every question the user didn't answer. Use `""` for one they chose to leave empty.
+- For `/cad-next`, add `"isFirst": true` to the first call of a run, and to no call after it.
 - Keep the user's words exactly as typed, and escape only what JSON needs.
 - Send the JSON through this heredoc, never through a file.
 - Keep the JSON on one line. A line break could end the heredoc early.
@@ -45,6 +46,7 @@ folded into a sentence of yours. Add nothing to the program's text, here or belo
 - When `write` came back for `/cad-next`, draft as refine.md says and call again with `drafts`
   beside `typed`. Leave out the earlier answers to drafts. When the user says in the chat what
   to change about a draft, those words are its answer.
+- When `agents` or `waiting` came back, go on as build.md says.
 - When `ask` came back, give it to `mcp__cadence__ask` unchanged. When that says to use
   `AskUserQuestion`, make the same call with `box`.
 - Give each of `calls` to `AskUserQuestion` unchanged.

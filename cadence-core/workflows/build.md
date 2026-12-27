@@ -1,0 +1,24 @@
+<purpose>
+Starts the agents the program names, and calls it again when they're back. You read no code and
+decide nothing here.
+</purpose>
+
+<process>
+
+<step name="start">
+When an answer holds `agents`, start them all in one message with the Task tool: `type` is the
+agent to start, `model` goes along when there is one, and `prompt` is the whole prompt, exactly
+as it came. Then end the turn. When all of them are back, make the call again.
+
+With the `print` call, which is `claude -p`, wait for the agents in the same turn instead, and
+don't end it before they're all back.
+</step>
+
+<step name="waiting">
+When `waiting` names an agent that isn't at work anymore, it handed in nothing. Say what it said,
+and stop.
+
+While agents of a run are still at work, start no other run.
+</step>
+
+</process>
