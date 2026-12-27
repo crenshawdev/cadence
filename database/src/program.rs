@@ -1,0 +1,47 @@
+//! Running another program.
+
+use std::{
+    io::{self, Read, Write},
+    process::{Command, Output, Stdio},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+
+/// Run a program, give it its input and keep what it prints. None means it ran past the time and was stopped.
+pub fn within(
+    command: &mut Command,
+    input: Option<&str>,
+    limit: Duration,
+) -> io::Result<Option<Output>> {
+    let stdin = if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
+    let mut child = command
+        .stdin(stdin)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    if let (Some(input), Some(mut pipe)) = (input.map(str::to_owned), child.stdin.take()) {
+        // its own thread, so a program that prints before it has read can't hang us both
+        thread::spawn(move || pipe.write_all(input.as_bytes()));
+    }
+    let mut pipe = child.stdout.take().expect("stdout is piped");
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let mut printed = Vec::new();
+        let _ = send.send(pipe.read_to_end(&mut printed).map(|_| printed));
+    });
+    let Ok(printed) = receive.recv_timeout(limit) else {
+        child.kill()?;
+        child.wait()?;
+        return Ok(None);
+    };
+    Ok(Some(Output {
+        status: child.wait()?,
+        stdout: printed?,
+        stderr: Vec::new(),
+    }))
+}

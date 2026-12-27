@@ -1,29 +1,30 @@
 //! The questions a project is asked once, and saving their answers.
 
 use std::{
-    collections::BTreeMap, env, fs, io, path::Path, process::Command, thread, time::Duration,
+    collections::BTreeMap, env, fmt, fs, io, mem, path::Path, process::Command, thread,
+    time::Duration,
 };
 
-use serde_json::{Map, Value, json};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::{
-    database,
-    project::{self, Who},
+    database::{self, DatabaseError},
+    epic::BranchName,
+    program::within,
+    project,
+    repository::{Repository, Who, WhoPart},
     round::{
-        ALONE, Answers, Here, Lookups, Outcome, Outside, Question, REVIEWERS, SETUP_NAMES, Setup,
+        Answers, FIX_IT, Here, Lookups, Outcome, Outside, Question, Refusal, SETUP_NAMES, Setup,
         choices,
+    },
+    settings::{
+        ALONE, CodeHost, Model, ModelId, OutsideReviewer, Reviewer, Settings, Tier, is_word,
     },
 };
 
-/// What a code host is called here and in the settings.
-const HOSTS: [(&str, &str); 4] = [
-    ("GitHub", "github"),
-    ("GitLab", "gitlab"),
-    ("Forgejo", "forgejo"),
-    ("None", "none"),
-];
+const HOSTS: [&str; 4] = ["GitHub", "GitLab", "Forgejo", "None"];
 
-pub const TIERS: [&str; 3] = ["flagship", "balanced", "cheap"];
 pub const LOOKUP: Duration = Duration::from_secs(30);
 
 /// Longer than this and Claude's ten minutes for the whole command run out.
@@ -46,28 +47,64 @@ pub fn run_script(
         .args(args)
         .current_dir(folder);
     let none = json!({"ok": false, "reason": "internal", "detail": "the lookup gave no answer"});
-    match project::within(&mut command, input, limit) {
+    match within(&mut command, input, limit) {
         Ok(Some(run)) => serde_json::from_slice(&run.stdout).unwrap_or(none),
         Ok(None) => json!({"ok": false, "reason": "transport"}),
         Err(_) => none,
     }
 }
 
-/// A setting as config.mjs has it for the project: its own, else the one for all projects.
-pub fn setting(outside: &Outside, project: &Path, key: &str) -> Option<String> {
-    let found = (outside.script)(project, "config.mjs", &["get", key], None);
-    let set = found["values"][key].as_str().filter(|set| !set.is_empty());
-    set.map(str::to_owned)
+/// A config file of Cadence's couldn't be read, so nobody knows what it sets.
+#[derive(Debug)]
+pub struct ConfigUnreadable {
+    file: String,
+    reason: String,
 }
 
-/// One call of review-provider.mjs, with the key file the settings file names.
-pub fn provider(folder: &Path, settings: &Path, args: &[&str], input: Option<&str>) -> Value {
-    let settings = read_settings(settings).unwrap_or_default();
-    let key_file = settings["review"]["key_file"]
-        .as_str()
-        .filter(|file| !file.is_empty());
+impl fmt::Display for ConfigUnreadable {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "can't read {}: {}", self.file, self.reason)
+    }
+}
+
+impl From<ConfigUnreadable> for Refusal {
+    fn from(error: ConfigUnreadable) -> Self {
+        Self::new("config", error.to_string(), FIX_IT)
+    }
+}
+
+/// The branch the config names as main: the project's own, else the one for all projects. None when neither does.
+pub fn base_branch(
+    outside: &Outside,
+    project: &Path,
+) -> Result<Option<BranchName>, ConfigUnreadable> {
+    let key = "git.base_branch";
+    let found = (outside.script)(project, "config.mjs", &["get", key], None);
+    if found["ok"] != true {
+        return Err(ConfigUnreadable {
+            file: "Cadence's config".to_owned(),
+            reason: why_missing(&found),
+        });
+    }
+    if let Some(file) = found["unreadable"][0].as_str() {
+        // config.mjs gives the reason in a sentence of its own
+        let start = format!("config layer {file} failed to parse and was skipped: ");
+        let warnings = found["warnings"].as_array().into_iter().flatten();
+        let mut reasons = warnings.filter_map(|warning| warning.as_str()?.strip_prefix(&start));
+        return Err(ConfigUnreadable {
+            file: file.to_owned(),
+            reason: reasons.next().unwrap_or_default().to_owned(),
+        });
+    }
+    Ok(found["values"][key].as_str().and_then(BranchName::new))
+}
+
+/// One call of review-provider.mjs, with the key file the config file names.
+pub fn provider(folder: &Path, config: &Path, args: &[&str], input: Option<&str>) -> Value {
+    // a config file nobody can read is told with the setup questions, and the keys can still be elsewhere
+    let key_file = key_file(config).ok().flatten();
     let mut args = args.to_vec();
-    if let Some(file) = key_file {
+    if let Some(file) = &key_file {
         args.extend(["--key-file", file]);
     }
     let limit = if input.is_some() { REVIEW } else { LOOKUP };
@@ -75,37 +112,41 @@ pub fn provider(folder: &Path, settings: &Path, args: &[&str], input: Option<&st
 }
 
 /// Ask review-provider.mjs one thing about every reviewer at once.
-pub fn ask_providers(folder: &Path, settings: &Path, call: &str) -> Lookups {
-    let ask = |name: &str| provider(folder, settings, &[call, "--provider", name], None);
+pub fn ask_providers(folder: &Path, config: &Path, call: &str) -> Lookups {
+    let ask = |name: &str| provider(folder, config, &[call, "--provider", name], None);
     thread::scope(|scope| {
-        let asked = REVIEWERS.map(|name| (name, scope.spawn(move || ask(name))));
+        let start = |&reviewer: &Reviewer| (reviewer, scope.spawn(move || ask(reviewer.name())));
+        // all of them have to be started before the first one is waited for
+        let asked: Vec<_> = Reviewer::ALL.iter().map(start).collect();
         asked
             .into_iter()
-            .map(|(name, answer)| (name, answer.join().expect("a lookup doesn't panic")))
+            .map(|(reviewer, answer)| (reviewer, answer.join().expect("a lookup doesn't panic")))
             .collect()
     })
 }
 
-/// The settings file's JSON, null when there is none, or why it can't be read.
-fn read_settings(file: &Path) -> Result<Value, String> {
+/// The key file Cadence's config file names, if it does, or why that file can't be read.
+fn key_file(config: &Path) -> Result<Option<String>, String> {
     let why = |error: String| {
-        let file = file.display();
-        format!("config layer {file} failed to parse and was skipped: {error}")
+        let config = config.display();
+        format!("config layer {config} failed to parse and was skipped: {error}")
     };
-    match fs::read(file) {
-        Ok(text) => serde_json::from_slice(&text).map_err(|error| why(error.to_string())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Value::Null),
-        Err(error) => Err(why(error.to_string())),
-    }
+    let text = match fs::read(config) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(why(error.to_string())),
+    };
+    let config: Value = serde_json::from_slice(&text).map_err(|error| why(error.to_string()))?;
+    let file = config["review"]["key_file"].as_str();
+    Ok(file.filter(|file| !file.is_empty()).map(str::to_owned))
 }
 
 /// Why a reviewer gave nothing back, in a few words.
-pub fn why_missing(lookup: &Value) -> String {
+fn why_missing(lookup: &Value) -> String {
     let detail = &lookup["detail"];
     let status = &detail["status"];
     let body = detail["body"].as_str().unwrap_or_default();
     match lookup["reason"].as_str() {
-        _ if lookup["ok"] == true => "it offers no model Cadence knows".to_owned(),
         Some("no-key") => "no key".to_owned(),
         Some("transport") => "no connection".to_owned(),
         Some("http") if *status == 401 || *status == 403 => "the key was refused".to_owned(),
@@ -119,18 +160,42 @@ pub fn why_missing(lookup: &Value) -> String {
     }
 }
 
+/// One model as review-provider.mjs lists it. The tier is None for a model Cadence doesn't know.
+#[derive(Deserialize)]
+struct Offered {
+    id: ModelId,
+    tier: Option<Tier>,
+    high_effort: Option<bool>,
+}
+
+/// The models a reviewer would review with, or why it can't.
+fn models_of(lookup: &Value) -> Result<Vec<Model>, String> {
+    if lookup["ok"] != true {
+        return Err(why_missing(lookup));
+    }
+    let offered = Vec::<Offered>::deserialize(&lookup["models"]);
+    let models = choose_models(&offered.map_err(|error| error.to_string())?);
+    if models.is_empty() {
+        return Err("it offers no model Cadence knows".to_owned());
+    }
+    Ok(models)
+}
+
 /// The first model of each tier, and the first flagship that takes high effort when there is one.
-fn choose_models(models: &[Value]) -> Vec<String> {
-    let choose = |tier: &&str| {
-        let fits = |model: &&Value| model["tier"] == *tier;
-        let strong = models
+fn choose_models(offered: &[Offered]) -> Vec<Model> {
+    let choose = |&tier: &Tier| {
+        let fits = |model: &&Offered| model.tier == Some(tier);
+        let is_strong = |model: &&Offered| fits(model) && model.high_effort == Some(true);
+        let strong = offered
             .iter()
-            .filter(fits)
-            .find(|model| *tier == "flagship" && model["high_effort"] == true);
-        let model = strong.or_else(|| models.iter().find(fits))?;
-        Some(format!("{tier} {}", model["id"].as_str()?))
+            .find(|model| tier == Tier::Flagship && is_strong(model));
+        let model = strong.or_else(|| offered.iter().find(fits))?;
+        Some(Model {
+            tier,
+            id: model.id.clone(),
+        })
     };
-    TIERS.iter().filter_map(choose).collect()
+    Tier::ALL.iter().filter_map(choose).collect()
 }
 
 /// The question about the reviewers that answered, and why each of the others didn't.
@@ -138,12 +203,15 @@ fn reviewers_from(lookups: &Lookups) -> (Option<Question>, Vec<String>) {
     let mut listed = Vec::new();
     let mut missing = Vec::new();
     for (name, lookup) in lookups {
-        let models = lookup["models"].as_array().filter(|_| lookup["ok"] == true);
-        let models = models.map_or_else(Vec::new, |models| choose_models(models));
-        if models.is_empty() {
-            missing.push(format!("{name} can't review: {}", why_missing(lookup)));
-        } else {
-            listed.push(format!("{name} - {}", models.join(", ")));
+        match models_of(lookup) {
+            Ok(models) => listed.push(
+                OutsideReviewer {
+                    name: *name,
+                    models,
+                }
+                .to_string(),
+            ),
+            Err(why) => missing.push(format!("{} can't review: {why}", name.name())),
         }
     }
     let question = (!listed.is_empty()).then(|| {
@@ -162,189 +230,225 @@ fn reviewers_from(lookups: &Lookups) -> (Option<Question>, Vec<String>) {
     (question, missing)
 }
 
-/// Letters, digits and the given marks, and at least one of them.
-fn is_word(text: &str, marks: &str) -> bool {
-    let is_allowed = |c: char| c.is_ascii_alphanumeric() || marks.contains(c);
-    !text.is_empty() && text.chars().all(is_allowed)
-}
-
-/// The same rule review-provider.mjs holds a model's name to.
-fn is_model_id(id: &str) -> bool {
-    let is_part =
-        |part: &str| is_word(part, "._:-") && part.starts_with(|c: char| c.is_ascii_alphanumeric());
-    id.len() <= 128 && id.split('/').count() <= 2 && id.split('/').all(is_part)
-}
-
-/// The reviewers picked and the models each was shown with.
-fn read_reviewers(answer: &str) -> Result<Value, String> {
+/// The reviewers picked and the models each was shown with. None of them is Claude alone.
+fn read_reviewers(answer: &str) -> Result<Vec<OutsideReviewer>, String> {
     let picks: Vec<&str> = answer.split(';').map(str::trim).collect();
-    if picks.len() > 1 && picks.contains(&ALONE) {
+    if picks == [ALONE] {
+        return Ok(Vec::new());
+    }
+    if picks.contains(&ALONE) {
         return Err(format!("\"{ALONE}\" can't go with another choice"));
     }
-    let mut settings = json!({});
-    let mut reviewers = vec!["claude-subagent"];
-    for pick in picks.into_iter().filter(|pick| *pick != ALONE) {
-        let mut parts = pick.split(" - ");
-        let name = parts.next().unwrap_or_default();
-        if !REVIEWERS.contains(&name) {
-            return Err(format!("\"{pick}\" isn't a reviewer Cadence knows"));
-        }
-        reviewers.push(name);
-        for model in parts.next().unwrap_or_default().split(", ") {
-            let mut words = model.split(' ');
-            match (words.next(), words.next()) {
-                (Some(tier), Some(id)) if TIERS.contains(&tier) && is_model_id(id) => {
-                    settings[format!("review.providers.{name}.tiers.{tier}")] = id.into();
-                }
-                _ => {
-                    return Err(format!(
-                        "\"{pick}\" doesn't name its models the way the choice did"
-                    ));
-                }
-            }
-        }
-    }
-    settings["review.reviewers"] = json!(reviewers);
-    Ok(settings)
+    picks.into_iter().map(OutsideReviewer::read).collect()
 }
 
-/// A settings file that can't be read can hide where the keys are.
+/// A config file that can't be read can hide where the keys are.
 fn has_no_keys(here: &Here) -> bool {
     let keys = (here.outside.reviewers)("key-check");
-    read_settings(here.outside.settings).is_ok()
-        && keys.iter().all(|(_, key)| key["has_key"] == false)
+    key_file(here.outside.settings).is_ok() && keys.iter().all(|(_, key)| key["has_key"] == false)
 }
 
 /// Why a refused answer was refused, by the question's name.
 type Refused = BTreeMap<&'static str, String>;
 
-/// Save the setup answers, then work out which setup questions are left.
-pub fn set_up(here: &Here, looked: &Value, given: Option<&Answers>) -> Outcome<Setup> {
-    let mut settings = looked["settings"].as_object().cloned().unwrap_or_default();
-    let mut refused = Refused::new();
-    let mut saved = Vec::new();
-    if let Some(answers) = given {
-        save(here, &mut settings, answers, &mut refused, &mut saved)?;
+/// One round's answers on their way to the database.
+#[derive(Default)]
+struct Saving {
+    /// The settings as they were before this round.
+    was: Settings,
+    answered: Settings,
+    refused: Refused,
+    /// What to tell the user about it.
+    saved: Vec<String>,
+}
+
+impl Saving {
+    fn keep(&mut self, name: &str, shown: &str, answered: Settings) {
+        // every answer comes back each round, so only a new one is told
+        if answered.clone().over(self.was.clone()) != self.was {
+            self.saved.push(format!("Saved {name}: {shown}"));
+        }
+        self.answered = answered.over(mem::take(&mut self.answered));
     }
-    let none = Answers::new();
-    let mut setup = open(here, &settings, given.unwrap_or(&none), &refused);
-    setup.saved = saved;
-    Ok(setup)
+
+    /// The settings with this round's answers in them.
+    fn now(&self) -> Settings {
+        self.answered.clone().over(self.was.clone())
+    }
+}
+
+/// Save the setup answers, then work out which setup questions are left.
+pub fn set_up(here: &Here, settings: &Settings, given: Option<&Answers>) -> Outcome<Setup> {
+    let repository = Repository::at(here.outside.folder)?;
+    let address = match &repository {
+        Some(repository) => repository.address()?,
+        None => None,
+    };
+    let address = address.unwrap_or_default();
+    let who = || match &repository {
+        Some(repository) => (here.outside.who)(repository),
+        None => Ok(None),
+    };
+    let Some(answers) = given else {
+        let (answers, refused) = (Answers::new(), Refused::new());
+        return Ok(open(here, settings, &answers, &refused, &address, who()?));
+    };
+    let mut saving = Saving {
+        was: settings.clone(),
+        ..Saving::default()
+    };
+    let settings = save(here, &mut saving, answers, &address)?;
+    if let Some(repository) = &repository {
+        save_who(repository, &mut saving, answers);
+    }
+    let left = open(here, &settings, answers, &saving.refused, &address, who()?);
+    Ok(Setup {
+        saved: saving.saved,
+        ..left
+    })
 }
 
 /// Save the answers and what needs no question. A refused answer doesn't stop the rest.
 fn save(
     here: &Here,
-    settings: &mut Map<String, Value>,
+    saving: &mut Saving,
     answers: &Answers,
-    refused: &mut Refused,
-    saved: &mut Vec<String>,
-) -> Outcome<()> {
-    let folder = here.outside.folder;
-    let address = project::address(folder);
-    let mut changes = Map::new();
-    let mut keep = |changes: &mut Map<String, Value>, name: &str, shown: &str, next: Value| {
-        let next = next.as_object().cloned().unwrap_or_default();
-        // every answer comes back each round, so only a new one is told
-        if next
-            .iter()
-            .any(|(key, value)| settings.get(key) != Some(value))
-        {
-            saved.push(format!("Saved {name}: {shown}"));
-        }
-        changes.extend(next);
-    };
+    address: &str,
+) -> Result<Settings, DatabaseError> {
     for name in SETUP_NAMES {
         let Some(answer) = answers.get(name) else {
             continue;
         };
-        match read(name, answer, &address) {
-            Ok(next) => keep(&mut changes, name, answer, next),
+        match read(name, answer, address, saving.now().host.as_ref()) {
+            Ok(answered) => saving.keep(name, answer, answered),
             Err(why) => {
-                refused.insert(name, format!("{why}."));
+                saving.refused.insert(name, format!("{why}."));
             }
         }
     }
-    let is_open =
-        !settings.contains_key("review.reviewers") && !changes.contains_key("review.reviewers");
-    if is_open && has_no_keys(here) {
-        let next = json!({"review.reviewers": ["claude-subagent"]});
-        keep(&mut changes, "Reviewers", ALONE, next);
+    if saving.now().reviewers.is_none() && has_no_keys(here) {
+        let alone = Settings {
+            reviewers: Some(Vec::new()),
+            ..Settings::default()
+        };
+        saving.keep("Reviewers", ALONE, alone);
     }
-    let is_open =
-        !settings.contains_key("git.forge_provider") && !changes.contains_key("git.forge_provider");
-    if let Some(forge) = project::origin(&address).forge().filter(|_| is_open) {
-        let (label, _) = HOSTS
-            .iter()
-            .find(|(_, id)| *id == forge)
-            .expect("a known host");
-        let next = host_settings(forge, &address);
-        keep(&mut changes, "Code host", label, next);
+    if saving.now().host.is_none()
+        && let Some(label) = project::origin(address).forge()
+    {
+        let named = Settings {
+            host: host_named(label, address, None),
+            ..Settings::default()
+        };
+        saving.keep("Code host", label, named);
     }
-    here.change(database::save_settings, json!({"settings": &changes}))?;
-    settings.extend(changes);
-    for (what, name) in [("name", "Git name"), ("email", "Git email")] {
+    let answered = mem::take(&mut saving.answered);
+    here.change(|transaction, places| {
+        let project = database::find_or_make_project(transaction, places)?;
+        database::save_settings(transaction, project, answered)
+    })
+}
+
+fn who_question(part: WhoPart) -> &'static str {
+    match part {
+        WhoPart::Name => "Git name",
+        WhoPart::Email => "Git email",
+    }
+}
+
+/// Git keeps the name and email of who commits, not the settings.
+fn save_who(repository: &Repository, saving: &mut Saving, answers: &Answers) {
+    for part in WhoPart::ALL {
+        let name = who_question(part);
         let Some(answer) = answers.get(name) else {
             continue;
         };
-        let key = format!("user.{what}");
-        let now = project::said(project::git(folder, &["config", "--local", &key]));
-        if now.as_ref() == Some(answer) {
-            continue;
-        }
-        let run = project::git(folder, &["config", "--local", &key, answer]);
-        match run {
-            Some(run) if run.status.success() => saved.push(format!("Saved {name}: {answer}")),
-            run => {
-                let said = run.map(|run| String::from_utf8_lossy(&run.stderr).trim().to_owned());
-                let why = format!("Git couldn't save it: {}", said.unwrap_or_default());
-                refused.insert(name, why);
+        match repository.set_who(part, answer) {
+            Ok(true) => saving.saved.push(format!("Saved {name}: {answer}")),
+            Ok(false) => {}
+            Err(error) => {
+                let why = format!("Git couldn't save it: {error}");
+                saving.refused.insert(name, why);
             }
         }
     }
-    Ok(())
 }
 
-/// The settings an answer saves, or why it can't be used.
-fn read(name: &str, answer: &str, address: &str) -> Result<Value, String> {
+/// The settings one answer comes to, or why it can't be used.
+fn read(
+    name: &str,
+    answer: &str,
+    address: &str,
+    host: Option<&CodeHost>,
+) -> Result<Settings, String> {
+    let mut answered = Settings::default();
     match name {
-        "Reviewers" => read_reviewers(answer),
-        "Code host" => match HOSTS.iter().find(|(label, _)| *label == answer) {
-            Some((_, forge)) => Ok(host_settings(forge, address)),
-            None => Err(format!("\"{answer}\" isn't a host Cadence knows")),
-        },
-        "Forgejo address" if is_forge_host(answer) => Ok(json!({"git.forge_host": answer})),
-        "Forgejo address" => Err(format!("\"{answer}\" isn't a host name, or host:port")),
-        "Tests" if ["Yes", "No"].contains(&answer) => {
-            Ok(json!({"testing.write_tests": answer == "Yes"}))
+        "Reviewers" => answered.reviewers = Some(read_reviewers(answer)?),
+        "Code host" => {
+            let host = host_named(answer, address, host);
+            let why = || format!("\"{answer}\" isn't a host Cadence knows");
+            answered.host = Some(host.ok_or_else(why)?);
         }
-        "Tests" => Err(format!("\"{answer}\" isn't Yes or No")),
-        // git keeps the name and email, not the settings
-        _ => Ok(json!({})),
+        "Forgejo address" => {
+            if !is_forge_host(answer) {
+                return Err(format!("\"{answer}\" isn't a host name, or host:port"));
+            }
+            // the user can have gone back and picked another host since
+            if let Some(CodeHost::Forgejo { repository, .. }) = host {
+                answered.host = Some(CodeHost::Forgejo {
+                    address: Some(answer.to_owned()),
+                    repository: repository.clone(),
+                });
+            }
+        }
+        "Tests" => {
+            answered.writes_tests = Some(match answer {
+                "Yes" => true,
+                "No" => false,
+                _ => return Err(format!("\"{answer}\" isn't Yes or No")),
+            });
+        }
+        // save_who has the other two
+        _ => {}
+    }
+    Ok(answered)
+}
+
+/// The host with this label, with what the repository's address says about it.
+/// The address of a Forgejo that's known already stays.
+fn host_named(label: &str, address: &str, known: Option<&CodeHost>) -> Option<CodeHost> {
+    let repository = project::origin(address)
+        .slug
+        .filter(|slug| is_forge_slug(slug));
+    match label {
+        "GitHub" => Some(CodeHost::GitHub { repository }),
+        "GitLab" => Some(CodeHost::GitLab { repository }),
+        "Forgejo" => {
+            let known = match known {
+                Some(CodeHost::Forgejo { address, .. }) => address.clone(),
+                _ => None,
+            };
+            Some(CodeHost::Forgejo {
+                address: web_address(address).or(known),
+                repository,
+            })
+        }
+        "None" => Some(CodeHost::NoHost),
+        _ => None,
     }
 }
 
-/// What gets saved for a host, with what the repository's address says about it.
-fn host_settings(forge: &str, address: &str) -> Value {
+/// The address to browse to, when git uses the same one.
+fn web_address(address: &str) -> Option<String> {
+    let start = address.get(..6)?;
     let origin = project::origin(address);
-    let mut settings = json!({"git.forge_provider": forge});
-    if let Some(repository) = origin.slug.filter(|slug| is_forge_slug(slug)) {
-        settings["git.forge_repo"] = repository.into();
-    }
-    let is_https = address
-        .get(..6)
-        .is_some_and(|start| start.eq_ignore_ascii_case("https:"));
-    if let (Some(host), Some(port)) = (origin.host, origin.port) {
-        let web = if port == "443" {
-            host
-        } else {
-            format!("{host}:{port}")
-        };
-        if forge == "forgejo" && is_https && is_forge_host(&web) {
-            settings["git.forge_host"] = web.into();
-        }
-    }
-    settings
+    let (host, port) = (origin.host?, origin.port?);
+    let web = if port == "443" {
+        host
+    } else {
+        format!("{host}:{port}")
+    };
+    (start.eq_ignore_ascii_case("https:") && is_forge_host(&web)).then_some(web)
 }
 
 /// owner/name, with no part that could be read as a flag or a folder.
@@ -368,18 +472,14 @@ fn is_forge_host(host: &str) -> bool {
 
 fn host_question(address: &str) -> Question {
     let host = project::origin(address).host;
-    let named = HOSTS
-        .iter()
-        .find(|(_, id)| host.as_ref().is_some_and(|host| host.contains(id)))
-        .map_or("None", |(label, _)| label);
+    let is_named = |label: &&str| {
+        let host = host.as_ref();
+        host.is_some_and(|host| host.contains(&label.to_lowercase()))
+    };
+    let named = HOSTS.into_iter().find(is_named).unwrap_or("None");
     let is_none = named == "None";
     let mut listed = vec![named];
-    listed.extend(
-        HOSTS
-            .map(|(label, _)| label)
-            .into_iter()
-            .filter(|label| *label != named),
-    );
+    listed.extend(HOSTS.into_iter().filter(|label| *label != named));
     let reasons = match &host {
         None => "This repository has no address to go by yet.".to_owned(),
         Some(host) if is_none => {
@@ -407,17 +507,13 @@ const ADDRESS: &str = "What address do you use in a browser to reach your Forgej
 
 /// One question for each of name and email that nothing sets.
 fn who_questions(who: &Who) -> impl Iterator<Item = Question> + '_ {
-    who.missing.iter().map(|&what| {
-        let name = if what == "name" {
-            "Git name"
-        } else {
-            "Git email"
-        };
+    who.missing.iter().map(|&part| {
+        let what = part.name();
         let ask = format!("What {what} should your commits in this project carry?");
         Question {
             reasons: Some(format!("Git can't say who commits here: `{}`", who.problem)),
             required: true,
-            ..Question::new(name, ask)
+            ..Question::new(who_question(part), ask)
         }
     })
 }
@@ -432,30 +528,29 @@ fn tests_question() -> Question {
 }
 
 /// The setup questions still open, and what's missing.
-fn open(here: &Here, settings: &Map<String, Value>, answers: &Answers, refused: &Refused) -> Setup {
+fn open(
+    here: &Here,
+    settings: &Settings,
+    answers: &Answers,
+    refused: &Refused,
+    address: &str,
+    who: Option<Who>,
+) -> Setup {
     // from the first answer to the command's own questions on, the rest waits for the next run
     let is_begun = answers
         .keys()
         .any(|name| !SETUP_NAMES.contains(&name.as_str()));
     let can_ask = |name: &str, is_open: bool| refused.contains_key(name) || (is_open && !is_begun);
-    let is_unset = |key: &str| !settings.contains_key(key);
-    let folder = here.outside.folder;
-    let address = project::address(folder);
-    let is_host_open =
-        is_unset("git.forge_provider") && project::origin(&address).forge().is_none();
-    let is_address_open = settings
-        .get("git.forge_provider")
-        .is_some_and(|host| host == "forgejo")
-        && is_unset("git.forge_host");
-    let who = (here.outside.who)(folder);
+    let is_host_open = settings.host.is_none() && project::origin(address).forge().is_none();
+    let is_address_open = matches!(settings.host, Some(CodeHost::Forgejo { address: None, .. }));
     let mut lookups = Vec::new();
-    if can_ask("Reviewers", is_unset("review.reviewers")) && !here.is_line {
+    if can_ask("Reviewers", settings.reviewers.is_none()) && !here.is_line {
         lookups = (here.outside.reviewers)("detect-models");
     }
     let (reviewers, mut missing) = reviewers_from(&lookups);
     let mut questions: Vec<Question> = reviewers.into_iter().collect();
     if can_ask("Code host", is_host_open) {
-        questions.push(host_question(&address));
+        questions.push(host_question(address));
     }
     let is_picked = answers
         .get("Code host")
@@ -469,7 +564,7 @@ fn open(here: &Here, settings: &Map<String, Value>, answers: &Answers, refused: 
     if let Some(who) = &who {
         questions.extend(who_questions(who).filter(|question| can_ask(&question.name, true)));
     }
-    if can_ask("Tests", is_unset("testing.write_tests")) {
+    if can_ask("Tests", settings.writes_tests.is_none()) {
         questions.push(tests_question());
     }
     let questions = questions
@@ -479,7 +574,7 @@ fn open(here: &Here, settings: &Map<String, Value>, answers: &Answers, refused: 
             None => question,
         })
         .collect();
-    missing.extend(read_settings(here.outside.settings).err());
+    missing.extend(key_file(here.outside.settings).err());
     if let Some(who) = who.filter(|who| who.missing.is_empty()) {
         missing.push(format!("Git can't say who commits here: {}", who.problem));
     }

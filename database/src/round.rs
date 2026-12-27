@@ -2,20 +2,22 @@
 
 use std::{
     collections::BTreeMap,
-    error::Error,
     fmt,
     io::Read,
     path::{Path, PathBuf},
     rc::Rc,
 };
 
-use rusqlite::{Connection, Transaction};
+use rusqlite::Transaction;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    database::{self, Unsettled},
-    project::{self, Who},
+    database::{self, AddEpicError, DatabaseError, Looked},
+    epic::{Epic, Initiative},
+    project::{self, Places},
+    repository::{GitError, Repository, Who},
+    settings::{ALONE, Reviewer},
 };
 
 pub type Answers = BTreeMap<String, String>;
@@ -23,7 +25,7 @@ pub type Answers = BTreeMap<String, String>;
 /// Why what was typed gave a question no answer.
 pub type Doubts = BTreeMap<&'static str, String>;
 
-pub type Outcome<T> = Result<T, Box<dyn Error>>;
+pub type Outcome<T> = Result<T, Refusal>;
 
 /// Says why an answer can't be used.
 pub type WhyNot = Rc<dyn Fn(&str) -> Option<String>>;
@@ -32,16 +34,6 @@ pub type WhyNot = Rc<dyn Fn(&str) -> Option<String>>;
 /// The last one is an agent's own.
 const CALLS: [&str; 5] = ["panel", "box", "print", "line", "agent"];
 
-pub const EPIC_NAMES: [&str; 8] = [
-    "Title",
-    "Description",
-    "Catch-all",
-    "Initiative",
-    "Review date",
-    "Which one",
-    "New title",
-    "New purpose",
-];
 /// The setup questions, in the order their answers are saved.
 pub const SETUP_NAMES: [&str; 6] = [
     "Reviewers",
@@ -52,16 +44,10 @@ pub const SETUP_NAMES: [&str; 6] = [
     "Git email",
 ];
 
-/// The outside models that can review, in the order review-provider.mjs lists them.
-pub const REVIEWERS: [&str; 4] = ["openai", "gemini", "deepseek", "deepinfra"];
-/// The choice that picks none of them.
-pub const ALONE: &str = "Claude alone";
-
-/// What each reviewer answered.
-pub type Lookups = Vec<(&'static str, Value)>;
+/// What review-provider.mjs printed about each reviewer.
+pub type Lookups = Vec<(Reviewer, Value)>;
 
 pub const EDIT_NAMES: [&str; 2] = ["Change", "Save this"];
-pub const HAVE_ONE: &str = "One you already have";
 
 /// What comes in on standard input. Any name can be left out, but null isn't the same as leaving it out.
 #[derive(Deserialize, Default)]
@@ -139,8 +125,8 @@ pub struct Outside<'a> {
     /// Where the database is.
     pub cadence: &'a Path,
     /// What git says about who commits in a folder.
-    pub who: &'a dyn Fn(&Path) -> Option<Who>,
-    /// The settings file.
+    pub who: &'a dyn Fn(&Repository) -> Result<Option<Who>, GitError>,
+    /// Cadence's config file.
     pub settings: &'a Path,
     /// What review-provider.mjs says for one of its calls.
     pub reviewers: &'a dyn Fn(&str) -> Lookups,
@@ -166,56 +152,45 @@ pub struct Here<'a> {
     pub outside: &'a Outside<'a>,
     /// A line that was just typed gets its answer at once, so no models are looked up for it.
     pub is_line: bool,
-    places: Value,
+    places: Places,
 }
 
 impl<'a> Here<'a> {
-    pub fn new(outside: &'a Outside<'a>, is_line: bool) -> Self {
-        let places = project::places(outside.folder);
-        Self {
+    pub fn new(outside: &'a Outside<'a>, is_line: bool) -> Result<Self, GitError> {
+        Ok(Self {
             outside,
             is_line,
-            places,
-        }
+            places: project::places(outside.folder)?,
+        })
     }
 
-    pub fn look(&self) -> database::Answer {
-        database::looked(self.outside.cadence, &self.places)
-    }
-
-    /// The finished items that shipped in this version, or haven't shipped when it's "".
-    pub fn shipped(&self, version: &str) -> Outcome<Vec<Value>> {
-        let request = json!({"places": self.places["places"], "version": version});
-        database::shipped(self.outside.cadence, &request)
+    pub fn look(&self) -> Result<Looked, DatabaseError> {
+        database::look(self.outside.cadence, &self.places)
     }
 
     /// Where git runs: the folder the project was found at, not a repository inside it.
-    pub fn project_folder(&self, looked: &Value) -> PathBuf {
-        let up = looked["found_at"].as_u64().unwrap_or_default();
-        project::above(self.outside.folder, up as usize)
+    pub fn project_folder(&self, looked: &Looked) -> PathBuf {
+        project::above(self.outside.folder, looked.found_at.unwrap_or_default())
     }
 
-    /// Change what's saved with a started item.
-    pub fn settle<T>(
-        &self,
-        id: &str,
-        change: impl FnOnce(&Transaction, &Value, &mut Unsettled) -> Outcome<T>,
-    ) -> Outcome<T> {
-        let make = |transaction: &Transaction, request: &Value| {
-            database::settle(transaction, request, change)
-        };
-        self.change(make, json!({"id": as_number(id)}))
+    /// The project's open initiatives.
+    pub fn initiatives(&self) -> Result<Vec<Initiative>, DatabaseError> {
+        database::initiatives(self.outside.cadence, &self.places)
     }
 
-    /// Make one change, with what it takes beside the places.
-    pub fn change<T>(
+    /// The project's open epics.
+    pub fn epics(&self) -> Result<Vec<Epic>, DatabaseError> {
+        database::epics(self.outside.cadence, &self.places)
+    }
+
+    /// Make one change in this project.
+    pub fn change<T, E: From<DatabaseError>>(
         &self,
-        make: impl FnOnce(&Transaction, &Value) -> Outcome<T>,
-        mut request: Value,
-    ) -> Outcome<T> {
-        request["places"] = self.places["places"].clone();
-        request["new_project"] = self.places["new_project"].clone();
-        database::changed(self.outside.cadence, &request, make)
+        make: impl FnOnce(&Transaction, &Places) -> Result<T, E>,
+    ) -> Result<T, E> {
+        database::changed(self.outside.cadence, |transaction| {
+            make(transaction, &self.places)
+        })
     }
 }
 
@@ -236,6 +211,12 @@ impl Refusal {
         }
     }
 
+    /// Numbers are shared across projects, so one typed here can belong to another.
+    pub fn not_open(number: impl fmt::Display, kind: &str) -> Self {
+        let detail = format!("{number} isn't an open {kind} of this project");
+        Self::new("not-open", detail, "use the number of an open one")
+    }
+
     pub fn to_json(&self) -> Value {
         let Self {
             reason,
@@ -246,13 +227,28 @@ impl Refusal {
     }
 }
 
-impl fmt::Display for Refusal {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(&self.detail)
+pub const FIX_IT: &str = "fix what the detail names, then try again";
+
+impl From<DatabaseError> for Refusal {
+    fn from(error: DatabaseError) -> Self {
+        Self::new("database", error.to_string(), FIX_IT)
     }
 }
 
-impl Error for Refusal {}
+impl From<GitError> for Refusal {
+    fn from(error: GitError) -> Self {
+        Self::new("git", error.to_string(), FIX_IT)
+    }
+}
+
+impl From<AddEpicError> for Refusal {
+    fn from(error: AddEpicError) -> Self {
+        match error {
+            AddEpicError::InitiativeNotOpen(id) => Self::not_open(id, "initiative"),
+            AddEpicError::Database(error) => error.into(),
+        }
+    }
+}
 
 /// The answer to a command or a call that isn't one of these.
 pub fn usage(what: &str, known: &[&str]) -> Value {
@@ -264,7 +260,7 @@ pub fn usage(what: &str, known: &[&str]) -> Value {
 pub struct Asked {
     pub typed: String,
     pub given: Option<Answers>,
-    pub looked: Value,
+    pub looked: Looked,
     /// The new text Claude wrote for an edit, and the hash that came with the question about it.
     pub text: Option<Text>,
     /// The stories Claude drafted, with the same kind of hash.
@@ -365,167 +361,8 @@ pub fn still_open(questions: Vec<Question>, answers: &Answers, doubts: &Doubts) 
     questions.into_iter().filter_map(open).collect()
 }
 
-/// A question for the number of one of these rows of the database, which are listed under it.
-pub fn which_of(question: Question, rows: &[Value], kind: &'static str) -> Question {
-    let ids: Vec<String> = rows.iter().map(|row| row["id"].to_string()).collect();
-    // the bullet keeps Markdown from renumbering them
-    let listed = rows
-        .iter()
-        .map(|row| {
-            let title = row["title"].as_str().unwrap_or_default();
-            format!("- {}: {title}", row["id"])
-        })
-        .collect::<Vec<_>>();
-    Question {
-        reasons: Some(listed.join("\n")),
-        why_not: Some(Rc::new(move |answer| {
-            (!ids.iter().any(|id| id == answer)).then(|| {
-                format!("\"{answer}\" isn't the number of an open {kind} of this project.")
-            })
-        })),
-        ..question
-    }
-}
-
-// --- the epic questions, which come with a new item too ---
-
-pub const NEW_ONE: &str = "A new one";
-
-fn date_question() -> Question {
-    let why_not = |answer: &str| {
-        let is_real = Connection::open_in_memory()
-            .and_then(|memory| database::is_real_date(&memory, answer))
-            .unwrap_or(false);
-        (!is_real).then(|| format!("\"{answer}\" isn't a real date like 2026-12-24."))
-    };
-    let ask = "When should this epic be reviewed? Write the date like 2026-12-24.";
-    Question {
-        required: true,
-        why_not: Some(Rc::new(why_not)),
-        ..Question::new("Review date", ask)
-    }
-}
-
-/// The questions these answers call for.
-pub fn epic_questions(answers: &Answers, initiatives: &[Value]) -> Vec<Question> {
-    let is = |name: &str, answer: &str| answers.get(name).is_some_and(|given| given == answer);
-    let kinds: &[&str] = if initiatives.is_empty() {
-        &["None", NEW_ONE]
-    } else {
-        &["None", HAVE_ONE, NEW_ONE]
-    };
-    let mut questions = vec![
-        Question {
-            required: true,
-            ..Question::new("Title", "What is this epic called?")
-        },
-        Question::new("Description", "What should this epic achieve?"),
-        Question {
-            choices: choices(&["No", "Yes"]),
-            reasons: Some("Most epics finish.".into()),
-            downside: Some("Nothing brings this one up for review.".into()),
-            ..Question::new(
-                "Catch-all",
-                "Is this a catch-all epic, one that never finishes on its own?",
-            )
-        },
-        Question {
-            choices: choices(kinds),
-            reasons: Some("Initiatives are for really large work.".into()),
-            downside: Some("If this grows into one, you have to change the epic later.".into()),
-            ..Question::new("Initiative", "Is this epic part of an initiative?")
-        },
-    ];
-    if is("Catch-all", "Yes") {
-        questions.push(date_question());
-    }
-    if is("Initiative", HAVE_ONE) && !initiatives.is_empty() {
-        let question = Question {
-            required: true,
-            ..Question::new("Which one", "Which initiative? Type its number.")
-        };
-        questions.push(which_of(question, initiatives, "initiative"));
-    }
-    if is("Initiative", NEW_ONE) {
-        questions.push(Question {
-            required: true,
-            ..Question::new("New title", "What is this initiative called?")
-        });
-        questions.push(Question::new("New purpose", "What is this initiative for?"));
-    }
-    questions
-}
-
 pub fn answered<'a>(answers: &'a Answers, name: &str) -> &'a str {
     answers.get(name).map_or("", String::as_str)
-}
-
-/// None, the number of one, or a new one to make.
-pub fn initiative_of(answers: &Answers) -> Value {
-    match answered(answers, "Initiative") {
-        HAVE_ONE => json!(answered(answers, "Which one").parse::<i64>().ok()),
-        NEW_ONE => json!({
-            "title": answered(answers, "New title"),
-            "description": answered(answers, "New purpose"),
-        }),
-        _ => Value::Null,
-    }
-}
-
-/// What the database gets for a new epic.
-pub fn epic_of(answers: &Answers) -> Value {
-    let is_catch_all = answered(answers, "Catch-all") == "Yes";
-    json!({
-        "title": answered(answers, "Title"),
-        "description": answered(answers, "Description"),
-        "catch_all": is_catch_all,
-        "review_date": is_catch_all.then(|| answered(answers, "Review date")),
-        "initiative": initiative_of(answers),
-    })
-}
-
-fn or_empty(text: &str) -> &str {
-    if text.trim().is_empty() {
-        "left empty"
-    } else {
-        text
-    }
-}
-
-pub fn initiative_lines(answers: &Answers, id: &Value, initiatives: &[Value]) -> Vec<String> {
-    let name = initiatives
-        .iter()
-        .find(|initiative| initiative["id"] == *id)
-        .and_then(|initiative| initiative["title"].as_str())
-        .unwrap_or_else(|| answered(answers, "New title"));
-    let is_new = answered(answers, "Initiative") == NEW_ONE;
-    let mark = if is_new { " (new)" } else { "" };
-    let shown = if id.is_null() {
-        "None".to_owned()
-    } else {
-        format!("{id}, {name}{mark}")
-    };
-    let mut lines = vec![format!("Saved Initiative: {shown}")];
-    if is_new {
-        let purpose = or_empty(answered(answers, "New purpose"));
-        lines.push(format!("Saved New purpose: {purpose}"));
-    }
-    lines
-}
-
-/// What was saved with a new epic. The database's answer has the numbers.
-pub fn epic_lines(answers: &Answers, added: &Value, initiatives: &[Value]) -> Vec<String> {
-    let answer = |name| answered(answers, name);
-    let mut lines = vec![
-        format!("Saved epic {}: {}", added["epic"], answer("Title")),
-        format!("Saved Description: {}", or_empty(answer("Description"))),
-        format!("Saved Catch-all: {}", answer("Catch-all")),
-    ];
-    if answer("Catch-all") == "Yes" {
-        lines.push(format!("Saved Review date: {}", answer("Review date")));
-    }
-    lines.extend(initiative_lines(answers, &added["initiative"], initiatives));
-    lines
 }
 
 // --- a line's flags ---
@@ -615,47 +452,12 @@ impl Default for Setup {
     }
 }
 
-/// The rows of one kind in what the database holds: initiatives, epics or items.
-pub fn rows<'a>(looked: &'a Value, kind: &str) -> &'a [Value] {
-    looked[kind]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-}
-
 /// Digits as a number reads them.
 pub fn number(digits: &str) -> &str {
     match digits.trim_start_matches('0') {
         "" => "0",
         number => number,
     }
-}
-
-/// A number too big to be one stays text, so it can be shown as typed.
-pub fn as_number(digits: &str) -> Value {
-    let digits = number(digits);
-    digits
-        .parse::<u64>()
-        .map_or_else(|_| digits.into(), Value::from)
-}
-
-/// The open epic an item is in, or what the item says about it.
-pub fn its_epic<'a>(looked: &'a Value, item: &'a Value) -> &'a Value {
-    let epic = with_number(rows(looked, "epics"), &item["epic"]["id"].to_string());
-    epic.unwrap_or(&item["epic"])
-}
-
-pub fn with_number<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
-    let is_it = |row: &&Value| row["id"].as_i64().is_some_and(|own| own.to_string() == id);
-    rows.iter().find(is_it)
-}
-
-/// The open one with this number, or a refusal, because numbers are shared across projects.
-pub fn open_one<'a>(rows: &'a [Value], id: &str, kind: &str) -> Result<&'a Value, Refusal> {
-    with_number(rows, id).ok_or_else(|| {
-        let detail = format!("{id} isn't an open {kind} of this project");
-        Refusal::new("not-open", detail, "use the number of an open one")
-    })
 }
 
 /// What one round comes to.
@@ -708,7 +510,7 @@ pub struct Command {
     /// Whether a line can just pick something to start.
     pub takes_picks: bool,
     /// What wasn't saved, when something goes wrong.
-    pub unsaved: fn(&str, Option<&Value>) -> &'static str,
+    pub unsaved: fn(&str, Option<&Looked>) -> &'static str,
     pub round: fn(&Here, Asked) -> Outcome<Round>,
 }
 
@@ -732,14 +534,7 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
         && request.answers.as_ref().is_none_or(Map::is_empty);
     match round(outside, command, call, request, &mut unsaved) {
         Ok(round) => shaped(call, round, unsaved),
-        Err(error) => {
-            let mut refusal = error.downcast::<Refusal>().map_or_else(
-                |error| {
-                    let hint = "fix what the detail names, then try again";
-                    Refusal::new("database", error.to_string(), hint)
-                },
-                |refusal| *refusal,
-            );
+        Err(mut refusal) => {
             // a line nobody can read has nothing to save, and neither does a bare pick. A branch that
             // uncommitted changes stopped may come after things were saved.
             if !["unreadable", "uncommitted"].contains(&refusal.reason) && !is_only_a_pick {
@@ -762,7 +557,7 @@ fn round(
         .answers
         .map(|answers| read_answers(answers, command));
     let given = given.transpose()?;
-    let here = Here::new(outside, call == "line");
+    let here = Here::new(outside, call == "line")?;
     let looked = here.look()?;
     *unsaved = (command.unsaved)(&request.typed, Some(&looked));
     let asked = Asked {
@@ -816,13 +611,12 @@ fn read_answers(answers: Map<String, Value>, command: &Command) -> Outcome<Answe
         if part.is_none() && !is_own && !SETUP_NAMES.contains(&name.as_str()) {
             let detail = format!("\"{name}\" isn't one of the questions");
             let hint = "give each answer under its question's name, then try again";
-            return Err(Refusal::new("bad-answers", detail, hint).into());
+            return Err(Refusal::new("bad-answers", detail, hint));
         }
         let Value::String(answer) = answer else {
             let detail = format!("the answer to \"{name}\" isn't text");
-            return Err(
-                Refusal::new("bad-answers", detail, "give it as text, then try again").into(),
-            );
+            let hint = "give it as text, then try again";
+            return Err(Refusal::new("bad-answers", detail, hint));
         };
         if answer.trim().is_empty() && !OPTIONAL.contains(&name.as_str()) {
             continue;
@@ -867,7 +661,8 @@ fn part_of(name: &str) -> Option<(usize, usize)> {
 fn picks(part: &str) -> Vec<&str> {
     let starts_a_choice = |rest: &str| {
         let rest = rest.trim_start();
-        REVIEWERS.iter().chain(&[ALONE]).any(|name| {
+        let reviewers = Reviewer::ALL.iter().map(|one| one.name());
+        reviewers.chain([ALONE]).any(|name| {
             rest.strip_prefix(name).is_some_and(|after| {
                 let next = after.trim_start();
                 after.starts_with(" - ") || next.is_empty() || next.starts_with(['(', ',', ';'])

@@ -1,16 +1,12 @@
-mod agents;
 mod agile;
-mod backlog;
-mod branch;
 mod database;
 mod edit;
-mod list;
-mod next;
+mod epic;
+mod program;
 mod project;
-mod release;
-mod review;
+mod repository;
 mod round;
-mod run;
+mod settings;
 mod setup;
 
 #[cfg(test)]
@@ -41,17 +37,11 @@ fn main() -> ExitCode {
 fn answer(command: &str, call: &str) -> Value {
     let command = match command {
         "cad-agile" => &agile::COMMAND,
-        "cad-backlog" => &backlog::COMMAND,
-        "cad-next" => &next::COMMAND,
-        "cad-release" => &release::COMMAND,
-        _ => {
-            let commands = ["cad-agile", "cad-backlog", "cad-next", "cad-release"];
-            return round::usage("commands", &commands);
-        }
+        _ => return round::usage("commands", &["cad-agile"]),
     };
     let (Some(home), Ok(folder)) = (env::home_dir(), env::current_dir()) else {
-        let hint = "fix what the detail names, then try again";
-        return round::Refusal::new("database", "can't find your home folder", hint).to_json();
+        let detail = "can't find your home folder";
+        return round::Refusal::new("database", detail, round::FIX_IT).to_json();
     };
     let settings = env::var_os("CADENCE_GLOBAL_CONFIG")
         .filter(|file| !file.is_empty())
@@ -59,14 +49,14 @@ fn answer(command: &str, call: &str) -> Value {
     let outside = round::Outside {
         folder: &folder,
         cadence: &home.join(".claude/cadence"),
-        who: &project::who,
+        who: &repository::Repository::who,
         settings: &settings,
         reviewers: &|call| setup::ask_providers(&folder, &settings, call),
         review: &|project, args, work| setup::provider(project, &settings, args, Some(work)),
         sessions: &|| {
             let mut command = Command::new("claude");
             command.args(["agents", "--json"]);
-            let run = project::within(&mut command, None, Duration::from_secs(5));
+            let run = program::within(&mut command, None, Duration::from_secs(5));
             serde_json::from_slice(&run.ok()??.stdout).ok()
         },
         session: env::var("CLAUDE_CODE_SESSION_ID").ok(),
