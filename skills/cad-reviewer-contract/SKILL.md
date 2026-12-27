@@ -51,7 +51,9 @@ coverage shortfall still draws a finding.
 </steps>
 
 <returns>
-Your whole reply is one JSON object:
+When your whole prompt is a command, this section isn't yours: only what you hand
+in with that command counts, as `<items>` says. For any other review, your whole
+reply is one JSON object:
 
 ```json
 { "findings": [
