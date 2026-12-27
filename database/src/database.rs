@@ -585,12 +585,17 @@ pub fn save_criteria(
     Ok(())
 }
 
-/// The builder reported a task, so it's done.
-pub fn close_task(transaction: &Transaction, id: &Value) -> rusqlite::Result<()> {
-    transaction.execute(
-        "UPDATE task SET state_id = (SELECT id FROM state WHERE name = 'closed') WHERE id = ?1",
-        [id.as_i64()],
-    )?;
+/// Close a task the builder reported, or a merged item, which has nothing left to settle.
+pub fn close(transaction: &Transaction, table: &str, id: &Value) -> rusqlite::Result<()> {
+    let also = if table == "backlog" {
+        ", unsettled = NULL"
+    } else {
+        ""
+    };
+    let statement = format!(
+        "UPDATE {table} SET state_id = (SELECT id FROM state WHERE name = 'closed'){also} WHERE id = ?1"
+    );
+    transaction.execute(&statement, [id.as_i64()])?;
     Ok(())
 }
 

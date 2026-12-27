@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
 };
 
@@ -100,6 +100,53 @@ pub fn untracked(project: &Path, repos: &[String]) -> BTreeSet<String> {
 /// Whether a branch has no commit of its own beside another.
 pub fn has_nothing(folder: &Path, back: &str, name: &str) -> bool {
     said(folder, &["rev-list", "--count", &format!("{back}..{name}")]) == "0"
+}
+
+/// Merge the item's branch back in every repository that has it, or in none of them. The ones inside the
+/// project go first. A refusal gives back git's words, with everything on the item's branch again.
+pub fn merge_back(
+    project: &Path,
+    branches: &BTreeMap<String, String>,
+    name: &str,
+    message: &str,
+) -> Result<(), String> {
+    let mut repos: Vec<(&String, &String)> = branches.iter().collect();
+    repos.sort_by_key(|(repo, _)| repo.is_empty());
+    let mut merged: Vec<(PathBuf, &String, String)> = Vec::new();
+    for (repo, back) in repos {
+        let folder = project.join(repo);
+        let before = said(&folder, &["rev-parse", &format!("refs/heads/{back}")]);
+        let args = [
+            "merge",
+            "--no-ff",
+            "--no-overwrite-ignore",
+            "-m",
+            message,
+            name,
+        ];
+        let done = git_switch(&folder, &[back]).and_then(|_| git_says(&folder, &args));
+        if let Err(words) = done {
+            // there's nothing to abort when git refused before it began
+            let _ = git_says(&folder, &["merge", "--abort"]);
+            git_switch(&folder, &[name])?;
+            for (folder, back, before) in merged {
+                git_switch(&folder, &[name])?;
+                let back = format!("refs/heads/{back}");
+                git_says(&folder, &["update-ref", &back, &before])?;
+            }
+            return Err(words);
+        }
+        merged.push((folder, back, before));
+    }
+    Ok(())
+}
+
+/// Delete the item's branch once it's merged, which git only does when it is.
+pub fn delete_merged(project: &Path, branches: &BTreeMap<String, String>, name: &str) {
+    for repo in branches.keys() {
+        // one that's still there does no harm
+        let _ = git_says(&project.join(repo), &["branch", "-q", "-d", name]);
+    }
 }
 
 /// The repositories that aren't on this branch.
@@ -368,15 +415,21 @@ fn new_branch_question(epic: &Value, current: &str, gone: &str) -> Question {
 /// git switch that won't write over an ignored file. What git said comes back either way.
 fn git_switch(folder: &Path, args: &[&str]) -> Result<String, String> {
     let args = [&["switch", "--no-overwrite-ignore"], args].concat();
-    let run = project::git(folder, &args).ok_or("git didn't run")?;
+    git_says(folder, &args)
+}
+
+/// Run git, and keep what it said on its error output, or everything when it failed.
+fn git_says(folder: &Path, args: &[&str]) -> Result<String, String> {
+    let run = project::git(folder, args).ok_or("git didn't run")?;
     let said = String::from_utf8_lossy(&run.stderr).trim().to_owned();
     if run.status.success() {
-        Ok(said)
-    } else {
-        // git's hints are for somebody typing git, which you aren't
-        let kept = said.lines().filter(|line| !line.starts_with("hint:"));
-        Err(kept.collect::<Vec<_>>().join("\n"))
+        return Ok(said);
     }
+    let printed = String::from_utf8_lossy(&run.stdout);
+    let all = printed.lines().chain(said.lines());
+    // git's hints are for somebody typing git, which you aren't
+    let kept = all.filter(|line| !line.starts_with("hint:"));
+    Err(kept.collect::<Vec<_>>().join("\n"))
 }
 
 /// Switch to a branch that exists, and say so.

@@ -398,7 +398,7 @@ fn take_report(
             return Err(refuse(what).into());
         }
         if let Some(task) = task {
-            database::close_task(transaction, &task["id"])?;
+            database::close(transaction, "task", &task["id"])?;
             return Ok(());
         }
         if let Some(number) = report.fix {

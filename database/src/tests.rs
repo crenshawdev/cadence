@@ -1550,3 +1550,83 @@ fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
     hand_in(&test, "cad-verifier", ruled(true));
     assert_eq!(ask()["done"], true);
 }
+
+/// The one criterion is met and the reviewer finds nothing.
+fn look_passes(test: &Test) {
+    let looking = next_call(test, "panel", json!({"typed": "1"}));
+    assert_eq!(starts(&looking), ["cad-reviewer", "cad-verifier"]);
+    hand_in(test, "cad-reviewer", json!({"findings": []}));
+    hand_in(test, "cad-verifier", ruled(true));
+}
+
+/// Build item 1's one task, with a file in the project and one in the repository inside it.
+fn build(test: &Test, project: &Path, inner: &Path) {
+    planned(test, &["Write the file"]);
+    let building = next_call(test, "panel", json!({"typed": "1"}));
+    assert_eq!(starts(&building), ["cad-executor"]);
+    commit(project, "export.txt");
+    commit(inner, "export.test");
+    hand_in(test, "cad-executor", json!({"task": 1}));
+    hand_in(test, "cad-executor", json!({"suite": "passed"}));
+}
+
+/// A git hook of this name in a repository, which says why and refuses.
+fn refusing_hook(folder: &Path, name: &str) -> PathBuf {
+    let hook = folder.join(".git/hooks").join(name);
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho 'no merging today' >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    hook
+}
+
+#[test]
+fn merges_an_item_when_nothing_is_wrong() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    let inner = inside(&project, "tests");
+    let before = git(&inner, &["rev-parse", "side"]);
+    build(&test, &project, &inner);
+    look_passes(&test);
+    let ask = |request: Value| next_call(&test, "panel", request);
+    let current = |folder: &Path| git(folder, &["branch", "--show-current"]);
+
+    let hook = refusing_hook(&project, "pre-merge-commit");
+    let refused = ask(json!({"typed": "1"}));
+    let saved = refused["saved"].as_str().unwrap();
+    assert!(
+        saved.contains("Item 1 isn't merged") && saved.contains("no merging today"),
+        "{saved}"
+    );
+    assert_eq!(
+        (current(&project), current(&inner)),
+        ("cadence/1".to_owned(), "cadence/1".to_owned())
+    );
+    assert_eq!(git(&inner, &["rev-parse", "side"]), before);
+
+    fs::remove_file(hook).unwrap();
+    let merged = ask(json!({"typed": "1", "isFirst": true}));
+    assert_eq!(
+        merged["saved"],
+        "Item 1 is finished and merged into v7.\nMet: It works - The file is empty."
+    );
+    assert_eq!(merged["done"], true);
+    assert_eq!(
+        (current(&project), current(&inner)),
+        ("v7".to_owned(), "side".to_owned())
+    );
+    for folder in [&project, &inner] {
+        assert_eq!(
+            git(folder, &["log", "-1", "--format=%s"]),
+            "Merge item 1: Write CSV"
+        );
+        assert_eq!(git(folder, &["branch", "--list", "cadence/1"]), "");
+    }
+    assert_eq!(
+        test.rows("state_id, unsettled", "backlog"),
+        [json!([2, null])]
+    );
+}

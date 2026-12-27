@@ -26,7 +26,7 @@ enum Step {
     SaveTasks,
     Build,
     Stuck(Stuck),
-    Done,
+    Merge,
 }
 
 /// What git says about the item's branch, in every repository that has it.
@@ -139,9 +139,8 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
                     return Ok(None);
                 }
             }
-            Step::Done => {
-                round.is_done = true;
-                round.needs_claude = false;
+            Step::Merge => {
+                merge(here, &looked, item, round)?;
                 return Ok(None);
             }
         }
@@ -211,7 +210,7 @@ fn code_step(item: &Value, settings: &Value, state: Unsettled, standing: Standin
         .any(|criterion| criterion["met"] != true);
     let is_under_way = !state.look.handed_in.is_empty();
     if !is_under_way && !state.is_fixed && !is_unmet && state.looked.as_ref() == Some(&at) {
-        return Step::Done;
+        return Step::Merge;
     }
     let is_new = state
         .looked
@@ -378,6 +377,51 @@ fn start(
         Ok(())
     })?;
     round.saved.push(line);
+    Ok(())
+}
+
+/// Merge the item into its epic's branch and close it, then say what it came to.
+fn merge(here: &Here, looked: &Value, item: &Value, round: &mut Round) -> Outcome<()> {
+    let id = item["id"].to_string();
+    let folder = here.project_folder(looked);
+    let state = database::unsettled(item)?;
+    let name = branch::item_branch(item);
+    let title = item["title"].as_str().unwrap_or_default();
+    let message = one_line(&format!("Merge item {id}: {title}"));
+    round.is_done = true;
+    round.needs_claude = false;
+    if let Err(words) = branch::merge_back(&folder, &state.branches, &name, &message) {
+        let line = format!("Item {id} isn't merged. Git said:\n{words}");
+        round.saved.push(line);
+        round
+            .saved
+            .push(format!("/cad-next {id} merges it once that's sorted out."));
+        return Ok(());
+    }
+    here.change(
+        |transaction, _| Ok(database::close(transaction, "backlog", &item["id"])?),
+        json!({}),
+    )?;
+    branch::delete_merged(&folder, &state.branches, &name);
+    let into = state.branches.get("").cloned().unwrap_or_default();
+    round
+        .saved
+        .push(format!("Item {id} is finished and merged into {into}."));
+    let criteria = review::criteria_of(item);
+    let seen = criteria.iter().zip(&state.seen);
+    round
+        .saved
+        .extend(seen.map(|(criterion, saw)| one_line(&format!("Met: {criterion} - {saw}"))));
+    round.saved.extend(
+        state
+            .kept
+            .iter()
+            .map(|what| one_line(&format!("Left as it is: {what}"))),
+    );
+    let left_out = state.left_out.iter();
+    round
+        .saved
+        .extend(left_out.map(|file| format!("New file, not committed: {file}")));
     Ok(())
 }
 
