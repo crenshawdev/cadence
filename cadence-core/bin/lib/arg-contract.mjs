@@ -752,21 +752,6 @@ export const CONTRACTS = {
     'story unhold': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // what one role reads for a story (D-19): --id the story, --sprint the sprint that lists it, --role story, executor or verifier; --out-dir is where the file is written
-    // (outside the agile folder, none means compose and check only) and --main-root the main tree's root, which makes the paths it names absolute there
-    'story brief': {
-      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--role': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--main-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the story's plan size (D-19): --max-tasks and --max-bytes are the ceilings the caller already resolved, whole numbers; a ceiling left out is not compared
-    'story size': {
-      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--max-tasks': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--max-bytes': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
     // the split names the story as --id and holds its parts, and the rev its show gave, in the payload
     'story split': {
       '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -814,57 +799,6 @@ export const CONTRACTS = {
     // the ready stories in backlog order with their sizes, epics and builds-on, read-only; sprint planning shows them. --set is story IDs, comma separated: the call then checks that set against the pick rules and writes nothing
     'sprint ready': {
       '--set': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the build-wave workflow's prep, settle and check; the sprint's number is --id
-    'sprint wave-prep': {
-      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--main-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'sprint wave-settle': {
-      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--pre': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--stories': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'sprint wave-outside': {
-      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // --round 2 is the check after a fix, whose result file is <story>-result-2.json
-    'sprint wave-check': {
-      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--round': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the executor dispatch for one story built in the main tree: its brief, resolve and prompt file
-    'sprint exec-prompt': {
-      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'sprint wave-state': {
-      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--stories': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the plan-wave workflow's prep and each step its clerk runs (build-plan.md); the sprint's number is --id
-    'sprint plan-prep': {
-      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--main-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--from': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'sprint plan-step': {
-      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--out-dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--step': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the stories the sprint builds now (D-20), read-only; the sprint's number is --id
-    'sprint wave': {
-      '--id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // what the sprint delivered (D-16), read-only; the sprint's number is --id
     'sprint review': {

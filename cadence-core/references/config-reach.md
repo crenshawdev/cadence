@@ -52,14 +52,14 @@ and isn't checked. Backticks and extra spaces don't count, and `Universal.` read
 | `roles.cad-reviewer.effort` | universal | `bin/route.mjs`: the effort this role starts at. Unset takes the default here, and no risk area moves it |
 | `roles.cad-executor.effort` | universal | `bin/route.mjs`: the effort this role starts at. Unset takes the default here, and no risk area moves it |
 | `roles.cad-plan-checker.effort` | universal | `bin/route.mjs`: the effort this role starts at. Unset takes the default here, and no risk area moves it |
-| `workflow.plan_check` | universal | `bin/lib/agile-plan-run.mjs`: whether the plan checker reads a plan before code |
-| `workflow.max_plan_tasks` | universal | `bin/lib/agile-plan-run.mjs`: told to the planner, then counted against the written plan. A story over it is split |
-| `workflow.max_plan_bytes` | plan-size report only | `bin/lib/agile-plan-run.mjs`: told to the planner, then compared with the sizes of the story's files. A story over it is reported, and still planned and built |
-| `workflow.test_command` | user-global config layer only | `bin/agile.mjs` (a landing's suite), `bin/lib/agile-wave-run.mjs` (the suite after a wave merges), `workflows/task.md`, `workflows/debug.md` and the executor contract. `bin/lib/config-merge.mjs` drops a project's value, because the repository would be choosing a command to run, and names it in `scopeWarnings` |
+| `workflow.plan_check` | universal | nothing reads it now |
+| `workflow.max_plan_tasks` | universal | nothing reads it now |
+| `workflow.max_plan_bytes` | plan-size report only | nothing reads it now |
+| `workflow.test_command` | user-global config layer only | `bin/agile.mjs` (a landing's suite), `workflows/task.md`, `workflows/debug.md` and the executor contract. `bin/lib/config-merge.mjs` drops a project's value, because the repository would be choosing a command to run, and names it in `scopeWarnings` |
 | `workflow.lint_command` | user-global config layer only | the executor contract's static checks. Unset, the project's own manifests supply them. A project's value is dropped as above |
-| `parallelization.enabled` | universal | `bin/lib/agile-wave-run.mjs`: whether a wave builds side by side |
-| `parallelization.max_concurrent_agents` | universal | `bin/lib/agile-plan-run.mjs` and `bin/lib/agile-wave-run.mjs`: how many stories are planned or built at once |
-| `parallelization.use_worktrees` | universal | `bin/lib/agile-wave-run.mjs`: a worktree for each story built side by side |
+| `parallelization.enabled` | universal | nothing reads it now |
+| `parallelization.max_concurrent_agents` | universal | nothing reads it now |
+| `parallelization.use_worktrees` | universal | `workflows/config.md`, which looks at the host's `worktree.baseRef` when it is on. Nothing builds side by side now |
 | `git.protected_branches` | universal | `bin/lib/protected-branches.mjs`, for every script that guards, names or returns to a branch. The first one is the main branch when `git.base_branch` is unset |
 | `git.on_protected` | universal | `bin/git-guard.mjs` and `references/git-guard.md`: ask, refuse or allow on a protected branch |
 | `git.auto_branch` | universal | `bin/lib/branch-advice.mjs`: whether the release's branch is switched to without asking |
@@ -75,14 +75,14 @@ and isn't checked. Backticks and extra spaces don't count, and `Universal.` read
 | `git.release_files` | universal | `bin/agile.mjs`, its `release files` call, which `workflows/release.md` runs before the record is written: the version in the manifests and the date on the changelog. Only this repository's own file turns it on, and `config.mjs set --global` refuses it |
 | `workflow.config_menu` | /cad-config menu opening only | `workflows/config.md` section 2: with no argument, or with a sentence |
 | `planning.commit_docs` | universal | every command that commits records (`references/git-guard.md`, rail 2), and `bin/agile.mjs`, which reads a release's record from git when they are committed |
-| `testing.scope` | universal | `bin/planning/testing-policy.mjs`, `bin/lib/agile-wave-run.mjs`, and `references/test-policy.md` for every role, from `.github/cadence/coverage-policy.json`: the one file that holds the testing policy, committed so CI reads it, with no copy in any config file. `config.mjs set --global` refuses it |
+| `testing.scope` | universal | `bin/planning/testing-policy.mjs` and `references/test-policy.md` for every role, from `.github/cadence/coverage-policy.json`: the one file that holds the testing policy, committed so CI reads it, with no copy in any config file. `config.mjs set --global` refuses it |
 | `testing.coverage.lines` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`, which reads `.github/cadence/coverage-policy.json`: CI reads it too, and no config file holds a copy. A value in the user's own file is dropped |
 | `testing.coverage.branches` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`, which reads `.github/cadence/coverage-policy.json`: CI reads it too, and no config file holds a copy. A value in the user's own file is dropped |
 | `testing.coverage.statements` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`, which reads `.github/cadence/coverage-policy.json`: CI reads it too, and no config file holds a copy. A value in the user's own file is dropped |
 | `testing.coverage.include` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`, which reads `.github/cadence/coverage-policy.json`: CI reads it too, and no config file holds a copy. A value in the user's own file is dropped |
 | `testing.coverage.exclude` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`, which reads `.github/cadence/coverage-policy.json`: CI reads it too, and no config file holds a copy. A value in the user's own file is dropped |
 | `testing.coverage.commands` | universal | `bin/planning/testing-policy.mjs`, through `readTestingPolicy` in `bin/lib/config-merge.mjs`, which reads `.github/cadence/coverage-policy.json`: CI reads it too, and no config file holds a copy. A value in the user's own file is dropped |
-| `testing.strong_areas` | universal | `references/test-policy.md` and `bin/lib/agile-wave-run.mjs`, from `.github/cadence/coverage-policy.json`. A value in the user's own file is dropped |
+| `testing.strong_areas` | universal | `references/test-policy.md`, from `.github/cadence/coverage-policy.json`. A value in the user's own file is dropped |
 | `testing.required_jobs` | universal | `bin/planning/testing-policy.mjs`: the jobs `/cad-land` waits for, from `.github/cadence/coverage-policy.json`. A value in the user's own file is dropped |
 | `memory.backend` | universal | `bin/planning/recall.mjs`: `builtin` searches the records, `none` turns it off |
 | `review.reviewers` | universal | `bin/route.mjs`: who reviews. An outside model counts only when the user's own file names it too |
@@ -105,7 +105,7 @@ and isn't checked. Backticks and extra spaces don't count, and `Universal.` read
 | `review.triggers.plan.tier` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's model is `roles.cad-reviewer.model` |
 | `review.triggers.plan.effort` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's effort is `roles.cad-reviewer.effort` |
 | `review.triggers.diff.gate` | universal | `bin/route.mjs`: what a diff review's findings do |
-| `review.triggers.diff.when` | universal | `bin/lib/agile-wave-run.mjs`, `workflows/build.md` and `workflows/review.md`: `phase_end` reviews the whole sprint once, anything else reviews each story |
+| `review.triggers.diff.when` | universal | nothing reads it now. `references/review-triggers.md` names it in its table of when reviews run |
 | `review.triggers.diff.tier` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's model is `roles.cad-reviewer.model` |
 | `review.triggers.diff.effort` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's effort is `roles.cad-reviewer.effort` |
 | `review.triggers.risk_surface.tier` | cross-model reviewers only | `bin/route.mjs`, for `bin/outside-review.mjs`. The local reviewer's model is `roles.cad-reviewer.model` |

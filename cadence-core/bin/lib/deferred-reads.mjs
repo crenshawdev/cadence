@@ -45,7 +45,6 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-land', 'workflows/land-after.md', ['6'], 1),
   row('cad-plan-review', 'references/review-triggers.md', ['2'], 1),
   row('cad-debug', 'references/recall.md', ['Finding the cause/1'], 1, 'cadence-core/workflows/debug.md'),
-  row('cad-executor-contract', 'references/worktree-executor.md', ['before_you_start'], 1),
   row('cad-executor-contract', 'references/lean-build.md', ['before_you_start'], 1),
   // one site: the route, the walk's pick and the menu are three doors into the one section
   row('cad-config', 'workflows/config-surfaces.md', ['Risk surfaces (`--surfaces`)'], 1, 'cadence-core/workflows/config.md'),
@@ -54,22 +53,6 @@ export const DEFERRED_READS = Object.freeze([
   row('cad-config', 'workflows/config-roles.md',
     ['Roles interview (`--roles`)', 'Stakes migration'], 2, 'cadence-core/workflows/config.md'),
   row('cad-config', 'workflows/config-review.md', ['Review provider setup'], 1, 'cadence-core/workflows/config.md'),
-  // one row per reading file and section, so deleting one Read fails on its own
-  row('cad-next', 'workflows/build-unfinished.md', ['wave'], 1, 'cadence-core/workflows/build.md'),
-  row('cad-next', 'workflows/build-plan.md', ['wave'], 1, 'cadence-core/workflows/build.md'),
-  row('cad-next', 'workflows/build-wave.md', ['side-by-side'], 1, 'cadence-core/workflows/build.md'),
-  row('cad-next', 'workflows/build-review.md', ['one-at-a-time(3)'], 1, 'cadence-core/workflows/build.md'),
-  row('cad-next', 'workflows/build-check.md', ['one-at-a-time(5)'], 1, 'cadence-core/workflows/build.md'),
-  // a section that hands off to another section has its own row: a run reaches it without passing the core's Read
-  row('cad-next', 'workflows/build-wave.md', ['unmerged'], 1, 'cadence-core/workflows/build-unfinished.md'),
-  row('cad-next', 'workflows/build-review.md', ['reviews-owed'], 1, 'cadence-core/workflows/build-unfinished.md'),
-  row('cad-next', 'workflows/build-check.md', ['finish'], 1, 'cadence-core/workflows/build-unfinished.md'),
-  row('cad-next', 'workflows/build-review.md', ['handed-back', 'reviews'], 2, 'cadence-core/workflows/build-wave.md'),
-  row('cad-next', 'workflows/build-check.md', ['handed-back', 'reviews(4)'], 2, 'cadence-core/workflows/build-wave.md'),
-  row('cad-next', 'workflows/build-review.md', ['fix'], 1, 'cadence-core/workflows/build-check.md'),
-  row('cad-next', 'workflows/review-landing.md', ['standing', 'not-right'], 2, 'cadence-core/workflows/review.md'),
-  row('cad-next', 'workflows/review-fix.md', ['not-right'], 1, 'cadence-core/workflows/review.md'),
-  row('cad-next', 'workflows/review-fix.md', ['Choosing again'], 1, 'cadence-core/workflows/review-landing.md'),
 ]);
 
 /** Sentences split on a terminator plus whitespace, a heuristic: one before markup (.** or .md) does not split. */

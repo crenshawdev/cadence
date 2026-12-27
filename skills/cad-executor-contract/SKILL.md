@@ -24,9 +24,6 @@ start. They don't stop you: the session reviews the finished commits.
   already changed or staged. That is the user's. Never commit, unstage or undo it.
   When a file you have to change already holds their edits, return a `blocked`
   checkpoint naming it.
-- Worktree mode, only when the dispatch says so: Read
-  `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/worktree-executor.md` before the
-  first task. Its rules hold for the whole run.
 - Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/lean-build.md` once. When a
   task can be met by a small build and a bigger one, make the small one.
 - When the dispatch says a testing policy is active, Read
