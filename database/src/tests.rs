@@ -1800,7 +1800,7 @@ fn no_pick(test: &Test, call: &str, request: Value) -> String {
 }
 
 #[test]
-fn carries_on_with_the_one_started_item_or_says_no() {
+fn carries_on_or_says_no_with_the_one_started_item() {
     let mut test = Test::new();
     let project = ready(&test, &["Write CSV", "Pick columns"]);
     commit(&project, "notes.txt");
