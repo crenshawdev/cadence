@@ -202,7 +202,8 @@ Keep both sides' changes, change nothing else, commit the merge and report
 
 `fix` lists what has to be fixed: for each, what is wrong and what to do about
 it. Commit each, then report `fix`, its number. `told` is what the user answered
-about something you were stuck on, so do that.
+about something you were stuck on, so do that. Never do or propose the opposite of
+anything under `settled`.
 
 Build the tasks that aren't done, in order. Before you write a function, look for
 one that already does the job. Each task is one commit in each repository it

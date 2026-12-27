@@ -88,9 +88,9 @@ When your whole prompt is a command, you are reviewing an item: run it. It print
 your order, and you hand in by running the same command with your result under
 `result` in its JSON, on one line, in place of `<returns>`. There is no severity.
 A copy of existing code is a finding that names both places. What the order lists
-under `settled` the user has decided to leave as it is, so it's no finding, and a
-finding about it is wrong. When the program refuses a result, correct what it names
-and hand it in again.
+under `settled` the user has decided, whether to leave something or what to do about
+it, so a finding that goes against it is wrong. One that it wasn't carried out isn't.
+When the program refuses a result, correct what it names and hand it in again.
 
 The result of a review is `findings`, a list, empty when nothing survives. Each
 finding has `where`, the place in the plan or the file and line; `what`, what is

@@ -154,7 +154,7 @@ fn order(looked: &Value, item: &Value, here_folder: &Path, role: &str, state: Un
         }
         return order;
     }
-    order["settled"] = state.kept.clone().into();
+    order["settled"] = state.settled().into();
     if review::is_judging(&state.look, role) {
         order["findings"] = findings_of(&state);
     } else if role == review::CHECKER && state.look.count > 0 {
@@ -277,7 +277,7 @@ fn code_order(
         .iter()
         .map(|task| task["description"].clone());
     order["tasks"] = tasks.collect();
-    order["settled"] = state.kept.clone().into();
+    order["settled"] = state.settled().into();
     if role == VERIFIER {
         let criteria = (1..).zip(review::criteria_of(item));
         order["item"]["acceptance_criteria"] = criteria
@@ -317,7 +317,7 @@ fn build_order(
     });
     order["repositories"] = repositories.collect();
     order["write_tests"] = (looked["settings"]["testing.write_tests"] != false).into();
-    order["settled"] = state.kept.into();
+    order["settled"] = state.settled().into();
     let fix = (1..).zip(&state.fix).filter(|(_, thing)| !thing.is_done);
     order["fix"] = fix
         .map(|(number, thing)| json!({"fix": number, "what": thing.what, "do": thing.would}))

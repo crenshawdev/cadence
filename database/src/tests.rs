@@ -1646,21 +1646,23 @@ fn ruled(met: bool) -> Value {
     json!({"criteria": [ruled]})
 }
 
-/// The reviewer finds this, the check says no, and the finding can't be proved wrong.
-fn look_fails(test: &Test) -> [Value; 2] {
+/// The reviewer finds this, the check says no, and the finding can't be proved wrong. Gives what the
+/// reviewer, the check and the one proving it wrong were each told is settled.
+fn look_fails(test: &Test) -> [Value; 3] {
     let looking = next_call(test, "panel", json!({"typed": "1"}));
     assert_eq!(starts(&looking), ["cad-reviewer", "cad-verifier"]);
-    let settled =
-        ["cad-reviewer", "cad-verifier"].map(|role| order_of(test, role)["settled"].clone());
+    let settled = |role| order_of(test, role)["settled"].clone();
+    let [reviewer, check] = ["cad-reviewer", "cad-verifier"].map(settled);
     let found = json!({"findings": [finding("No header.")]});
     hand_in(test, "cad-reviewer", found);
     hand_in(test, "cad-verifier", ruled(false));
     let judging = next_call(test, "panel", json!({"typed": "1"}));
     assert_eq!(starts(&judging), ["cad-reviewer"]);
+    let judge = settled("cad-reviewer");
     let verdicts = json!([{"finding": 1, "wrong": false, "would": "Write the header.",
         "downside": "One more line."}]);
     hand_in(test, "cad-reviewer", json!({"verdicts": verdicts}));
-    settled
+    [reviewer, check, judge]
 }
 
 #[test]
@@ -1712,22 +1714,34 @@ fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
     hand_in(&test, "cad-executor", json!({"task": 2}));
     hand_in(&test, "cad-executor", json!({"suite": "passed"}));
 
-    // the task you left is settled for the ones who look, and the criterion still comes up
-    let left_task = json!(["Task 2: There's no place for a button."]);
-    assert_eq!(look_fails(&test), [left_task.clone(), left_task]);
+    // what you left and what you told the builder are settled for the ones who look, and the criterion
+    // still comes up
+    let settled = json!([
+        "Task 2: There's no place for a button.",
+        "export.txt has your line. Do this: Commit it."
+    ]);
+    assert_eq!(
+        look_fails(&test),
+        [settled.clone(), settled.clone(), settled.clone()]
+    );
     assert_eq!(starts(&ask()), ["cad-executor"]);
     let order = order_of(&test, "cad-executor");
     assert_eq!(order["fix"].as_array().unwrap().len(), 2);
     assert_eq!(order["told"], json!([]));
+    assert_eq!(order["settled"], settled);
     commit(&project, "header.txt");
     hand_in(&test, "cad-executor", json!({"fix": 1}));
     let stuck = json!({"what": "The suite needs a key.", "would": "Skip that test.",
         "downside": "It isn't run."});
     hand_in(&test, "cad-executor", json!({"fix": 2, "stuck": stuck}));
-    answer(&ask(), json!({"Left 1": "Skip that test."}));
+    answer(&ask(), json!({"Left 1": "Run it with a fake one."}));
     hand_in(&test, "cad-executor", json!({"suite": "passed"}));
 
-    look_fails(&test);
+    // your own words count the same as taking what it would do
+    assert_eq!(
+        look_fails(&test)[0][2],
+        "The suite needs a key. Do this: Run it with a fake one."
+    );
     let left = ask();
     assert_eq!(asked(&left), ["Left 1", "Left 2"]);
     assert_eq!(
@@ -1761,6 +1775,8 @@ fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
         saved.contains("Left as it is: Task 2: There's no place for a button."),
         "{saved}"
     );
+    // what you had done isn't something you left
+    assert!(!saved.contains("Do this:"), "{saved}");
     assert_eq!(end["done"], true);
 }
 
@@ -2003,7 +2019,15 @@ fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
     assert!(project.join(".git/MERGE_HEAD").exists());
     let order = order_of(&test, "cad-executor");
     assert_eq!(order["fix"][0]["do"], "Write them all.");
-    assert_eq!(order["settled"].as_array().unwrap().len(), 1);
+    // what you left, and then what you said to do about the other one
+    let settled = order["settled"].as_array().unwrap();
+    assert_eq!(settled.len(), 2);
+    assert!(
+        settled[1]
+            .as_str()
+            .unwrap()
+            .ends_with("Do this: Write them all.")
+    );
     // at a clash you can only stop, also when the builder names the fix for a criterion
     let stuck = json!({"what": "Both sides wrote export.txt.", "would": "Keep the item's.",
         "downside": "The other line is lost.", "fix": 1});

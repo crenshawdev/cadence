@@ -333,19 +333,33 @@ fn settle_left(
         for (thing, answer) in things.iter().zip(answers) {
             let mut thing = thing.clone();
             match answer {
-                Answered::Pick => state.fix.push(thing),
-                Answered::Words(words) => {
-                    thing.would = words;
-                    state.fix.push(thing);
-                }
                 Answered::Other => state.kept.push(thing.what),
                 Answered::Criterion(new) => reword(&mut criteria, &thing, &new),
+                answer => {
+                    if let Answered::Words(words) = answer {
+                        thing.would = words;
+                    }
+                    state.decided.push(do_this(&thing.what, &thing.would));
+                    state.fix.push(thing);
+                }
             }
         }
         database::save_criteria(transaction, &item["id"], &criteria)?;
         Ok(())
     })?;
     Ok(true)
+}
+
+/// Your answer to something, as the agents read it.
+fn do_this(what: &str, would: &str) -> String {
+    format!("{what} Do this: {would}")
+}
+
+/// The builder gets your answer now, and everyone takes it as settled from then on.
+fn tell(state: &mut Unsettled, what: &str, would: &str) {
+    let line = do_this(what, would);
+    state.decided.push(line.clone());
+    state.told.push(line);
 }
 
 /// Put a criterion the way you typed it. The check hasn't seen that one met.
@@ -402,10 +416,8 @@ fn settle_stuck(
             format!("{what}: commit what works of it and take out the rest of your own work")
         };
         match answer {
-            Answered::Pick => state
-                .told
-                .push(format!("{} Do this: {}", thing.what, thing.would)),
-            Answered::Words(words) => state.told.push(format!("{} Do this: {words}", thing.what)),
+            Answered::Pick => tell(state, &thing.what, &thing.would),
+            Answered::Words(words) => tell(state, &thing.what, &words),
             Answered::Other if is_stopping => {}
             Answered::Other => match (stuck.task, stuck.fix) {
                 (Some(task), _) => {

@@ -403,8 +403,10 @@ pub struct Unsettled {
     pub is_whole: bool,
     /// The look at the plan or the code that's under way.
     pub look: Look,
-    /// What you left as it is, which the agents take as settled.
+    /// What you left as it is. It's named at the end.
     pub kept: Vec<String>,
+    /// What you said to do about something.
+    pub decided: Vec<String>,
     /// Lines for you that came up while nobody could show them.
     pub notes: Vec<String>,
     /// The branch each repository merges back into, once the item has a branch of its own.
@@ -438,6 +440,13 @@ pub struct Unsettled {
 pub struct Looked {
     pub commits: BTreeMap<String, String>,
     pub criteria: Vec<String>,
+}
+
+impl Unsettled {
+    /// Everything you've ruled on, which the agents take as settled.
+    pub fn settled(&self) -> Vec<String> {
+        self.kept.iter().chain(&self.decided).cloned().collect()
+    }
 }
 
 /// Whether a task or a fix of this item still has to be built.
