@@ -9,7 +9,9 @@ decide nothing here.
 When an answer holds `agents`, start them all in one message with the Task tool: `type` is the
 agent to start, `model` goes along when there is one, and `prompt` is the whole prompt, exactly
 as it came. An answer can also hold `run`, a command: run it with Bash in the same message, with
-a timeout of 600000, which is ten minutes. Then end the turn. When all of them are back, make the call again.
+a timeout of 600000, which is ten minutes. Start them all before you call the program again, which
+until then only says that it's waiting for them. Then end the turn. When all of them are back, make
+the call again.
 
 With the `print` call, which is `claude -p`, wait for the agents in the same turn instead, and
 don't end it before they're all back.

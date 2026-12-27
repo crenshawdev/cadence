@@ -27,6 +27,9 @@ and built. Only what the user says yes to is saved.
 <process>
 Execute end-to-end.
 
+The program is `${CLAUDE_PLUGIN_ROOT}/database/target/release/cadence-database`, and in every call of
+it the command is `cad-next`.
+
 Each time you ask the user something, send the one `PushNotification` that
 `references/seam-ask-user.md` asks for, but not for the question about the branch.
 </process>

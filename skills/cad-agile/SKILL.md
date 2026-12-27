@@ -24,6 +24,9 @@ The first run asks the setup questions once, up front.
 <process>
 Execute end-to-end.
 
+The program is `${CLAUDE_PLUGIN_ROOT}/database/target/release/cadence-database`, and in every call of
+it the command is `cad-agile`.
+
 Don't send the one `PushNotification` that `references/seam-ask-user.md` asks for.
 The user just typed the command.
 </process>

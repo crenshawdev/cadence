@@ -23,6 +23,9 @@ Show the backlog in order, or add, move, drop or change one item in it.
 <process>
 Execute end-to-end.
 
+The program is `${CLAUDE_PLUGIN_ROOT}/database/target/release/cadence-database`, and in every call of
+it the command is `cad-backlog`.
+
 Don't send the one `PushNotification` that `references/seam-ask-user.md` asks for.
 The user just typed the command.
 </process>

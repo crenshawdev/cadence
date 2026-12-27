@@ -48,7 +48,7 @@ folded into a sentence of yours. Add nothing to the program's text, here or belo
 - When `write` came back for `/cad-next`, draft as refine.md says and call again with `drafts`
   beside `typed`. Leave out the earlier answers to drafts. When the user says in the chat what
   to change about a draft, those words are its answer.
-- When `agents` or `waiting` came back, go on as build.md says.
+- When `agents` or `waiting` came back, go on as build.md says, which also says when to call again.
 - When `ask` came back, give it to `mcp__cadence__ask` unchanged. When that says to use
   `AskUserQuestion`, make the same call with `box`.
 - Give each of `calls` to `AskUserQuestion` unchanged.
