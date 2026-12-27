@@ -1630,6 +1630,10 @@ fn builds_an_item_on_its_own_branch_and_goes_on_at_the_first_task_that_is_not_do
     next_call(&test, "panel", json!({"typed": "3", "answers": answers}));
     let at = |branch: &str| git(&project, &["rev-parse", branch]);
     assert_eq!(at("imports"), at("v7"));
+    // and where an item goes back to is only offered while it's there
+    git(&project, &["switch", "-q", "cadence/1"]);
+    git(&project, &["branch", "-q", "-D", "v7"]);
+    assert_eq!(asked(&pick("2")), ["New branch"]);
 }
 
 /// What the check says of the one criterion.

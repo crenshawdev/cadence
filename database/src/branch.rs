@@ -558,9 +558,15 @@ fn epic_branch(
     let answers = asked.given.clone().unwrap_or_default();
     // on an unfinished item's branch, it's where that one goes back to that's offered
     let item = standing_on(&asked.looked, &folder, "")?;
-    let on = item.as_ref().map_or(current.as_str(), |(_, back)| back);
-    let offered = Some(on).filter(|&name| {
-        !name.is_empty() && !project::RELEASED.contains(&name) && Some(name) != own
+    let back = item.as_ref().map(|(_, back)| back.as_str());
+    let back = back.filter(|name| project::has_local_branch(&folder, name));
+    let on = if item.is_some() {
+        back
+    } else {
+        Some(current.as_str())
+    };
+    let offered = on.filter(|&name| {
+        !name.is_empty() && !project::RELEASED.contains(&name) && Some(current.as_str()) != own
     });
     let is_new = offered.is_none() || answered(&answers, "Branch") == NEW_ONE;
     let now = item.as_ref().map_or_else(
@@ -592,7 +598,6 @@ fn epic_branch(
         if project::has_branch(&folder, name) {
             switch(&folder, name, &current).map(Some)
         } else {
-            let back = item.as_ref().map(|(_, back)| back.as_str());
             make_branch(&folder, name, &current, back, is_switching).map(Some)
         }
     };
