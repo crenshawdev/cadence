@@ -395,8 +395,11 @@ fn take_report(
         report.settled,
         is_suite,
     ];
+    // a finished task or fix can come with what the builder is stuck on
+    let is_stuck = report.stuck.is_some();
+    let is_beside = is_stuck && (report.task.is_some() || report.fix.is_some());
     // files that aren't the item's can go along with any of these, or come alone
-    let things = each.iter().filter(|&&is| is).count();
+    let things = each.iter().filter(|&&is| is).count() - usize::from(is_beside);
     if things > 1 || (things == 0 && report.not_mine.is_empty()) {
         return Err(refuse("report one thing at a time").into());
     }
@@ -418,18 +421,18 @@ fn take_report(
     });
     let task = number.transpose()?;
     // being stuck can always be said, and naming files says nothing about the work
-    let is_work = things == 1 && report.stuck.is_none();
+    let is_work = things == 1 && (!is_stuck || is_beside);
     if is_work {
-        check_committed(item, &folder, &repos)?;
+        check_committed(item, &folder, &repos, is_stuck)?;
     }
     here.settle(&id, |transaction, item, state| {
         let new = branch::untracked(&folder, &repos);
         leave_out(state, &new, report.not_mine)?;
+        if is_stuck {
+            state.stuck = report.stuck;
+            state.started.retain(|started| started != BUILDER);
+        }
         if !is_work {
-            if report.stuck.is_some() {
-                state.stuck = report.stuck;
-                state.started.retain(|started| started != BUILDER);
-            }
             return Ok(());
         }
         if let Some(file) = new.difference(&state.untracked).next() {
@@ -490,8 +493,9 @@ fn leave_out(
     Ok(())
 }
 
-/// A report only counts on the item's branch, with everything committed.
-fn check_committed(item: &Value, folder: &Path, repos: &[String]) -> Outcome<()> {
+/// A report only counts on the item's branch, with everything committed unless the builder is stuck,
+/// which can be why it isn't.
+fn check_committed(item: &Value, folder: &Path, repos: &[String], is_stuck: bool) -> Outcome<()> {
     let name = branch::item_branch(item);
     if !branch::merging(folder, repos).is_empty() {
         return Err(refuse("a merge is still open: settle the clash and commit it").into());
@@ -501,7 +505,7 @@ fn check_committed(item: &Value, folder: &Path, repos: &[String]) -> Outcome<()>
         return Err(refuse(format!("{repo} isn't on {name}")).into());
     }
     let changed = branch::uncommitted(folder, repos);
-    if !changed.is_empty() {
+    if !is_stuck && !changed.is_empty() {
         let changed = changed.join("\n");
         return Err(refuse(format!("commit these first:\n{changed}")).into());
     }

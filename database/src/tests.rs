@@ -1675,7 +1675,18 @@ fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
     };
     assert_eq!(starts(&ask()), ["cad-executor"]);
     commit(&project, "export.txt");
-    hand_in(&test, "cad-executor", json!({"task": 1}));
+    // the task is committed and your change to its file isn't, so one report says both
+    fs::write(project.join("export.txt"), "mine").unwrap();
+    let stuck = json!({"what": "export.txt has your line.", "would": "Commit it.",
+        "downside": "It goes in with the item."});
+    hand_in(&test, "cad-executor", json!({"task": 1, "stuck": stuck}));
+    assert_eq!(
+        answer(&ask(), json!({"Left 1": "Commit it."}))["saved"],
+        "Committing what was left of item 1."
+    );
+    git(&project, &["commit", "-q", "-a", "-m", "mine"]);
+    hand_in(&test, "cad-executor", json!({"committed": true}));
+    assert_eq!(ask()["saved"], "Building item 1: 1 of 2 tasks are done.");
     let stuck = json!({"what": "There's no place for a button.", "would": "Put it in the menu.",
         "downside": "It's harder to find.", "task": 2});
     hand_in(&test, "cad-executor", json!({"stuck": stuck}));
@@ -1689,7 +1700,7 @@ fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
         starts(&answer(&shown, json!({"Left 1": "Leave it as it is"}))),
         ["cad-executor"]
     );
-    let told = order_of(&test, "cad-executor")["told"][0].clone();
+    let told = order_of(&test, "cad-executor")["told"][1].clone();
     assert!(
         told.as_str().unwrap().starts_with("Leave task 2 as it is"),
         "{told}"
@@ -1697,7 +1708,7 @@ fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
     // one that only commits what was left hands back, and the next one still hears it
     hand_in(&test, "cad-executor", json!({"committed": true}));
     assert_eq!(starts(&ask()), ["cad-executor"]);
-    assert_eq!(order_of(&test, "cad-executor")["told"][0], told);
+    assert_eq!(order_of(&test, "cad-executor")["told"][1], told);
     hand_in(&test, "cad-executor", json!({"task": 2}));
     hand_in(&test, "cad-executor", json!({"suite": "passed"}));
 
@@ -1710,7 +1721,10 @@ fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
     assert_eq!(order["told"], json!([]));
     commit(&project, "header.txt");
     hand_in(&test, "cad-executor", json!({"fix": 1}));
-    hand_in(&test, "cad-executor", json!({"fix": 2}));
+    let stuck = json!({"what": "The suite needs a key.", "would": "Skip that test.",
+        "downside": "It isn't run."});
+    hand_in(&test, "cad-executor", json!({"fix": 2, "stuck": stuck}));
+    answer(&ask(), json!({"Left 1": "Skip that test."}));
     hand_in(&test, "cad-executor", json!({"suite": "passed"}));
 
     look_fails(&test);
