@@ -648,8 +648,9 @@ fn one_line_moves_an_item_or_says_why_it_changes_nothing() {
 }
 
 #[test]
-fn drop_shows_the_title_and_deletes_only_after_a_yes_and_never_an_item_with_tasks() {
+fn drop_shows_the_title_and_deletes_only_after_a_yes_with_the_tasks_of_a_started_item() {
     let test = Test::new();
+    let project = on_v7(&test);
     filled(&test, &["Reset links expire too early", "Slow page"]);
     let drop = |typed: &str, answers: Value| {
         let request = json!({"typed": typed, "answers": answers});
@@ -667,17 +668,36 @@ fn drop_shows_the_title_and_deletes_only_after_a_yes_and_never_an_item_with_task
     drop("drop 1", json!({"Drop": "Yes"}));
     assert_eq!(left(), [json!([2])]);
 
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
-    let task = "INSERT INTO task (backlog_id, state_id, \"order\", description) VALUES (2, 1, 1, 'Measure it')";
-    database.execute(task, []).unwrap();
-    for answers in [json!({}), json!({"Drop": "Yes"})] {
-        let input = json!({"typed": "drop 2", "answers": answers}).to_string();
-        let answer = test.send(&test.project(), &backlog::COMMAND, "panel", &input);
-        assert_eq!(answer["reason"], "has-tasks");
-        let detail = answer["detail"].as_str().unwrap();
-        assert!(detail.contains("\"Slow page\", has tasks"), "{detail}");
-    }
+    change(
+        &test,
+        "INSERT INTO task (backlog_id, state_id, \"order\", description) VALUES (2, 1, 1, 'Measure it')",
+    );
+    git(&project, &["branch", "-q", "cadence/2"]);
+    let asked = drop("drop 2", json!({}));
+    assert_eq!(
+        question(&asked, "Drop")["ask"],
+        "Drop item 2, \"Slow page\"? It's planned or partly built, and its tasks go too. This deletes it."
+    );
+    // not while it's being built
+    let input = json!({"typed": "drop 2", "answers": {"Drop": "Yes"}, "agentsWorking": true});
+    let answer = test.send(&project, &backlog::COMMAND, "line", &input.to_string());
+    assert_eq!(
+        answer["detail"],
+        "A Cadence agent is still working in this session"
+    );
     assert_eq!(left(), [json!([2])]);
+
+    let dropped = drop("drop 2", json!({"Drop": "Yes"}));
+    assert_eq!(
+        dropped["saved"],
+        "Dropped item 2, \"Slow page\"\nIts branch, cadence/2, stays."
+    );
+    assert!(left().is_empty());
+    assert!(test.rows("id", "task").is_empty());
+    assert_eq!(
+        git(&project, &["branch", "--list", "cadence/2"]),
+        "cadence/2"
+    );
 }
 
 #[test]

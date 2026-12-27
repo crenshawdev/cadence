@@ -151,7 +151,6 @@ fn open_rows(
                'acceptance_criteria', json(b.acceptance_criteria), 'type', t.name,
                'epic', json_object('id', e.id, 'title', e.title),
                'is_ready', json(iif(t.name = 'spike' OR json_array_length(b.acceptance_criteria) > 0, 'true', 'false')),
-               'has_tasks', json(iif(EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id), 'true', 'false')),
                'tasks', json((SELECT json_group_array(json_object('id', k.id, 'description', k.description, 'state', w.name) ORDER BY k.\"order\", k.id)
                  FROM task k JOIN state w ON w.id = k.state_id WHERE k.backlog_id = b.id)),
                'unsettled', json(b.unsettled),
@@ -602,9 +601,10 @@ pub fn close(transaction: &Transaction, table: &str, id: &Value) -> rusqlite::Re
 pub fn drop_item(transaction: &Transaction, request: &Value) -> Answer {
     let project = find_project(transaction, request)?.map(|(id, _)| id);
     let item = find_open(transaction, project, "item", &request["id"])?;
-    if item["has_tasks"] == true {
-        return Err(format!("item {} has tasks, so it can't be dropped", item["id"]).into());
-    }
+    transaction.execute(
+        "DELETE FROM task WHERE backlog_id = ?1",
+        [item["id"].as_i64()],
+    )?;
     transaction.execute("DELETE FROM backlog WHERE id = ?1", [item["id"].as_i64()])?;
     Ok(json!({}))
 }

@@ -207,6 +207,13 @@ fn check_repository(repos: &[String]) -> Result<(), Refusal> {
     Err(Refusal::new("no-repository", NO_REPOSITORY, hint))
 }
 
+/// Whether one of these repositories has the branch.
+pub fn is_taken(project: &Path, repos: &[String], name: &str) -> bool {
+    repos
+        .iter()
+        .any(|repo| project::has_local_branch(&project.join(repo), name))
+}
+
 /// What git has to say before a pick starts anything. `item` is the picked one, when it's an item.
 pub fn check_pick(project: &Path, item: Option<&Value>) -> Result<(), Refusal> {
     let repos = repositories(project);
@@ -221,8 +228,7 @@ pub fn check_pick(project: &Path, item: Option<&Value>) -> Result<(), Refusal> {
     if item["is_ready"] == true && item["type"] != "spike" {
         check_repository(&repos)?;
     }
-    let has_it = |repo: &String| project::has_local_branch(&project.join(repo), &name);
-    if item["is_started"] != true && repos.iter().any(has_it) {
+    if item["is_started"] != true && is_taken(project, &repos, &name) {
         let detail = format!(
             "{name} exists already, and item {} was never started",
             item["id"]

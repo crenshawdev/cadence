@@ -19,7 +19,6 @@ export type Item = {
   type: string
   epic: { id: number; title: string }
   description: string
-  has_tasks: boolean
   is_ready: boolean
   is_started: boolean
 }

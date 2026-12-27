@@ -294,8 +294,8 @@ const forBoard = (items: Item[], epics: Omit<Epic, 'type'>[]) => {
   const cutTo = (most: number) => {
     const cut = (text: string) => (text.length <= most ? text : text.slice(0, most) + CUT)
     return {
-      items: items.map(({ id, title, type, epic, description, has_tasks, is_ready, is_started }) =>
-        ({ id, title, type, epic, has_tasks, is_ready, is_started, description: cut(description) })),
+      items: items.map(({ id, title, type, epic, description, is_ready, is_started }) =>
+        ({ id, title, type, epic, is_ready, is_started, description: cut(description) })),
       epics: epics.map(({ id, title, description }) => ({ id, title, type: 'epic' as const, description: cut(description) })),
     }
   }

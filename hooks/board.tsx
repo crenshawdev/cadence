@@ -20,7 +20,6 @@ type State = {
   doing: string
   isTold: boolean
   follow: number
-  note: string
   wheel: number
   count: number
 }
@@ -34,7 +33,7 @@ const Board: ClientModule<Props, State> = (props, surface) => {
   // Before the first layout there's no room to divide.
   if (surface.columns === 0) return <Box />
   const start: State = {
-    at: 0, top: 0, order: null, held: 0, from: 0, isScrolled: false, isAsking: false, doing: '', isTold: false, follow: 0, note: '',
+    at: 0, top: 0, order: null, held: 0, from: 0, isScrolled: false, isAsking: false, doing: '', isTold: false, follow: 0,
     wheel: props.wheel, count: props.count,
   }
   // The keys can come faster than the drawing, so each one reads the state again.
@@ -109,7 +108,7 @@ const Board: ClientModule<Props, State> = (props, surface) => {
   }
 
   surface.onKey(key => {
-    const now = { ...read(), isTold: false, note: '' }
+    const now = { ...read(), isTold: false }
     const list = listOf(now)
     const item = list[now.at]
     if (now.doing || !item || key.ctrl || key.meta) return
@@ -134,7 +133,7 @@ const Board: ClientModule<Props, State> = (props, surface) => {
     if (key.key === 'm' || key.key === 'return') return now.held ? keep(now) : settle({ ...now, order: itemsOf(now), held: item.id, from: now.at })
     if (key.key === 'u' && now.held) return settle({ ...now, order: null, held: 0, at: now.from })
     if (key.key === 'd' && !now.held) {
-      return settle(item.has_tasks ? { ...now, note: 'Item ' + item.id + " has tasks, so it can't be dropped" } : { ...now, isAsking: true })
+      return settle({ ...now, isAsking: true })
     }
     settle(now)
   })
@@ -173,7 +172,8 @@ const Board: ClientModule<Props, State> = (props, surface) => {
     if (isEpic(row)) return start + shorten(oneLine(row.title), titleRoom)
     return start + shorten(oneLine(row.title), titleRoom).padEnd(titleRoom + 2) + shorten(row.epic.id + ' ' + oneLine(row.epic.title), epicRoom).padEnd(epicRoom)
   }
-  const refusal = drawn.note || (drawn.isTold && props.isRefused ? props.said : '')
+  const refusal = drawn.isTold && props.isRefused ? props.said : ''
+  const isStarted = !isEpic(here) && here.is_started
 
   // Some characters are two columns wide, so the box cuts what still doesn't fit.
   const about = (room: number, most: number) => {
@@ -206,7 +206,9 @@ const Board: ClientModule<Props, State> = (props, surface) => {
       {refusal !== '' ? (
         <Text color="error" wrap="truncate-end">{'✗ ' + oneLine(refusal)}</Text>
       ) : drawn.isAsking ? (
-        <Text color="warning" wrap="truncate-end">{'Drop ' + here.id + ', ' + shorten(oneLine(here.title), Math.max(10, columns - 65)) + '? This deletes it.   y drop   any other key keep'}</Text>
+        <Text color="warning" wrap="truncate-end">
+          {'Drop ' + here.id + ', ' + shorten(oneLine(here.title), Math.max(10, columns - (isStarted ? 100 : 65))) + (isStarted ? "? It's planned or partly built, and its tasks go too." : '? This deletes it.') + '   y drop   any other key keep'}
+        </Text>
       ) : drawn.held ? (
         <Text color="warning" wrap="truncate-end">{drawn.held + ' moving:  ↑↓ PgUp PgDn   t top   Enter keep   u put back'}</Text>
       ) : (

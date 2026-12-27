@@ -5,7 +5,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    database,
+    branch, database,
     edit::{Change, ITEM_TEXTS, Kind, edit, not_edited, read_edit},
     list::{item_line, window},
     round::{
@@ -14,6 +14,7 @@ use crate::{
         epic_of, epic_questions, is_number, number, open_one, read_flags, rows, settle, still_open,
         which_of, with_number,
     },
+    run,
     setup::set_up,
 };
 
@@ -240,15 +241,20 @@ fn drop_item(here: &Here, id: &str, asked: &Asked) -> Outcome<Round> {
     let item = open_one(rows(&asked.looked, "items"), id, "item")?;
     let title = item["title"].as_str().unwrap_or_default();
     let name = format!("item {id}, \"{title}\"");
-    if item["has_tasks"] == true {
-        let detail = format!("Item {id}, \"{title}\", has tasks, so it can't be dropped");
-        return Err(Refusal::new("has-tasks", detail, "drop another one").into());
+    let is_started = item["is_started"] == true;
+    if let Some(why) = run::why_busy(here, asked).filter(|_| is_started) {
+        return Err(why.into());
     }
+    let going = if is_started {
+        " It's planned or partly built, and its tasks go too."
+    } else {
+        ""
+    };
     let question = Question {
         choices: choices(&["Yes", "No"]),
         reasons: Some("You asked to drop it.".into()),
         downside: Some("It can't be brought back.".into()),
-        ..Question::new("Drop", format!("Drop {name}? This deletes it."))
+        ..Question::new("Drop", format!("Drop {name}?{going} This deletes it."))
     };
     let answers = asked.given.clone().unwrap_or_default();
     let questions = still_open(vec![question], &answers, &Doubts::new());
@@ -263,6 +269,11 @@ fn drop_item(here: &Here, id: &str, asked: &Asked) -> Outcome<Round> {
     } else {
         here.change(database::drop_item, json!({"id": as_number(id)}))?;
         round.saved = vec![format!("Dropped {name}")];
+        let branch = branch::item_branch(item);
+        let folder = here.project_folder(&asked.looked);
+        if branch::is_taken(&folder, &branch::repositories(&folder), &branch) {
+            round.saved.push(format!("Its branch, {branch}, stays."));
+        }
         round.window = Some(window(&here.look()?));
     }
     Ok(round)
