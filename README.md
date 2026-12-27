@@ -52,7 +52,7 @@ In a new or existing repository:
 /cadence:cad-agile
 ```
 
-The first run asks the setup questions, then adds an epic from your answers. `/cadence:cad-backlog add` and a line puts work in it. Both commands save in Cadence's database, and `/cadence:cad-next` reads it too: it shows what you can start and gets what you pick refined. It can't build yet.
+The first run asks the setup questions, then adds an epic from your answers. `/cadence:cad-backlog add` and a line puts work in it. Both commands save in Cadence's database, and `/cadence:cad-next` reads it too: it shows what you can start, gets what you pick refined and builds it.
 
 ## The agile path
 
@@ -61,15 +61,16 @@ The first run asks the setup questions, then adds an epic from your answers. `/c
 | Add an epic | `/cadence:cad-agile` | What it should achieve, whether it needs a review date, and whether it's part of an initiative. |
 | Fill and order the backlog | `/cadence:cad-backlog` | What's in it and what comes first. You add, move, drop and change items, in a full window or with one line. |
 | Pick what's next and refine it | `/cadence:cad-next` | What to start, which branch its epic's work goes on, and whether each drafted story is right. |
-| Build it | `/cadence:cad-next` | It isn't there yet. |
+| Plan and build it | `/cadence:cad-next` | Every choice the plan leaves open, before anything is built. |
+| Review, check and merge it | `/cadence:cad-next` | What's still wrong after one round of fixes. |
 | Cut a release | `/cadence:cad-release` | When. |
 | Publish it | `/cadence:cad-land` | How. |
 
-Accepted work collects on the release's branch. `/cadence:cad-release` merges that into main and tags it with notes made from the stories, and for now needs a project that Cadence 6 set up. Nothing is pushed until `/cadence:cad-land`, apart from the release branch's delete on the remote.
+Each item is built on a branch of its own and merged into its epic's branch when it's finished. A spike can't run yet. For a release, work collects on the release's branch. `/cadence:cad-release` merges that into main and tags it with notes made from the stories, and for now needs a project that Cadence 6 set up. Nothing is pushed until `/cadence:cad-land`, apart from the release branch's delete on the remote.
 
 Cadence 7 starts fresh. It doesn't bring over a project that was planned in phases or made by Cadence 4.5.0 to 4.7.0.
 
-### Outside the sprint
+### Outside the agile path
 
 | Command | What it's for |
 |---|---|

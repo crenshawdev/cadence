@@ -1,7 +1,7 @@
 New to Cadence? Run /cadence:cad-agile in your project to start.
 It asks the setup questions once and adds an epic. Then
 /cadence:cad-backlog adds the work and puts it in order, and
-/cadence:cad-next gets it ready. It can't build yet.
+/cadence:cad-next gets it ready and builds it. A spike can't run yet.
 
 Your settings now live in one file, ~/.claude/cadence/config.json. The
 first Cadence command you run in a project moves its
