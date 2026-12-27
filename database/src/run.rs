@@ -1,0 +1,211 @@
+//! What a ready item goes through to get built. What's saved says which step is next, so a run can be cut off anywhere.
+
+use serde_json::{Value, json};
+
+use crate::{
+    agents, branch,
+    database::{self, Choice, Unsettled},
+    edit::go_through,
+    round::{Asked, Here, Outcome, Question, Round, open_one, rows},
+};
+
+enum Step {
+    Split(String),
+    Plan,
+    Rule(Vec<Choice>),
+    SaveTasks,
+    Build,
+}
+
+/// Pick up a ready item. A pick starts again whoever didn't hand in.
+pub fn picked(here: &Here, asked: &Asked, item: &Value) -> Outcome<Round> {
+    let id = item["id"].to_string();
+    if asked.is_pick && item["is_started"] == true {
+        here.settle(&id, |_, _, state| {
+            state.started.clear();
+            Ok(())
+        })?;
+    }
+    Ok(Round {
+        title: format!("Item {id}"),
+        is_done: false,
+        needs_claude: true,
+        ..Round::done()
+    })
+}
+
+/// Take the item as far as it goes before an agent or you have to do something.
+/// Gives the reason back when the story has to be split first.
+pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Option<String>> {
+    loop {
+        let looked = here.look()?;
+        let item = open_one(rows(&looked, "items"), id, "item")?;
+        let state = database::unsettled(item)?;
+        if !state.started.is_empty() && !asked.is_pick {
+            let waiting = state.started.join(", ");
+            round.saved.push(format!("Waiting for {waiting}."));
+            round.told.insert("waiting".into(), state.started.into());
+            return Ok(None);
+        }
+        match step(item, state) {
+            Step::Split(why) => return Ok(Some(why)),
+            Step::Plan => {
+                let line = format!("Planning item {id}.");
+                start(here, asked, &looked, item, &["cad-planner"], line, round)?;
+                return Ok(None);
+            }
+            Step::Rule(choices) => {
+                if !rule(here, asked, id, &choices, round)? {
+                    return Ok(None);
+                }
+            }
+            Step::SaveTasks => save_tasks(here, id, round)?,
+            Step::Build => {
+                round.is_done = true;
+                round.needs_claude = false;
+                return Ok(None);
+            }
+        }
+    }
+}
+
+fn step(item: &Value, state: Unsettled) -> Step {
+    if !rows(item, "tasks").is_empty() {
+        return Step::Build;
+    }
+    match state.plan {
+        None => match state.too_big {
+            Some(why) if !state.is_whole => Step::Split(why),
+            _ => Step::Plan,
+        },
+        Some(plan) if plan.is_revising => Step::Plan,
+        Some(plan) => {
+            let open: Vec<Choice> = plan
+                .choices
+                .into_iter()
+                .filter(|choice| choice.ruling.is_none())
+                .collect();
+            if open.is_empty() {
+                Step::SaveTasks
+            } else {
+                Step::Rule(open)
+            }
+        }
+    }
+}
+
+/// Get onto the branch the agents read, then have Claude start them.
+fn start(
+    here: &Here,
+    asked: &Asked,
+    looked: &Value,
+    item: &Value,
+    roles: &[&str],
+    line: String,
+    round: &mut Round,
+) -> Outcome<()> {
+    if !branch::onto_item(here, asked, looked, item, round)? {
+        return Ok(());
+    }
+    let id = item["id"].to_string();
+    agents::start(here, looked, roles, &id, round)?;
+    here.settle(&id, |_, _, state| {
+        state.started = roles.iter().map(|&role| role.to_owned()).collect();
+        Ok(())
+    })?;
+    round.saved.push(line);
+    Ok(())
+}
+
+/// The pick comes first, so it's the one recommended.
+fn choice_question(at: usize, choice: &Choice) -> Question {
+    let name = format!("Choice {at}");
+    let question = Question {
+        title: Some(choice.question.clone()),
+        reasons: Some(choice.why.clone()).filter(|why| !why.is_empty()),
+        ..Question::new(name, &choice.question)
+    };
+    match &choice.pick {
+        Some(pick) => Question {
+            choices: Some([pick].into_iter().chain(&choice.others).cloned().collect()),
+            downside: Some(choice.downside.clone()),
+            ..question
+        },
+        None => Question {
+            required: true,
+            ..question
+        },
+    }
+}
+
+/// Ask what has no ruling yet. False means there's still a question to answer.
+fn rule(
+    here: &Here,
+    asked: &Asked,
+    id: &str,
+    choices: &[Choice],
+    round: &mut Round,
+) -> Outcome<bool> {
+    let questions: Vec<Question> = (1..)
+        .zip(choices)
+        .map(|(at, choice)| choice_question(at, choice))
+        .collect();
+    let gone = go_through(asked, &json!([id, questions]), questions);
+    if !gone.open.is_empty() {
+        round.questions = gone.open;
+        round.told.insert("hash".into(), gone.seen.into());
+        round.unsaved = Some(format!(
+            "no ruling was saved, and /cad-next {id} asks again"
+        ));
+        return Ok(false);
+    }
+    here.settle(id, |_, _, state| {
+        let plan = state.plan.as_mut().ok_or("the plan is gone")?;
+        for (choice, answer) in choices.iter().zip(gone.answers) {
+            let found = plan
+                .choices
+                .iter_mut()
+                .find(|one| one.question == choice.question);
+            if let Some(found) = found {
+                plan.is_revising |= answer != found.pick;
+                found.ruling = answer;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(true)
+}
+
+/// Each ruling goes under the task it belongs to, so the builder reads them together.
+fn save_tasks(here: &Here, id: &str, round: &mut Round) -> Outcome<()> {
+    let count = here.settle(id, |transaction, item, state| {
+        let plan = state.plan.take().ok_or("the plan is gone")?;
+        let texts: Vec<String> = (1..)
+            .zip(&plan.tasks)
+            .map(|(at, task)| {
+                let rulings: String = plan
+                    .choices
+                    .iter()
+                    .filter(|choice| choice.task == at)
+                    .filter_map(|choice| {
+                        let ruling = choice.ruling.as_ref()?;
+                        Some(format!("\n- {} {ruling}", choice.question))
+                    })
+                    .collect();
+                if rulings.is_empty() {
+                    task.clone()
+                } else {
+                    format!("{task}\n\nRulings:{rulings}")
+                }
+            })
+            .collect();
+        let number = item["id"].as_i64().unwrap_or_default();
+        database::add_tasks(transaction, number, &texts)?;
+        Ok(texts.len())
+    })?;
+    let tasks = if count == 1 { "task" } else { "tasks" };
+    round
+        .saved
+        .push(format!("Saved {count} {tasks} for item {id}."));
+    Ok(())
+}

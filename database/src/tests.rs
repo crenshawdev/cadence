@@ -22,6 +22,8 @@ struct Test {
     who: fn(&Path) -> Option<Who>,
     /// What the reviewers answer.
     reviewers: fn(&str) -> Lookups,
+    /// What route.mjs says about an agent.
+    route: fn(&Path, &str) -> Value,
 }
 
 impl Test {
@@ -38,6 +40,7 @@ impl Test {
             base: dunce::canonicalize(base).unwrap(),
             who: |_| None,
             reviewers: no_keys,
+            route: routed,
         }
     }
 
@@ -62,6 +65,7 @@ impl Test {
             who: &self.who,
             settings: &self.base.join("config.json"),
             reviewers: &self.reviewers,
+            route: &self.route,
         };
         round::answer(&outside, command, call, input.as_bytes())
     }
@@ -119,6 +123,11 @@ impl Drop for Test {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
     }
+}
+
+/// Every role has an agent, on the session's model.
+fn routed(_: &Path, role: &str) -> Value {
+    json!({"ok": true, "agent_type": format!("cadence:{role}"), "model": null})
 }
 
 fn every_reviewer(answer: impl Fn(&str) -> Value) -> Lookups {
@@ -787,10 +796,10 @@ fn refines_an_item_and_saves_only_what_gets_a_yes_the_first_part_keeping_its_num
         json!({"typed": "1", "drafts": redraft, "hash": shown["hash"],
         "answers": {"Draft 1": "Yes"}}),
     );
-    assert_eq!(done["done"], true);
+    // item 1 was saved, so it goes straight on
     assert_eq!(
         done["saved"],
-        "Saved item 4: Links work once, for a day\nIt's ready, and it can't be built yet."
+        "Saved item 4: Links work once, for a day\nPlanning item 1."
     );
     assert_eq!(order(&test), [1, 4, 3, 2]);
     assert_eq!(
@@ -928,8 +937,6 @@ fn says_why_a_pick_cannot_start_without_starting_claude() {
 
     let lines = "Nothing was started. These lines work:\n/cad-next\n/cad-next 12\n/cad-next epic 3";
     for (typed, because) in [
-        ("1", "Item 1 is ready, and it can't be built yet"),
-        ("2", "Item 2 is ready, and it can't be built yet"),
         ("3", "Item 3 is a spike, and a spike can't run yet"),
         (
             "epic 3",
@@ -1063,4 +1070,162 @@ fn asks_for_the_branch_once_and_switches_to_it_before_claude_reads_the_code() {
     );
     assert_eq!(current(&project), "v8");
     assert_eq!(ask(json!({}))["saved"], "Switched to v9");
+}
+
+/// A repository on its own branch, v7, which the project's first epic works on.
+fn on_v7(test: &Test) -> PathBuf {
+    let project = test.project();
+    repository(&project, None);
+    git(&project, &["symbolic-ref", "HEAD", "refs/heads/v7"]);
+    git(&project, &["config", "user.name", "t"]);
+    git(&project, &["config", "user.email", "t@example.com"]);
+    git(&project, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    project
+}
+
+/// What git says, which has to work.
+fn git(folder: &Path, args: &[&str]) -> String {
+    let run = project::git(folder, args).unwrap();
+    assert!(run.status.success(), "{args:?}");
+    String::from_utf8(run.stdout).unwrap().trim().to_owned()
+}
+
+/// Change the database by hand.
+fn change(test: &Test, statement: &str) {
+    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    database.execute(statement, []).unwrap();
+}
+
+/// An epic on v7 with these stories in it, each with the one criterion "It works".
+fn ready(test: &Test, titles: &[&str]) -> PathBuf {
+    let project = on_v7(test);
+    filled(test, titles);
+    change(test, "UPDATE epic SET branch = 'v7'");
+    change(
+        test,
+        r#"UPDATE backlog SET acceptance_criteria = '[{"text":"It works","met":false}]'"#,
+    );
+    project
+}
+
+/// A /cad-next call of this kind, which has to work.
+fn next_call(test: &Test, call: &str, request: Value) -> Value {
+    let input = request.to_string();
+    let answer = test.send(&test.project(), &next::COMMAND, call, &input);
+    assert_eq!(answer["ok"], true, "{answer}");
+    answer
+}
+
+/// The roles an answer has Claude start.
+fn starts(answer: &Value) -> Vec<String> {
+    let agents = answer["agents"].as_array().cloned().unwrap_or_default();
+    let role = |agent: &Value| {
+        let kind = agent["type"].as_str().unwrap();
+        kind.trim_start_matches("cadence:").to_owned()
+    };
+    agents.iter().map(role).collect()
+}
+
+/// An agent of item 1 asks for its order.
+fn order_of(test: &Test, role: &str) -> Value {
+    next_call(test, "agent", json!({"typed": "1", "role": role}))
+}
+
+/// An agent of item 1 hands this in.
+fn hand_in(test: &Test, role: &str, result: Value) {
+    next_call(
+        test,
+        "agent",
+        json!({"typed": "1", "role": role, "result": result}),
+    );
+}
+
+/// A choice as the planner or the plan checker names one.
+fn choice(question: &str, pick: &str, other: &str, task: usize) -> Value {
+    json!({"question": question, "pick": pick, "others": [other], "why": "It's less code.",
+        "downside": "It's harder to change.", "task": task})
+}
+
+#[test]
+fn plans_an_item_and_saves_its_tasks_once_every_choice_is_ruled_on() {
+    let test = Test::new();
+    ready(&test, &["Write CSV", "Pick columns"]);
+    let ask = |request: Value| next_call(&test, "panel", request);
+    let tasks = || test.rows("description, state_id", "task");
+
+    let typed = next_call(&test, "line", json!({"typed": "1"}));
+    assert_eq!(typed["needs"], "claude");
+    let first = ask(json!({"typed": "1", "isFirst": true}));
+    assert_eq!(starts(&first), ["cad-planner"]);
+    let prompt = first["agents"][0]["prompt"].as_str().unwrap();
+    assert!(prompt.contains(r#"cad-next agent <<'CADENCE'"#), "{prompt}");
+    assert!(
+        prompt.contains(r#"{"role":"cad-planner","typed":"1"}"#),
+        "{prompt}"
+    );
+
+    let order = order_of(&test, "cad-planner");
+    assert_eq!(order["item"]["title"], "Write CSV");
+    assert_eq!(order["item"]["acceptance_criteria"], json!(["It works"]));
+    assert_eq!(order["other_items"], json!(["Pick columns"]));
+    let separator = choice("Which separator?", "A comma", "A tab", 1);
+    let header = choice("A header row?", "Yes", "No", 2);
+    let plan = json!({"tasks": ["Write the file", "Add the button"],
+        "choices": [separator, header]});
+    hand_in(&test, "cad-planner", plan);
+
+    let asked_first = ask(json!({"typed": "1"}));
+    assert_eq!(asked(&asked_first), ["Choice 1", "Choice 2"]);
+    let shown = question(&asked_first, "Choice 1");
+    assert_eq!(shown["choices"], json!(["A comma", "A tab"]));
+    assert_eq!(shown["reasons"], "It's less code.");
+    assert_eq!(shown["downside"], "It's harder to change.");
+    assert!(tasks().is_empty());
+
+    let answers = json!({"Choice 1": "A comma (recommended)", "Choice 2": "only when asked"});
+    let changing = ask(json!({"typed": "1", "hash": asked_first["hash"], "answers": answers}));
+    assert_eq!(starts(&changing), ["cad-planner"]);
+    let order = order_of(&test, "cad-planner");
+    assert_eq!(order["plan"]["choices"][1]["ruling"], "only when asked");
+    let quotes = choice("Quote every field?", "Yes", "Only where needed", 1);
+    let plan = json!({"tasks": ["Write the file", "Add the button and a tick box"],
+        "choices": [separator, header, quotes]});
+    hand_in(&test, "cad-planner", plan);
+
+    let again = ask(json!({"typed": "1"}));
+    assert_eq!(question(&again, "Choice 1")["ask"], "Quote every field?");
+    assert_eq!(asked(&again), ["Choice 1"]);
+    let picked = ask(json!({"typed": "1", "isFirst": true}));
+    assert_eq!(questions(&picked), questions(&again));
+
+    let answers = json!({"Choice 1": "Only where needed"});
+    let changing = ask(json!({"typed": "1", "hash": again["hash"], "answers": answers}));
+    assert_eq!(starts(&changing), ["cad-planner"]);
+    let early = ask(json!({"typed": "1"}));
+    assert_eq!(
+        (starts(&early), early["waiting"].clone()),
+        (vec![], json!(["cad-planner"]))
+    );
+    let picked = ask(json!({"typed": "1", "isFirst": true}));
+    assert_eq!(starts(&picked), ["cad-planner"]);
+    assert!(tasks().is_empty());
+
+    let plan = json!({"tasks": ["Write the file", "Add the button and a tick box"],
+        "choices": [separator, header, quotes]});
+    hand_in(&test, "cad-planner", plan);
+    let saved = ask(json!({"typed": "1"}));
+    assert_eq!(saved["saved"], "Saved 2 tasks for item 1.");
+    assert_eq!(
+        tasks(),
+        [
+            json!([
+                "Write the file\n\nRulings:\n- Which separator? A comma\n- Quote every field? Only where needed",
+                1
+            ]),
+            json!([
+                "Add the button and a tick box\n\nRulings:\n- A header row? only when asked",
+                1
+            ]),
+        ]
+    );
 }

@@ -1,11 +1,14 @@
+mod agents;
 mod agile;
 mod backlog;
+mod branch;
 mod database;
 mod edit;
 mod list;
 mod next;
 mod project;
 mod round;
+mod run;
 mod setup;
 
 #[cfg(test)]
@@ -48,6 +51,10 @@ fn answer(command: &str, call: &str) -> Value {
         who: &project::who,
         settings: &settings,
         reviewers: &|call| setup::ask_providers(&folder, &settings, call),
+        route: &|project, role| {
+            let args = ["resolve", "--role", role];
+            setup::run_script(project, "route.mjs", &args, None, setup::LOOKUP)
+        },
     };
     round::answer(&outside, command, call, io::stdin())
 }

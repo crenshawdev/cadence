@@ -1,7 +1,7 @@
 //! What git says about the project.
 
 use std::{
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::mpsc,
@@ -11,13 +11,26 @@ use std::{
 
 use serde_json::{Value, json};
 
-/// Run a program and keep what it prints. None means it ran past the time and was stopped.
-pub fn within(command: &mut Command, limit: Duration) -> io::Result<Option<Output>> {
+/// Run a program, give it its input and keep what it prints. None means it ran past the time and was stopped.
+pub fn within(
+    command: &mut Command,
+    input: Option<&str>,
+    limit: Duration,
+) -> io::Result<Option<Output>> {
+    let stdin = if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
+    if let (Some(input), Some(mut pipe)) = (input.map(str::to_owned), child.stdin.take()) {
+        // its own thread, so a program that prints before it has read can't hang us both
+        thread::spawn(move || pipe.write_all(input.as_bytes()));
+    }
     let mut pipe = child.stdout.take().expect("stdout is piped");
     let (send, receive) = mpsc::channel();
     thread::spawn(move || {
@@ -150,7 +163,11 @@ fn names_say(folder: &Path, args: &[&str], local: &[String]) -> Option<String> {
     for name in local {
         command.env_remove(name);
     }
-    said(within(&mut command, Duration::from_secs(5)).ok().flatten())
+    said(
+        within(&mut command, None, Duration::from_secs(5))
+            .ok()
+            .flatten(),
+    )
 }
 
 fn real(folder: &Path) -> PathBuf {

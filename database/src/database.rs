@@ -1,6 +1,7 @@
 use std::{error::Error, fs, path::Path};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub type Answer = Result<Value, Box<dyn Error>>;
@@ -15,7 +16,11 @@ pub fn looked(folder: &Path, request: &Value) -> Answer {
     look(&open(folder)?, request)
 }
 
-pub fn changed(folder: &Path, request: &Value, make: fn(&Transaction, &Value) -> Answer) -> Answer {
+pub fn changed<T>(
+    folder: &Path,
+    request: &Value,
+    make: impl FnOnce(&Transaction, &Value) -> Result<T, Box<dyn Error>>,
+) -> Result<T, Box<dyn Error>> {
     change(&mut open(folder)?, request, make)
 }
 
@@ -25,11 +30,11 @@ fn open(folder: &Path) -> Result<Connection, String> {
 }
 
 /// Make one change whole or not at all. It locks before it looks, so what it reads is still true when it writes.
-fn change(
+fn change<T>(
     database: &mut Connection,
     request: &Value,
-    make: fn(&Transaction, &Value) -> Answer,
-) -> Answer {
+    make: impl FnOnce(&Transaction, &Value) -> Result<T, Box<dyn Error>>,
+) -> Result<T, Box<dyn Error>> {
     let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let answer = make(&transaction, request)?;
     transaction.commit()?;
@@ -141,7 +146,11 @@ fn open_rows(
                'acceptance_criteria', json(b.acceptance_criteria), 'type', t.name,
                'epic', json_object('id', e.id, 'title', e.title),
                'is_ready', json(iif(t.name = 'spike' OR json_array_length(b.acceptance_criteria) > 0, 'true', 'false')),
-               'has_tasks', json(iif(EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id), 'true', 'false')))
+               'has_tasks', json(iif(EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id), 'true', 'false')),
+               'tasks', json((SELECT json_group_array(json_object('id', k.id, 'description', k.description, 'state', w.name) ORDER BY k.\"order\", k.id)
+                 FROM task k JOIN state w ON w.id = k.state_id WHERE k.backlog_id = b.id)),
+               'unsettled', json(b.unsettled),
+               'is_started', json(iif(b.unsettled IS NOT NULL OR EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id), 'true', 'false')))
              FROM backlog b JOIN epic e ON e.id = b.epic_id
              JOIN type t ON t.id = b.type_id JOIN state s ON s.id = b.state_id
              WHERE e.project_id = ?1 AND s.name = 'open' ORDER BY b.\"order\", b.id"
@@ -368,6 +377,95 @@ pub fn move_item(transaction: &Transaction, request: &Value) -> Answer {
     order.insert(place - 1, id.clone());
     renumber(transaction, &order)?;
     Ok(json!({"place": place}))
+}
+
+/// The open item with this number, in this project.
+pub fn open_item(database: &Connection, request: &Value, id: &Value) -> Answer {
+    let project = find_project(database, request)?.map(|(id, _)| id);
+    find_open(database, project, "item", id)
+}
+
+/// What a started item still has to settle. It's saved with the item, as JSON.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Unsettled {
+    /// The agents that were started and haven't handed in.
+    pub started: Vec<String>,
+    /// The plan, until its tasks are saved.
+    pub plan: Option<Plan>,
+    /// Why the planner said the story is too big.
+    pub too_big: Option<String>,
+    /// You said no to splitting it, so it's planned as one.
+    pub is_whole: bool,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Plan {
+    pub tasks: Vec<String>,
+    pub choices: Vec<Choice>,
+    /// An answer changed something, so the planner goes over it again.
+    pub is_revising: bool,
+}
+
+/// Something the story and the code don't settle.
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default, deny_unknown_fields)]
+pub struct Choice {
+    pub question: String,
+    /// None when only you can answer it.
+    pub pick: Option<String>,
+    pub others: Vec<String>,
+    pub why: String,
+    pub downside: String,
+    /// The task it belongs to, counted from 1.
+    pub task: usize,
+    pub ruling: Option<String>,
+}
+
+/// What's saved with this item.
+pub fn unsettled(item: &Value) -> Result<Unsettled, Box<dyn Error>> {
+    let saved = item["unsettled"].clone();
+    Ok(if saved.is_null() {
+        Unsettled::default()
+    } else {
+        serde_json::from_value(saved)?
+    })
+}
+
+/// Change what's saved with an open item, whole or not at all.
+pub fn settle<T>(
+    transaction: &Transaction,
+    request: &Value,
+    change: impl FnOnce(&Transaction, &Value, &mut Unsettled) -> Result<T, Box<dyn Error>>,
+) -> Result<T, Box<dyn Error>> {
+    let item = open_item(transaction, request, &request["id"])?;
+    let mut state = unsettled(&item)?;
+    let done = change(transaction, &item, &mut state)?;
+    let number = item["id"].as_i64().unwrap_or_default();
+    save_unsettled(transaction, number, &serde_json::to_value(state)?)?;
+    Ok(done)
+}
+
+/// What a started item still has to settle, in place of what was there.
+fn save_unsettled(transaction: &Transaction, id: i64, unsettled: &Value) -> rusqlite::Result<()> {
+    transaction.execute(
+        "UPDATE backlog SET unsettled = ?2 WHERE id = ?1",
+        (id, unsettled.to_string()),
+    )?;
+    Ok(())
+}
+
+/// The tasks of an item's plan, in their order, all open.
+pub fn add_tasks(transaction: &Transaction, id: i64, texts: &[String]) -> rusqlite::Result<()> {
+    for (at, text) in (1_i64..).zip(texts) {
+        transaction.execute(
+            "INSERT INTO task (backlog_id, state_id, \"order\", description)
+             VALUES (?1, (SELECT id FROM state WHERE name = 'open'), ?2, ?3)",
+            (id, at, text),
+        )?;
+    }
+    Ok(())
 }
 
 pub fn drop_item(transaction: &Transaction, request: &Value) -> Answer {

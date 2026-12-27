@@ -1,28 +1,28 @@
 //! What belongs to /cad-next: picking something and getting it ready.
 
-use std::{path::Path, rc::Rc};
-
 use serde_json::{Map, Value, json};
 
 use crate::{
-    database,
+    agents, branch,
+    database::{self, unsettled},
     edit::{
-        ITEM_TEXTS, Verdict, approval, has_some, read_text, texts_of, to_save, verdict, versions,
+        ITEM_TEXTS, Verdict, approval, go_through, has_some, read_text, texts_of, to_save, verdict,
+        versions,
     },
     list::{bare_epics, item_line, one_line, window},
-    project,
     round::{
-        Answers, Asked, Command, Doubts, Draft, Here, NEW_ONE, Outcome, Question, Refusal, Round,
-        answered, as_number, choices, hash_of, is_number, number, open_one, rows, still_open,
-        with_number,
+        Asked, Command, Draft, Here, Outcome, Question, Refusal, Round, as_number, is_number,
+        its_epic, number, open_one, rows, with_number,
     },
+    run,
 };
 
 const BRANCH_NAMES: [&str; 2] = ["Branch", "New branch"];
 
 pub const COMMAND: Command = Command {
     names: &[&BRANCH_NAMES],
-    takes_drafts: true,
+    numbered: &["Draft", "Choice"],
+    takes_agents: true,
     takes_picks: true,
     unsaved: |_, _| "nothing was saved",
     round,
@@ -36,18 +36,52 @@ const LINES: &str = "Nothing was started. These lines work:
 /cad-next 12
 /cad-next epic 3";
 
-fn round(here: &Here, asked: Asked) -> Outcome<Round> {
+fn round(here: &Here, mut asked: Asked) -> Outcome<Round> {
+    if let Some((role, result)) = asked.agent.take() {
+        return agents::call(here, &asked, &role, result);
+    }
     let typed = asked.typed.clone();
     let words: Vec<&str> = typed.split_whitespace().collect();
     match words[..] {
         [] => Ok(print(&asked.looked)),
-        [id] if is_number(id) => refine(here, asked, Pick::Item(number(id))),
+        [id] if is_number(id) => item(here, asked, number(id)),
         ["epic", id] if is_number(id) => refine(here, asked, Pick::Epic(number(id))),
         _ => {
             let detail = format!("I can't read \"{typed}\"");
             Err(Refusal::new("unreadable", detail, LINES).into())
         }
     }
+}
+
+/// A ready item goes on to be built, and the rest get refined first.
+fn item(here: &Here, asked: Asked, id: &str) -> Outcome<Round> {
+    let item = open_one(rows(&asked.looked, "items"), id, "item")?;
+    if asked.drafts.is_some() || item["is_ready"] != true || item["type"] == "spike" {
+        return refine(here, asked, Pick::Item(id));
+    }
+    let mut round = run::picked(here, &asked, item)?;
+    if !asked.is_line {
+        go_on(here, &asked, id, &mut round)?;
+    }
+    Ok(round)
+}
+
+/// Run the item as far as it goes. A story the planner found too big is split, with its reason as the words.
+fn go_on(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<()> {
+    let Some(why) = run::go(here, asked, id, round)? else {
+        return Ok(());
+    };
+    let looked = here.look()?;
+    let item = open_one(rows(&looked, "items"), id, "item")?;
+    round.title = format!("Refine item {id}");
+    if branch::onto_item(here, asked, &looked, item, round)? {
+        let mut draft = texts_of(item, &ITEM_TEXTS);
+        draft.insert("place".into(), own_place(item).into());
+        draft.insert("words".into(), why.into());
+        let epic = its_epic(&looked, item);
+        write(round, &looked, epic, Some(item), vec![draft.into()]);
+    }
+    Ok(())
 }
 
 // --- the list ---
@@ -106,9 +140,8 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
     let (title, item, epic) = match pick {
         Pick::Item(id) => {
             let item = open_one(rows(looked, "items"), id, "item")?;
-            let epic = with_number(epics, &item["epic"]["id"].to_string());
             let title = format!("Refine item {id}");
-            (title, Some(item), epic.unwrap_or(&item["epic"]))
+            (title, Some(item), its_epic(looked, item))
         }
         Pick::Epic(id) => {
             let title = format!("Break up epic {id}");
@@ -134,7 +167,7 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
             }
             _ => json!({"place": "bottom"}),
         };
-        if onto_branch(here, &asked, epic, &mut round)? {
+        if branch::onto_epic(here, &asked, epic, &mut round)? {
             write(&mut round, looked, epic, item, vec![draft]);
         }
         return Ok(round);
@@ -146,32 +179,26 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
         .zip(&drafts)
         .map(|(sent, draft)| (&sent.place, &draft.next))
         .collect();
-    let seen = hash_of(&json!([round.title, listed, now]));
-    let none = Answers::new();
-    // an answer only counts for the list it was given for
-    let given = asked.given.as_ref().filter(|_| asked.hash == seen);
-    let given = given.unwrap_or(&none);
-    let answers: Vec<_> = (1..=drafts.len())
-        .map(|at| {
-            given
-                .get(&format!("Draft {at}"))
-                .map(|answer| verdict(answer))
-        })
+    let questions = (1..)
+        .zip(&drafts)
+        .map(|(at, draft)| draft_question(at, draft, item))
         .collect();
-    let open: Vec<Question> = (1..)
-        .zip(drafts.iter().zip(&answers))
-        .filter(|(_, (_, answer))| answer.is_none())
-        .map(|(at, (draft, _))| draft_question(at, draft, item))
-        .collect();
-    if !open.is_empty() {
-        round.questions = open;
+    let gone = go_through(&asked, &json!([round.title, listed, now]), questions);
+    let seen = gone.seen;
+    if !gone.open.is_empty() {
+        round.questions = gone.open;
         round.told.insert("hash".into(), seen.into());
         return Ok(round);
     }
+    let answers: Vec<_> = gone
+        .answers
+        .iter()
+        .map(|answer| answer.as_deref().map(verdict))
+        .collect();
 
     // Claude writes again for your own words, so you're on the branch before anything is saved
     let is_rewrite = |answer: &Option<Verdict>| matches!(answer, Some(Verdict::Words(_)));
-    if answers.iter().any(is_rewrite) && !onto_branch(here, &asked, epic, &mut round)? {
+    if answers.iter().any(is_rewrite) && !branch::onto_epic(here, &asked, epic, &mut round)? {
         // so your answers still count once the branch is settled
         round.told.insert("hash".into(), seen.into());
         return Ok(round);
@@ -232,10 +259,39 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
         write(&mut round, &looked, epic, item, again);
         return Ok(round);
     }
+    if let Some(item) = item {
+        let id = item["id"].to_string();
+        // the draft that is the item itself, and in a split story the first part
+        let own = drafts
+            .iter()
+            .zip(&answers)
+            .find(|(draft, _)| draft.before.is_none())
+            .and_then(|(_, answer)| answer.as_ref());
+        if unsettled(item)?.too_big.is_some() && own.is_some() {
+            let is_split = matches!(own, Some(Verdict::Yes));
+            here.settle(&id, |_, _, state| {
+                state.is_whole = !is_split;
+                if is_split {
+                    state.too_big = None;
+                }
+                Ok(())
+            })?;
+        }
+        let looked = here.look()?;
+        let now = open_one(rows(&looked, "items"), &id, "item")?;
+        let goes_on = !matches!(own, Some(Verdict::No))
+            && now["is_ready"] == true
+            && now["type"] != "spike"
+            && unsettled(now)?.too_big.is_none();
+        if goes_on {
+            go_on(here, &asked, &id, &mut round)?;
+            return Ok(round);
+        }
+    }
     let closing = match saved.len() {
         0 => "Nothing was saved.",
-        1 => "It's ready, and it can't be built yet.",
-        _ => "They're ready, and they can't be built yet.",
+        1 => "It's ready.",
+        _ => "They're ready.",
     };
     round.saved.push(closing.to_owned());
     round.is_done = true;
@@ -251,10 +307,6 @@ fn cant_start(looked: &Value, item: Option<&Value>, epic: &Value) -> Option<Refu
         if item["type"] == "spike" {
             let detail = format!("Item {id} is a spike, and a spike can't run yet");
             return refuse("cant-run", detail, "pick something else");
-        }
-        if item["is_ready"] == true {
-            let detail = format!("Item {id} is ready, and it can't be built yet");
-            return refuse("cant-build", detail, "pick one that isn't ready");
         }
         return None;
     }
@@ -308,161 +360,6 @@ fn write(
         "drafts": drafts,
     });
     round.told.insert("write".into(), write);
-}
-
-// --- the branch ---
-
-/// Get onto the epic's branch before Claude reads any code. False means there's a question first.
-fn onto_branch(here: &Here, asked: &Asked, epic: &Value, round: &mut Round) -> Outcome<bool> {
-    if asked.is_busy {
-        return Ok(true);
-    }
-    let folder = here.project_folder(&asked.looked);
-    let head = |args: &[&str]| project::said(project::git(&folder, args));
-    // nothing to switch without a repository, or before its first commit
-    if head(&["rev-parse", "--verify", "--quiet", "HEAD"]).is_none() {
-        return Ok(true);
-    }
-    // empty when you're on no branch
-    let current = head(&["branch", "--show-current"]).unwrap_or_default();
-    let saved = epic["branch"].as_str();
-    if let Some(name) = saved.filter(|name| project::has_branch(&folder, name)) {
-        if name != current {
-            let line = switch(&folder, name, &current).map_err(|said| {
-                let detail = format!(
-                    "Cadence couldn't switch to {name}, the branch for {}. Git said:\n{said}",
-                    named(epic)
-                );
-                Refusal::new("git-refused", detail, "Sort that out, then pick it again.")
-            })?;
-            round.saved.push(line);
-        }
-        return Ok(true);
-    }
-
-    let gone = saved.map(|name| format!("The epic's branch, {name}, is gone."));
-    let gone = gone.unwrap_or_default();
-    let answers = asked.given.clone().unwrap_or_default();
-    let offered =
-        Some(current.as_str()).filter(|name| !name.is_empty() && !project::RELEASED.contains(name));
-    let is_new = offered.is_none() || answered(&answers, "Branch") == NEW_ONE;
-    let existing = offered.map(|current| branch_question(&folder, current, &gone));
-    let new = is_new.then(|| new_branch_question(epic, &current, &gone));
-    let questions: Vec<Question> = existing.iter().chain(&new).cloned().collect();
-    let open = still_open(questions, &answers, &Doubts::new());
-    if !open.is_empty() {
-        round.questions = open;
-        return Ok(false);
-    }
-
-    let Some(question) = new.or(existing) else {
-        return Ok(true);
-    };
-    let name = answered(&answers, &question.name);
-    let switched = if name == current {
-        Ok(None)
-    } else if project::has_branch(&folder, name) {
-        switch(&folder, name, &current).map(Some)
-    } else {
-        make_branch(&folder, name, &current).map(Some)
-    };
-    match switched {
-        Ok(line) => round.saved.extend(line),
-        Err(said) => {
-            round.questions = vec![question.asked_again(&said)];
-            return Ok(false);
-        }
-    }
-    let change = json!({"kind": "epic", "id": epic["id"], "fields": {"branch": name}, "was": {}});
-    here.change(database::edit, change)?;
-    round.saved.push(format!("Saved Branch: {name}"));
-    Ok(true)
-}
-
-fn branch_question(folder: &Path, current: &str, gone: &str) -> Question {
-    let folder = folder.to_path_buf();
-    let why_not = move |answer: &str| {
-        let is_other = answer != NEW_ONE;
-        is_other
-            .then(|| project::why_not_branch(&folder, answer))
-            .flatten()
-    };
-    let reasons = format!(
-        "You're on {current} now. Finished items collect there until the release, and Cadence switches to it for this epic from now on."
-    );
-    Question {
-        choices: choices(&[current, NEW_ONE]),
-        reasons: Some(format!("{gone} {reasons}").trim_start().to_owned()),
-        downside: Some("Whatever is on it goes out with the same release."),
-        why_not: Some(Rc::new(why_not)),
-        ..Question::new("Branch", "Which branch does this epic's work go on?")
-    }
-}
-
-/// The epic the way a sentence names it: epic 3, Reports.
-fn named(epic: &Value) -> String {
-    let title = epic["title"].as_str().unwrap_or_default();
-    one_line(&format!("epic {}, {title}", epic["id"]))
-}
-
-fn new_branch_question(epic: &Value, current: &str, gone: &str) -> Question {
-    let mut ask = format!("What should the branch for {}, be called?", named(epic));
-    // only true while you're standing on a released one
-    if project::RELEASED.contains(&current) {
-        ask = format!(
-            "You're on {current}, and new work stays off {current} until it's released. {ask}"
-        );
-    }
-    Question {
-        required: true,
-        reasons: (!gone.is_empty()).then(|| gone.to_owned()),
-        why_not: Some(Rc::new(project::why_released)),
-        ..Question::new("New branch", ask)
-    }
-}
-
-/// git switch that won't write over an ignored file. What git said comes back either way.
-fn git_switch(folder: &Path, args: &[&str]) -> Result<String, String> {
-    let args = [&["switch", "--no-overwrite-ignore"], args].concat();
-    let run = project::git(folder, &args).ok_or("git didn't run")?;
-    let said = String::from_utf8_lossy(&run.stderr).trim().to_owned();
-    if run.status.success() {
-        Ok(said)
-    } else {
-        // git's hints are for somebody typing git, which you aren't
-        let kept = said.lines().filter(|line| !line.starts_with("hint:"));
-        Err(kept.collect::<Vec<_>>().join("\n"))
-    }
-}
-
-/// Switch to a branch that exists, and say so.
-fn switch(folder: &Path, name: &str, current: &str) -> Result<String, String> {
-    let said = git_switch(folder, &[name])?;
-    // leaving no branch, git warns about the commits that stay behind
-    Ok(if current.is_empty() {
-        format!("Switched to {name}\n{said}")
-    } else {
-        format!("Switched to {name}")
-    })
-}
-
-/// Make a branch off your main, or off where you are when you're on no branch or there's none.
-fn make_branch(folder: &Path, name: &str, current: &str) -> Result<String, String> {
-    let main = project::RELEASED
-        .into_iter()
-        .filter(|_| !current.is_empty())
-        .find(|main| project::has_local_branch(folder, main));
-    let from = match main {
-        Some(main) => main.to_owned(),
-        None => project::said(project::git(folder, &["rev-parse", "--short", "HEAD"]))
-            .unwrap_or_default(),
-    };
-    // the whole ref, so a tag called main can't get in the way
-    let base = main.map(|main| format!("refs/heads/{main}"));
-    let mut args = vec!["--no-track", "-c", name];
-    args.extend(base.as_deref());
-    git_switch(folder, &args)?;
-    Ok(format!("Made {name} from {from} and switched to it"))
 }
 
 // --- drafts ---

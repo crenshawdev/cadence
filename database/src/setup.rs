@@ -23,7 +23,31 @@ const HOSTS: [(&str, &str); 4] = [
 ];
 
 const TIERS: [&str; 3] = ["flagship", "balanced", "cheap"];
-const LOOKUP: Duration = Duration::from_secs(30);
+pub const LOOKUP: Duration = Duration::from_secs(30);
+
+/// Run one of the plugin's scripts and read the JSON it prints.
+pub fn run_script(
+    folder: &Path,
+    name: &str,
+    args: &[&str],
+    input: Option<&str>,
+    limit: Duration,
+) -> Value {
+    // the program sits in database/target/release of the plugin
+    let program = env::current_exe().unwrap_or_default();
+    let root = program.ancestors().nth(4).unwrap_or(Path::new("."));
+    let mut command = Command::new("node");
+    command
+        .arg(root.join("cadence-core/bin").join(name))
+        .args(args)
+        .current_dir(folder);
+    let none = json!({"ok": false, "reason": "internal", "detail": "the lookup gave no answer"});
+    match project::within(&mut command, input, limit) {
+        Ok(Some(run)) => serde_json::from_slice(&run.stdout).unwrap_or(none),
+        Ok(None) => json!({"ok": false, "reason": "transport"}),
+        Err(_) => none,
+    }
+}
 
 /// Ask review-provider.mjs one thing about every reviewer at once.
 pub fn ask_providers(folder: &Path, settings: &Path, call: &str) -> Lookups {
@@ -31,23 +55,12 @@ pub fn ask_providers(folder: &Path, settings: &Path, call: &str) -> Lookups {
     let key_file = settings["review"]["key_file"]
         .as_str()
         .filter(|file| !file.is_empty());
-    // the program sits in database/target/release of the plugin
-    let program = env::current_exe().unwrap_or_default();
-    let root = program.ancestors().nth(4).unwrap_or(Path::new("."));
-    let script = root.join("cadence-core/bin/review-provider.mjs");
     let ask = |name: &str| {
-        let mut command = Command::new("node");
-        command.arg(&script).args([call, "--provider", name]);
+        let mut args = vec![call, "--provider", name];
         if let Some(file) = key_file {
-            command.args(["--key-file", file]);
+            args.extend(["--key-file", file]);
         }
-        let none =
-            json!({"ok": false, "reason": "internal", "detail": "the lookup gave no answer"});
-        match project::within(command.current_dir(folder), LOOKUP) {
-            Ok(Some(run)) => serde_json::from_slice(&run.stdout).unwrap_or(none),
-            Ok(None) => json!({"ok": false, "reason": "transport"}),
-            Err(_) => none,
-        }
+        run_script(folder, "review-provider.mjs", &args, None, LOOKUP)
     };
     thread::scope(|scope| {
         let asked = REVIEWERS.map(|name| (name, scope.spawn(move || ask(name))));
@@ -126,7 +139,7 @@ fn reviewers_from(lookups: &Lookups) -> (Option<Question>, Vec<String>) {
             none: Some(ALONE),
             recommended: Some(listed),
             reasons: Some("You set up a key for each of these, and a model from another company can catch what Claude misses.".into()),
-            downside: Some("Every review costs money on your account there, and your code goes to that company."),
+            downside: Some("Every review costs money on your account there, and your code goes to that company.".into()),
             ..Question::new("Reviewers", "Which outside models should review your work beside Claude?")
         }
     });
@@ -366,7 +379,7 @@ fn host_question(address: &str) -> Question {
     Question {
         choices: choices(&listed),
         reasons: Some(reasons),
-        downside: Some(downside),
+        downside: Some(downside.into()),
         ..Question::new(
             "Code host",
             "Which service hosts this project's repository?",
@@ -397,7 +410,7 @@ fn tests_question() -> Question {
     Question {
         choices: choices(&["Yes", "No"]),
         reasons: Some("Yes means one test for each acceptance criterion and one for each bug that reached a user. They tell you when a later change breaks something.".into()),
-        downside: Some("Writing and running them takes time and tokens."),
+        downside: Some("Writing and running them takes time and tokens.".into()),
         ..Question::new("Tests", "Should Cadence write tests?")
     }
 }

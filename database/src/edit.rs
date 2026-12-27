@@ -173,15 +173,46 @@ pub fn approval(
     name: impl Into<String>,
     ask: impl Into<String>,
     reasons: &str,
-    downside: &'static str,
+    downside: &str,
     versions: String,
 ) -> Question {
     Question {
         choices: choices(&["Yes", "No"]),
         reasons: Some(reasons.into()),
-        downside: Some(downside),
+        downside: Some(downside.into()),
         versions: Some(versions),
         ..Question::new(name, ask)
+    }
+}
+
+/// What a list of numbered questions has come to.
+pub struct Gone {
+    /// The answer to each question, in their order.
+    pub answers: Vec<Option<String>>,
+    /// The questions still without one.
+    pub open: Vec<Question>,
+    /// Names the list, so the next answers only count for this one.
+    pub seen: String,
+}
+
+/// Go through a list in the panel. An answer only counts for the list it was given for, as `shown` says it.
+pub fn go_through(asked: &Asked, shown: &Value, questions: Vec<Question>) -> Gone {
+    let seen = hash_of(shown);
+    let given = asked.given.as_ref().filter(|_| asked.hash == seen);
+    let answers: Vec<Option<String>> = questions
+        .iter()
+        .map(|question| given?.get(&question.name).cloned())
+        .collect();
+    let open = questions
+        .into_iter()
+        .zip(&answers)
+        .filter(|(_, answer)| answer.is_none())
+        .map(|(question, _)| question)
+        .collect();
+    Gone {
+        answers,
+        open,
+        seen,
     }
 }
 

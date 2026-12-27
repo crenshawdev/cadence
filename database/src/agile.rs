@@ -18,7 +18,8 @@ use crate::{
 
 pub const COMMAND: Command = Command {
     names: &[&EPIC_NAMES, &EDIT_NAMES, &["Branch"]],
-    takes_drafts: false,
+    numbered: &[],
+    takes_agents: false,
     takes_picks: false,
     unsaved,
     round,

@@ -19,7 +19,8 @@ use crate::{
 
 pub const COMMAND: Command = Command {
     names: &[&EPIC_NAMES, &["Item", "Type", "Epic", "Drop"], &EDIT_NAMES],
-    takes_drafts: false,
+    numbered: &[],
+    takes_agents: false,
     takes_picks: false,
     unsaved,
     round,
@@ -47,7 +48,7 @@ fn type_question() -> Question {
     Question {
         choices: choices(&TYPES),
         reasons: Some("Most items are stories.".into()),
-        downside: Some("If it's a bug or a spike, you have to change it later."),
+        downside: Some("If it's a bug or a spike, you have to change it later.".into()),
         ..Question::new("Type", "Is it a story, a bug or a spike?")
     }
 }
@@ -246,7 +247,7 @@ fn drop_item(here: &Here, id: &str, asked: &Asked) -> Outcome<Round> {
     let question = Question {
         choices: choices(&["Yes", "No"]),
         reasons: Some("You asked to drop it.".into()),
-        downside: Some("It can't be brought back."),
+        downside: Some("It can't be brought back.".into()),
         ..Question::new("Drop", format!("Drop {name}? This deletes it."))
     };
     let answers = asked.given.clone().unwrap_or_default();

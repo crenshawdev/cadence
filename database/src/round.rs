@@ -14,7 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Erro
 use serde_json::{Map, Value, json};
 
 use crate::{
-    database,
+    database::{self, Unsettled},
     project::{self, Who},
 };
 
@@ -29,7 +29,8 @@ pub type Outcome<T> = Result<T, Box<dyn Error>>;
 pub type WhyNot = Rc<dyn Fn(&str) -> Option<String>>;
 
 /// The calls, one for each form an answer goes out in.
-const CALLS: [&str; 4] = ["panel", "box", "print", "line"];
+/// The last one is an agent's own.
+const CALLS: [&str; 5] = ["panel", "box", "print", "line", "agent"];
 
 pub const EPIC_NAMES: [&str; 8] = [
     "Title",
@@ -75,6 +76,12 @@ pub struct Request {
     pub drafts: Option<Vec<Draft>>,
     pub hash: String,
     pub is_busy: bool,
+    /// Claude's first call of a run.
+    pub is_first: bool,
+    /// Which agent is calling, and what it hands in.
+    pub role: String,
+    #[serde(deserialize_with = "some")]
+    pub result: Option<Value>,
 }
 
 /// The new text Claude wrote for an edit.
@@ -134,6 +141,8 @@ pub struct Outside<'a> {
     pub settings: &'a Path,
     /// What review-provider.mjs says for one of its calls.
     pub reviewers: &'a dyn Fn(&str) -> Lookups,
+    /// What route.mjs says about a role's agent, in the project's folder.
+    pub route: &'a dyn Fn(&Path, &str) -> Value,
 }
 
 /// The database, as this project sees it.
@@ -164,12 +173,24 @@ impl<'a> Here<'a> {
         project::above(self.outside.folder, up as usize)
     }
 
-    /// Make one change, with what it takes beside the places.
-    pub fn change(
+    /// Change what's saved with a started item.
+    pub fn settle<T>(
         &self,
-        make: fn(&Transaction, &Value) -> database::Answer,
+        id: &str,
+        change: impl FnOnce(&Transaction, &Value, &mut Unsettled) -> Outcome<T>,
+    ) -> Outcome<T> {
+        let make = |transaction: &Transaction, request: &Value| {
+            database::settle(transaction, request, change)
+        };
+        self.change(make, json!({"id": as_number(id)}))
+    }
+
+    /// Make one change, with what it takes beside the places.
+    pub fn change<T>(
+        &self,
+        make: impl FnOnce(&Transaction, &Value) -> Outcome<T>,
         mut request: Value,
-    ) -> database::Answer {
+    ) -> Outcome<T> {
         request["places"] = self.places["places"].clone();
         request["new_project"] = self.places["new_project"].clone();
         database::changed(self.outside.cadence, &request, make)
@@ -229,6 +250,12 @@ pub struct Asked {
     pub hash: String,
     /// A panel is open already, so a line that isn't finished by itself saves nothing.
     pub is_busy: bool,
+    /// The typed line, or Claude's first call of a run. Both forget which agents were started before.
+    pub is_pick: bool,
+    /// Typed, and Claude hasn't heard of it yet.
+    pub is_line: bool,
+    /// An agent's role and what it hands in.
+    pub agent: Option<(String, Option<Value>)>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -251,7 +278,7 @@ pub struct Question {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasons: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub downside: Option<&'static str>,
+    pub downside: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
     /// The old and new text, which go above the reasons.
@@ -371,7 +398,7 @@ pub fn epic_questions(answers: &Answers, initiatives: &[Value]) -> Vec<Question>
         Question {
             choices: choices(&["No", "Yes"]),
             reasons: Some("Most epics finish.".into()),
-            downside: Some("Nothing brings this one up for review."),
+            downside: Some("Nothing brings this one up for review.".into()),
             ..Question::new(
                 "Catch-all",
                 "Is this a catch-all epic, one that never finishes on its own?",
@@ -380,7 +407,7 @@ pub fn epic_questions(answers: &Answers, initiatives: &[Value]) -> Vec<Question>
         Question {
             choices: choices(kinds),
             reasons: Some("Initiatives are for really large work.".into()),
-            downside: Some("If this grows into one, you have to change the epic later."),
+            downside: Some("If this grows into one, you have to change the epic later.".into()),
             ..Question::new("Initiative", "Is this epic part of an initiative?")
         },
     ];
@@ -587,6 +614,12 @@ pub fn as_number(digits: &str) -> Value {
         .map_or_else(|_| digits.into(), Value::from)
 }
 
+/// The open epic an item is in, or what the item says about it.
+pub fn its_epic<'a>(looked: &'a Value, item: &'a Value) -> &'a Value {
+    let epic = with_number(rows(looked, "epics"), &item["epic"]["id"].to_string());
+    epic.unwrap_or(&item["epic"])
+}
+
 pub fn with_number<'a>(rows: &'a [Value], id: &str) -> Option<&'a Value> {
     let is_it = |row: &&Value| row["id"].as_i64().is_some_and(|own| own.to_string() == id);
     rows.iter().find(is_it)
@@ -610,8 +643,10 @@ pub struct Round {
     pub needs_claude: bool,
     /// The rows the window draws, which only a typed line gets.
     pub window: Option<Value>,
-    /// What else the answer says: text, epic, item, write and hash.
+    /// What else the answer says: text, epic, item, write, hash, agents and an agent's order.
     pub told: Map<String, Value>,
+    /// What closing these questions leaves unsaved, when it isn't the command's usual.
+    pub unsaved: Option<String>,
 }
 
 impl Round {
@@ -626,6 +661,7 @@ impl Round {
             needs_claude: false,
             window: None,
             told: Map::new(),
+            unsaved: None,
         }
     }
 }
@@ -633,8 +669,10 @@ impl Round {
 pub struct Command {
     /// The names of the command's own questions.
     pub names: &'static [&'static [&'static str]],
-    /// Whether it also asks about drafts, as Draft 1, Draft 2 and so on.
-    pub takes_drafts: bool,
+    /// Questions it numbers, as Draft 1, Draft 2 and so on.
+    pub numbered: &'static [&'static str],
+    /// Whether agents call it.
+    pub takes_agents: bool,
     /// Whether a line can just pick something to start.
     pub takes_picks: bool,
     /// What wasn't saved, when something goes wrong.
@@ -644,8 +682,9 @@ pub struct Command {
 
 /// One round of a command. It remembers nothing, so what was typed and every answer so far come in each time.
 pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read) -> Value {
-    if !CALLS.contains(&call) {
-        return usage("calls", &CALLS);
+    let calls = &CALLS[..CALLS.len() - usize::from(!command.takes_agents)];
+    if !calls.contains(&call) {
+        return usage("calls", calls);
     }
     let request = serde_json::from_reader(input).and_then(from_object::<Request>);
     let request = match request {
@@ -702,6 +741,9 @@ fn round(
         drafts: request.drafts,
         hash: request.hash,
         is_busy: request.is_busy,
+        is_pick: call == "line" || request.is_first,
+        is_line: call == "line",
+        agent: (call == "agent").then_some((request.role, request.result)),
     };
     (command.round)(&here, asked)
 }
@@ -729,8 +771,10 @@ fn read_answers(answers: Map<String, Value>, command: &Command) -> Outcome<Answe
     let mut parts: Vec<String> = Vec::new();
     for (name, answer) in answers {
         let part = part_of(&name);
-        let is_draft = command.takes_drafts && name.strip_prefix("Draft ").is_some_and(is_number);
-        let is_own = is_draft
+        let is_numbered = name
+            .split_once(' ')
+            .is_some_and(|(kind, at)| command.numbered.contains(&kind) && is_number(at));
+        let is_own = is_numbered
             || command
                 .names
                 .iter()
@@ -843,6 +887,7 @@ fn marked(question: &Question) -> Vec<String> {
 fn why(question: &Question) -> String {
     let downside = question
         .downside
+        .as_ref()
         .map(|downside| format!("Downside: {downside}"));
     paragraphs([
         question.reasons.as_deref().unwrap_or_default(),
@@ -971,6 +1016,7 @@ fn asks(round: &Round) -> (&str, Vec<Question>) {
 fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
     let (title, asks) = asks(&round);
     let title = title.to_owned();
+    let unsaved = round.unsaved.as_deref().unwrap_or(unsaved);
     let mut out = round.told;
     let text = out
         .get("text")
@@ -980,6 +1026,10 @@ fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
     let missing = round.setup.missing;
     let saved: Vec<String> = round.setup.saved.into_iter().chain(round.saved).collect();
     out.insert("ok".into(), true.into());
+    // an agent gets its order and no more
+    if call == "agent" {
+        return Value::Object(out);
+    }
     out.insert("missing".into(), missing.clone().into());
     out.insert("saved".into(), saved.join("\n").into());
     if round.is_done {

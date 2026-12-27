@@ -47,7 +47,9 @@ CREATE TABLE backlog (
   acceptance_criteria TEXT,
   answer TEXT,
   last_looked_at TEXT,
-  released_in TEXT
+  released_in TEXT,
+  -- what a started item still has to settle, as JSON
+  unsettled TEXT
 );
 
 CREATE TABLE task (
