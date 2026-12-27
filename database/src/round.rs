@@ -722,8 +722,9 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
                 },
                 |refusal| *refusal,
             );
-            // a line nobody can read has nothing to save, and neither does a bare pick
-            if refusal.reason != "unreadable" && !is_only_a_pick {
+            // a line nobody can read has nothing to save, and neither does a bare pick. A branch that
+            // uncommitted changes stopped may come after things were saved.
+            if !["unreadable", "uncommitted"].contains(&refusal.reason) && !is_only_a_pick {
                 // the ending carries the hint's sentence on, so its full stop goes
                 refusal.hint = format!("{}; {unsaved}", refusal.hint.trim_end_matches('.'));
             }

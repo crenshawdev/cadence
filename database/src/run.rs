@@ -142,6 +142,7 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
             }
             let name = branch::item_branch(item);
             let repos: Vec<String> = state.branches.keys().cloned().collect();
+            let under_way = state.look.at;
             // what the epic's branch gained comes in first, once nothing is left uncommitted
             if branch::uncommitted(&folder, &repos).is_empty()
                 && branch::merging(&folder, &repos).is_empty()
@@ -149,10 +150,23 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
                 branch::bring_in(&folder, &state.branches, &name)
                     .map_err(|words| branch::git_refused("merge the epic's branch in", &words))?;
             }
+            let heads = branch::heads(&folder, &repos);
+            // what was looked at before the commits changed doesn't count for them
+            if under_way != heads {
+                here.settle(id, |_, _, state| {
+                    state.look = Look {
+                        count: state.look.count,
+                        at: heads,
+                        ..Look::default()
+                    };
+                    Ok(())
+                })?;
+                continue;
+            }
             standing = Some(Standing {
                 uncommitted: !branch::uncommitted(&folder, &repos).is_empty(),
                 merging: !branch::merging(&folder, &repos).is_empty(),
-                heads: branch::heads(&folder, &repos),
+                heads,
             });
         }
         match step(item, &looked["settings"], state, standing) {

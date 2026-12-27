@@ -467,6 +467,8 @@ pub struct Look {
     pub added: Vec<Choice>,
     /// The findings that were proved wrong are gone.
     pub is_judged: bool,
+    /// For the code, the commit of each repository this look is at.
+    pub at: BTreeMap<String, String>,
 }
 
 /// Something a reviewer found, and once it has held up, what to do about it.
