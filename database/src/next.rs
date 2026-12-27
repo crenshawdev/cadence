@@ -30,7 +30,7 @@ pub const COMMAND: Command = Command {
     round,
 };
 
-const NO_PROJECT: &str = "There's no project here yet. /cad-agile adds your first epic.";
+pub const NO_PROJECT: &str = "There's no project here yet. /cad-agile adds your first epic.";
 const NOTHING: &str = "There's nothing to start. /cad-agile adds an epic, and /cad-backlog add and your line adds an item.";
 
 const LINES: &str = "Nothing was started. These lines work:

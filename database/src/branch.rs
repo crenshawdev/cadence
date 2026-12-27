@@ -61,7 +61,7 @@ fn has_commit(folder: &Path) -> bool {
 }
 
 /// The branch a folder is on, which is empty when it's on none.
-fn current(folder: &Path) -> String {
+pub fn current(folder: &Path) -> String {
     said(folder, &["branch", "--show-current"])
 }
 
@@ -170,6 +170,8 @@ pub fn merge_back(
     let mut repos: Vec<(&String, &String)> = branches.iter().collect();
     repos.sort_by_key(|(repo, _)| repo.is_empty());
     let mut merged: Vec<(PathBuf, &String, String)> = Vec::new();
+    // the whole ref, so a tag of the same name can't be merged in its place
+    let merged_in = format!("refs/heads/{name}");
     for (repo, back) in repos {
         let folder = project.join(repo);
         let before = said(&folder, &["rev-parse", &format!("refs/heads/{back}")]);
@@ -179,7 +181,7 @@ pub fn merge_back(
             "--no-overwrite-ignore",
             "-m",
             message,
-            name,
+            &merged_in,
         ];
         let done = git_switch(&folder, &[back]).and_then(|_| git_says(&folder, &args));
         if let Err(words) = done {
@@ -198,8 +200,32 @@ pub fn merge_back(
     Ok(())
 }
 
+/// The newest tag on main, when it has one.
+pub fn last_tag(folder: &Path, main: &str) -> Option<String> {
+    let main = format!("refs/heads/{main}");
+    project::said(project::git(
+        folder,
+        &["describe", "--tags", "--abbrev=0", &main],
+    ))
+}
+
+/// Tag main with a version, keeping every line of the message.
+pub fn tag(folder: &Path, main: &str, version: &str, message: &str) -> Result<(), String> {
+    let main = format!("refs/heads/{main}");
+    let args = [
+        "tag",
+        "-a",
+        "--cleanup=whitespace",
+        "-m",
+        message,
+        version,
+        &main,
+    ];
+    git_says(folder, &args).map(drop)
+}
+
 /// Switch back while undoing. A hook can fail a switch that has happened, so where you end up counts.
-fn switch_back(folder: &Path, name: &str) -> Result<(), String> {
+pub fn switch_back(folder: &Path, name: &str) -> Result<(), String> {
     let said = git_switch(folder, &[name]);
     if current(folder) == name {
         return Ok(());

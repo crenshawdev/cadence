@@ -7,6 +7,7 @@ mod edit;
 mod list;
 mod next;
 mod project;
+mod release;
 mod review;
 mod round;
 mod run;
@@ -42,7 +43,11 @@ fn answer(command: &str, call: &str) -> Value {
         "cad-agile" => &agile::COMMAND,
         "cad-backlog" => &backlog::COMMAND,
         "cad-next" => &next::COMMAND,
-        _ => return round::usage("commands", &["cad-agile", "cad-backlog", "cad-next"]),
+        "cad-release" => &release::COMMAND,
+        _ => {
+            let commands = ["cad-agile", "cad-backlog", "cad-next", "cad-release"];
+            return round::usage("commands", &commands);
+        }
     };
     let (Some(home), Ok(folder)) = (env::home_dir(), env::current_dir()) else {
         let hint = "fix what the detail names, then try again";

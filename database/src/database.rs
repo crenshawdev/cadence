@@ -170,6 +170,35 @@ fn open_rows(
     Ok(found)
 }
 
+/// The project's finished items that shipped in this version, or haven't shipped when it's "",
+/// by epic and then by number. Each comes with its epic's branch.
+pub fn shipped(folder: &Path, request: &Value) -> Result<Vec<Value>, Box<dyn Error>> {
+    let database = open(folder)?;
+    let project = find_project(&database, request)?.map(|(id, _)| id);
+    let mut query = database.prepare(
+        "SELECT json_object('id', b.id, 'title', b.title, 'type', t.name,
+           'epic', json_object('id', e.id, 'title', e.title, 'branch', e.branch))
+         FROM backlog b JOIN epic e ON e.id = b.epic_id
+         JOIN type t ON t.id = b.type_id JOIN state s ON s.id = b.state_id
+         WHERE e.project_id = ?1 AND s.name = 'closed' AND COALESCE(b.released_in, '') = ?2
+         ORDER BY e.id, b.id",
+    )?;
+    let version = request["version"].as_str().unwrap_or_default();
+    let rows = query.query_map((project, version), |row| row.get::<_, String>(0))?;
+    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+}
+
+/// Save the version these items shipped in.
+pub fn ship(transaction: &Transaction, request: &Value) -> Answer {
+    for id in request["items"].as_array().into_iter().flatten() {
+        transaction.execute(
+            "UPDATE backlog SET released_in = ?2 WHERE id = ?1",
+            (id.as_i64(), request["version"].as_str()),
+        )?;
+    }
+    Ok(json!({}))
+}
+
 /// Numbers are shared across projects, so one typed here can belong to another.
 fn find_open(database: &Connection, project: Option<i64>, kind: &str, number: &Value) -> Answer {
     open_rows(database, project, kind)?

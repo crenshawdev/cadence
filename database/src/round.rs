@@ -183,6 +183,12 @@ impl<'a> Here<'a> {
         database::looked(self.outside.cadence, &self.places)
     }
 
+    /// The finished items that shipped in this version, or haven't shipped when it's "".
+    pub fn shipped(&self, version: &str) -> Outcome<Vec<Value>> {
+        let request = json!({"places": self.places["places"], "version": version});
+        database::shipped(self.outside.cadence, &request)
+    }
+
     /// Where git runs: the folder the project was found at, not a repository inside it.
     pub fn project_folder(&self, looked: &Value) -> PathBuf {
         let up = looked["found_at"].as_u64().unwrap_or_default();
@@ -330,7 +336,7 @@ pub fn choices(choices: &[&str]) -> Option<Vec<String>> {
 }
 
 /// The ones that hold something, with a blank line between.
-fn paragraphs<S: AsRef<str>>(all: impl IntoIterator<Item = S>) -> String {
+pub fn paragraphs<S: AsRef<str>>(all: impl IntoIterator<Item = S>) -> String {
     let all = all.into_iter().filter(|one| !one.as_ref().is_empty());
     all.map(|one| one.as_ref().to_owned())
         .collect::<Vec<_>>()
@@ -682,6 +688,13 @@ impl Round {
             told: Map::new(),
             unsaved: None,
         }
+    }
+
+    /// A round that only has this to say.
+    pub fn saying(text: impl Into<String>) -> Self {
+        let mut round = Self::done();
+        round.told.insert("text".into(), text.into().into());
+        round
     }
 }
 

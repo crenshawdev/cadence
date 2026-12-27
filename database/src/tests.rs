@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     agile, backlog, branch, database, next,
     project::{self, Who},
+    release,
     round::{self, Lookups},
 };
 
@@ -2364,5 +2365,73 @@ fn finds_main() {
             .unwrap()
             .contains("Made v8 from trunk"),
         "{made}"
+    );
+}
+
+/// A project on v7, with a main behind it, and these finished stories in an epic that works there.
+fn finished(test: &Test, titles: &[&str]) -> PathBuf {
+    let project = test.project();
+    repository_on(&project, "main");
+    git(&project, &["switch", "-q", "-c", "v7"]);
+    commit(&project, "export.txt");
+    filled(test, titles);
+    change(test, "UPDATE epic SET branch = 'v7'");
+    change(test, "UPDATE backlog SET state_id = 2");
+    project
+}
+
+/// A /cad-release call from the panel, which has to work.
+fn released(test: &Test, request: Value) -> Value {
+    test.panel(&release::COMMAND, request)
+}
+
+#[test]
+fn releases_a_branch() {
+    let test = Test::new();
+    let project = finished(&test, &["Write CSV", "#2 columns"]);
+    let first = released(&test, json!({"typed": ""}));
+    assert_eq!(asked(&first), ["Version"]);
+    let ask = question(&first, "Version");
+    assert_eq!(
+        ask["ask"],
+        "These finished items on v7 will ship:\n- 1  story  Write CSV  1 Exports\n- 2  story  #2 columns  1 Exports\n\nThere's no tag on main yet.\n\nWhat version is this release?"
+    );
+    assert_eq!(ask["reasons"], "Once it's out, Cadence can't take it back.");
+
+    let done = released(
+        &test,
+        json!({"typed": "", "answers": {"Version": "v7.0.0"}}),
+    );
+    assert_eq!(done["done"], true, "{done}");
+    assert_eq!(branch::current(&project), "v7");
+    // one merge commit, with the branch in it
+    assert_eq!(
+        git(&project, &["log", "-1", "--format=%s", "main"]),
+        "Release v7.0.0"
+    );
+    assert_eq!(
+        git(&project, &["rev-parse", "main^2"]),
+        git(&project, &["rev-parse", "v7"])
+    );
+    assert_eq!(
+        git(&project, &["rev-parse", "v7.0.0^{commit}"]),
+        git(&project, &["rev-parse", "main"])
+    );
+    let tag = git(&project, &["cat-file", "tag", "v7.0.0"]);
+    assert!(
+        tag.ends_with("\n\nRelease v7.0.0\n\nExports\n- Write CSV\n- #2 columns"),
+        "{tag}"
+    );
+    assert_eq!(
+        test.rows("released_in", "backlog"),
+        [json!(["v7.0.0"]), json!(["v7.0.0"])]
+    );
+    let again = released(&test, json!({"typed": ""}));
+    assert!(
+        again["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("There's nothing finished on this branch"),
+        "{again}"
     );
 }
