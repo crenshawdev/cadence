@@ -1873,7 +1873,7 @@ fn clashes(project: &Path) {
 #[test]
 fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
     let test = Test::new();
-    let project = ready(&test, &["Write CSV"]);
+    let project = ready(&test, &["Write CSV", "Pick columns"]);
     planned(&test, &["Write the file"]);
     let ask = |request: Value| next_call(&test, "panel", request);
     let pick = json!({"typed": "1", "isFirst": true});
@@ -1935,6 +1935,18 @@ fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
     assert_eq!(
         (is_merging(), fs::read_to_string(&file).unwrap()),
         (true, "mine".to_owned())
+    );
+    // a merge can't be committed or stashed away, so another pick says what can be done with it
+    let input = json!({"typed": "2"}).to_string();
+    let other = test.send(&project, &next::COMMAND, "line", &input);
+    assert_eq!(
+        (other["detail"].clone(), other["hint"].clone()),
+        (
+            json!("Item 1 has a merge open in the project, so nothing was started."),
+            json!(
+                "/cad-next 1 goes on with it. git merge --abort there undoes it and throws away changes in the files that clash."
+            )
+        )
     );
 
     // what's left is on the screen when the clash turns up, and the answers are saved first

@@ -229,12 +229,12 @@ pub fn is_taken(project: &Path, repos: &[String], name: &str) -> bool {
 }
 
 /// What git has to say before a pick starts anything. `item` is the picked one, when it's an item.
-pub fn check_pick(project: &Path, item: Option<&Value>) -> Result<(), Refusal> {
+pub fn check_pick(project: &Path, looked: &Value, item: Option<&Value>) -> Result<(), Refusal> {
     let repos = repositories(project);
     let name = item.map(item_branch);
     // on the item's own branch, what's uncommitted is the builder's
     if name.as_ref().is_none_or(|name| current(project) != *name) {
-        check_clean(project, &repos, "nothing was started")?;
+        check_clean(looked, project, &repos, "nothing was started")?;
     }
     let Some((item, name)) = item.zip(name) else {
         return Ok(());
@@ -253,8 +253,43 @@ pub fn check_pick(project: &Path, item: Option<&Value>) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// A merge that stopped can't be committed or stashed away, so it gets advice of its own.
+fn check_no_merge(
+    looked: &Value,
+    project: &Path,
+    repos: &[String],
+    so: &str,
+) -> Result<(), Refusal> {
+    let Some(repo) = merging(project, repos).into_iter().next() else {
+        return Ok(());
+    };
+    let on = current(&project.join(&repo));
+    let item = rows(looked, "items")
+        .iter()
+        .find(|item| item_branch(item) == on);
+    let whose = item.map_or_else(
+        || "There's".to_owned(),
+        |item| format!("Item {} has", item["id"]),
+    );
+    let place = if repo.is_empty() {
+        "the project".to_owned()
+    } else {
+        format!("{repo}/")
+    };
+    let goes_on = item.map_or_else(String::new, |item| {
+        format!("/cad-next {} goes on with it. ", item["id"])
+    });
+    let hint = format!(
+        "{goes_on}git merge --abort there undoes it and throws away changes in the files that clash."
+    );
+    let detail = format!("{whose} a merge open in {place}, so {so}.");
+    // it stops things the way uncommitted changes do, after things may have been saved
+    Err(Refusal::new("uncommitted", detail, &hint))
+}
+
 /// Nothing happens while one of these repositories has changes nobody committed. `so` says what didn't.
-fn check_clean(project: &Path, repos: &[String], so: &str) -> Result<(), Refusal> {
+fn check_clean(looked: &Value, project: &Path, repos: &[String], so: &str) -> Result<(), Refusal> {
+    check_no_merge(looked, project, repos, so)?;
     let changed = uncommitted(project, repos);
     if changed.is_empty() {
         return Ok(());
@@ -323,7 +358,7 @@ pub fn onto_item(
         })?;
     }
     let off = off(&folder, &repos, &name);
-    check_clean(&folder, &off, NOT_SWITCHED)?;
+    check_clean(looked, &folder, &off, NOT_SWITCHED)?;
     for repo in &off {
         git_switch(&folder.join(repo), &[&name])
             .map_err(|said| git_refused(&format!("switch to {name}"), &said))?;
@@ -343,7 +378,7 @@ fn make_item_branch(here: &Here, project: &Path, item: &Value, round: &mut Round
     let target = its_epic(&looked, item)["branch"].as_str();
     let target = target.map_or_else(|| current(project), str::to_owned);
     let name = item_branch(item);
-    check_clean(project, &repos, NOT_SWITCHED)?;
+    check_clean(&looked, project, &repos, NOT_SWITCHED)?;
     let mut branches = BTreeMap::new();
     let mut tried = Vec::new();
     for repo in &repos {
@@ -476,7 +511,7 @@ fn leave_item_branches(
         moves.push((repo, if has_target { target.to_owned() } else { back }));
     }
     let repos: Vec<String> = moves.iter().map(|(repo, _)| repo.clone()).collect();
-    check_clean(&folder, &repos, NOT_SWITCHED)?;
+    check_clean(looked, &folder, &repos, NOT_SWITCHED)?;
     for (repo, to) in moves {
         git_switch(&folder.join(&repo), &[&to])
             .map_err(|said| git_refused(&format!("switch {repo} to {to}"), &said))?;
@@ -505,7 +540,7 @@ fn epic_branch(
     let saved = epic["branch"].as_str();
     if let Some(name) = saved.filter(|name| project::has_branch(&folder, name)) {
         if is_switching && name != current {
-            check_clean(&folder, &[String::new()], NOT_SWITCHED)?;
+            check_clean(&asked.looked, &folder, &[String::new()], NOT_SWITCHED)?;
             let line = switch(&folder, name, &current).map_err(|said| {
                 git_refused(
                     &format!("switch to {name}, the branch for {}", named(epic)),
@@ -551,7 +586,7 @@ fn epic_branch(
     } else {
         // a new one that isn't switched to leaves your files alone
         if is_switching {
-            check_clean(&folder, &[String::new()], NOT_SWITCHED)?;
+            check_clean(&asked.looked, &folder, &[String::new()], NOT_SWITCHED)?;
         }
         if project::has_branch(&folder, name) {
             switch(&folder, name, &current).map(Some)

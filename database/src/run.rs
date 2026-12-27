@@ -76,7 +76,8 @@ pub fn check_pick(here: &Here, asked: &Asked, item: Option<&Value>) -> Outcome<(
     if let Some(why) = why_busy(here, asked) {
         return Err(why.into());
     }
-    branch::check_pick(&here.project_folder(&asked.looked), item)?;
+    let folder = here.project_folder(&asked.looked);
+    branch::check_pick(&folder, &asked.looked, item)?;
     Ok(())
 }
 
