@@ -143,8 +143,12 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
             let name = branch::item_branch(item);
             let repos: Vec<String> = state.branches.keys().cloned().collect();
             let under_way = state.look.at;
+            // what you've answered is saved before the merge, which may clash and take the question away
+            let is_answering =
+                asked.given.is_some() && (!state.left.is_empty() || state.stuck.is_some());
             // what the epic's branch gained comes in first, once nothing is left uncommitted
-            if branch::uncommitted(&folder, &repos).is_empty()
+            if !is_answering
+                && branch::uncommitted(&folder, &repos).is_empty()
                 && branch::merging(&folder, &repos).is_empty()
             {
                 branch::bring_in(&folder, &state.branches, &name)

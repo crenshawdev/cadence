@@ -1829,6 +1829,15 @@ fn merges_an_item_when_nothing_is_wrong() {
     );
 }
 
+/// The epic's branch gains an export.txt of its own, while item 1's branch has one.
+fn clashes(project: &Path) {
+    git(project, &["switch", "-q", "v7"]);
+    fs::write(project.join("export.txt"), "theirs").unwrap();
+    git(project, &["add", "export.txt"]);
+    git(project, &["commit", "-q", "-m", "theirs"]);
+    git(project, &["switch", "-q", "cadence/1"]);
+}
+
 #[test]
 fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
     let test = Test::new();
@@ -1840,11 +1849,7 @@ fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
     let file = project.join("export.txt");
     let is_merging = || project.join(".git/MERGE_HEAD").exists();
     commit(&project, "export.txt");
-    git(&project, &["switch", "-q", "v7"]);
-    fs::write(&file, "theirs").unwrap();
-    git(&project, &["add", "export.txt"]);
-    git(&project, &["commit", "-q", "-m", "theirs"]);
-    git(&project, &["switch", "-q", "cadence/1"]);
+    clashes(&project);
     // the build is cut off with this not committed
     fs::write(&file, "half done").unwrap();
 
@@ -1888,6 +1893,36 @@ fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
         (is_merging(), fs::read_to_string(&file).unwrap()),
         (true, "mine".to_owned())
     );
+
+    // what's left is on the screen when the clash turns up, and the answers are saved first
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    planned(&test, &["Write the file"]);
+    let ask = |request: Value| next_call(&test, "panel", request);
+    ask(json!({"typed": "1"}));
+    commit(&project, "export.txt");
+    hand_in(&test, "cad-executor", json!({"task": 1}));
+    hand_in(&test, "cad-executor", json!({"suite": "passed"}));
+    look_fails(&test);
+    ask(json!({"typed": "1"}));
+    commit(&project, "header.txt");
+    for report in [
+        json!({"fix": 1}),
+        json!({"fix": 2}),
+        json!({"suite": "passed"}),
+    ] {
+        hand_in(&test, "cad-executor", report);
+    }
+    look_fails(&test);
+    let left = ask(json!({"typed": "1"}));
+    clashes(&project);
+    let answers = json!({"Left 1": "Leave it as it is", "Left 2": "Write them all."});
+    let clash = ask(json!({"typed": "1", "hash": left["hash"], "answers": answers}));
+    assert_eq!(starts(&clash), ["cad-executor"]);
+    assert!(project.join(".git/MERGE_HEAD").exists());
+    let order = order_of(&test, "cad-executor");
+    assert_eq!(order["fix"][0]["do"], "Write them all.");
+    assert_eq!(order["settled"].as_array().unwrap().len(), 1);
 }
 
 /// Why a /cad-next pick was refused.
