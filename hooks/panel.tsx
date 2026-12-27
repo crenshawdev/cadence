@@ -82,10 +82,13 @@ const sealOf = (questions: Asked[]) => {
 
 const above = (all: Asking) => [all.trouble, all.note].filter((text): text is string => Boolean(text))
 
+// The row of buttons at its widest. It takes a second line in a narrow panel.
+const BUTTONS = '[ Back ]  [ Next ]  [ Talk to Claude about it ]  ✓ Answered'
+
 // The rows the tallest question takes, with a blank line after each part.
 const tallest = (all: Asking, columns: number) =>
   Math.max(...all.questions.map(q =>
-    [...above(all), all.title, q.ask, details(q), ...q.choices, 'Something else', 'buttons', 'keys']
+    [...above(all), all.title, q.ask, details(q), ...q.choices, 'Something else', BUTTONS, 'keys']
       // Marks and notes join these texts, so they get three quarters of each line.
       .reduce((sum, part) => sum + height(part, Math.floor(columns * 0.75)) + 1, all.questions.length)))
 
@@ -656,8 +659,8 @@ export const register: Register = on => {
     const widest = Math.max(...all.questions.map(q => listed(q).length))
     const isTyped = question.choices.length === 0
     const isOwn = question.status === 'done' && !question.choices.includes(question.answer)
-    // The answers stay put below the story only while that leaves it some rows. The 4 are the title, "Something else", the buttons and the keys.
-    const pinned = question.choices.length + 4 + (isTitled ? total : 0)
+    // The answers stay put below the story only while that leaves it some rows. The 3 are the title, "Something else" and the keys.
+    const pinned = question.choices.length + 3 + height(BUTTONS, e.props.bodyColumns) + (isTitled ? total : 0)
     const isRoomy = !isShort || e.props.scroll.bodyRows - pinned >= 6
 
     const option = (key: string, hotkey: string | undefined, isPicked: boolean, text: string, note: string, onPress: () => Promise<void>) => (
@@ -722,7 +725,7 @@ export const register: Register = on => {
         )}
 
         {(!isTyping || isTyped) && (
-          <Box flexDirection="row" columnGap={2}>
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
             {index > 0 && <Button key="back" label="Back" onPress={() => go($, index - 1)} />}
             {!isTyping && (
               <Button
