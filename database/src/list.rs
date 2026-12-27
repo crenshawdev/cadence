@@ -32,6 +32,11 @@ pub fn item_line(item: &Value) -> String {
     ))
 }
 
+/// Whether plain /cad-next carries on with it. A started spike keeps what it has, but it can't run.
+pub fn is_carried_on(item: &Value) -> bool {
+    item["is_started"] == true && item["type"] != "spike"
+}
+
 /// The open epics with no stories yet. A catch-all's items come one at a time, so it's never one.
 pub fn bare_epics(looked: &Value) -> impl Iterator<Item = &Value> {
     let is_bare = |epic: &&Value| epic["has_stories"] == false && epic["catch_all"] == false;

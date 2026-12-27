@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     database::{self, unsettled},
-    list::one_line,
+    list::{is_carried_on, one_line},
     project,
     round::{
         Asked, Doubts, Here, NEW_ONE, Outcome, Question, Refusal, Round, answered, choices,
@@ -276,7 +276,8 @@ fn check_no_merge(
     } else {
         format!("{repo}/")
     };
-    let goes_on = item.map_or_else(String::new, |item| {
+    let goes_on = item.filter(|item| is_carried_on(item));
+    let goes_on = goes_on.map_or_else(String::new, |item| {
         format!("/cad-next {} goes on with it. ", item["id"])
     });
     let hint = format!(

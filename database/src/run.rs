@@ -8,7 +8,7 @@ use crate::{
     agents, branch,
     database::{self, Choice, Look, Looked, Stuck, Thing, Unsettled},
     edit::go_through,
-    list::one_line,
+    list::{is_carried_on, one_line},
     review::{self, Answered, LEAVE_IT, Work},
     round::{Asked, Here, Outcome, Question, Refusal, Round, open_one, rows},
 };
@@ -518,9 +518,7 @@ fn merge(here: &Here, looked: &Value, item: &Value, round: &mut Round) -> Outcom
         .saved
         .extend(left_out.map(|file| format!("New file, not committed: {file}")));
     // plain /cad-next would go straight on with another started item, so then it's the backlog
-    let others = rows(&here.look()?, "items")
-        .iter()
-        .any(|other| other["is_started"] == true);
+    let others = rows(&here.look()?, "items").iter().any(is_carried_on);
     let next = if others {
         "/cadence:cad-backlog"
     } else {

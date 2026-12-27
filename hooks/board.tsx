@@ -48,7 +48,8 @@ const Board: ClientModule<Props, State> = (props, surface) => {
 
   const clamp = (at: number, list: Row[]) => Math.max(0, Math.min(list.length - 1, at))
   const textOf = (row: Row) => row.description || 'No description yet. ' + (isEpic(row) ? '/cad-agile' : '/cad-backlog') + ' edit ' + row.id + ' adds one.'
-  const started = props.items.find(item => item.is_started)
+  // a started spike keeps what it has, but it can't run, so it isn't the one to carry on with
+  const started = props.items.find(item => item.is_started && item.type !== 'spike')
   const aboutOf = (row: Row) => {
     // a started item is the one to carry on with, then the top item, then the first epic
     if (isEpic(row)) return 'epic ' + row.id + ', no stories yet' + (props.items.length === 0 && row.id === props.epics[0]?.id ? ', recommended' : '')

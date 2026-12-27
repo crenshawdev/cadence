@@ -1948,6 +1948,14 @@ fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
             )
         )
     );
+    // one that's a spike by now can't go on
+    let spike = json!({"kind": "item", "id": 1, "fields": {"type": "spike"}, "was": {}});
+    test.put(&project, database::edit, spike);
+    let other = test.send(&project, &next::COMMAND, "line", &input);
+    assert_eq!(
+        other["hint"],
+        "git merge --abort there undoes it and throws away changes in the files that clash."
+    );
 
     // what's left is on the screen when the clash turns up, and the answers are saved first
     let test = Test::new();
@@ -1991,7 +1999,7 @@ fn no_pick(test: &Test, call: &str, request: Value) -> String {
 #[test]
 fn carries_on_or_says_no_with_the_one_started_item() {
     let mut test = Test::new();
-    let project = ready(&test, &["Write CSV", "Pick columns"]);
+    let project = ready(&test, &["Write CSV", "Pick columns", "Sign in"]);
     commit(&project, "notes.txt");
     let line = |test: &Test| next_call(test, "line", json!({}));
     let pick = |typed: &str| json!({"typed": typed, "isFirst": true});
@@ -2008,7 +2016,26 @@ fn carries_on_or_says_no_with_the_one_started_item() {
         (json!("1"), vec!["cad-planner".to_owned()])
     );
 
+    // a started spike is passed over, and turned back it carries on
+    let retype = |id: u8, kind: &str| {
+        let change = json!({"kind": "item", "id": id, "fields": {"type": kind}, "was": {}});
+        test.put(&project, database::edit, change);
+    };
+    retype(1, "spike");
+    let listed = line(&test)["text"].as_str().unwrap().to_owned();
+    assert!(listed.starts_with("▶ 1  spike  Write CSV"), "{listed}");
+    assert!(!listed.contains("carries on"), "{listed}");
     next_call(&test, "panel", pick("2"));
+    assert_eq!(line(&test)["typed"], "2");
+    next_call(&test, "panel", pick("3"));
+    let listed = line(&test)["text"].as_str().unwrap().to_owned();
+    assert!(
+        listed.ends_with(
+            "/cad-next 2 carries on with the highest one that's started, which is recommended."
+        ),
+        "{listed}"
+    );
+    retype(1, "story");
     let listed = line(&test)["text"].as_str().unwrap().to_owned();
     assert!(listed.starts_with("▶ 1  story  Write CSV"), "{listed}");
     assert!(listed.contains("▶ 2  story  Pick columns"), "{listed}");

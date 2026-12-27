@@ -11,7 +11,7 @@ use crate::{
         ITEM_TEXTS, Verdict, approval, go_through, has_some, read_text, texts_of, to_save, verdict,
         versions,
     },
-    list::{bare_epics, item_line, one_line, window},
+    list::{bare_epics, is_carried_on, item_line, one_line, window},
     round::{
         Asked, Command, Doubts, Draft, Here, Outcome, Question, Refusal, Round, answered,
         as_number, choices, is_number, its_epic, number, open_one, rows, still_open, with_number,
@@ -60,11 +60,11 @@ fn round(here: &Here, mut asked: Asked) -> Outcome<Round> {
     }
 }
 
-/// With one item started, plain /cad-next carries on with it. Otherwise it's the list.
+/// With one item to carry on with, plain /cad-next goes on with it. Otherwise it's the list.
 fn nothing_typed(here: &Here, asked: Asked) -> Outcome<Round> {
     let started: Vec<String> = rows(&asked.looked, "items")
         .iter()
-        .filter(|item| item["is_started"] == true)
+        .filter(|item| is_carried_on(item))
         .map(|item| item["id"].to_string())
         .collect();
     let [id] = &started[..] else {
@@ -128,7 +128,10 @@ fn print(looked: &Value) -> Round {
         one_line(&format!("  {}  epic  {title}", epic["id"]))
     });
     let listed: Vec<String> = items.chain(epics).collect();
-    let started = rows(looked, "items").iter().find(is_started).map(|item| {
+    let going = rows(looked, "items")
+        .iter()
+        .find(|item| is_carried_on(item));
+    let started = going.map(|item| {
         let id = &item["id"];
         format!("{id} carries on with the highest one that's started, which is recommended.")
     });
