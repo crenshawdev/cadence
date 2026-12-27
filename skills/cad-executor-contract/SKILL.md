@@ -228,9 +228,10 @@ is left to do. When the order says not to write tests, write none.
 When you can't go on, report `stuck`: `what`, `would` and `downside` for that one
 thing, with `task` or `fix`, its number, when it's about one. `would` is what you do
 when the user takes it, so it has to be something you can do yourself. Uncommitted
-changes that aren't yours are about no task and no fix. A task or fix you've committed and not yet
-reported goes in the same report, as `task` or `fix` beside `stuck`, and counts as done even while
-what you're stuck on isn't committed. Then stop.
+changes that aren't yours are about no task and no fix: `would` is always to commit them as they
+are, in their own commit on the item's branch, and `downside` that they get merged with the item. A
+task or fix you've committed and not yet reported goes in the same report, as `task` or `fix` beside
+`stuck`, and counts as done even while what you're stuck on isn't committed. Then stop.
 </items>
 
 <limits>
