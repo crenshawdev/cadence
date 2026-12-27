@@ -1,4 +1,9 @@
-use std::{error::Error, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fs,
+    path::Path,
+};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -403,6 +408,32 @@ pub struct Unsettled {
     pub kept: Vec<String>,
     /// Lines for you that came up while nobody could show them.
     pub notes: Vec<String>,
+    /// The branch each repository merges back into, once the item has a branch of its own.
+    pub branches: BTreeMap<String, String>,
+    /// The new files that don't count: there before the build, or not the item's.
+    pub untracked: BTreeSet<String>,
+    /// The ones of those that turned up during the build, to name at the end.
+    pub left_out: Vec<String>,
+    /// The builder was started on what a cut-off build left, and only commits that.
+    pub is_committing: bool,
+    /// The commit of each repository the suite was last run at.
+    pub suite: BTreeMap<String, String>,
+    /// The tests that run still failed.
+    pub failing: Vec<Thing>,
+    /// What the builder can't get past.
+    pub stuck: Option<Stuck>,
+}
+
+/// The one thing a builder is stuck on.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Stuck {
+    pub what: String,
+    pub would: String,
+    pub downside: String,
+    /// The task or the fix it's about, when it's one of those.
+    pub task: Option<usize>,
+    pub fix: Option<usize>,
 }
 
 /// One look at a piece of work, and how many there were before it.
@@ -517,6 +548,15 @@ pub fn add_tasks(transaction: &Transaction, id: i64, texts: &[String]) -> rusqli
             (id, at, text),
         )?;
     }
+    Ok(())
+}
+
+/// The builder reported a task, so it's done.
+pub fn close_task(transaction: &Transaction, id: &Value) -> rusqlite::Result<()> {
+    transaction.execute(
+        "UPDATE task SET state_id = (SELECT id FROM state WHERE name = 'closed') WHERE id = ?1",
+        [id.as_i64()],
+    )?;
     Ok(())
 }
 

@@ -13,6 +13,7 @@ use crate::{
 };
 
 pub const PLANNER: &str = "cad-planner";
+pub const BUILDER: &str = "cad-executor";
 pub const CHECKER: &str = "cad-plan-checker";
 pub const REVIEWER: &str = "cad-reviewer";
 /// Not an agent but a command, which asks every outside model.
@@ -112,7 +113,7 @@ pub fn check_choice(choice: &mut Choice, tasks: usize) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn check_thing(thing: &Thing) -> Result<(), Refusal> {
+pub fn check_thing(thing: &Thing) -> Result<(), Refusal> {
     let all = [&thing.what, &thing.would, &thing.downside];
     if all.iter().any(|text| is_empty(text)) {
         return Err(refuse(

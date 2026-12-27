@@ -1248,7 +1248,10 @@ fn plans_an_item_and_saves_its_tasks_once_every_choice_is_ruled_on() {
     hand_in(&test, "cad-planner", plan);
     quiet_recheck(&test);
     let saved = ask(json!({"typed": "1"}));
-    assert_eq!(saved["saved"], "Saved 2 tasks for item 1.");
+    assert_eq!(
+        saved["saved"],
+        "Saved 2 tasks for item 1.\nMade cadence/1 and switched to it\nBuilding item 1: 0 of 2 tasks are done."
+    );
     assert_eq!(
         tasks(),
         [
@@ -1361,4 +1364,91 @@ fn fixes_what_holds_up_in_the_plan_before_you_see_the_choices() {
     let shown = ask();
     assert_eq!(asked(&shown), ["Choice 1"]);
     assert_eq!(question(&shown, "Choice 1")["ask"], "A header row?");
+}
+
+/// A file written and committed in a repository.
+fn commit(folder: &Path, file: &str) {
+    fs::write(folder.join(file), file).unwrap();
+    git(folder, &["add", file]);
+    git(folder, &["commit", "-q", "-m", file]);
+}
+
+/// A repository inside the project that the project ignores, standing on a branch of its own.
+fn inside(project: &Path, folder: &str) -> PathBuf {
+    let inner = project.join(folder);
+    repository(&inner, None);
+    git(&inner, &["symbolic-ref", "HEAD", "refs/heads/side"]);
+    git(&inner, &["config", "user.name", "t"]);
+    git(&inner, &["config", "user.email", "t@example.com"]);
+    commit(&inner, "start.txt");
+    fs::write(project.join(".gitignore"), format!("{folder}/\n")).unwrap();
+    git(project, &["add", ".gitignore"]);
+    git(project, &["commit", "-q", "-m", "ignore it"]);
+    inner
+}
+
+/// Item 1 planned in these tasks, with nothing found and nothing to choose.
+fn planned(test: &Test, tasks: &[&str]) {
+    next_call(test, "panel", json!({"typed": "1", "isFirst": true}));
+    hand_in(test, "cad-planner", json!({"tasks": tasks, "choices": []}));
+    quiet_look(test);
+}
+
+/// Why a call of item 1's builder was refused.
+fn refusal(test: &Test, result: Value) -> String {
+    let input = json!({"typed": "1", "role": "cad-executor", "result": result}).to_string();
+    let answer = test.send(&test.project(), &next::COMMAND, "agent", &input);
+    assert_eq!(answer["ok"], false, "{answer}");
+    answer["detail"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn builds_an_item_on_its_own_branch_and_goes_on_at_the_first_task_that_is_not_done() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    let inner = inside(&project, "tests");
+    commit(&project, "notes.txt");
+    planned(&test, &["Write the file", "Add the button"]);
+    let current = |folder: &Path| git(folder, &["branch", "--show-current"]);
+
+    fs::write(project.join("notes.txt"), "mine").unwrap();
+    let input = json!({"typed": "1"}).to_string();
+    let stopped = test.send(&project, &next::COMMAND, "panel", &input);
+    assert_eq!(stopped["reason"], "uncommitted", "{stopped}");
+    assert!(stopped["detail"].as_str().unwrap().contains("notes.txt"));
+    assert_eq!(test.rows("state_id", "task"), [json!([1]), json!([1])]);
+    assert_eq!(current(&project), "v7");
+
+    git(&project, &["checkout", "-q", "notes.txt"]);
+    let building = next_call(&test, "panel", json!({"typed": "1", "isFirst": true}));
+    assert_eq!(starts(&building), ["cad-executor"]);
+    assert_eq!(
+        (current(&project), current(&inner)),
+        ("cadence/1".to_owned(), "cadence/1".to_owned())
+    );
+    let order = order_of(&test, "cad-executor");
+    assert_eq!(
+        order["repositories"][1],
+        json!({"folder": "tests", "branch": "cadence/1"})
+    );
+    assert_eq!(order["tasks"][0]["done"], false);
+
+    commit(&project, "export.txt");
+    fs::write(inner.join("export.test"), "new").unwrap();
+    let why = refusal(&test, json!({"task": 1}));
+    assert!(why.starts_with("tests/export.test is new"), "{why}");
+    git(&inner, &["add", "export.test"]);
+    git(&inner, &["commit", "-q", "-m", "test"]);
+    hand_in(&test, "cad-executor", json!({"task": 1}));
+
+    let again = next_call(&test, "panel", json!({"typed": "1", "isFirst": true}));
+    assert_eq!(starts(&again), ["cad-executor"]);
+    assert_eq!(again["saved"], "Building item 1: 1 of 2 tasks are done.");
+    let order = order_of(&test, "cad-executor");
+    assert_eq!(order["tasks"][0]["done"], true);
+    assert_eq!(order["tasks"][1]["done"], false);
+    commit(&project, "button.txt");
+    hand_in(&test, "cad-executor", json!({"task": 2}));
+    hand_in(&test, "cad-executor", json!({"suite": "passed"}));
+    assert_eq!(test.rows("state_id", "task"), [json!([2]), json!([2])]);
 }

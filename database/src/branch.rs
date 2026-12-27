@@ -1,20 +1,137 @@
-//! Getting onto a branch, and making one.
+//! Getting onto a branch, making one, and what git says about the repositories inside the project.
 
-use std::{path::Path, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    rc::Rc,
+};
 
 use serde_json::{Value, json};
 
 use crate::{
-    database,
+    database::{self, unsettled},
     list::one_line,
     project,
     round::{
         Asked, Doubts, Here, NEW_ONE, Outcome, Question, Refusal, Round, answered, choices,
-        its_epic, still_open,
+        its_epic, rows, still_open,
     },
 };
 
-/// Get onto the item's branch before anyone reads its code. False means there's a question first.
+/// The repositories of a project, each by its folder under the project's, which is "" for the project itself.
+/// Inside it, it's the ones the project ignores. One without a commit is left alone.
+pub fn repositories(project: &Path) -> Vec<String> {
+    let listed = said(
+        project,
+        &[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ],
+    );
+    let inside = listed.lines().filter_map(|line| line.strip_suffix('/'));
+    let inside = inside.filter(|folder| project.join(folder).join(".git").exists());
+    [""].into_iter()
+        .chain(inside)
+        .filter(|repo| has_commit(&project.join(repo)))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What git printed, or nothing when it failed.
+fn said(folder: &Path, args: &[&str]) -> String {
+    project::said(project::git(folder, args)).unwrap_or_default()
+}
+
+fn has_commit(folder: &Path) -> bool {
+    project::said(project::git(
+        folder,
+        &["rev-parse", "--verify", "--quiet", "HEAD"],
+    ))
+    .is_some()
+}
+
+/// The branch a folder is on, which is empty when it's on none.
+fn current(folder: &Path) -> String {
+    said(folder, &["branch", "--show-current"])
+}
+
+/// The commit each repository is at.
+pub fn heads(project: &Path, repos: &[String]) -> BTreeMap<String, String> {
+    let head = |repo: &String| {
+        (
+            repo.clone(),
+            said(&project.join(repo), &["rev-parse", "HEAD"]),
+        )
+    };
+    repos.iter().map(head).collect()
+}
+
+/// The files one git command lists in each repository, named from the project's folder.
+fn files(project: &Path, repos: &[String], args: &[&str]) -> Vec<String> {
+    let in_one = |repo: &String| {
+        let listed = said(&project.join(repo), args);
+        let files = listed.split('\0').filter(|file| !file.is_empty());
+        let named = files.map(|file| {
+            if repo.is_empty() {
+                file.to_owned()
+            } else {
+                format!("{repo}/{file}")
+            }
+        });
+        named.collect::<Vec<_>>()
+    };
+    repos.iter().flat_map(in_one).collect()
+}
+
+/// The changes nobody committed, in the files git tracks.
+pub fn uncommitted(project: &Path, repos: &[String]) -> Vec<String> {
+    files(project, repos, &["diff", "--name-only", "-z", "HEAD"])
+}
+
+/// The files git doesn't track and doesn't ignore.
+pub fn untracked(project: &Path, repos: &[String]) -> BTreeSet<String> {
+    let args = ["ls-files", "--others", "--exclude-standard", "-z"];
+    files(project, repos, &args).into_iter().collect()
+}
+
+/// The repositories that aren't on this branch.
+pub fn off(project: &Path, repos: &[String], name: &str) -> Vec<String> {
+    let is_off = |repo: &&String| current(&project.join(repo)) != name;
+    repos.iter().filter(is_off).cloned().collect()
+}
+
+/// Nothing is switched while one of the repositories that would have to has changes nobody committed.
+fn check_clean(project: &Path, repos: &[String]) -> Result<(), Refusal> {
+    let changed = uncommitted(project, repos);
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let detail = format!(
+        "There are uncommitted changes, so nothing was switched:\n{}",
+        changed.join("\n")
+    );
+    Err(Refusal::new(
+        "uncommitted",
+        detail,
+        "commit or stash them, then pick it again",
+    ))
+}
+
+fn git_refused(what: &str, said: &str) -> Refusal {
+    let detail = format!("Cadence couldn't {what}. Git said:\n{said}");
+    Refusal::new("git-refused", detail, "Sort that out, then pick it again.")
+}
+
+/// The branch an item is built on.
+pub fn item_branch(item: &Value) -> String {
+    format!("cadence/{}", item["id"])
+}
+
+/// Get onto the branch an item's code is read on: its own once it has one, its epic's until then. It gets
+/// its own when its tasks are saved. False means there's a question first.
 pub fn onto_item(
     here: &Here,
     asked: &Asked,
@@ -22,42 +139,145 @@ pub fn onto_item(
     item: &Value,
     round: &mut Round,
 ) -> Outcome<bool> {
-    onto_epic(here, asked, its_epic(looked, item), round)
+    if asked.is_busy {
+        return Ok(true);
+    }
+    let epic = its_epic(looked, item);
+    let folder = here.project_folder(looked);
+    let state = unsettled(item)?;
+    if state.branches.is_empty() {
+        if !onto_epic(here, asked, epic, round)? {
+            return Ok(false);
+        }
+        if !rows(item, "tasks").is_empty() {
+            make_item_branch(here, &folder, item, round)?;
+        }
+        return Ok(true);
+    }
+    let name = item_branch(item);
+    let Some(target) = epic_branch(here, asked, epic, Some(&name), round)? else {
+        return Ok(false);
+    };
+    let repos: Vec<String> = state.branches.keys().cloned().collect();
+    // it goes back into the branch of the epic it's in now
+    let mut branches = state.branches.clone();
+    for (repo, back) in &mut branches {
+        if repo.is_empty() || project::has_local_branch(&folder.join(repo), &target) {
+            back.clone_from(&target);
+        }
+    }
+    if branches != state.branches {
+        here.settle(&item["id"].to_string(), |_, _, state| {
+            state.branches = branches;
+            Ok(())
+        })?;
+    }
+    let off = off(&folder, &repos, &name);
+    check_clean(&folder, &off)?;
+    for repo in &off {
+        git_switch(&folder.join(repo), &[&name])
+            .map_err(|said| git_refused(&format!("switch to {name}"), &said))?;
+    }
+    if !off.is_empty() {
+        round.saved.push(format!("Switched to {name}"));
+    }
+    Ok(true)
 }
 
-/// Get onto the epic's branch before anyone reads its code.
+/// Make the item's branch off its epic's, in the project and in every repository inside it, and switch to it.
+fn make_item_branch(here: &Here, project: &Path, item: &Value, round: &mut Round) -> Outcome<()> {
+    let repos = repositories(project);
+    if !repos.iter().any(String::is_empty) {
+        let detail = "There's no git repository with a commit here, so nothing can be built";
+        let hint = "make one and commit what's there, then pick it again";
+        return Err(Refusal::new("no-repository", detail, hint).into());
+    }
+    // it may have just been asked for, so it's read again
+    let looked = here.look()?;
+    let target = its_epic(&looked, item)["branch"].as_str();
+    let target = target.map_or_else(|| current(project), str::to_owned);
+    let name = item_branch(item);
+    check_clean(project, &repos)?;
+    let refused = |said: String| git_refused(&format!("make {name}"), &said);
+    let mut branches = BTreeMap::new();
+    for repo in &repos {
+        let folder = project.join(repo);
+        let now = current(&folder);
+        // one inside the project without a branch of that name keeps the one it's on, unless that's released
+        let is_own = !repo.is_empty() && !project::has_branch(&folder, &target);
+        let back = if is_own && !now.is_empty() && !project::RELEASED.contains(&now.as_str()) {
+            now.clone()
+        } else {
+            if is_own {
+                let made = project::git(&folder, &["branch", &target]);
+                if made.is_none_or(|run| !run.status.success()) {
+                    return Err(refused(format!("{repo} has no branch {target}")).into());
+                }
+            }
+            target.clone()
+        };
+        if now != back {
+            git_switch(&folder, &[&back]).map_err(refused)?;
+        }
+        git_switch(&folder, &["--no-track", "-c", &name]).map_err(refused)?;
+        branches.insert(repo.clone(), back);
+    }
+    let new = untracked(project, &repos);
+    here.settle(&item["id"].to_string(), |_, _, state| {
+        state.branches = branches;
+        state.untracked = new;
+        Ok(())
+    })?;
+    round.saved.push(format!("Made {name} and switched to it"));
+    Ok(())
+}
+
+/// Get onto the epic's branch before anyone reads its code. False means there's a question first.
 pub fn onto_epic(here: &Here, asked: &Asked, epic: &Value, round: &mut Round) -> Outcome<bool> {
     if asked.is_busy {
         return Ok(true);
     }
+    Ok(epic_branch(here, asked, epic, None, round)?.is_some())
+}
+
+/// The branch an epic's work goes on, asked for once. You end up on it, unless an item's own branch is
+/// given: then it's only settled. None means there's a question first.
+fn epic_branch(
+    here: &Here,
+    asked: &Asked,
+    epic: &Value,
+    own: Option<&str>,
+    round: &mut Round,
+) -> Outcome<Option<String>> {
     let folder = here.project_folder(&asked.looked);
-    let head = |args: &[&str]| project::said(project::git(&folder, args));
     // nothing to switch without a repository, or before its first commit
-    if head(&["rev-parse", "--verify", "--quiet", "HEAD"]).is_none() {
-        return Ok(true);
+    if !has_commit(&folder) {
+        return Ok(Some(String::new()));
     }
     // empty when you're on no branch
-    let current = head(&["branch", "--show-current"]).unwrap_or_default();
+    let current = current(&folder);
+    let is_switching = own.is_none();
     let saved = epic["branch"].as_str();
     if let Some(name) = saved.filter(|name| project::has_branch(&folder, name)) {
-        if name != current {
+        if is_switching && name != current {
+            check_clean(&folder, &[String::new()])?;
             let line = switch(&folder, name, &current).map_err(|said| {
-                let detail = format!(
-                    "Cadence couldn't switch to {name}, the branch for {}. Git said:\n{said}",
-                    named(epic)
-                );
-                Refusal::new("git-refused", detail, "Sort that out, then pick it again.")
+                git_refused(
+                    &format!("switch to {name}, the branch for {}", named(epic)),
+                    &said,
+                )
             })?;
             round.saved.push(line);
         }
-        return Ok(true);
+        return Ok(Some(name.to_owned()));
     }
 
     let gone = saved.map(|name| format!("The epic's branch, {name}, is gone."));
     let gone = gone.unwrap_or_default();
     let answers = asked.given.clone().unwrap_or_default();
-    let offered =
-        Some(current.as_str()).filter(|name| !name.is_empty() && !project::RELEASED.contains(name));
+    let offered = Some(current.as_str()).filter(|&name| {
+        !name.is_empty() && !project::RELEASED.contains(&name) && Some(name) != own
+    });
     let is_new = offered.is_none() || answered(&answers, "Branch") == NEW_ONE;
     let existing = offered.map(|current| branch_question(&folder, current, &gone));
     let new = is_new.then(|| new_branch_question(epic, &current, &gone));
@@ -65,31 +285,37 @@ pub fn onto_epic(here: &Here, asked: &Asked, epic: &Value, round: &mut Round) ->
     let open = still_open(questions, &answers, &Doubts::new());
     if !open.is_empty() {
         round.questions = open;
-        return Ok(false);
+        return Ok(None);
     }
 
     let Some(question) = new.or(existing) else {
-        return Ok(true);
+        return Ok(Some(String::new()));
     };
     let name = answered(&answers, &question.name);
-    let switched = if name == current {
+    let switched = if name == current || (!is_switching && project::has_branch(&folder, name)) {
         Ok(None)
-    } else if project::has_branch(&folder, name) {
-        switch(&folder, name, &current).map(Some)
     } else {
-        make_branch(&folder, name, &current).map(Some)
+        // a new one that isn't switched to leaves your files alone
+        if is_switching {
+            check_clean(&folder, &[String::new()])?;
+        }
+        if project::has_branch(&folder, name) {
+            switch(&folder, name, &current).map(Some)
+        } else {
+            make_branch(&folder, name, &current, is_switching).map(Some)
+        }
     };
     match switched {
         Ok(line) => round.saved.extend(line),
         Err(said) => {
             round.questions = vec![question.asked_again(&said)];
-            return Ok(false);
+            return Ok(None);
         }
     }
     let change = json!({"kind": "epic", "id": epic["id"], "fields": {"branch": name}, "was": {}});
     here.change(database::edit, change)?;
     round.saved.push(format!("Saved Branch: {name}"));
-    Ok(true)
+    Ok(Some(name.to_owned()))
 }
 
 fn branch_question(folder: &Path, current: &str, gone: &str) -> Question {
@@ -160,7 +386,12 @@ fn switch(folder: &Path, name: &str, current: &str) -> Result<String, String> {
 }
 
 /// Make a branch off your main, or off where you are when you're on no branch or there's none.
-fn make_branch(folder: &Path, name: &str, current: &str) -> Result<String, String> {
+fn make_branch(
+    folder: &Path,
+    name: &str,
+    current: &str,
+    is_switching: bool,
+) -> Result<String, String> {
     let main = project::RELEASED
         .into_iter()
         .filter(|_| !current.is_empty())
@@ -172,6 +403,19 @@ fn make_branch(folder: &Path, name: &str, current: &str) -> Result<String, Strin
     };
     // the whole ref, so a tag called main can't get in the way
     let base = main.map(|main| format!("refs/heads/{main}"));
+    if !is_switching {
+        let args = [
+            "branch",
+            "--no-track",
+            name,
+            base.as_deref().unwrap_or("HEAD"),
+        ];
+        let run = project::git(folder, &args).filter(|run| run.status.success());
+        return match run {
+            Some(_) => Ok(format!("Made {name} from {from}")),
+            None => Err(format!("git didn't make {name}")),
+        };
+    }
     let mut args = vec!["--no-track", "-c", name];
     args.extend(base.as_deref());
     git_switch(folder, &args)?;

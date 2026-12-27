@@ -1,5 +1,7 @@
 //! What a ready item goes through to get built. What's saved says which step is next, so a run can be cut off anywhere.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 use crate::{
@@ -18,6 +20,14 @@ enum Step {
     Rule(Vec<Choice>),
     SaveTasks,
     Build,
+    Stuck(String),
+    Done,
+}
+
+/// What git says about the item's branch, in every repository that has it.
+struct Standing {
+    uncommitted: bool,
+    heads: BTreeMap<String, String>,
 }
 
 /// Pick up a ready item. A pick starts again whoever didn't hand in.
@@ -57,7 +67,25 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
                 Ok(())
             })?;
         }
-        match step(item, &looked["settings"], state) {
+        // with tasks to build, the branch comes before anything is read off git
+        let mut standing = None;
+        if !rows(item, "tasks").is_empty() {
+            if !branch::onto_item(here, asked, &looked, item, round)? {
+                return Ok(None);
+            }
+            let folder = here.project_folder(&looked);
+            let state = database::unsettled(item)?;
+            if state.branches.is_empty() {
+                // the branch was just made
+                continue;
+            }
+            let repos: Vec<String> = state.branches.into_keys().collect();
+            standing = Some(Standing {
+                uncommitted: !branch::uncommitted(&folder, &repos).is_empty(),
+                heads: branch::heads(&folder, &repos),
+            });
+        }
+        match step(item, &looked["settings"], state, standing) {
             Step::Split(why) => return Ok(Some(why)),
             Step::Plan(is_new) => {
                 let what = if is_new {
@@ -86,6 +114,14 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
             }
             Step::SaveTasks => save_tasks(here, id, round)?,
             Step::Build => {
+                build(here, asked, &looked, item, round)?;
+                return Ok(None);
+            }
+            Step::Stuck(what) => {
+                round.saved.push(format!("The builder is stuck: {what}"));
+                return Ok(None);
+            }
+            Step::Done => {
                 round.is_done = true;
                 round.needs_claude = false;
                 return Ok(None);
@@ -94,9 +130,17 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
     }
 }
 
-fn step(item: &Value, settings: &Value, state: Unsettled) -> Step {
-    if !rows(item, "tasks").is_empty() {
-        return Step::Build;
+fn step(item: &Value, settings: &Value, state: Unsettled, standing: Option<Standing>) -> Step {
+    if let Some(stuck) = state.stuck {
+        return Step::Stuck(stuck.what);
+    }
+    let tasks = rows(item, "tasks");
+    if let Some(standing) = standing {
+        let is_open = tasks.iter().any(|task| task["state"] == "open");
+        if is_open || standing.uncommitted || state.suite != standing.heads {
+            return Step::Build;
+        }
+        return Step::Done;
     }
     let Some(plan) = state.plan else {
         return match state.too_big {
@@ -155,6 +199,36 @@ fn start(
     })?;
     round.saved.push(line);
     Ok(())
+}
+
+/// Start the builder. What a cut-off build left uncommitted, it commits before anything else.
+fn build(
+    here: &Here,
+    asked: &Asked,
+    looked: &Value,
+    item: &Value,
+    round: &mut Round,
+) -> Outcome<()> {
+    let id = item["id"].to_string();
+    let folder = here.project_folder(looked);
+    let state = database::unsettled(item)?;
+    let repos: Vec<String> = state.branches.into_keys().collect();
+    let is_committing = !branch::uncommitted(&folder, &repos).is_empty();
+    here.settle(&id, |_, _, state| {
+        state.is_committing = is_committing;
+        Ok(())
+    })?;
+    let tasks = rows(item, "tasks");
+    let done = tasks.iter().filter(|task| task["state"] != "open").count();
+    let line = if is_committing {
+        format!("Committing what was left of item {id}.")
+    } else if done < tasks.len() {
+        let all = tasks.len();
+        format!("Building item {id}: {done} of {all} tasks are done.")
+    } else {
+        format!("Running the test suite for item {id}.")
+    };
+    start(here, asked, looked, item, &[review::BUILDER], line, round)
 }
 
 const LEAVE_IT: &str = "Leave it as it is";
