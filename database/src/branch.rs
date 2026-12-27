@@ -140,6 +140,11 @@ pub fn untracked(project: &Path, repos: &[String]) -> BTreeSet<String> {
     files(project, repos, &args).into_iter().collect()
 }
 
+/// Everything a branch changed since it left another.
+pub fn diff(folder: &Path, back: &str, name: &str) -> String {
+    said(folder, &["diff", &format!("{back}...{name}")])
+}
+
 /// Whether a branch has no commit of its own beside another.
 pub fn has_nothing(folder: &Path, back: &str, name: &str) -> bool {
     said(folder, &["rev-list", "--count", &format!("{back}..{name}")]) == "0"

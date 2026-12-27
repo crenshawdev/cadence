@@ -1659,14 +1659,37 @@ fn refusing_hook(folder: &Path, name: &str) -> PathBuf {
     hook
 }
 
+/// The outside model reads what was built, in both repositories, and finds nothing.
+fn reads_the_code(_: &Path, args: &[&str], work: &str) -> Value {
+    assert_eq!(args[4], "big-2");
+    for part in [
+        "Write the file",
+        "+export.txt",
+        "In the repository tests/",
+        "+export.test",
+    ] {
+        assert!(work.contains(part), "{work}");
+    }
+    json!({"ok": true, "findings": []})
+}
+
 #[test]
 fn merges_an_item_when_nothing_is_wrong() {
-    let test = Test::new();
+    let mut test = Test::new();
+    test.review = reads_the_code;
     let project = ready(&test, &["Write CSV"]);
     let inner = inside(&project, "tests");
     let before = git(&inner, &["rev-parse", "side"]);
     build(&test, &project, &inner);
+    let settings = json!({"review.reviewers": ["claude-subagent", "openai"],
+        "review.providers.openai.tiers.flagship": "big-2"});
+    test.put(
+        &project,
+        database::save_settings,
+        json!({"settings": settings}),
+    );
     look_passes(&test);
+    next_call(&test, "agent", json!({"typed": "1", "role": "outside"}));
     let ask = |request: Value| next_call(&test, "panel", request);
     let current = |folder: &Path| git(folder, &["branch", "--show-current"]);
 

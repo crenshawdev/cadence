@@ -168,9 +168,15 @@ fn order(looked: &Value, item: &Value, here_folder: &Path, role: &str, state: Un
 fn review_outside(here: &Here, looked: &Value, item: &Value, state: Unsettled) -> Outcome<()> {
     let brief = include_str!("../../cadence-core/references/reviewer-brief.md");
     let instruction = format!("{brief}\n## The item\n\n{}", item_text(item));
-    let plan = state.plan.ok_or("there's no plan to review")?;
-    let (found, missed) =
-        review::ask_outside(here, looked, "plan", &instruction, &plan_text(&plan));
+    // once there are tasks, it's what was built from them that's reviewed
+    let (trigger, work) = match &state.plan {
+        Some(plan) if rows(item, "tasks").is_empty() => ("plan", plan_text(plan)),
+        _ => (
+            "diff",
+            code_text(&here.project_folder(looked), item, &state),
+        ),
+    };
+    let (found, missed) = review::ask_outside(here, looked, trigger, &instruction, &work);
     let id = item["id"].to_string();
     here.settle(&id, |_, _, state| {
         state.look.found.extend(found);
@@ -192,9 +198,31 @@ fn item_text(item: &Value) -> String {
     format!("{title}\n\n{description}\n\nAcceptance criteria:{criteria}")
 }
 
+fn numbered<'a>(tasks: impl Iterator<Item = &'a str>) -> impl Iterator<Item = String> {
+    (1..)
+        .zip(tasks)
+        .map(|(number, task)| format!("Task {number}:\n{task}"))
+}
+
+/// The tasks, and the diff of each repository that has something on the item's branch.
+fn code_text(folder: &Path, item: &Value, state: &Unsettled) -> String {
+    let tasks = rows(item, "tasks").iter();
+    let tasks = numbered(tasks.filter_map(|task| task["description"].as_str()));
+    let name = branch::item_branch(item);
+    let diffs = state.branches.iter().filter_map(|(repo, back)| {
+        let diff = branch::diff(&folder.join(repo), back, &name);
+        let inside = if repo.is_empty() {
+            String::new()
+        } else {
+            format!("In the repository {repo}/:\n")
+        };
+        (!diff.is_empty()).then(|| format!("{inside}{diff}"))
+    });
+    tasks.chain(diffs).collect::<Vec<_>>().join("\n\n")
+}
+
 fn plan_text(plan: &Plan) -> String {
-    let tasks = (1..).zip(&plan.tasks);
-    let tasks = tasks.map(|(number, task)| format!("Task {number}:\n{task}"));
+    let tasks = numbered(plan.tasks.iter().map(String::as_str));
     let choices = plan.choices.iter().map(|choice| {
         let answer = choice.ruling.as_ref().or(choice.pick.as_ref());
         let answer = answer.map_or("not answered yet", String::as_str);
