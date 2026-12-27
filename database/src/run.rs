@@ -405,6 +405,7 @@ fn settle_stuck(
                 (Some(task), _) => {
                     let what = clean_up(format!("Leave task {task} as it is"));
                     state.told.push(format!("{what}, then report the task."));
+                    state.kept.push(format!("Task {task}: {}", thing.what));
                 }
                 (None, Some(number)) => {
                     let what = clean_up(format!("Leave fix {number} as it is"));

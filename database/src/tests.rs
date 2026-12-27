@@ -1623,9 +1623,11 @@ fn ruled(met: bool) -> Value {
 }
 
 /// The reviewer finds this, the check says no, and the finding can't be proved wrong.
-fn look_fails(test: &Test) {
+fn look_fails(test: &Test) -> [Value; 2] {
     let looking = next_call(test, "panel", json!({"typed": "1"}));
     assert_eq!(starts(&looking), ["cad-reviewer", "cad-verifier"]);
+    let settled =
+        ["cad-reviewer", "cad-verifier"].map(|role| order_of(test, role)["settled"].clone());
     let found = json!({"findings": [finding("No header.")]});
     hand_in(test, "cad-reviewer", found);
     hand_in(test, "cad-verifier", ruled(false));
@@ -1634,6 +1636,7 @@ fn look_fails(test: &Test) {
     let verdicts = json!([{"finding": 1, "wrong": false, "would": "Write the header.",
         "downside": "One more line."}]);
     hand_in(test, "cad-reviewer", json!({"verdicts": verdicts}));
+    settled
 }
 
 #[test]
@@ -1670,7 +1673,9 @@ fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
     hand_in(&test, "cad-executor", json!({"task": 2}));
     hand_in(&test, "cad-executor", json!({"suite": "passed"}));
 
-    look_fails(&test);
+    // the task you left is settled for the ones who look, and the criterion still comes up
+    let left_task = json!(["Task 2: There's no place for a button."]);
+    assert_eq!(look_fails(&test), [left_task.clone(), left_task]);
     assert_eq!(starts(&ask()), ["cad-executor"]);
     let order = order_of(&test, "cad-executor");
     assert_eq!(order["fix"].as_array().unwrap().len(), 2);
@@ -1707,7 +1712,13 @@ fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
         json!([{"text": "It writes a file, even an empty one", "met": false}])
     );
     hand_in(&test, "cad-verifier", ruled(true));
-    assert_eq!(ask()["done"], true);
+    let end = ask();
+    let saved = end["saved"].as_str().unwrap();
+    assert!(
+        saved.contains("Left as it is: Task 2: There's no place for a button."),
+        "{saved}"
+    );
+    assert_eq!(end["done"], true);
 }
 
 /// The one criterion is met and the reviewer finds nothing.
