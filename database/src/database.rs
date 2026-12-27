@@ -397,6 +397,47 @@ pub struct Unsettled {
     pub too_big: Option<String>,
     /// You said no to splitting it, so it's planned as one.
     pub is_whole: bool,
+    /// The look at the plan or the code that's under way.
+    pub look: Look,
+    /// What you left as it is, which the agents take as settled.
+    pub kept: Vec<String>,
+}
+
+/// One look at a piece of work, and how many there were before it.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Look {
+    pub count: u32,
+    /// Who has handed in for this one.
+    pub handed_in: Vec<String>,
+    /// What the reviewers found.
+    pub found: Vec<Finding>,
+    /// What the checker found wrong.
+    pub wrong: Vec<Thing>,
+    /// The choices the plan checker found left out.
+    pub added: Vec<Choice>,
+    /// The findings that were proved wrong are gone.
+    pub is_judged: bool,
+}
+
+/// Something a reviewer found, and once it has held up, what to do about it.
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Finding {
+    pub place: String,
+    pub what: String,
+    pub fails: String,
+    pub would: String,
+    pub downside: String,
+}
+
+/// Something that's wrong, what Claude would do about it, and what that costs.
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default, deny_unknown_fields)]
+pub struct Thing {
+    pub what: String,
+    pub would: String,
+    pub downside: String,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -404,8 +445,15 @@ pub struct Unsettled {
 pub struct Plan {
     pub tasks: Vec<String>,
     pub choices: Vec<Choice>,
-    /// An answer changed something, so the planner goes over it again.
+    /// Something has to change, so the planner goes over it again.
     pub is_revising: bool,
+    /// It has been looked at since it last changed.
+    pub is_checked: bool,
+    /// What the planner is sent back to fix, and the choices to add.
+    pub fix: Vec<Thing>,
+    pub add: Vec<Choice>,
+    /// What it was last sent back to fix, so the checker can tell whether it did.
+    pub asked_for: Vec<Thing>,
 }
 
 /// Something the story and the code don't settle.
@@ -421,6 +469,8 @@ pub struct Choice {
     /// The task it belongs to, counted from 1.
     pub task: usize,
     pub ruling: Option<String>,
+    /// It's what the checker still finds wrong, asked like a choice.
+    pub is_finding: bool,
 }
 
 /// What's saved with this item.

@@ -17,7 +17,8 @@ write tests. The other items aren't yours to deliver.
 
 When the order holds `plan`, that is the plan so far, and yours replaces it
 whole. A choice with a `ruling` is settled: plan around it, and keep it in your
-choices under the same question.
+choices under the same question. Fix everything under `fix`, and add each choice
+under `left_out` to your choices under its own question.
 </order>
 
 <planning>

@@ -1173,6 +1173,7 @@ fn plans_an_item_and_saves_its_tasks_once_every_choice_is_ruled_on() {
     let plan = json!({"tasks": ["Write the file", "Add the button"],
         "choices": [separator, header]});
     hand_in(&test, "cad-planner", plan);
+    quiet_look(&test);
 
     let asked_first = ask(json!({"typed": "1"}));
     assert_eq!(asked(&asked_first), ["Choice 1", "Choice 2"]);
@@ -1191,6 +1192,7 @@ fn plans_an_item_and_saves_its_tasks_once_every_choice_is_ruled_on() {
     let plan = json!({"tasks": ["Write the file", "Add the button and a tick box"],
         "choices": [separator, header, quotes]});
     hand_in(&test, "cad-planner", plan);
+    quiet_recheck(&test);
 
     let again = ask(json!({"typed": "1"}));
     assert_eq!(question(&again, "Choice 1")["ask"], "Quote every field?");
@@ -1213,6 +1215,7 @@ fn plans_an_item_and_saves_its_tasks_once_every_choice_is_ruled_on() {
     let plan = json!({"tasks": ["Write the file", "Add the button and a tick box"],
         "choices": [separator, header, quotes]});
     hand_in(&test, "cad-planner", plan);
+    quiet_recheck(&test);
     let saved = ask(json!({"typed": "1"}));
     assert_eq!(saved["saved"], "Saved 2 tasks for item 1.");
     assert_eq!(
@@ -1228,4 +1231,80 @@ fn plans_an_item_and_saves_its_tasks_once_every_choice_is_ruled_on() {
             ]),
         ]
     );
+}
+
+/// The plan checker and the reviewer are started on a new plan, and find nothing.
+fn quiet_look(test: &Test) {
+    let looking = next_call(test, "panel", json!({"typed": "1"}));
+    assert_eq!(starts(&looking), ["cad-plan-checker", "cad-reviewer"]);
+    hand_in(
+        test,
+        "cad-plan-checker",
+        json!({"wrong": [], "choices": []}),
+    );
+    hand_in(test, "cad-reviewer", json!({"findings": []}));
+}
+
+/// A changed plan gets the plan checker alone, and it finds nothing.
+fn quiet_recheck(test: &Test) {
+    let looking = next_call(test, "panel", json!({"typed": "1"}));
+    assert_eq!(starts(&looking), ["cad-plan-checker"]);
+    hand_in(
+        test,
+        "cad-plan-checker",
+        json!({"wrong": [], "choices": []}),
+    );
+}
+
+/// Something a reviewer finds.
+fn finding(what: &str) -> Value {
+    json!({"where": "Task 1", "what": what, "fails": "The file is empty."})
+}
+
+#[test]
+fn fixes_what_holds_up_in_the_plan_before_you_see_the_choices() {
+    let test = Test::new();
+    ready(&test, &["Write CSV"]);
+    let ask = || next_call(&test, "panel", json!({"typed": "1"}));
+    next_call(&test, "panel", json!({"typed": "1", "isFirst": true}));
+    hand_in(
+        &test,
+        "cad-planner",
+        json!({"tasks": ["Write the file"], "choices": []}),
+    );
+
+    assert_eq!(starts(&ask()), ["cad-plan-checker", "cad-reviewer"]);
+    let header = choice("A header row?", "Yes", "No", 1);
+    hand_in(
+        &test,
+        "cad-plan-checker",
+        json!({"wrong": [], "choices": [header]}),
+    );
+    let found = json!({"findings": [finding("No rows."), finding("No header.")]});
+    hand_in(&test, "cad-reviewer", found);
+
+    let judging = ask();
+    assert_eq!(starts(&judging), ["cad-reviewer"]);
+    let order = order_of(&test, "cad-reviewer");
+    assert_eq!(order["findings"][1]["what"], "No header.");
+    let verdicts = json!([
+        {"finding": 1, "wrong": true},
+        {"finding": 2, "wrong": false, "would": "Write the header.", "downside": "One more line."}
+    ]);
+    hand_in(&test, "cad-reviewer", json!({"verdicts": verdicts}));
+
+    let fixing = ask();
+    assert_eq!(starts(&fixing), ["cad-planner"]);
+    assert_eq!(asked(&fixing), Vec::<String>::new());
+    let order = order_of(&test, "cad-planner");
+    assert_eq!(order["fix"].as_array().unwrap().len(), 1);
+    assert_eq!(order["fix"][0]["would"], "Write the header.");
+    assert_eq!(order["left_out"][0]["question"], "A header row?");
+    let plan = json!({"tasks": ["Write the file with a header"], "choices": [header]});
+    hand_in(&test, "cad-planner", plan);
+
+    quiet_recheck(&test);
+    let shown = ask();
+    assert_eq!(asked(&shown), ["Choice 1"]);
+    assert_eq!(question(&shown, "Choice 1")["ask"], "A header row?");
 }

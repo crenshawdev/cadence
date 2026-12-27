@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 use crate::{
     database::{Choice, Plan, Unsettled, unsettled},
     edit::{ITEM_TEXTS, texts_of},
+    review::{self, PLANNER, check_choice, is_empty, read_result, refuse},
     round::{Asked, Here, Outcome, Refusal, Round, its_epic, open_one, rows},
 };
-
 /// The one command an agent is given. It gets the order with it and hands in with it.
 fn command(role: &str, id: &str) -> String {
     let program = env::current_exe().unwrap_or_default();
@@ -68,16 +68,20 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
     let mut round = Round::done();
     match result {
         None => {
-            if let Value::Object(mut order) = order(&asked.looked, item, state) {
+            if let Value::Object(mut order) = order(&asked.looked, item, role, state) {
                 order.insert("hand_in".into(), HAND_IN.into());
                 round.told = order;
             }
         }
         Some(result) => {
-            let planned = read_plan(result, state.is_whole)?;
             here.settle(id, |_, _, state| {
+                if role == PLANNER {
+                    take_plan(read_plan(result, state.is_whole)?, state);
+                } else {
+                    let tasks = state.plan.as_ref().map_or(0, |plan| plan.tasks.len());
+                    review::take(&mut state.look, role, result, tasks)?;
+                }
                 state.started.retain(|started| started != role);
-                take_plan(planned, state);
                 Ok(())
             })?;
             round.saved.push("Saved.".to_owned());
@@ -96,25 +100,42 @@ fn item_of(item: &Value) -> Value {
     shown
 }
 
-/// What the planner works from.
-fn order(looked: &Value, item: &Value, state: Unsettled) -> Value {
+/// What an agent works from, straight from the database.
+fn order(looked: &Value, item: &Value, role: &str, state: Unsettled) -> Value {
     let epic = its_epic(looked, item);
-    let others: Vec<&Value> = rows(looked, "items")
-        .iter()
-        .filter(|one| one["epic"]["id"] == epic["id"] && one["id"] != item["id"])
-        .map(|one| &one["title"])
-        .collect();
     let mut order = json!({
         "item": item_of(item),
         "epic": {"title": epic["title"], "description": epic["description"]},
-        "other_items": others,
-        "write_tests": looked["settings"]["testing.write_tests"] != false,
     });
-    if let Some(plan) = state.plan {
+    let plan = state.plan.unwrap_or_default();
+    if !plan.tasks.is_empty() {
         order["plan"] = json!({"tasks": plan.tasks, "choices": plan.choices});
     }
-    if state.is_whole {
-        order["plan_as_one"] = true.into();
+    if role == PLANNER {
+        let others: Vec<&Value> = rows(looked, "items")
+            .iter()
+            .filter(|one| one["epic"]["id"] == epic["id"] && one["id"] != item["id"])
+            .map(|one| &one["title"])
+            .collect();
+        order["other_items"] = json!(others);
+        order["write_tests"] = (looked["settings"]["testing.write_tests"] != false).into();
+        if plan.is_revising {
+            order["fix"] = json!(plan.fix);
+            order["left_out"] = json!(plan.add);
+        }
+        if state.is_whole {
+            order["plan_as_one"] = true.into();
+        }
+        return order;
+    }
+    order["settled"] = state.kept.into();
+    if review::is_judging(&state.look, role) {
+        let findings = (1..).zip(&state.look.found).map(|(number, finding)| {
+            json!({"finding": number, "where": finding.place, "what": finding.what, "fails": finding.fails})
+        });
+        order["findings"] = findings.collect();
+    } else if role == review::CHECKER && state.look.count > 0 {
+        order["asked_for"] = json!(plan.asked_for);
     }
     order
 }
@@ -126,20 +147,6 @@ struct Planned {
     tasks: Vec<String>,
     choices: Vec<Choice>,
     too_big: Option<String>,
-}
-
-fn refuse(detail: impl Into<String>) -> Refusal {
-    let hint = "correct the result, then hand it in again";
-    Refusal::new("bad-result", detail, hint)
-}
-
-/// A result of the shape asked for, or why it isn't one.
-fn read_result<T: serde::de::DeserializeOwned>(result: Value) -> Result<T, Refusal> {
-    serde_json::from_value(result).map_err(|error| refuse(error.to_string()))
-}
-
-fn is_empty(text: &str) -> bool {
-    text.trim().is_empty()
 }
 
 fn read_plan(result: Value, is_whole: bool) -> Result<Planned, Refusal> {
@@ -162,50 +169,12 @@ fn read_plan(result: Value, is_whole: bool) -> Result<Planned, Refusal> {
     }
     let tasks = planned.tasks.len();
     for choice in &mut planned.choices {
-        check_choice(choice)?;
-        if !(1..=tasks).contains(&choice.task) {
-            let question = &choice.question;
-            return Err(refuse(format!(
-                "\"{question}\" belongs to no task of the plan"
-            )));
-        }
+        check_choice(choice, tasks)?;
     }
     Ok(planned)
 }
 
-/// A choice is answered by picking, so its texts have to come back exactly: one line each, no two alike.
-fn check_choice(choice: &mut Choice) -> Result<(), Refusal> {
-    choice.ruling = None;
-    for text in choice.pick.iter_mut().chain(&mut choice.others) {
-        *text = text.trim().to_owned();
-    }
-    let question = &choice.question;
-    let why_not = |what: &str| Err(refuse(format!("\"{question}\" {what}")));
-    if is_empty(question) {
-        return why_not("is a choice without its question");
-    }
-    let Some(pick) = &choice.pick else {
-        return if choice.others.is_empty() {
-            Ok(())
-        } else {
-            why_not("has no pick, so it has no other answers either")
-        };
-    };
-    let all: Vec<&String> = [pick].into_iter().chain(&choice.others).collect();
-    let is_line = |text: &&String| !text.is_empty() && !text.contains(['\r', '\n']);
-    let is_distinct = (1..all.len()).all(|at| !all[..at].contains(&all[at]));
-    if !(2..=4).contains(&all.len()) || !all.iter().all(is_line) || !is_distinct {
-        return why_not(
-            "needs one to three other answers beside the pick, each one line and no two alike",
-        );
-    }
-    if is_empty(&choice.why) || is_empty(&choice.downside) {
-        return why_not("needs why and the downside of the pick");
-    }
-    Ok(())
-}
-
-/// A new plan in place of the old one. What you've ruled stays ruled.
+/// A new plan in place of the old one. What you've ruled stays ruled, and nothing left out gets lost.
 fn take_plan(planned: Planned, state: &mut Unsettled) {
     if planned.too_big.is_some() {
         state.too_big = planned.too_big;
@@ -215,21 +184,20 @@ fn take_plan(planned: Planned, state: &mut Unsettled) {
     let old = state.plan.take().unwrap_or_default();
     let mut choices = planned.choices;
     let last = planned.tasks.len();
-    for mut ruled in old.choices.into_iter().filter(|one| one.ruling.is_some()) {
-        match choices
-            .iter_mut()
-            .find(|one| one.question == ruled.question)
-        {
-            Some(kept) => kept.ruling = ruled.ruling,
+    let ruled = old.choices.into_iter().filter(|one| one.ruling.is_some());
+    for mut kept in ruled.chain(old.add) {
+        match choices.iter_mut().find(|one| one.question == kept.question) {
+            Some(one) => one.ruling = kept.ruling,
             None => {
-                ruled.task = ruled.task.min(last);
-                choices.push(ruled);
+                kept.task = kept.task.min(last);
+                choices.push(kept);
             }
         }
     }
     state.plan = Some(Plan {
         tasks: planned.tasks,
         choices,
-        is_revising: false,
+        asked_for: old.fix,
+        ..Plan::default()
     });
 }

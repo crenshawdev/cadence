@@ -4,14 +4,17 @@ use serde_json::{Value, json};
 
 use crate::{
     agents, branch,
-    database::{self, Choice, Unsettled},
+    database::{self, Choice, Thing, Unsettled},
     edit::go_through,
+    review,
     round::{Asked, Here, Outcome, Question, Round, open_one, rows},
 };
 
 enum Step {
     Split(String),
-    Plan,
+    Plan(bool),
+    Look(Vec<&'static str>, usize),
+    Conclude,
     Rule(Vec<Choice>),
     SaveTasks,
     Build,
@@ -49,11 +52,26 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
         }
         match step(item, state) {
             Step::Split(why) => return Ok(Some(why)),
-            Step::Plan => {
-                let line = format!("Planning item {id}.");
-                start(here, asked, &looked, item, &["cad-planner"], line, round)?;
+            Step::Plan(is_new) => {
+                let what = if is_new {
+                    "Planning"
+                } else {
+                    "Changing the plan of"
+                };
+                let line = format!("{what} item {id}.");
+                start(here, asked, &looked, item, &[review::PLANNER], line, round)?;
                 return Ok(None);
             }
+            Step::Look(roles, findings) => {
+                let line = match findings {
+                    0 => format!("Looking over the plan of item {id}."),
+                    1 => "Trying to prove 1 finding wrong.".to_owned(),
+                    many => format!("Trying to prove {many} findings wrong."),
+                };
+                start(here, asked, &looked, item, &roles, line, round)?;
+                return Ok(None);
+            }
+            Step::Conclude => conclude_plan(here, id)?,
             Step::Rule(choices) => {
                 if !rule(here, asked, id, &choices, round)? {
                     return Ok(None);
@@ -73,24 +91,39 @@ fn step(item: &Value, state: Unsettled) -> Step {
     if !rows(item, "tasks").is_empty() {
         return Step::Build;
     }
-    match state.plan {
-        None => match state.too_big {
+    let Some(plan) = state.plan else {
+        return match state.too_big {
             Some(why) if !state.is_whole => Step::Split(why),
-            _ => Step::Plan,
-        },
-        Some(plan) if plan.is_revising => Step::Plan,
-        Some(plan) => {
-            let open: Vec<Choice> = plan
-                .choices
-                .into_iter()
-                .filter(|choice| choice.ruling.is_none())
-                .collect();
-            if open.is_empty() {
-                Step::SaveTasks
-            } else {
-                Step::Rule(open)
-            }
+            _ => Step::Plan(true),
+        };
+    };
+    if plan.is_revising {
+        return Step::Plan(false);
+    }
+    if !plan.is_checked {
+        let roles = review::waiting(&state.look);
+        if roles.is_empty() {
+            return Step::Conclude;
         }
+        let is_judging = roles
+            .iter()
+            .any(|role| review::is_judging(&state.look, role));
+        let findings = if is_judging {
+            state.look.found.len()
+        } else {
+            0
+        };
+        return Step::Look(roles, findings);
+    }
+    let open: Vec<Choice> = plan
+        .choices
+        .into_iter()
+        .filter(|choice| choice.ruling.is_none())
+        .collect();
+    if open.is_empty() {
+        Step::SaveTasks
+    } else {
+        Step::Rule(open)
     }
 }
 
@@ -115,6 +148,43 @@ fn start(
     })?;
     round.saved.push(line);
     Ok(())
+}
+
+const LEAVE_IT: &str = "Leave it as it is";
+
+/// What the first look finds goes to the planner without asking you. Later ones are asked beside the choices.
+fn conclude_plan(here: &Here, id: &str) -> Outcome<()> {
+    here.settle(id, |_, _, state| {
+        let is_first = state.look.count == 0;
+        let (things, added) = review::conclude(&mut state.look);
+        let plan = state.plan.as_mut().ok_or("the plan is gone")?;
+        plan.is_checked = true;
+        if is_first {
+            plan.is_revising = !things.is_empty() || !added.is_empty();
+            plan.fix = things;
+            plan.add = added;
+            return Ok(());
+        }
+        let wrong = things.into_iter().map(|thing| Choice {
+            question: thing.what,
+            pick: Some(thing.would),
+            others: vec![LEAVE_IT.to_owned()],
+            why: "The plan checker still finds this after the plan was changed.".to_owned(),
+            downside: thing.downside,
+            is_finding: true,
+            ..Choice::default()
+        });
+        for choice in wrong.chain(added) {
+            if !plan
+                .choices
+                .iter()
+                .any(|one| one.question == choice.question)
+            {
+                plan.choices.push(choice);
+            }
+        }
+        Ok(())
+    })
 }
 
 /// The pick comes first, so it's the one recommended.
@@ -162,13 +232,25 @@ fn rule(
     here.settle(id, |_, _, state| {
         let plan = state.plan.as_mut().ok_or("the plan is gone")?;
         for (choice, answer) in choices.iter().zip(gone.answers) {
-            let found = plan
-                .choices
-                .iter_mut()
-                .find(|one| one.question == choice.question);
-            if let Some(found) = found {
-                plan.is_revising |= answer != found.pick;
-                found.ruling = answer;
+            let answer = answer.unwrap_or_default();
+            let is_it = |one: &Choice| one.question == choice.question;
+            if !choice.is_finding {
+                plan.is_revising |= choice.pick.as_ref() != Some(&answer);
+                if let Some(found) = plan.choices.iter_mut().find(|one| is_it(one)) {
+                    found.ruling = Some(answer);
+                }
+                continue;
+            }
+            plan.choices.retain(|one| !is_it(one));
+            if answer == LEAVE_IT {
+                state.kept.push(choice.question.clone());
+            } else {
+                plan.is_revising = true;
+                plan.fix.push(Thing {
+                    what: choice.question.clone(),
+                    would: answer,
+                    downside: choice.downside.clone(),
+                });
             }
         }
         Ok(())
