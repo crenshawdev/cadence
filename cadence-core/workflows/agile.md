@@ -37,6 +37,7 @@ When `missing` or `saved` holds anything, your first move is to show it to the u
 read code, call anything or ask anything: every line word for word, each on its own line, never
 folded into a sentence of yours. Add nothing to the program's text, here or below. Then:
 
+- When `typed` came back, send that as `typed` from then on.
 - When `done` came back, show `text` too when there is one, and stop. It's saved, and another
   call could save it a second time.
 - When `write` came back for an edit, write the new text yourself: `write.words` is what the user wants,

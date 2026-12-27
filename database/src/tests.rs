@@ -26,6 +26,8 @@ struct Test {
     route: fn(&Path, &str) -> Value,
     /// What an outside model finds.
     review: fn(&Path, &[&str], &str) -> Value,
+    /// The Claude Code sessions there are.
+    sessions: Vec<Value>,
 }
 
 impl Test {
@@ -44,6 +46,7 @@ impl Test {
             reviewers: no_keys,
             route: routed,
             review: unreviewed,
+            sessions: Vec::new(),
         }
     }
 
@@ -70,6 +73,8 @@ impl Test {
             reviewers: &self.reviewers,
             route: &self.route,
             review: &self.review,
+            sessions: &|| Some(self.sessions.clone()),
+            session: Some("own".into()),
         };
         round::answer(&outside, command, call, input.as_bytes())
     }
@@ -827,10 +832,10 @@ fn refines_an_item_and_saves_only_what_gets_a_yes_the_first_part_keeping_its_num
         json!({"typed": "1", "drafts": redraft, "hash": shown["hash"],
         "answers": {"Draft 1": "Yes"}}),
     );
-    // item 1 was saved, so it goes straight on
+    // item 1 was saved, so it goes straight on, and there's nowhere to build it
     assert_eq!(
         done["saved"],
-        "Saved item 4: Links work once, for a day\nPlanning item 1."
+        "Saved item 4: Links work once, for a day\nThere's no git repository with a commit here, so nothing can be built. Make one, then /cad-next 1."
     );
     assert_eq!(order(&test), [1, 4, 3, 2]);
     assert_eq!(
@@ -1689,5 +1694,74 @@ fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
     assert_eq!(
         (is_merging(), fs::read_to_string(&file).unwrap()),
         (true, "mine".to_owned())
+    );
+}
+
+/// Why a /cad-next pick was refused.
+fn no_pick(test: &Test, call: &str, request: Value) -> String {
+    let input = request.to_string();
+    let answer = test.send(&test.project(), &next::COMMAND, call, &input);
+    assert_eq!(answer["ok"], false, "{answer}");
+    answer["detail"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn carries_on_with_the_one_started_item_or_says_no() {
+    let mut test = Test::new();
+    let project = ready(&test, &["Write CSV", "Pick columns"]);
+    commit(&project, "notes.txt");
+    let line = |test: &Test| next_call(test, "line", json!({}));
+    let pick = |typed: &str| json!({"typed": typed, "isFirst": true});
+
+    next_call(&test, "panel", pick("1"));
+    let typed = line(&test);
+    assert_eq!(
+        (typed["typed"].clone(), typed["needs"].clone()),
+        (json!("1"), json!("claude"))
+    );
+    let carried = next_call(&test, "panel", pick(""));
+    assert_eq!(
+        (carried["typed"].clone(), starts(&carried)),
+        (json!("1"), vec!["cad-planner".to_owned()])
+    );
+
+    next_call(&test, "panel", pick("2"));
+    let listed = line(&test)["text"].as_str().unwrap().to_owned();
+    assert!(listed.starts_with("▶ 1  story  Write CSV"), "{listed}");
+    assert!(listed.contains("▶ 2  story  Pick columns"), "{listed}");
+    assert!(listed.ends_with(
+        "/cad-next 1 carries on with the highest one that's started, which is recommended."
+    ));
+
+    let running = no_pick(&test, "line", json!({"typed": "1", "agentsWorking": true}));
+    assert_eq!(running, "A Cadence agent is still working in this session");
+    let other = json!({"pid": 7, "sessionId": "other", "cwd": project, "status": "busy"});
+    test.sessions = vec![other.clone()];
+    let busy = no_pick(&test, "line", json!({"typed": "1"}));
+    assert_eq!(busy, "Another Claude Code session is busy in this project");
+    // the one that asks is busy asking
+    test.sessions[0]["sessionId"] = "own".into();
+    next_call(&test, "line", json!({"typed": "1"}));
+
+    fs::write(project.join("notes.txt"), "mine").unwrap();
+    let dirty = no_pick(&test, "panel", pick("1"));
+    assert!(
+        dirty.ends_with("nothing was started:\nnotes.txt"),
+        "{dirty}"
+    );
+    git(&project, &["branch", "-q", "cadence/1"]);
+    git(&project, &["switch", "-q", "cadence/1"]);
+    next_call(&test, "line", json!({"typed": "1"}));
+
+    let bare = Test::new();
+    filled(&bare, &["Write CSV"]);
+    change(
+        &bare,
+        r#"UPDATE backlog SET acceptance_criteria = '[{"text":"It works","met":false}]'"#,
+    );
+    let why = no_pick(&bare, "line", json!({"typed": "1"}));
+    assert_eq!(
+        why,
+        "There's no git repository with a commit here, so nothing can be built"
     );
 }

@@ -49,13 +49,16 @@ const Board: ClientModule<Props, State> = (props, surface) => {
 
   const clamp = (at: number, list: Row[]) => Math.max(0, Math.min(list.length - 1, at))
   const textOf = (row: Row) => row.description || 'No description yet. ' + (isEpic(row) ? '/cad-agile' : '/cad-backlog') + ' edit ' + row.id + ' adds one.'
+  const started = props.items.find(item => item.is_started)
   const aboutOf = (row: Row) => {
-    // the top item is the one to start, or the first epic when there's no item
+    // a started item is the one to carry on with, then the top item, then the first epic
     if (isEpic(row)) return 'epic ' + row.id + ', no stories yet' + (props.items.length === 0 && row.id === props.epics[0]?.id ? ', recommended' : '')
     const about = row.type + ' ' + row.id + ', epic: ' + row.epic.id + ' ' + oneLine(row.epic.title)
     if (!props.canStart) return about
-    const isTop = row.id === props.items[0]?.id
-    return about + (row.is_ready ? ', ready' : ', not ready yet') + (isTop ? ", recommended because it's first in your backlog" : '')
+    const isTop = row.id === (started ?? props.items[0])?.id
+    const why = started ? "it's the highest one that's started" : "it's first in your backlog"
+    const state = row.is_started ? ', started' : row.is_ready ? ', ready' : ', not ready yet'
+    return about + state + (isTop ? ', recommended because ' + why : '')
   }
   const detailRows = (row: Row | undefined) =>
     side > 0 || !row ? 0 : Math.min(Math.floor(surface.rows / 2), 1 + height(oneLine(row.title), columns) + height(aboutOf(row), columns) + height(textOf(row), columns))
@@ -164,7 +167,7 @@ const Board: ClientModule<Props, State> = (props, surface) => {
   const epicRoom = width >= 90 ? 32 : 16
   const titleRoom = Math.max(10, width - digits - 2 - 7 - epicRoom - 4 - (props.canStart ? 2 : 0))
   const below = list.length - top - rows
-  const mark = (row: Row) => (!props.canStart ? '' : !isEpic(row) && row.is_ready ? '✓ ' : '  ')
+  const mark = (row: Row) => (!props.canStart ? '' : isEpic(row) ? '  ' : row.is_started ? '▶ ' : row.is_ready ? '✓ ' : '  ')
   const line = (row: Row) => {
     const start = mark(row) + String(row.id).padStart(digits) + '  ' + row.type.padEnd(7)
     if (isEpic(row)) return start + shorten(oneLine(row.title), titleRoom)

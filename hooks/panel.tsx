@@ -183,6 +183,15 @@ type Reply = {
   hint?: string
 }
 
+// An agent in one of these is still at work.
+const WORKING = ['pending', 'running', 'waiting']
+
+// What the program has to know about this session before a typed line starts, drops or edits anything.
+const ofSession = async ($: EngineInterface) => ({
+  session: await $.session.id(),
+  agentsWorking: (await $.agent.list()).some(agent => agent.type.startsWith('cadence:') && WORKING.includes(agent.status)),
+})
+
 // Two minutes, because looking up one reviewer alone can take 30 seconds.
 async function program($: EngineInterface, name: string, call: 'panel' | 'print' | 'line', request: object): Promise<Reply> {
   const database = $.plugin.root + '/database'
@@ -190,7 +199,8 @@ async function program($: EngineInterface, name: string, call: 'panel' | 'print'
   try {
     const { platform } = await $.session.info()
     path = database + '/target/release/cadence-database' + (platform === 'windows' ? '.exe' : '')
-    const ran = await $.process.run([path, name, call], { stdin: JSON.stringify(request), timeoutMs: 120_000 })
+    const sent = call === 'line' ? { ...request, ...(await ofSession($)) } : request
+    const ran = await $.process.run([path, name, call], { stdin: JSON.stringify(sent), timeoutMs: 120_000 })
     if (ran.stdout.trim() === '') throw new Error(ran.stderr.trim() || 'the program gave no answer')
     return JSON.parse(ran.stdout) as Reply
   } catch (error) {
@@ -284,8 +294,8 @@ const forBoard = (items: Item[], epics: Omit<Epic, 'type'>[]) => {
   const cutTo = (most: number) => {
     const cut = (text: string) => (text.length <= most ? text : text.slice(0, most) + CUT)
     return {
-      items: items.map(({ id, title, type, epic, description, has_tasks, is_ready }) =>
-        ({ id, title, type, epic, has_tasks, is_ready, description: cut(description) })),
+      items: items.map(({ id, title, type, epic, description, has_tasks, is_ready, is_started }) =>
+        ({ id, title, type, epic, has_tasks, is_ready, is_started, description: cut(description) })),
       epics: epics.map(({ id, title, description }) => ({ id, title, type: 'epic' as const, description: cut(description) })),
     }
   }

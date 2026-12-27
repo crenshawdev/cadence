@@ -78,6 +78,9 @@ pub struct Request {
     pub is_busy: bool,
     /// Claude's first call of a run.
     pub is_first: bool,
+    /// What panel.tsx says about its session: its ID, and whether a Cadence agent works in it.
+    pub session: String,
+    pub agents_working: bool,
     /// Which agent is calling, and what it hands in.
     pub role: String,
     #[serde(deserialize_with = "some")]
@@ -145,6 +148,10 @@ pub struct Outside<'a> {
     pub route: &'a dyn Fn(&Path, &str) -> Value,
     /// What review-provider.mjs finds: its arguments, and the work on its input.
     pub review: &'a (dyn Fn(&Path, &[&str], &str) -> Value + Sync),
+    /// The Claude Code sessions there are, when that can be read.
+    pub sessions: &'a dyn Fn() -> Option<Vec<Value>>,
+    /// The ID of the session Claude runs this in, when it does.
+    pub session: Option<String>,
 }
 
 /// The database, as this project sees it.
@@ -258,6 +265,9 @@ pub struct Asked {
     pub is_line: bool,
     /// An agent's role and what it hands in.
     pub agent: Option<(String, Option<Value>)>,
+    /// The session this was typed in, and whether a Cadence agent works in it.
+    pub session: String,
+    pub agents_working: bool,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -698,7 +708,6 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
     };
     let mut unsaved = (command.unsaved)(&request.typed, None);
     let is_only_a_pick = command.takes_picks
-        && !request.typed.trim().is_empty()
         && request.drafts.is_none()
         && request.answers.as_ref().is_none_or(Map::is_empty);
     match round(outside, command, call, request, &mut unsaved) {
@@ -746,6 +755,8 @@ fn round(
         is_pick: call == "line" || request.is_first,
         is_line: call == "line",
         agent: (call == "agent").then_some((request.role, request.result)),
+        session: request.session,
+        agents_working: request.agents_working,
     };
     (command.round)(&here, asked)
 }

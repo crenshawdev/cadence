@@ -18,6 +18,12 @@ use crate::{
     },
 };
 
+const NOT_SWITCHED: &str = "nothing was switched";
+
+/// Why nothing can be built here.
+pub const NO_REPOSITORY: &str =
+    "There's no git repository with a commit here, so nothing can be built";
+
 /// The repositories of a project, each by its folder under the project's, which is "" for the project itself.
 /// Inside it, it's the ones the project ignores. One without a commit is left alone.
 pub fn repositories(project: &Path) -> Vec<String> {
@@ -192,14 +198,49 @@ pub fn off(project: &Path, repos: &[String], name: &str) -> Vec<String> {
     repos.iter().filter(is_off).cloned().collect()
 }
 
-/// Nothing is switched while one of the repositories that would have to has changes nobody committed.
-fn check_clean(project: &Path, repos: &[String]) -> Result<(), Refusal> {
+/// A build needs a repository with a commit.
+fn check_repository(repos: &[String]) -> Result<(), Refusal> {
+    if repos.iter().any(String::is_empty) {
+        return Ok(());
+    }
+    let hint = "make one and commit what's there, then pick it again";
+    Err(Refusal::new("no-repository", NO_REPOSITORY, hint))
+}
+
+/// What git has to say before a pick starts anything. `item` is the picked one, when it's an item.
+pub fn check_pick(project: &Path, item: Option<&Value>) -> Result<(), Refusal> {
+    let repos = repositories(project);
+    let name = item.map(item_branch);
+    // on the item's own branch, what's uncommitted is the builder's
+    if name.as_ref().is_none_or(|name| current(project) != *name) {
+        check_clean(project, &repos, "nothing was started")?;
+    }
+    let Some((item, name)) = item.zip(name) else {
+        return Ok(());
+    };
+    if item["is_ready"] == true && item["type"] != "spike" {
+        check_repository(&repos)?;
+    }
+    let has_it = |repo: &String| project::has_local_branch(&project.join(repo), &name);
+    if item["is_started"] != true && repos.iter().any(has_it) {
+        let detail = format!(
+            "{name} exists already, and item {} was never started",
+            item["id"]
+        );
+        let hint = "rename or delete that branch, then pick it again";
+        return Err(Refusal::new("branch-taken", detail, hint));
+    }
+    Ok(())
+}
+
+/// Nothing happens while one of these repositories has changes nobody committed. `so` says what didn't.
+fn check_clean(project: &Path, repos: &[String], so: &str) -> Result<(), Refusal> {
     let changed = uncommitted(project, repos);
     if changed.is_empty() {
         return Ok(());
     }
     let detail = format!(
-        "There are uncommitted changes, so nothing was switched:\n{}",
+        "There are uncommitted changes, so {so}:\n{}",
         changed.join("\n")
     );
     Err(Refusal::new(
@@ -262,7 +303,7 @@ pub fn onto_item(
         })?;
     }
     let off = off(&folder, &repos, &name);
-    check_clean(&folder, &off)?;
+    check_clean(&folder, &off, NOT_SWITCHED)?;
     for repo in &off {
         git_switch(&folder.join(repo), &[&name])
             .map_err(|said| git_refused(&format!("switch to {name}"), &said))?;
@@ -276,17 +317,13 @@ pub fn onto_item(
 /// Make the item's branch off its epic's, in the project and in every repository inside it, and switch to it.
 fn make_item_branch(here: &Here, project: &Path, item: &Value, round: &mut Round) -> Outcome<()> {
     let repos = repositories(project);
-    if !repos.iter().any(String::is_empty) {
-        let detail = "There's no git repository with a commit here, so nothing can be built";
-        let hint = "make one and commit what's there, then pick it again";
-        return Err(Refusal::new("no-repository", detail, hint).into());
-    }
+    check_repository(&repos)?;
     // it may have just been asked for, so it's read again
     let looked = here.look()?;
     let target = its_epic(&looked, item)["branch"].as_str();
     let target = target.map_or_else(|| current(project), str::to_owned);
     let name = item_branch(item);
-    check_clean(project, &repos)?;
+    check_clean(project, &repos, NOT_SWITCHED)?;
     let refused = |said: String| git_refused(&format!("make {name}"), &said);
     let mut branches = BTreeMap::new();
     for repo in &repos {
@@ -349,7 +386,7 @@ fn epic_branch(
     let saved = epic["branch"].as_str();
     if let Some(name) = saved.filter(|name| project::has_branch(&folder, name)) {
         if is_switching && name != current {
-            check_clean(&folder, &[String::new()])?;
+            check_clean(&folder, &[String::new()], NOT_SWITCHED)?;
             let line = switch(&folder, name, &current).map_err(|said| {
                 git_refused(
                     &format!("switch to {name}, the branch for {}", named(epic)),
@@ -386,7 +423,7 @@ fn epic_branch(
     } else {
         // a new one that isn't switched to leaves your files alone
         if is_switching {
-            check_clean(&folder, &[String::new()])?;
+            check_clean(&folder, &[String::new()], NOT_SWITCHED)?;
         }
         if project::has_branch(&folder, name) {
             switch(&folder, name, &current).map(Some)

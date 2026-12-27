@@ -43,9 +43,14 @@ fn round(here: &Here, mut asked: Asked) -> Outcome<Round> {
     let typed = asked.typed.clone();
     let words: Vec<&str> = typed.split_whitespace().collect();
     match words[..] {
-        [] => Ok(print(&asked.looked)),
+        [] => nothing_typed(here, asked),
         [id] if is_number(id) => item(here, asked, number(id)),
-        ["epic", id] if is_number(id) => refine(here, asked, Pick::Epic(number(id))),
+        ["epic", id] if is_number(id) => {
+            if asked.is_pick {
+                run::check_pick(here, &asked, None)?;
+            }
+            refine(here, asked, Pick::Epic(number(id)))
+        }
         _ => {
             let detail = format!("I can't read \"{typed}\"");
             Err(Refusal::new("unreadable", detail, LINES).into())
@@ -53,9 +58,28 @@ fn round(here: &Here, mut asked: Asked) -> Outcome<Round> {
     }
 }
 
+/// With one item started, plain /cad-next carries on with it. Otherwise it's the list.
+fn nothing_typed(here: &Here, asked: Asked) -> Outcome<Round> {
+    let started: Vec<String> = rows(&asked.looked, "items")
+        .iter()
+        .filter(|item| item["is_started"] == true)
+        .map(|item| item["id"].to_string())
+        .collect();
+    let [id] = &started[..] else {
+        return Ok(print(&asked.looked));
+    };
+    let mut round = item(here, asked, id)?;
+    // Claude sends it as typed from here on
+    round.told.insert("typed".into(), id.as_str().into());
+    Ok(round)
+}
+
 /// A ready item goes on to be built, and the rest get refined first.
 fn item(here: &Here, asked: Asked, id: &str) -> Outcome<Round> {
     let item = open_one(rows(&asked.looked, "items"), id, "item")?;
+    if asked.is_pick {
+        run::check_pick(here, &asked, Some(item))?;
+    }
     if asked.drafts.is_some() || item["is_ready"] != true || item["type"] == "spike" {
         return refine(here, asked, Pick::Item(id));
     }
@@ -88,8 +112,13 @@ fn go_on(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<()>
 
 /// What can be started, in your order, with what's ready marked.
 fn print(looked: &Value) -> Round {
+    let is_started = |item: &&Value| item["is_started"] == true;
     let items = rows(looked, "items").iter().map(|item| {
-        let mark = if item["is_ready"] == true { "✓" } else { " " };
+        let mark = match () {
+            () if is_started(&item) => "▶",
+            () if item["is_ready"] == true => "✓",
+            () => " ",
+        };
         format!("{mark} {}", item_line(item))
     });
     let epics = bare_epics(looked).map(|epic| {
@@ -97,11 +126,17 @@ fn print(looked: &Value) -> Round {
         one_line(&format!("  {}  epic  {title}", epic["id"]))
     });
     let listed: Vec<String> = items.chain(epics).collect();
-    let top = rows(looked, "items").first().map(|item| {
+    let started = rows(looked, "items").iter().find(is_started).map(|item| {
         let id = &item["id"];
-        format!(
-            "{id} starts the one on top, which is recommended because it's first in your backlog."
-        )
+        format!("{id} carries on with the highest one that's started, which is recommended.")
+    });
+    let top = started.or_else(|| {
+        rows(looked, "items").first().map(|item| {
+            let id = &item["id"];
+            format!(
+                "{id} starts the one on top, which is recommended because it's first in your backlog."
+            )
+        })
     });
     let top = top.or_else(|| {
         let first = bare_epics(looked).next();
@@ -284,6 +319,16 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
             && now["type"] != "spike"
             && unsettled(now)?.too_big.is_none();
         if goes_on {
+            let folder = here.project_folder(&asked.looked);
+            if !branch::repositories(&folder).iter().any(String::is_empty) {
+                round.saved.push(format!(
+                    "{}. Make one, then /cad-next {id}.",
+                    branch::NO_REPOSITORY
+                ));
+                round.is_done = true;
+                round.needs_claude = false;
+                return Ok(round);
+            }
             go_on(here, &asked, &id, &mut round)?;
             return Ok(round);
         }

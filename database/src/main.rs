@@ -15,7 +15,12 @@ mod setup;
 #[cfg(test)]
 mod tests;
 
-use std::{env, io, path::PathBuf, process::ExitCode};
+use std::{
+    env, io,
+    path::PathBuf,
+    process::{Command, ExitCode},
+    time::Duration,
+};
 
 use serde_json::Value;
 
@@ -53,6 +58,13 @@ fn answer(command: &str, call: &str) -> Value {
         settings: &settings,
         reviewers: &|call| setup::ask_providers(&folder, &settings, call),
         review: &|project, args, work| setup::provider(project, &settings, args, Some(work)),
+        sessions: &|| {
+            let mut command = Command::new("claude");
+            command.args(["agents", "--json"]);
+            let run = project::within(&mut command, None, Duration::from_secs(5));
+            serde_json::from_slice(&run.ok()??.stdout).ok()
+        },
+        session: env::var("CLAUDE_CODE_SESSION_ID").ok(),
         route: &|project, role| {
             let args = ["resolve", "--role", role];
             setup::run_script(project, "route.mjs", &args, None, setup::LOOKUP)

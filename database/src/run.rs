@@ -10,7 +10,7 @@ use crate::{
     edit::go_through,
     list::one_line,
     review::{self, Answered, LEAVE_IT, Work},
-    round::{Asked, Here, Outcome, Question, Round, open_one, rows},
+    round::{Asked, Here, Outcome, Question, Refusal, Round, open_one, rows},
 };
 
 const STOP_HERE: &str = "Stop here";
@@ -35,6 +35,49 @@ struct Standing {
     /// A merge stopped on a clash and is still open.
     merging: bool,
     heads: BTreeMap<String, String>,
+}
+
+/// Why something is still at work on this project, when something is. Another session only counts while
+/// an item is started.
+pub fn why_busy(here: &Here, asked: &Asked) -> Option<Refusal> {
+    let refuse = |detail| {
+        let hint = "wait for it to finish, then try again";
+        Some(Refusal::new("busy", detail, hint))
+    };
+    if asked.agents_working {
+        return refuse("A Cadence agent is still working in this session");
+    }
+    let is_started = |item: &Value| item["is_started"] == true;
+    if !rows(&asked.looked, "items").iter().any(is_started) {
+        return None;
+    }
+    let own = Some(asked.session.as_str()).filter(|session| !session.is_empty());
+    let own = own.or(here.outside.session.as_deref()).unwrap_or_default();
+    let project = here.project_folder(&asked.looked);
+    let is_here = |folder: &str| {
+        let folder = dunce::canonicalize(folder).unwrap_or_else(|_| folder.into());
+        folder.starts_with(&project)
+    };
+    let is_at_work = |session: &Value| {
+        // one without a pid is a job that's long gone
+        session["pid"].is_number()
+            && session["sessionId"] != own
+            && session["status"] == "busy"
+            && session["cwd"].as_str().is_some_and(is_here)
+    };
+    if (here.outside.sessions)()?.iter().any(is_at_work) {
+        return refuse("Another Claude Code session is busy in this project");
+    }
+    None
+}
+
+/// Whether a pick may start anything. `item` is the picked one, when it's an item.
+pub fn check_pick(here: &Here, asked: &Asked, item: Option<&Value>) -> Outcome<()> {
+    if let Some(why) = why_busy(here, asked) {
+        return Err(why.into());
+    }
+    branch::check_pick(&here.project_folder(&asked.looked), item)?;
+    Ok(())
 }
 
 /// Pick up a ready item. A pick starts again whoever didn't hand in.

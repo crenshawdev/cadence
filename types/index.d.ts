@@ -21,6 +21,7 @@ export type Item = {
   description: string
   has_tasks: boolean
   is_ready: boolean
+  is_started: boolean
 }
 // An epic with no stories yet, which /cad-next lists under the items.
 export type Epic = { id: number; title: string; description: string; type: 'epic' }
