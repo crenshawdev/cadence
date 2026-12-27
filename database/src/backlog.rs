@@ -267,10 +267,11 @@ fn drop_item(here: &Here, id: &str, asked: &Asked) -> Outcome<Round> {
         round.saved = vec![format!("Item {id}, \"{title}\", stays in the backlog")];
         round.window = Some(window(&asked.looked));
     } else {
-        here.change(database::drop_item, json!({"id": as_number(id)}))?;
-        round.saved = vec![format!("Dropped {name}")];
-        let branch = branch::item_branch(item);
         let folder = here.project_folder(&asked.looked);
+        branch::leave_dropped(&asked.looked, &folder, item, &mut round)?;
+        here.change(database::drop_item, json!({"id": as_number(id)}))?;
+        round.saved.insert(0, format!("Dropped {name}"));
+        let branch = branch::item_branch(item);
         if branch::is_taken(&folder, &branch::repositories(&folder), &branch) {
             round.saved.push(format!("Its branch, {branch}, stays."));
         }

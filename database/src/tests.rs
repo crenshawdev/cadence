@@ -672,7 +672,15 @@ fn drop_shows_the_title_and_deletes_only_after_a_yes_with_the_tasks_of_a_started
         &test,
         "INSERT INTO task (backlog_id, state_id, \"order\", description) VALUES (2, 1, 1, 'Measure it')",
     );
-    git(&project, &["branch", "-q", "cadence/2"]);
+    // half built, with a repository inside the project on its branch too
+    let inner = inside(&project, "tests");
+    for folder in [&project, &inner] {
+        git(folder, &["switch", "-q", "-c", "cadence/2"]);
+    }
+    change(
+        &test,
+        r#"UPDATE backlog SET unsettled = '{"branches":{"":"v7","tests":"side"}}' WHERE id = 2"#,
+    );
     let asked = drop("drop 2", json!({}));
     assert_eq!(
         question(&asked, "Drop")["ask"],
@@ -686,18 +694,29 @@ fn drop_shows_the_title_and_deletes_only_after_a_yes_with_the_tasks_of_a_started
         "A Cadence agent is still working in this session"
     );
     assert_eq!(left(), [json!([2])]);
+    // nor while leaving its branch would take something nobody committed along
+    fs::write(inner.join("start.txt"), "mine").unwrap();
+    let input = json!({"typed": "drop 2", "answers": {"Drop": "Yes"}}).to_string();
+    let answer = test.send(&project, &backlog::COMMAND, "line", &input);
+    assert_eq!(
+        answer["detail"],
+        "There are uncommitted changes, so nothing was dropped:\ntests/start.txt"
+    );
+    assert_eq!(left(), [json!([2])]);
+    git(&inner, &["checkout", "-q", "start.txt"]);
 
     let dropped = drop("drop 2", json!({"Drop": "Yes"}));
     assert_eq!(
         dropped["saved"],
-        "Dropped item 2, \"Slow page\"\nIts branch, cadence/2, stays."
+        "Dropped item 2, \"Slow page\"\nSwitched to v7\nSwitched tests to side\nIts branch, cadence/2, stays."
     );
     assert!(left().is_empty());
     assert!(test.rows("id", "task").is_empty());
-    assert_eq!(
-        git(&project, &["branch", "--list", "cadence/2"]),
-        "cadence/2"
-    );
+    // the next item starts where this one did, and this one's branch is still there
+    for (folder, back) in [(&project, "v7"), (&inner, "side")] {
+        assert_eq!(git(folder, &["branch", "--show-current"]), back);
+        assert_eq!(git(folder, &["branch", "--list", "cadence/2"]), "cadence/2");
+    }
 }
 
 #[test]

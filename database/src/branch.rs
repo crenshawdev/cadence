@@ -517,14 +517,50 @@ fn leave_item_branches(
         let has_target = project::has_branch(&folder.join(&repo), target);
         moves.push((repo, if has_target { target.to_owned() } else { back }));
     }
+    switch_each(looked, &folder, moves, NOT_SWITCHED, round)
+}
+
+/// Switch each repository to its branch, or none of them while one has changes nobody committed.
+fn switch_each(
+    looked: &Value,
+    project: &Path,
+    moves: Vec<(String, String)>,
+    so: &str,
+    round: &mut Round,
+) -> Outcome<()> {
     let repos: Vec<String> = moves.iter().map(|(repo, _)| repo.clone()).collect();
-    check_clean(looked, &folder, &repos, NOT_SWITCHED)?;
+    check_clean(looked, project, &repos, so)?;
     for (repo, to) in moves {
-        git_switch(&folder.join(&repo), &[&to])
-            .map_err(|said| git_refused(&format!("switch {repo} to {to}"), &said))?;
-        round.saved.push(format!("Switched {repo} to {to}"));
+        let what = if repo.is_empty() {
+            format!("to {to}")
+        } else {
+            format!("{repo} to {to}")
+        };
+        git_switch(&project.join(&repo), &[&to])
+            .map_err(|said| git_refused(&format!("switch {what}"), &said))?;
+        round.saved.push(format!("Switched {what}"));
     }
     Ok(())
+}
+
+/// Every repository on a dropped item's branch goes back to where the item came off there, so the next
+/// one doesn't start from it.
+pub fn leave_dropped(
+    looked: &Value,
+    project: &Path,
+    item: &Value,
+    round: &mut Round,
+) -> Outcome<()> {
+    let name = item_branch(item);
+    let branches = unsettled(item)?.branches.into_iter();
+    let moves = branches.filter(|(repo, _)| current(&project.join(repo)) == name);
+    switch_each(
+        looked,
+        project,
+        moves.collect(),
+        "nothing was dropped",
+        round,
+    )
 }
 
 /// The branch an epic's work goes on, asked for once. You end up on it, unless an item's own branch is
