@@ -86,6 +86,43 @@ fn files(project: &Path, repos: &[String], args: &[&str]) -> Vec<String> {
     repos.iter().flat_map(in_one).collect()
 }
 
+/// The repositories with a merge that stopped and is still open.
+pub fn merging(project: &Path, repos: &[String]) -> Vec<String> {
+    let is_open = |repo: &&String| {
+        let args = ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"];
+        !said(&project.join(repo), &args).is_empty()
+    };
+    repos.iter().filter(is_open).cloned().collect()
+}
+
+/// The files a stopped merge left for someone to settle.
+pub fn clashing(project: &Path, repo: &str) -> Vec<String> {
+    let args = ["diff", "--name-only", "--diff-filter=U", "-z"];
+    files(project, &[repo.to_owned()], &args)
+}
+
+/// Merge in what the branch each repository merges back into has gained. A clash is left open for the
+/// builder. Git's words come back when it won't even start.
+pub fn bring_in(
+    project: &Path,
+    branches: &BTreeMap<String, String>,
+    name: &str,
+) -> Result<(), String> {
+    for (repo, back) in branches {
+        let folder = project.join(repo);
+        if has_nothing(&folder, name, back) {
+            continue;
+        }
+        let args = ["merge", "--no-edit", "--no-overwrite-ignore", back];
+        if let Err(words) = git_says(&folder, &args)
+            && merging(project, std::slice::from_ref(repo)).is_empty()
+        {
+            return Err(words);
+        }
+    }
+    Ok(())
+}
+
 /// The changes nobody committed, in the files git tracks.
 pub fn uncommitted(project: &Path, repos: &[String]) -> Vec<String> {
     files(project, repos, &["diff", "--name-only", "-z", "HEAD"])
@@ -172,7 +209,7 @@ fn check_clean(project: &Path, repos: &[String]) -> Result<(), Refusal> {
     ))
 }
 
-fn git_refused(what: &str, said: &str) -> Refusal {
+pub fn git_refused(what: &str, said: &str) -> Refusal {
     let detail = format!("Cadence couldn't {what}. Git said:\n{said}");
     Refusal::new("git-refused", detail, "Sort that out, then pick it again.")
 }

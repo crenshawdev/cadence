@@ -32,6 +32,8 @@ enum Step {
 /// What git says about the item's branch, in every repository that has it.
 struct Standing {
     uncommitted: bool,
+    /// A merge stopped on a clash and is still open.
+    merging: bool,
     heads: BTreeMap<String, String>,
 }
 
@@ -84,9 +86,18 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
                 // the branch was just made
                 continue;
             }
-            let repos: Vec<String> = state.branches.into_keys().collect();
+            let name = branch::item_branch(item);
+            let repos: Vec<String> = state.branches.keys().cloned().collect();
+            // what the epic's branch gained comes in first, once nothing is left uncommitted
+            if branch::uncommitted(&folder, &repos).is_empty()
+                && branch::merging(&folder, &repos).is_empty()
+            {
+                branch::bring_in(&folder, &state.branches, &name)
+                    .map_err(|words| branch::git_refused("merge the epic's branch in", &words))?;
+            }
             standing = Some(Standing {
                 uncommitted: !branch::uncommitted(&folder, &repos).is_empty(),
+                merging: !branch::merging(&folder, &repos).is_empty(),
                 heads: branch::heads(&folder, &repos),
             });
         }
@@ -191,6 +202,9 @@ fn look_step(look: &Look, settings: &Value, work: Work, conclude: Step) -> Step 
 
 /// What's next once the tasks are saved: what's left to you, the builder, or a look at what it built.
 fn code_step(item: &Value, settings: &Value, state: Unsettled, standing: Standing) -> Step {
+    if standing.merging {
+        return Step::Build;
+    }
     if !state.left.is_empty() {
         return Step::Left(state.left, state.look.count);
     }
@@ -286,7 +300,10 @@ fn settle_stuck(
         criterion: fix.and_then(|fix| fix.criterion.clone()),
         ..Thing::default()
     };
-    let other = if stuck.task.is_some() || stuck.fix.is_some() {
+    let repos: Vec<String> = state.branches.keys().cloned().collect();
+    let is_merging = !branch::merging(&here.project_folder(&asked.looked), &repos).is_empty();
+    // a clash can't be left, and neither can changes that aren't the builder's
+    let other = if !is_merging && (stuck.task.is_some() || stuck.fix.is_some()) {
         LEAVE_IT
     } else {
         STOP_HERE
@@ -437,7 +454,8 @@ fn build(
     let folder = here.project_folder(looked);
     let state = database::unsettled(item)?;
     let repos: Vec<String> = state.branches.into_keys().collect();
-    let is_committing = !branch::uncommitted(&folder, &repos).is_empty();
+    let is_merging = !branch::merging(&folder, &repos).is_empty();
+    let is_committing = !is_merging && !branch::uncommitted(&folder, &repos).is_empty();
     here.settle(&id, |_, _, state| {
         state.is_committing = is_committing;
         Ok(())
@@ -449,7 +467,9 @@ fn build(
         .iter()
         .filter(|thing| !thing.is_done)
         .count();
-    let line = if is_committing {
+    let line = if is_merging {
+        format!("Settling a clash in item {id}.")
+    } else if is_committing {
         format!("Committing what was left of item {id}.")
     } else if done < tasks.len() {
         let all = tasks.len();

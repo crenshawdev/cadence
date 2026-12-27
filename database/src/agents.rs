@@ -129,7 +129,7 @@ fn order(looked: &Value, item: &Value, here_folder: &Path, role: &str, state: Un
         "epic": {"title": epic["title"], "description": epic["description"]},
     });
     if role == BUILDER {
-        return build_order(looked, item, order, state);
+        return build_order(looked, item, here_folder, order, state);
     }
     if !rows(item, "tasks").is_empty() {
         return code_order(here_folder, item, role, order, state);
@@ -271,7 +271,13 @@ fn code_order(
 }
 
 /// What the builder works from: every task, where it goes, and what you've ruled.
-fn build_order(looked: &Value, item: &Value, mut order: Value, state: Unsettled) -> Value {
+fn build_order(
+    looked: &Value,
+    item: &Value,
+    folder: &Path,
+    mut order: Value,
+    state: Unsettled,
+) -> Value {
     let tasks = (1..).zip(rows(item, "tasks")).map(|(number, task)| {
         let is_done = task["state"] != "open";
         json!({"task": number, "text": task["description"], "done": is_done})
@@ -290,6 +296,14 @@ fn build_order(looked: &Value, item: &Value, mut order: Value, state: Unsettled)
         .map(|(number, thing)| json!({"fix": number, "what": thing.what, "do": thing.would}))
         .collect();
     order["told"] = state.told.into();
+    let repos: Vec<String> = state.branches.keys().cloned().collect();
+    let merging = branch::merging(folder, &repos);
+    if !merging.is_empty() {
+        let files = merging
+            .iter()
+            .flat_map(|repo| branch::clashing(folder, repo));
+        order["clash"] = files.collect();
+    }
     if state.is_committing {
         order["commit_what_was_left"] = true.into();
     }
@@ -305,6 +319,8 @@ struct Report {
     fix: Option<usize>,
     /// What a cut-off build left is committed.
     committed: bool,
+    /// The clash is settled and the merge is committed.
+    settled: bool,
     /// How the suite went: passed, or none there.
     suite: Option<String>,
     /// The tests that still fail.
@@ -366,6 +382,7 @@ fn take_report(
         report.task.is_some(),
         report.fix.is_some(),
         report.committed,
+        report.settled,
         is_suite,
     ];
     if each.iter().filter(|&&is| is).count() != 1 {
@@ -407,6 +424,10 @@ fn take_report(
             state.is_fixed = true;
             return Ok(());
         }
+        // the suite comes next, from the same builder
+        if report.settled {
+            return Ok(());
+        }
         if is_suite {
             state.suite = branch::heads(&folder, &repos);
             let failing = report.failing.into_iter();
@@ -423,6 +444,9 @@ fn take_report(
 /// A report only counts on the item's branch, with everything committed.
 fn check_committed(item: &Value, folder: &Path, repos: &[String]) -> Outcome<()> {
     let name = branch::item_branch(item);
+    if !branch::merging(folder, repos).is_empty() {
+        return Err(refuse("a merge is still open: settle the clash and commit it").into());
+    }
     if let Some(repo) = branch::off(folder, repos, &name).first() {
         let repo = if repo.is_empty() { "the project" } else { repo };
         return Err(refuse(format!("{repo} isn't on {name}")).into());

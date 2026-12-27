@@ -196,6 +196,10 @@ When the order says `commit_what_was_left`, that is the whole job: report
 `committed` as true and hand back, without closing a task. What doesn't belong to
 the item, report as something you're stuck on.
 
+`clash` lists the files where merging the epic's branch into the item's stopped.
+Keep both sides' changes, change nothing else, commit the merge and report
+`settled` as true. Then run the suite.
+
 `fix` lists what has to be fixed: for each, what is wrong and what to do about
 it. Commit each, then report `fix`, its number. `told` is what the user answered
 about something you were stuck on, so do that.

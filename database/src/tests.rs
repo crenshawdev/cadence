@@ -1630,3 +1630,64 @@ fn merges_an_item_when_nothing_is_wrong() {
         [json!([2, null])]
     );
 }
+
+#[test]
+fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    planned(&test, &["Write the file"]);
+    let ask = |request: Value| next_call(&test, "panel", request);
+    let pick = json!({"typed": "1", "isFirst": true});
+    assert_eq!(starts(&ask(json!({"typed": "1"}))), ["cad-executor"]);
+    let file = project.join("export.txt");
+    let is_merging = || project.join(".git/MERGE_HEAD").exists();
+    commit(&project, "export.txt");
+    git(&project, &["switch", "-q", "v7"]);
+    fs::write(&file, "theirs").unwrap();
+    git(&project, &["add", "export.txt"]);
+    git(&project, &["commit", "-q", "-m", "theirs"]);
+    git(&project, &["switch", "-q", "cadence/1"]);
+    // the build is cut off with this not committed
+    fs::write(&file, "half done").unwrap();
+
+    assert_eq!(starts(&ask(pick.clone())), ["cad-executor"]);
+    assert_eq!(
+        order_of(&test, "cad-executor")["commit_what_was_left"],
+        true
+    );
+    assert!(!is_merging());
+    git(&project, &["commit", "-q", "-a", "-m", "left"]);
+    hand_in(&test, "cad-executor", json!({"committed": true}));
+
+    let clash = ask(json!({"typed": "1"}));
+    assert_eq!(
+        (starts(&clash), is_merging()),
+        (vec!["cad-executor".to_owned()], true)
+    );
+    assert_eq!(
+        order_of(&test, "cad-executor")["clash"],
+        json!(["export.txt"])
+    );
+    let why = refusal(&test, json!({"settled": true}));
+    assert!(why.starts_with("a merge is still open"), "{why}");
+    let stuck = json!({"what": "Both sides wrote export.txt.", "would": "Keep the item's.",
+        "downside": "The other line is lost."});
+    hand_in(&test, "cad-executor", json!({"stuck": stuck}));
+
+    let shown = ask(json!({"typed": "1"}));
+    assert_eq!(
+        question(&shown, "Left 1")["choices"],
+        json!(["Keep the item's.", "Stop here"])
+    );
+    fs::write(&file, "mine").unwrap();
+    let answers = json!({"Left 1": "Stop here"});
+    let stopped = ask(json!({"typed": "1", "hash": shown["hash"], "answers": answers}));
+    assert_eq!(
+        (stopped["done"].clone(), starts(&stopped)),
+        (json!(true), vec![])
+    );
+    assert_eq!(
+        (is_merging(), fs::read_to_string(&file).unwrap()),
+        (true, "mine".to_owned())
+    );
+}
