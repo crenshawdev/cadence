@@ -29,4 +29,9 @@ Each story has the `place` its entry came with, a `title`, a `description` and
 again the way those words say.
 </step>
 
+<step name="start">
+When the program asks which story to start, make the next call with that answer and without
+`drafts`.
+</step>
+
 </process>

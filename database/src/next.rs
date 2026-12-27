@@ -1,5 +1,7 @@
 //! What belongs to /cad-next: picking something and getting it ready.
 
+use std::rc::Rc;
+
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -11,13 +13,13 @@ use crate::{
     },
     list::{bare_epics, item_line, one_line, window},
     round::{
-        Asked, Command, Draft, Here, Outcome, Question, Refusal, Round, as_number, is_number,
-        its_epic, number, open_one, rows, with_number,
+        Asked, Command, Doubts, Draft, Here, Outcome, Question, Refusal, Round, answered,
+        as_number, choices, is_number, its_epic, number, open_one, rows, still_open, with_number,
     },
     run,
 };
 
-const BRANCH_NAMES: [&str; 2] = ["Branch", "New branch"];
+const BRANCH_NAMES: [&str; 3] = ["Branch", "New branch", "Start"];
 
 pub const COMMAND: Command = Command {
     names: &[&BRANCH_NAMES],
@@ -190,6 +192,14 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
         ..Round::done()
     };
     let now = item.map(|item| texts_of(item, &ITEM_TEXTS));
+    let is_started_on = asked
+        .given
+        .as_ref()
+        .is_some_and(|given| given.contains_key("Start"));
+    // the epic is broken up already, so drafts sent along again aren't saved twice
+    if item.is_none() && is_started_on {
+        return which_story(here, &asked, epic, round);
+    }
     // drafts that come in are about what was picked, even when it has changed since
     let Some(sent) = &asked.drafts else {
         if let Some(why) = cant_start(looked, item, epic) {
@@ -319,19 +329,10 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
             && now["type"] != "spike"
             && unsettled(now)?.too_big.is_none();
         if goes_on {
-            let folder = here.project_folder(&asked.looked);
-            if !branch::repositories(&folder).iter().any(String::is_empty) {
-                round.saved.push(format!(
-                    "{}. Make one, then /cad-next {id}.",
-                    branch::NO_REPOSITORY
-                ));
-                round.is_done = true;
-                round.needs_claude = false;
-                return Ok(round);
-            }
-            go_on(here, &asked, &id, &mut round)?;
-            return Ok(round);
+            return start_refined(here, &asked, &id, round);
         }
+    } else {
+        return which_story(here, &asked, epic, round);
     }
     let closing = match saved.len() {
         0 => "Nothing was saved.",
@@ -339,6 +340,83 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
         _ => "They're ready.",
     };
     round.saved.push(closing.to_owned());
+    round.is_done = true;
+    round.needs_claude = false;
+    Ok(round)
+}
+
+/// Go on with a story whose text is in, unless there's nowhere to build it.
+fn start_refined(here: &Here, asked: &Asked, id: &str, mut round: Round) -> Outcome<Round> {
+    let folder = here.project_folder(&asked.looked);
+    if branch::repositories(&folder).iter().any(String::is_empty) {
+        go_on(here, asked, id, &mut round)?;
+    } else {
+        let why = branch::NO_REPOSITORY;
+        round
+            .saved
+            .push(format!("{why}. Make one, then /cad-next {id}."));
+        round.is_done = true;
+        round.needs_claude = false;
+    }
+    Ok(round)
+}
+
+const NOT_NOW: &str = "None for now";
+
+/// After an epic is broken up: which of its stories to start now, if any. They're in the order they're built.
+fn which_story(here: &Here, asked: &Asked, epic: &Value, mut round: Round) -> Outcome<Round> {
+    let looked = here.look()?;
+    let stories: Vec<&Value> = rows(&looked, "items")
+        .iter()
+        .filter(|one| one["epic"]["id"] == epic["id"] && one["type"] == "story")
+        .collect();
+    let answers = asked.given.clone().unwrap_or_default();
+    let ids: Vec<String> = stories
+        .iter()
+        .map(|story| story["id"].to_string())
+        .collect();
+    let mut open = Vec::new();
+    if let Some(first) = ids.first() {
+        let listed: Vec<String> = stories
+            .iter()
+            .map(|story| {
+                let title = story["title"].as_str().unwrap_or_default();
+                one_line(&format!("- {}: {title}", story["id"]))
+            })
+            .collect();
+        let reasons = format!(
+            "They're saved in the order they're built, so {first} comes first.\n\n{}",
+            listed.join("\n")
+        );
+        let others = ids.clone();
+        let why_not = move |answer: &str| {
+            (answer != NOT_NOW && !others.iter().any(|id| id == answer))
+                .then(|| format!("\"{answer}\" isn't the number of an open story of this epic."))
+        };
+        let question = Question {
+            choices: choices(&[first, NOT_NOW]),
+            reasons: Some(reasons),
+            downside: Some("It starts right away.".into()),
+            why_not: Some(Rc::new(why_not)),
+            ..Question::new(
+                "Start",
+                "Which story do you want to start? Type the number of any other.",
+            )
+        };
+        open = still_open(vec![question], &answers, &Doubts::new());
+    }
+    if !open.is_empty() {
+        round.questions = open;
+        return Ok(round);
+    }
+    let chosen = answered(&answers, "Start");
+    if let Some(chosen) = ids.iter().find(|id| *id == chosen) {
+        return start_refined(here, asked, chosen, round);
+    }
+    round.saved.push(match ids.first() {
+        Some(first) => format!("Nothing was started. /cad-next {first} starts the first one."),
+        None => "Nothing was saved.".to_owned(),
+    });
     round.is_done = true;
     round.needs_claude = false;
     Ok(round)

@@ -904,7 +904,7 @@ fn breaks_an_epic_into_stories_and_saves_each_yes_at_the_bottom_in_build_order()
         json!({"typed": "epic 1", "drafts": redraft, "hash": shown["hash"],
         "answers": {"Draft 1": "Yes"}}),
     );
-    assert_eq!(done["done"], true);
+    assert_eq!(asked(&done), ["Start"]);
     assert_eq!(order(&test), [1, 2, 3, 5, 4]);
     let titles = test.rows("title, type_id, epic_id", "backlog");
     assert_eq!(titles[4], json!(["Pick three columns", 1, 1]));
@@ -1764,4 +1764,42 @@ fn carries_on_with_the_one_started_item_or_says_no() {
         why,
         "There's no git repository with a commit here, so nothing can be built"
     );
+}
+
+#[test]
+fn asks_which_story_to_start_after_an_epic_is_broken_up() {
+    let test = Test::new();
+    on_v7(&test);
+    test.epic(&test.project(), "Exports", &[]);
+    change(&test, "UPDATE epic SET branch = 'v7'");
+    let ask = |request: Value| next_call(&test, "panel", request);
+    let drafts = json!([
+        drafted("bottom", "Write CSV"),
+        drafted("bottom", "Pick columns")
+    ]);
+    let shown = ask(json!({"typed": "epic 1", "drafts": drafts}));
+    let answers = json!({"Draft 1": "Yes", "Draft 2": "Yes"});
+    let saved = ask(
+        json!({"typed": "epic 1", "drafts": drafts, "hash": shown["hash"],
+        "answers": answers}),
+    );
+    let which = question(&saved, "Start");
+    assert_eq!(which["choices"], json!(["1", "None for now"]));
+    let reasons = which["reasons"].as_str().unwrap();
+    assert!(
+        reasons.contains("- 1: Write CSV\n- 2: Pick columns"),
+        "{reasons}"
+    );
+
+    let none = ask(json!({"typed": "epic 1", "answers": {"Start": "None for now"}}));
+    assert_eq!(
+        (none["done"].clone(), none["saved"].clone()),
+        (
+            json!(true),
+            json!("Nothing was started. /cad-next 1 starts the first one.")
+        )
+    );
+    let second = ask(json!({"typed": "epic 1", "answers": {"Start": "2"}}));
+    assert_eq!(second["saved"], "Planning item 2.");
+    assert_eq!(starts(&second), ["cad-planner"]);
 }
