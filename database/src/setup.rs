@@ -10,7 +10,8 @@ use crate::{
     database,
     project::{self, Who},
     round::{
-        ALONE, Answers, Here, Lookups, Outcome, Question, REVIEWERS, SETUP_NAMES, Setup, choices,
+        ALONE, Answers, Here, Lookups, Outcome, Outside, Question, REVIEWERS, SETUP_NAMES, Setup,
+        choices,
     },
 };
 
@@ -50,6 +51,13 @@ pub fn run_script(
         Ok(None) => json!({"ok": false, "reason": "transport"}),
         Err(_) => none,
     }
+}
+
+/// A setting as config.mjs has it for the project: its own, else the one for all projects.
+pub fn setting(outside: &Outside, project: &Path, key: &str) -> Option<String> {
+    let found = (outside.script)(project, "config.mjs", &["get", key], None);
+    let set = found["values"][key].as_str().filter(|set| !set.is_empty());
+    set.map(str::to_owned)
 }
 
 /// One call of review-provider.mjs, with the key file the settings file names.

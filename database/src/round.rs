@@ -154,7 +154,12 @@ pub struct Outside<'a> {
     pub session: Option<String>,
     /// The file Headroom reads a safe point from, while its auto-clear is on.
     pub clear_point: Option<PathBuf>,
+    /// What one of the plugin's scripts prints.
+    pub script: &'a Script,
 }
+
+/// A script's run: the folder, its name, its arguments and its input.
+pub type Script = dyn Fn(&Path, &str, &[&str], Option<&str>) -> Value;
 
 /// The database, as this project sees it.
 pub struct Here<'a> {

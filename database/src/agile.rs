@@ -1,11 +1,11 @@
 //! What belongs to /cad-agile.
 
-use std::{path::Path, rc::Rc};
+use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 
 use crate::{
-    database,
+    branch, database,
     edit::{Change, Kind, edit, not_edited, read_edit},
     project,
     round::{
@@ -103,9 +103,10 @@ const EPIC: Kind = Kind {
 
 const INITIATIVE_NAMES: [&str; 4] = ["Initiative", "Which one", "New title", "New purpose"];
 
-fn branch_question(folder: &Path) -> Question {
-    let folder = folder.to_path_buf();
-    let why_not = move |answer: &str| project::why_not_branch(&folder, answer);
+fn branch_question(here: &Here, looked: &Value) -> Question {
+    let folder = here.project_folder(looked);
+    let main = branch::main_of(here.outside, &folder, "");
+    let why_not = move |answer: &str| project::why_not_branch(&folder, main.as_deref(), answer);
     Question {
         required: true,
         why_not: Some(Rc::new(why_not)),
@@ -117,7 +118,7 @@ fn branch_question(folder: &Path) -> Question {
 }
 
 /// What an epic's flags change.
-fn change(found: &Found, row: &Value, given: &Answers, looked: &Value, folder: &Path) -> Change {
+fn change(found: &Found, row: &Value, given: &Answers, looked: &Value, here: &Here) -> Change {
     let initiatives = rows(looked, "initiatives").to_vec();
     let flag = |name: &str| found.get(name).cloned().unwrap_or_default();
     let (said, mut doubts) = settle(&[
@@ -195,7 +196,7 @@ fn change(found: &Found, row: &Value, given: &Answers, looked: &Value, folder: &
     let mut possible = epic_questions(&with_date, &initiatives);
     possible.retain(|question| asked.contains(&question.name.as_str()));
     if has("--branch") {
-        possible.push(branch_question(folder));
+        possible.push(branch_question(here, looked));
     }
     let questions = still_open(possible, &answers, &doubts);
     let is_ready = |names: &[&str]| !questions.iter().any(|q| names.contains(&q.name.as_str()));

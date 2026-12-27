@@ -1,6 +1,7 @@
 //! What git says about the project.
 
 use std::{
+    env,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -49,14 +50,32 @@ pub fn within(
     }))
 }
 
-/// Run git here and keep what it says. LC_ALL=C keeps its messages in English.
+/// LC_ALL=C keeps git's messages in English.
+fn git_command(folder: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command.args(args).current_dir(folder).env("LC_ALL", "C");
+    command
+}
+
+/// Run git here and keep what it says.
 pub fn git(folder: &Path, args: &[&str]) -> Option<Output> {
-    Command::new("git")
-        .args(args)
-        .current_dir(folder)
-        .env("LC_ALL", "C")
-        .output()
+    git_command(folder, args).output().ok()
+}
+
+/// git for a call that reaches the remote, which never stops to ask for a password or a passphrase.
+pub fn remote_git(folder: &Path, args: &[&str]) -> Command {
+    let mut command = git_command(folder, args);
+    command.env("GIT_TERMINAL_PROMPT", "0");
+    // your own ssh command stays, it just gets told not to ask
+    let own = env::var("GIT_SSH_COMMAND")
         .ok()
+        .or_else(|| said(git(folder, &["config", "core.sshCommand"])));
+    // GIT_SSH is a bare program that may not take the option, so it's left alone
+    let ssh = own.or_else(|| env::var_os("GIT_SSH").is_none().then(|| "ssh".to_owned()));
+    if let Some(ssh) = ssh {
+        command.env("GIT_SSH_COMMAND", format!("{ssh} -o BatchMode=yes"));
+    }
+    command
 }
 
 /// What git printed when it worked, trimmed.
@@ -73,8 +92,36 @@ pub fn above(folder: &Path, up: usize) -> PathBuf {
     above.map_or_else(|| here.clone(), Path::to_path_buf)
 }
 
-/// The branches that hold what's released, so no work goes on them.
-pub const RELEASED: [&str; 2] = ["main", "master"];
+/// What main can be called when neither the setting nor the remote says.
+const RELEASED: [&str; 2] = ["main", "master"];
+
+/// Which branch is main: the setting, else the remote's default branch, else main or master.
+pub fn main_branch(folder: &Path, setting: Option<String>) -> Option<String> {
+    let usual = || RELEASED.into_iter().find(|name| has_branch(folder, name));
+    setting
+        .or_else(|| default_branch(folder))
+        .or_else(|| usual().map(str::to_owned))
+}
+
+/// The remote's default branch as git saved it. When it hasn't, the remote is asked and git saves it.
+fn default_branch(folder: &Path) -> Option<String> {
+    let saved = || {
+        let args = ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"];
+        let head = said(git(folder, &args))?;
+        head.strip_prefix("refs/remotes/origin/").map(str::to_owned)
+    };
+    saved().or_else(|| {
+        let mut ask = remote_git(folder, &["remote", "set-head", "origin", "--auto"]);
+        // offline it fails and saves nothing, which is fine
+        let _ = within(&mut ask, None, Duration::from_secs(5));
+        saved()
+    })
+}
+
+/// Whether a branch holds what's released, so no work goes on it.
+pub fn is_released(main: Option<&str>, name: &str) -> bool {
+    main.map_or_else(|| RELEASED.contains(&name), |main| main == name)
+}
 
 fn has_ref(folder: &Path, name: &str) -> bool {
     said(git(folder, &["show-ref", "--verify", "--quiet", name])).is_some()
@@ -93,15 +140,14 @@ pub fn has_branch(folder: &Path, name: &str) -> bool {
             .any(|remote| has_ref(folder, &format!("refs/remotes/{remote}/{name}")))
 }
 
-pub fn why_released(name: &str) -> Option<String> {
-    RELEASED
-        .contains(&name)
+pub fn why_released(main: Option<&str>, name: &str) -> Option<String> {
+    is_released(main, name)
         .then(|| format!("{name} holds only what's been released, so work doesn't go on it."))
 }
 
-/// Why a name can't be an epic's branch: it has to exist, and it can't be main or master.
-pub fn why_not_branch(folder: &Path, name: &str) -> Option<String> {
-    why_released(name).or_else(|| {
+/// Why a name can't be an epic's branch: it has to exist, and it can't be main.
+pub fn why_not_branch(folder: &Path, main: Option<&str>, name: &str) -> Option<String> {
+    why_released(main, name).or_else(|| {
         (!has_branch(folder, name))
             .then(|| format!("There's no branch \"{name}\" here or in your last fetch."))
     })

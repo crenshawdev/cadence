@@ -1,7 +1,5 @@
 //! Changing one item or epic: its flags at once, and its text once the user said yes to it.
 
-use std::path::Path;
-
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -33,8 +31,8 @@ pub struct Kind {
     pub flags: Flags,
     /// The texts Claude may write.
     pub texts: &'static [&'static str],
-    /// From the flags, the row, the answers, what the database holds and where git runs.
-    pub change: fn(&Found, &Value, &Answers, &Value, &Path) -> Change,
+    /// From the flags, the row, the answers, what the database holds and where this round runs.
+    pub change: fn(&Found, &Value, &Answers, &Value, &Here) -> Change,
 }
 
 /// The number and the rest of a line that starts with edit and a number.
@@ -285,8 +283,7 @@ pub fn edit(kind: &Kind, here: &Here, asked: Asked, id: &str, line: &str) -> Out
 
     // the flags were saved before Claude wrote anything, and another session may have changed them since
     let Some(text) = &asked.text else {
-        let folder = here.project_folder(&asked.looked);
-        let change = (kind.change)(&found, row, given, &asked.looked, &folder);
+        let change = (kind.change)(&found, row, given, &asked.looked, here);
         let is_held = asked.is_busy && (!change.questions.is_empty() || needs_text);
         let mut changed = Vec::new();
         if !change.fields.is_empty() && !is_held {

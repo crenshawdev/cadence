@@ -13,9 +13,10 @@ use crate::{
     list::{is_carried_on, one_line},
     project,
     round::{
-        Asked, Doubts, Here, NEW_ONE, Outcome, Question, Refusal, Round, answered, choices,
-        its_epic, rows, still_open,
+        Asked, Doubts, Here, NEW_ONE, Outcome, Outside, Question, Refusal, Round, answered,
+        choices, its_epic, rows, still_open,
     },
+    setup,
 };
 
 const NOT_SWITCHED: &str = "nothing was switched";
@@ -62,6 +63,14 @@ fn has_commit(folder: &Path) -> bool {
 /// The branch a folder is on, which is empty when it's on none.
 fn current(folder: &Path) -> String {
     said(folder, &["branch", "--show-current"])
+}
+
+/// Which branch is main in one of the project's repositories. The setting is the project's own,
+/// so a repository inside it goes by its own remote.
+pub fn main_of(outside: &Outside, project: &Path, repo: &str) -> Option<String> {
+    let setting = repo.is_empty();
+    let setting = setting.then(|| setup::setting(outside, project, "git.base_branch"));
+    project::main_branch(&project.join(repo), setting.flatten())
 }
 
 /// The commit each repository is at.
@@ -391,7 +400,7 @@ fn make_item_branch(here: &Here, project: &Path, item: &Value, round: &mut Round
     for repo in &repos {
         let folder = project.join(repo);
         let before = Before::of(&folder, [&target, &name]);
-        let back = branch_off(&folder, repo, &target, &name);
+        let back = branch_off(here.outside, project, repo, &target, &name);
         tried.push((folder, before));
         match back {
             Ok(back) => branches.insert(repo.clone(), back),
@@ -416,11 +425,19 @@ fn make_item_branch(here: &Here, project: &Path, item: &Value, round: &mut Round
 }
 
 /// Make the item's branch in one repository, and give the branch it came off.
-fn branch_off(folder: &Path, repo: &str, target: &str, name: &str) -> Result<String, String> {
+fn branch_off(
+    outside: &Outside,
+    project: &Path,
+    repo: &str,
+    target: &str,
+    name: &str,
+) -> Result<String, String> {
+    let folder = &project.join(repo);
     let now = current(folder);
     // one inside the project without a branch of that name keeps the one it's on, unless that's released
     let is_own = !repo.is_empty() && !project::has_branch(folder, target);
-    let back = if is_own && !now.is_empty() && !project::RELEASED.contains(&now.as_str()) {
+    let is_released = || project::is_released(main_of(outside, project, repo).as_deref(), &now);
+    let back = if is_own && !now.is_empty() && !is_released() {
         now.clone()
     } else {
         if is_own {
@@ -607,8 +624,11 @@ fn epic_branch(
     } else {
         Some(current.as_str())
     };
+    let main = main_of(here.outside, &folder, "");
     let offered = on.filter(|&name| {
-        !name.is_empty() && !project::RELEASED.contains(&name) && Some(current.as_str()) != own
+        !name.is_empty()
+            && !project::is_released(main.as_deref(), name)
+            && Some(current.as_str()) != own
     });
     let is_new = offered.is_none() || answered(&answers, "Branch") == NEW_ONE;
     let now = item.as_ref().map_or_else(
@@ -617,8 +637,8 @@ fn epic_branch(
             format!("You're on item {id}'s branch now, and that item goes back into {back}.")
         },
     );
-    let existing = offered.map(|name| branch_question(&folder, name, &now, &gone));
-    let new = is_new.then(|| new_branch_question(epic, &current, &gone));
+    let existing = offered.map(|name| branch_question(&folder, main.clone(), name, &now, &gone));
+    let new = is_new.then(|| new_branch_question(epic, main.clone(), &current, &gone));
     let questions: Vec<Question> = existing.iter().chain(&new).cloned().collect();
     let open = still_open(questions, &answers, &Doubts::new());
     if !open.is_empty() {
@@ -640,7 +660,8 @@ fn epic_branch(
         if project::has_branch(&folder, name) {
             switch(&folder, name, &current).map(Some)
         } else {
-            make_branch(&folder, name, &current, back, is_switching).map(Some)
+            let main = main.as_deref();
+            make_branch(&folder, name, main, &current, back, is_switching).map(Some)
         }
     };
     match switched {
@@ -656,12 +677,18 @@ fn epic_branch(
     Ok(Some(name.to_owned()))
 }
 
-fn branch_question(folder: &Path, offered: &str, now: &str, gone: &str) -> Question {
+fn branch_question(
+    folder: &Path,
+    main: Option<String>,
+    offered: &str,
+    now: &str,
+    gone: &str,
+) -> Question {
     let folder = folder.to_path_buf();
     let why_not = move |answer: &str| {
         let is_other = answer != NEW_ONE;
         is_other
-            .then(|| project::why_not_branch(&folder, answer))
+            .then(|| project::why_not_branch(&folder, main.as_deref(), answer))
             .flatten()
     };
     let reasons = format!(
@@ -682,10 +709,10 @@ fn named(epic: &Value) -> String {
     one_line(&format!("epic {}, {title}", epic["id"]))
 }
 
-fn new_branch_question(epic: &Value, current: &str, gone: &str) -> Question {
+fn new_branch_question(epic: &Value, main: Option<String>, current: &str, gone: &str) -> Question {
     let mut ask = format!("What should the branch for {}, be called?", named(epic));
     // only true while you're standing on a released one
-    if project::RELEASED.contains(&current) {
+    if project::is_released(main.as_deref(), current) {
         ask = format!(
             "You're on {current}, and new work stays off {current} until it's released. {ask}"
         );
@@ -693,7 +720,9 @@ fn new_branch_question(epic: &Value, current: &str, gone: &str) -> Question {
     Question {
         required: true,
         reasons: (!gone.is_empty()).then(|| gone.to_owned()),
-        why_not: Some(Rc::new(project::why_released)),
+        why_not: Some(Rc::new(move |answer| {
+            project::why_released(main.as_deref(), answer)
+        })),
         ..Question::new("New branch", ask)
     }
 }
@@ -734,14 +763,14 @@ fn switch(folder: &Path, name: &str, current: &str) -> Result<String, String> {
 fn make_branch(
     folder: &Path,
     name: &str,
+    main: Option<&str>,
     current: &str,
     back: Option<&str>,
     is_switching: bool,
 ) -> Result<String, String> {
-    let main = project::RELEASED
-        .into_iter()
+    let main = main
         .filter(|_| !current.is_empty())
-        .find(|main| project::has_local_branch(folder, main));
+        .filter(|main| project::has_local_branch(folder, main));
     let start = main.or(back);
     let from = match start {
         Some(start) => start.to_owned(),

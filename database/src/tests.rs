@@ -10,7 +10,7 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    agile, backlog, database, next,
+    agile, backlog, branch, database, next,
     project::{self, Who},
     round::{self, Lookups},
 };
@@ -30,6 +30,14 @@ struct Test {
     sessions: Vec<Value>,
     /// Where Headroom reads a safe point from, while its auto-clear is on.
     clear_point: Option<PathBuf>,
+    /// What the plugin's scripts print.
+    script: Box<round::Script>,
+}
+
+/// A settings file with nothing set, which is all most tests ask about.
+fn unset(_: &Path, name: &str, args: &[&str], _: Option<&str>) -> Value {
+    assert_eq!(name, "config.mjs", "{args:?}");
+    json!({"ok": true, "values": {}})
 }
 
 impl Test {
@@ -50,6 +58,7 @@ impl Test {
             review: unreviewed,
             sessions: Vec::new(),
             clear_point: None,
+            script: Box::new(unset),
         }
     }
 
@@ -67,6 +76,13 @@ impl Test {
 
     /// One call of a command as main makes it, typed in this folder.
     fn send(&self, folder: &Path, command: &round::Command, call: &str, input: &str) -> Value {
+        self.outside(folder, |outside| {
+            round::answer(outside, command, call, input.as_bytes())
+        })
+    }
+
+    /// Run something with what a round gets from outside, as typed in this folder.
+    fn outside<T>(&self, folder: &Path, run: impl FnOnce(&round::Outside) -> T) -> T {
         let cadence = self.cadence();
         let outside = round::Outside {
             folder,
@@ -79,8 +95,9 @@ impl Test {
             sessions: &|| Some(self.sessions.clone()),
             session: Some("own".into()),
             clear_point: self.clear_point.clone(),
+            script: &self.script,
         };
-        round::answer(&outside, command, call, input.as_bytes())
+        run(&outside)
     }
 
     /// A panel call typed in the project, which has to work.
@@ -228,6 +245,18 @@ fn offline(call: &str) -> Lookups {
         "key-check" => json!({"ok": true, "has_key": name == "openai"}),
         _ => failed("transport", json!("getaddrinfo ENOTFOUND")),
     })
+}
+
+/// A repository on this branch with one commit and someone to make more.
+fn repository_on(folder: &Path, branch: &str) {
+    repository(folder, None);
+    git(
+        folder,
+        &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+    );
+    git(folder, &["config", "user.name", "t"]);
+    git(folder, &["config", "user.email", "t@example.com"]);
+    git(folder, &["commit", "-q", "--allow-empty", "-m", "start"]);
 }
 
 /// Make the folder a repository, with an address when one is given.
@@ -1201,11 +1230,7 @@ fn asks_for_the_branch_once_and_switches_to_it_before_claude_reads_the_code() {
 /// A repository on its own branch, v7, which the project's first epic works on.
 fn on_v7(test: &Test) -> PathBuf {
     let project = test.project();
-    repository(&project, None);
-    git(&project, &["symbolic-ref", "HEAD", "refs/heads/v7"]);
-    git(&project, &["config", "user.name", "t"]);
-    git(&project, &["config", "user.email", "t@example.com"]);
-    git(&project, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    repository_on(&project, "v7");
     project
 }
 
@@ -2262,4 +2287,82 @@ fn asks_which_story_to_start_after_an_epic_and_marks_the_safe_points() {
     alone.clear_point = Some(alone.base.join("clear.json"));
     ask(&alone, json!({"typed": "1"}));
     assert_eq!(cleared(&alone).as_deref(), Some("/cadence:cad-next"));
+}
+
+/// A repository with a remote of its own whose default branch is trunk, which git hasn't saved yet.
+fn with_a_trunk(test: &Test, folder: &Path) {
+    let remote = test.base.join("remote.git");
+    repository_on(folder, "trunk");
+    git(folder, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+    git(
+        folder,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git(folder, &["push", "-q", "origin", "trunk"]);
+    git(&remote, &["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+    git(folder, &["branch", "main"]);
+}
+
+#[test]
+fn finds_main() {
+    let mut test = Test::new();
+    let project = test.project();
+    with_a_trunk(&test, &project);
+    let main = |test: &Test, repo: &str| {
+        test.outside(&project, |outside| branch::main_of(outside, &project, repo))
+    };
+
+    // the remote's trunk before a branch called main
+    assert_eq!(main(&test, "").as_deref(), Some("trunk"));
+
+    // the setting before the remote, for the project only
+    let inner = project.join("inner");
+    repository_on(&inner, "main");
+    test.script = Box::new(|_, _, args, _| {
+        assert_eq!(args, ["get", "git.base_branch"]);
+        json!({"ok": true, "values": {"git.base_branch": "trunk"}})
+    });
+    git(&project, &["remote", "set-head", "origin", "--delete"]);
+    git(&project, &["remote", "set-url", "origin", "gone"]);
+    assert_eq!(main(&test, "").as_deref(), Some("trunk"));
+    assert_eq!(main(&test, "inner").as_deref(), Some("main"));
+
+    // main when the remote can't be reached
+    test.script = Box::new(unset);
+    assert_eq!(main(&test, "").as_deref(), Some("main"));
+
+    // trunk is refused for an epic, and a new branch comes off it
+    git(
+        &project,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/trunk",
+        ],
+    );
+    filled(&test, &["Write CSV"]);
+    change(
+        &test,
+        r#"UPDATE backlog SET acceptance_criteria = '[{"text":"It works","met":false}]'"#,
+    );
+    let ask = |request: Value| next_call(&test, "panel", request);
+    let first = ask(json!({"typed": "1"}));
+    let new = question(&first, "New branch");
+    assert!(
+        new["ask"].as_str().unwrap().starts_with("You're on trunk,"),
+        "{new}"
+    );
+    let refused = ask(json!({"typed": "1", "answers": {"New branch": "trunk"}}));
+    assert_eq!(
+        question(&refused, "New branch")["reasons"],
+        "trunk holds only what's been released, so work doesn't go on it."
+    );
+    let made = ask(json!({"typed": "1", "answers": {"New branch": "v8"}}));
+    assert!(
+        made["saved"]
+            .as_str()
+            .unwrap()
+            .contains("Made v8 from trunk"),
+        "{made}"
+    );
 }
