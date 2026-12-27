@@ -208,6 +208,10 @@ Build the tasks that aren't done, in order. Before you write a function, look fo
 one that already does the job. Each task is one commit in each repository it
 touches, `{type}({item number}): {what changed}`. Then report `task`, its number.
 
+Before each commit of a task or a fix, read the diff it's about to take. A change
+in it that you didn't write is the user's, even in a file you're working on: keep
+it out of the commit and report it as something you're stuck on.
+
 A report is refused when a repository isn't on the item's branch, something
 tracked is uncommitted, or there is a new file git doesn't track. Commit that
 file, delete it when a command of yours made it, or report it under `not_mine`, a
