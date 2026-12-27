@@ -367,20 +367,22 @@ fn settle_stuck(
     round: &mut Round,
 ) -> Outcome<bool> {
     let state = database::unsettled(item)?;
+    let repos: Vec<String> = state.branches.keys().cloned().collect();
+    let is_merging = !branch::merging(&here.project_folder(&asked.looked), &repos).is_empty();
+    // a clash can't be left, and neither can changes that aren't the builder's, which is what it's
+    // stuck on while it commits what a cut-off build left. Whatever it names then, you can only stop.
+    let is_work = !is_merging && !state.is_committing;
     let fix = stuck.fix.and_then(|fix| state.fix.get(fix.checked_sub(1)?));
     let thing = Thing {
         what: stuck.what.clone(),
         would: one_line(&stuck.would),
         downside: stuck.downside.clone(),
-        criterion: fix.and_then(|fix| fix.criterion.clone()),
+        criterion: fix
+            .filter(|_| is_work)
+            .and_then(|fix| fix.criterion.clone()),
         ..Thing::default()
     };
-    let repos: Vec<String> = state.branches.keys().cloned().collect();
-    let is_merging = !branch::merging(&here.project_folder(&asked.looked), &repos).is_empty();
-    // a clash can't be left, and neither can changes that aren't the builder's, which is what it's
-    // stuck on while it commits what a cut-off build left
-    let is_one_thing = stuck.task.is_some() || stuck.fix.is_some();
-    let other = if !is_merging && !state.is_committing && is_one_thing {
+    let other = if is_work && (stuck.task.is_some() || stuck.fix.is_some()) {
         LEAVE_IT
     } else {
         STOP_HERE

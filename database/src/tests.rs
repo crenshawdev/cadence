@@ -1990,6 +1990,14 @@ fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
     let order = order_of(&test, "cad-executor");
     assert_eq!(order["fix"][0]["do"], "Write them all.");
     assert_eq!(order["settled"].as_array().unwrap().len(), 1);
+    // at a clash you can only stop, also when the builder names the fix for a criterion
+    let stuck = json!({"what": "Both sides wrote export.txt.", "would": "Keep the item's.",
+        "downside": "The other line is lost.", "fix": 1});
+    hand_in(&test, "cad-executor", json!({"stuck": stuck}));
+    assert_eq!(
+        question(&ask(json!({"typed": "1"})), "Left 1")["choices"],
+        json!(["Keep the item's.", "Stop here"])
+    );
 }
 
 /// Why a /cad-next pick was refused.
