@@ -1484,6 +1484,7 @@ fn builds_an_item_on_its_own_branch_and_goes_on_at_the_first_task_that_is_not_do
     let project = ready(&test, &["Write CSV"]);
     let inner = inside(&project, "tests");
     commit(&project, "notes.txt");
+    fs::write(project.join("old.log"), "").unwrap();
     planned(&test, &["Write the file", "Add the button"]);
     let current = |folder: &Path| git(folder, &["branch", "--show-current"]);
 
@@ -1524,9 +1525,32 @@ fn builds_an_item_on_its_own_branch_and_goes_on_at_the_first_task_that_is_not_do
     assert_eq!(order["tasks"][0]["done"], true);
     assert_eq!(order["tasks"][1]["done"], false);
     commit(&project, "button.txt");
-    hand_in(&test, "cad-executor", json!({"task": 2}));
-    hand_in(&test, "cad-executor", json!({"suite": "passed"}));
+    // a file from before the build and one that turned up go along with what the report is about
+    fs::write(project.join("stray.log"), "").unwrap();
+    let why = refusal(&test, json!({"task": 2, "not_mine": ["stray.lgo"]}));
+    assert!(why.starts_with("stray.lgo under not_mine"), "{why}");
+    let failing = json!({"what": "It fails.", "would": "Fix it.", "downside": "It takes longer."});
+    let why = refusal(&test, json!({"suite": "passed", "failing": [failing]}));
+    assert!(why.starts_with("suite is"), "{why}");
+    hand_in(
+        &test,
+        "cad-executor",
+        json!({"task": 2, "not_mine": ["old.log", "stray.log"]}),
+    );
     assert_eq!(test.rows("state_id", "task"), [json!([2]), json!([2])]);
+    fs::write(project.join("other.log"), "").unwrap();
+    let stuck = json!({"what": "No suite.", "would": "Skip it.", "downside": "Nothing runs."});
+    let why = refusal(&test, json!({"stuck": stuck, "suite": "none"}));
+    assert_eq!(why, "report one thing at a time");
+    hand_in(
+        &test,
+        "cad-executor",
+        json!({"stuck": stuck, "not_mine": ["other.log"]}),
+    );
+    assert_eq!(
+        test.rows("json_extract(unsettled, '$.left_out')", "backlog"),
+        [json!([["stray.log", "other.log"]])]
+    );
 }
 
 /// What the check says of the one criterion.

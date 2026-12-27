@@ -1,6 +1,6 @@
 //! The agents a run starts: the model each runs on, the command it's given, its order and what it hands in.
 
-use std::{env, path::Path};
+use std::{collections::BTreeSet, env, path::Path};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -374,7 +374,7 @@ fn take_report(
     let id = item["id"].to_string();
     let folder = here.project_folder(looked);
     let repos: Vec<String> = state.branches.keys().cloned().collect();
-    if let Some(stuck) = report.stuck {
+    if let Some(stuck) = &report.stuck {
         let all = [&stuck.what, &stuck.would, &stuck.downside];
         if all.iter().any(|text| is_empty(text)) {
             return Err(
@@ -386,40 +386,25 @@ fn take_report(
         if !is_one(stuck.task, rows(item, "tasks").len()) || !is_one(stuck.fix, state.fix.len()) {
             return Err(refuse("there's no such task or fix").into());
         }
-        here.settle(&id, |_, _, state| {
-            state.stuck = Some(stuck);
-            state.started.retain(|started| started != BUILDER);
-            Ok(())
-        })?;
-        return Ok("Saved.".to_owned());
-    }
-    if !report.not_mine.is_empty() {
-        let new = branch::untracked(&folder, &repos);
-        here.settle(&id, |_, _, state| {
-            for file in report.not_mine {
-                if new.contains(&file) && state.untracked.insert(file.clone()) {
-                    state.left_out.push(file);
-                }
-            }
-            Ok(())
-        })?;
-        return Ok("Saved.".to_owned());
     }
     let is_suite = report.suite.is_some() || !report.failing.is_empty();
     let each = [
+        report.stuck.is_some(),
         report.task.is_some(),
         report.fix.is_some(),
         report.committed,
         report.settled,
         is_suite,
     ];
-    if each.iter().filter(|&&is| is).count() != 1 {
+    // files that aren't the item's can go along with any of these, or come alone
+    let things = each.iter().filter(|&&is| is).count();
+    if things > 1 || (things == 0 && report.not_mine.is_empty()) {
         return Err(refuse("report one thing at a time").into());
     }
     if report
         .suite
         .as_ref()
-        .is_some_and(|suite| suite != "passed" && suite != "none")
+        .is_some_and(|suite| !report.failing.is_empty() || (suite != "passed" && suite != "none"))
     {
         return Err(
             refuse("suite is \"passed\" or \"none\", and failing tests go in failing").into(),
@@ -433,9 +418,21 @@ fn take_report(
         task.ok_or_else(|| refuse(format!("there's no task {number}")))
     });
     let task = number.transpose()?;
-    check_committed(item, &folder, &repos)?;
+    // being stuck can always be said, and naming files says nothing about the work
+    let is_work = things == 1 && report.stuck.is_none();
+    if is_work {
+        check_committed(item, &folder, &repos)?;
+    }
     here.settle(&id, |transaction, _, state| {
         let new = branch::untracked(&folder, &repos);
+        leave_out(state, &new, report.not_mine)?;
+        if !is_work {
+            if report.stuck.is_some() {
+                state.stuck = report.stuck;
+                state.started.retain(|started| started != BUILDER);
+            }
+            return Ok(());
+        }
         if let Some(file) = new.difference(&state.untracked).next() {
             let what = format!(
                 "{file} is new and not committed. Commit it, delete it if a command of yours made it, or report it under not_mine."
@@ -467,6 +464,28 @@ fn take_report(
         Ok(())
     })?;
     Ok("Saved.".to_owned())
+}
+
+/// Put the files the builder says aren't the item's on the list, so they get named at the end.
+fn leave_out(
+    state: &mut Unsettled,
+    new: &BTreeSet<String>,
+    files: Vec<String>,
+) -> Result<(), Refusal> {
+    for file in files {
+        // one from before the build is on it already
+        if state.untracked.contains(&file) {
+            continue;
+        }
+        if !new.contains(&file) {
+            let what =
+                format!("{file} under not_mine isn't a new file git sees, so take it off the list");
+            return Err(refuse(what));
+        }
+        state.untracked.insert(file.clone());
+        state.left_out.push(file);
+    }
+    Ok(())
 }
 
 /// A report only counts on the item's branch, with everything committed.
