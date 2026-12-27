@@ -93,6 +93,10 @@ The result of a review is `findings`, a list, empty when nothing survives. Each
 finding has `where`, the place in the plan or the file and line; `what`, what is
 wrong; and `fails`, the input or state and the wrong result it gives.
 
+The order shows a plan, or gives `commands` that show the code. With `to_fix`,
+the code was changed to fix those: return each one that is still open, and
+anything the fixes broke.
+
 An order that holds `findings` is another job: prove each of them wrong, on the
 code, and raise none of your own. The result is `verdicts`, one for each finding,
 with `finding`, its number in the order, and `wrong`, which is true only when you

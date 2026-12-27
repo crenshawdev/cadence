@@ -97,6 +97,11 @@ pub fn untracked(project: &Path, repos: &[String]) -> BTreeSet<String> {
     files(project, repos, &args).into_iter().collect()
 }
 
+/// Whether a branch has no commit of its own beside another.
+pub fn has_nothing(folder: &Path, back: &str, name: &str) -> bool {
+    said(folder, &["rev-list", "--count", &format!("{back}..{name}")]) == "0"
+}
+
 /// The repositories that aren't on this branch.
 pub fn off(project: &Path, repos: &[String], name: &str) -> Vec<String> {
     let is_off = |repo: &&String| current(&project.join(repo)) != name;

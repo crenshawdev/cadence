@@ -196,6 +196,10 @@ When the order says `commit_what_was_left`, that is the whole job: report
 `committed` as true and hand back, without closing a task. What doesn't belong to
 the item, report as something you're stuck on.
 
+`fix` lists what has to be fixed: for each, what is wrong and what to do about
+it. Commit each, then report `fix`, its number. `told` is what the user answered
+about something you were stuck on, so do that.
+
 Build the tasks that aren't done, in order. Before you write a function, look for
 one that already does the job. Each task is one commit in each repository it
 touches, `{type}({item number}): {what changed}`. Then report `task`, its number.
@@ -209,12 +213,12 @@ After the last task, run the project's whole test suite, found as `<the_suite>`
 says, and report `suite` as `passed`, or `none` when the project has none. When
 tests fail, report `failing` instead, a list with one entry for each: `what`
 fails, saying whether you think it failed before this item and why; `would`, what
-you would do about it; and `downside`. A suite that can't be finished is one
-failing test. Run it again after fixes, and when you are started and nothing else
+you would do about it; and `downside`. A test listed under `settled` is reported
+with the same `what`. A suite that can't be finished is one failing test. Run it again after fixes, and when you are started and nothing else
 is left to do. When the order says not to write tests, write none.
 
 When you can't go on, report `stuck`: `what`, `would` and `downside` for that one
-thing, with `task`, its number, when it's about a task. Then stop.
+thing, with `task` or `fix`, its number, when it's about one. Then stop.
 </items>
 
 <limits>

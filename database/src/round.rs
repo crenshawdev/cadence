@@ -804,7 +804,7 @@ fn read_answers(answers: Map<String, Value>, command: &Command) -> Outcome<Answe
         }
         let answer = if name == "Reviewers" {
             join_parts(&[answer])
-        } else if AS_TYPED.contains(&name.as_str()) {
+        } else if AS_TYPED.contains(&name.as_str()) || name.starts_with("Criterion ") {
             answer
         } else {
             unmarked(&answer).to_owned()

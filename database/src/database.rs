@@ -422,6 +422,23 @@ pub struct Unsettled {
     pub failing: Vec<Thing>,
     /// What the builder can't get past.
     pub stuck: Option<Stuck>,
+    /// What you answered it, which it gets until it hands back.
+    pub told: Vec<String>,
+    /// What the builder has to fix, and what's still wrong that you haven't answered.
+    pub fix: Vec<Thing>,
+    pub left: Vec<Thing>,
+    /// What the last look at the code was at, and whether something was fixed since.
+    pub looked: Option<Looked>,
+    pub is_fixed: bool,
+    /// What the check saw of each criterion.
+    pub seen: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct Looked {
+    pub commits: BTreeMap<String, String>,
+    pub criteria: Vec<String>,
 }
 
 /// The one thing a builder is stuck on.
@@ -471,9 +488,13 @@ pub struct Thing {
     pub what: String,
     pub would: String,
     pub downside: String,
+    /// The criterion that isn't met, which can't be left as it is.
+    pub criterion: Option<String>,
+    pub is_test: bool,
+    pub is_done: bool,
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Plan {
     pub tasks: Vec<String>,
@@ -548,6 +569,19 @@ pub fn add_tasks(transaction: &Transaction, id: i64, texts: &[String]) -> rusqli
             (id, at, text),
         )?;
     }
+    Ok(())
+}
+
+/// An item's criteria, each with whether the check saw it met.
+pub fn save_criteria(
+    transaction: &Transaction,
+    id: &Value,
+    criteria: &[Value],
+) -> rusqlite::Result<()> {
+    transaction.execute(
+        "UPDATE backlog SET acceptance_criteria = ?2 WHERE id = ?1",
+        (id.as_i64(), Value::from(criteria.to_vec()).to_string()),
+    )?;
     Ok(())
 }
 

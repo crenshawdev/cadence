@@ -1452,3 +1452,101 @@ fn builds_an_item_on_its_own_branch_and_goes_on_at_the_first_task_that_is_not_do
     hand_in(&test, "cad-executor", json!({"suite": "passed"}));
     assert_eq!(test.rows("state_id", "task"), [json!([2]), json!([2])]);
 }
+
+/// What the check says of the one criterion.
+fn ruled(met: bool) -> Value {
+    let mut ruled = json!({"criterion": 1, "met": met, "saw": "The file is empty."});
+    if !met {
+        ruled["would"] = "Write the rows.".into();
+        ruled["downside"] = "It takes longer.".into();
+    }
+    json!({"criteria": [ruled]})
+}
+
+/// The reviewer finds this, the check says no, and the finding can't be proved wrong.
+fn look_fails(test: &Test) {
+    let looking = next_call(test, "panel", json!({"typed": "1"}));
+    assert_eq!(starts(&looking), ["cad-reviewer", "cad-verifier"]);
+    let found = json!({"findings": [finding("No header.")]});
+    hand_in(test, "cad-reviewer", found);
+    hand_in(test, "cad-verifier", ruled(false));
+    let judging = next_call(test, "panel", json!({"typed": "1"}));
+    assert_eq!(starts(&judging), ["cad-reviewer"]);
+    let verdicts = json!([{"finding": 1, "wrong": false, "would": "Write the header.",
+        "downside": "One more line."}]);
+    hand_in(test, "cad-reviewer", json!({"verdicts": verdicts}));
+}
+
+#[test]
+fn asks_about_what_is_left_one_thing_at_a_time_until_it_is_settled() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    planned(&test, &["Write the file", "Add the button"]);
+    let ask = || next_call(&test, "panel", json!({"typed": "1"}));
+    let answer = |shown: &Value, answers: Value| {
+        let request = json!({"typed": "1", "hash": shown["hash"], "answers": answers});
+        next_call(&test, "panel", request)
+    };
+    assert_eq!(starts(&ask()), ["cad-executor"]);
+    commit(&project, "export.txt");
+    hand_in(&test, "cad-executor", json!({"task": 1}));
+    let stuck = json!({"what": "There's no place for a button.", "would": "Put it in the menu.",
+        "downside": "It's harder to find.", "task": 2});
+    hand_in(&test, "cad-executor", json!({"stuck": stuck}));
+
+    let shown = ask();
+    assert_eq!(
+        question(&shown, "Left 1")["choices"],
+        json!(["Put it in the menu.", "Leave it as it is"])
+    );
+    assert_eq!(
+        starts(&answer(&shown, json!({"Left 1": "Leave it as it is"}))),
+        ["cad-executor"]
+    );
+    let told = order_of(&test, "cad-executor")["told"][0].clone();
+    assert!(
+        told.as_str().unwrap().starts_with("Leave task 2 as it is"),
+        "{told}"
+    );
+    hand_in(&test, "cad-executor", json!({"task": 2}));
+    hand_in(&test, "cad-executor", json!({"suite": "passed"}));
+
+    look_fails(&test);
+    assert_eq!(starts(&ask()), ["cad-executor"]);
+    let order = order_of(&test, "cad-executor");
+    assert_eq!(order["fix"].as_array().unwrap().len(), 2);
+    commit(&project, "header.txt");
+    hand_in(&test, "cad-executor", json!({"fix": 1}));
+    hand_in(&test, "cad-executor", json!({"fix": 2}));
+    hand_in(&test, "cad-executor", json!({"suite": "passed"}));
+
+    look_fails(&test);
+    let left = ask();
+    assert_eq!(asked(&left), ["Left 1", "Left 2"]);
+    assert_eq!(
+        question(&left, "Left 2")["choices"],
+        json!(["Write the rows.", "Change the criterion"])
+    );
+    let again = next_call(&test, "panel", json!({"typed": "1", "isFirst": true}));
+    assert_eq!(questions(&again), questions(&left));
+
+    let answers = json!({"Left 1": "Leave it as it is", "Left 2": "Change the criterion"});
+    let typing = answer(&left, answers.clone());
+    assert_eq!(asked(&typing), ["Criterion 2"]);
+    assert!(
+        question(&typing, "Criterion 2")["ask"]
+            .as_str()
+            .unwrap()
+            .ends_with("It works")
+    );
+    let mut answers = answers;
+    answers["Criterion 2"] = "It writes a file, even an empty one".into();
+    let checking = answer(&left, answers);
+    assert_eq!(starts(&checking), ["cad-verifier"]);
+    assert_eq!(
+        test.rows("json(acceptance_criteria)", "backlog")[0][0],
+        json!([{"text": "It writes a file, even an empty one", "met": false}])
+    );
+    hand_in(&test, "cad-verifier", ruled(true));
+    assert_eq!(ask()["done"], true);
+}

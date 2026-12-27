@@ -6,21 +6,26 @@ use serde_json::{Value, json};
 
 use crate::{
     agents, branch,
-    database::{self, Choice, Thing, Unsettled},
+    database::{self, Choice, Look, Looked, Stuck, Thing, Unsettled},
     edit::go_through,
-    review,
+    list::one_line,
+    review::{self, Answered, LEAVE_IT, Work},
     round::{Asked, Here, Outcome, Question, Round, open_one, rows},
 };
+
+const STOP_HERE: &str = "Stop here";
 
 enum Step {
     Split(String),
     Plan(bool),
     Look(Vec<&'static str>, usize),
     Conclude,
+    ConcludeCode(Looked),
+    Left(Vec<Thing>, u32),
     Rule(Vec<Choice>),
     SaveTasks,
     Build,
-    Stuck(String),
+    Stuck(Stuck),
     Done,
 }
 
@@ -99,6 +104,9 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
             }
             Step::Look(roles, findings) => {
                 let line = match findings {
+                    0 if !rows(item, "tasks").is_empty() => {
+                        format!("Reviewing and checking item {id}.")
+                    }
                     0 => format!("Looking over the plan of item {id}."),
                     1 => "Trying to prove 1 finding wrong.".to_owned(),
                     many => format!("Trying to prove {many} findings wrong."),
@@ -106,7 +114,16 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
                 start(here, asked, &looked, item, &roles, line, round)?;
                 return Ok(None);
             }
-            Step::Conclude => conclude_plan(here, id)?,
+            Step::Conclude => here.settle(id, |_, _, state| Ok(review::conclude_plan(state)?))?,
+            Step::ConcludeCode(at) => here.settle(id, |_, _, state| {
+                review::conclude_code(state, at);
+                Ok(())
+            })?,
+            Step::Left(things, look) => {
+                if !settle_left(here, asked, id, &things, look, round)? {
+                    return Ok(None);
+                }
+            }
             Step::Rule(choices) => {
                 if !rule(here, asked, id, &choices, round)? {
                     return Ok(None);
@@ -117,9 +134,10 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
                 build(here, asked, &looked, item, round)?;
                 return Ok(None);
             }
-            Step::Stuck(what) => {
-                round.saved.push(format!("The builder is stuck: {what}"));
-                return Ok(None);
+            Step::Stuck(stuck) => {
+                if !settle_stuck(here, asked, id, item, stuck, round)? {
+                    return Ok(None);
+                }
             }
             Step::Done => {
                 round.is_done = true;
@@ -132,15 +150,10 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
 
 fn step(item: &Value, settings: &Value, state: Unsettled, standing: Option<Standing>) -> Step {
     if let Some(stuck) = state.stuck {
-        return Step::Stuck(stuck.what);
+        return Step::Stuck(stuck);
     }
-    let tasks = rows(item, "tasks");
     if let Some(standing) = standing {
-        let is_open = tasks.iter().any(|task| task["state"] == "open");
-        if is_open || standing.uncommitted || state.suite != standing.heads {
-            return Step::Build;
-        }
-        return Step::Done;
+        return code_step(item, settings, state, standing);
     }
     let Some(plan) = state.plan else {
         return match state.too_big {
@@ -152,19 +165,7 @@ fn step(item: &Value, settings: &Value, state: Unsettled, standing: Option<Stand
         return Step::Plan(false);
     }
     if !plan.is_checked {
-        let roles = review::waiting(&state.look, settings);
-        if roles.is_empty() {
-            return Step::Conclude;
-        }
-        let is_judging = roles
-            .iter()
-            .any(|role| review::is_judging(&state.look, role));
-        let findings = if is_judging {
-            state.look.found.len()
-        } else {
-            0
-        };
-        return Step::Look(roles, findings);
+        return look_step(&state.look, settings, Work::Plan, Step::Conclude);
     }
     let open: Vec<Choice> = plan
         .choices
@@ -175,6 +176,185 @@ fn step(item: &Value, settings: &Value, state: Unsettled, standing: Option<Stand
         Step::SaveTasks
     } else {
         Step::Rule(open)
+    }
+}
+
+/// Start who hasn't handed in for this look, or close it with `conclude`.
+fn look_step(look: &Look, settings: &Value, work: Work, conclude: Step) -> Step {
+    let roles = review::waiting(look, settings, work);
+    if roles.is_empty() {
+        return conclude;
+    }
+    let is_judging = roles.iter().any(|role| review::is_judging(look, role));
+    let findings = if is_judging { look.found.len() } else { 0 };
+    Step::Look(roles, findings)
+}
+
+/// What's next once the tasks are saved: what's left to you, the builder, or a look at what it built.
+fn code_step(item: &Value, settings: &Value, state: Unsettled, standing: Standing) -> Step {
+    if !state.left.is_empty() {
+        return Step::Left(state.left, state.look.count);
+    }
+    let is_open = rows(item, "tasks")
+        .iter()
+        .any(|task| task["state"] == "open");
+    let is_broken = state.fix.iter().any(|thing| !thing.is_done);
+    if is_open || is_broken || standing.uncommitted || state.suite != standing.heads {
+        return Step::Build;
+    }
+    let at = Looked {
+        commits: standing.heads,
+        criteria: review::criteria_of(item),
+    };
+    let is_unmet = rows(item, "acceptance_criteria")
+        .iter()
+        .any(|criterion| criterion["met"] != true);
+    let is_under_way = !state.look.handed_in.is_empty();
+    if !is_under_way && !state.is_fixed && !is_unmet && state.looked.as_ref() == Some(&at) {
+        return Step::Done;
+    }
+    let is_new = state
+        .looked
+        .is_none_or(|looked| looked.commits != at.commits);
+    let had_finding = state
+        .fix
+        .iter()
+        .any(|thing| thing.criterion.is_none() && !thing.is_test);
+    let work = Work::Code {
+        has_fixes: is_new || had_finding,
+    };
+    look_step(&state.look, settings, work, Step::ConcludeCode(at))
+}
+
+/// Do what you answered about each thing that's still wrong.
+fn settle_left(
+    here: &Here,
+    asked: &Asked,
+    id: &str,
+    things: &[Thing],
+    look: u32,
+    round: &mut Round,
+) -> Outcome<bool> {
+    let reasons = "It's still wrong after a round of fixes.";
+    let Some(answers) = review::ask_about(asked, id, things, LEAVE_IT, reasons, look, round) else {
+        return Ok(false);
+    };
+    here.settle(id, |transaction, item, state| {
+        state.left.clear();
+        let mut criteria = rows(item, "acceptance_criteria").to_vec();
+        for (thing, answer) in things.iter().zip(answers) {
+            let mut thing = thing.clone();
+            match answer {
+                Answered::Pick => state.fix.push(thing),
+                Answered::Words(words) => {
+                    thing.would = words;
+                    state.fix.push(thing);
+                }
+                Answered::Other => state.kept.push(thing.what),
+                Answered::Criterion(new) => reword(&mut criteria, &thing, &new),
+            }
+        }
+        database::save_criteria(transaction, &item["id"], &criteria)?;
+        Ok(())
+    })?;
+    Ok(true)
+}
+
+/// Put a criterion the way you typed it. The check hasn't seen that one met.
+fn reword(criteria: &mut [Value], thing: &Thing, new: &str) {
+    for criterion in criteria {
+        if criterion["text"].as_str() == thing.criterion.as_deref() {
+            *criterion = json!({"text": new, "met": false});
+        }
+    }
+}
+
+/// Get what you want done about the thing the builder is stuck on. False ends the run here.
+fn settle_stuck(
+    here: &Here,
+    asked: &Asked,
+    id: &str,
+    item: &Value,
+    stuck: Stuck,
+    round: &mut Round,
+) -> Outcome<bool> {
+    let state = database::unsettled(item)?;
+    let fix = stuck.fix.and_then(|fix| state.fix.get(fix.checked_sub(1)?));
+    let thing = Thing {
+        what: stuck.what.clone(),
+        would: one_line(&stuck.would),
+        downside: stuck.downside.clone(),
+        criterion: fix.and_then(|fix| fix.criterion.clone()),
+        ..Thing::default()
+    };
+    let other = if stuck.task.is_some() || stuck.fix.is_some() {
+        LEAVE_IT
+    } else {
+        STOP_HERE
+    };
+    let reasons = "The builder can't go on until this is settled.";
+    let things = std::slice::from_ref(&thing);
+    let look = state.look.count;
+    let Some(mut answers) = review::ask_about(asked, id, things, other, reasons, look, round)
+    else {
+        return Ok(false);
+    };
+    let answer = answers.pop().ok_or("there's no answer")?;
+    let is_stopping = other == STOP_HERE && matches!(answer, Answered::Other);
+    here.settle(id, |transaction, item, state| {
+        state.stuck = None;
+        let clean_up = |what: String| {
+            format!("{what}: commit what works of it and take out the rest of your own work")
+        };
+        match answer {
+            Answered::Pick => state
+                .told
+                .push(format!("{} Do this: {}", thing.what, thing.would)),
+            Answered::Words(words) => state.told.push(format!("{} Do this: {words}", thing.what)),
+            Answered::Other if is_stopping => {}
+            Answered::Other => match (stuck.task, stuck.fix) {
+                (Some(task), _) => {
+                    let what = clean_up(format!("Leave task {task} as it is"));
+                    state.told.push(format!("{what}, then report the task."));
+                }
+                (None, Some(number)) => {
+                    let what = clean_up(format!("Leave fix {number} as it is"));
+                    state.told.push(format!("{what}."));
+                    leave_fix(state, number, true);
+                }
+                (None, None) => {}
+            },
+            Answered::Criterion(new) => {
+                let mut criteria = rows(item, "acceptance_criteria").to_vec();
+                reword(&mut criteria, &thing, &new);
+                database::save_criteria(transaction, &item["id"], &criteria)?;
+                let number = stuck.fix.unwrap_or_default();
+                let what = clean_up(format!("Fix {number} is off"));
+                state.told.push(format!("{what}."));
+                leave_fix(state, number, false);
+            }
+        }
+        Ok(())
+    })?;
+    if is_stopping {
+        round
+            .saved
+            .push(format!("Stopped. /cad-next {id} starts the builder again."));
+        round.is_done = true;
+        round.needs_claude = false;
+    }
+    Ok(!is_stopping)
+}
+
+/// Nobody works on this fix anymore. One that's left as it is stays wrong, and isn't asked about again.
+fn leave_fix(state: &mut Unsettled, number: usize, is_kept: bool) {
+    let Some(fix) = number.checked_sub(1).and_then(|at| state.fix.get_mut(at)) else {
+        return;
+    };
+    fix.is_done = true;
+    state.is_fixed = true;
+    if is_kept {
+        state.kept.push(fix.what.clone());
     }
 }
 
@@ -220,52 +400,23 @@ fn build(
     })?;
     let tasks = rows(item, "tasks");
     let done = tasks.iter().filter(|task| task["state"] != "open").count();
+    let broken = database::unsettled(item)?
+        .fix
+        .iter()
+        .filter(|thing| !thing.is_done)
+        .count();
     let line = if is_committing {
         format!("Committing what was left of item {id}.")
     } else if done < tasks.len() {
         let all = tasks.len();
         format!("Building item {id}: {done} of {all} tasks are done.")
+    } else if broken > 0 {
+        let things = if broken == 1 { "thing" } else { "things" };
+        format!("Fixing {broken} {things} in item {id}.")
     } else {
         format!("Running the test suite for item {id}.")
     };
     start(here, asked, looked, item, &[review::BUILDER], line, round)
-}
-
-const LEAVE_IT: &str = "Leave it as it is";
-
-/// What the first look finds goes to the planner without asking you. Later ones are asked beside the choices.
-fn conclude_plan(here: &Here, id: &str) -> Outcome<()> {
-    here.settle(id, |_, _, state| {
-        let is_first = state.look.count == 0;
-        let (things, added) = review::conclude(&mut state.look);
-        let plan = state.plan.as_mut().ok_or("the plan is gone")?;
-        plan.is_checked = true;
-        if is_first {
-            plan.is_revising = !things.is_empty() || !added.is_empty();
-            plan.fix = things;
-            plan.add = added;
-            return Ok(());
-        }
-        let wrong = things.into_iter().map(|thing| Choice {
-            question: thing.what,
-            pick: Some(thing.would),
-            others: vec![LEAVE_IT.to_owned()],
-            why: "The plan checker still finds this after the plan was changed.".to_owned(),
-            downside: thing.downside,
-            is_finding: true,
-            ..Choice::default()
-        });
-        for choice in wrong.chain(added) {
-            if !plan
-                .choices
-                .iter()
-                .any(|one| one.question == choice.question)
-            {
-                plan.choices.push(choice);
-            }
-        }
-        Ok(())
-    })
 }
 
 /// The pick comes first, so it's the one recommended.
@@ -331,6 +482,7 @@ fn rule(
                     what: choice.question.clone(),
                     would: answer,
                     downside: choice.downside.clone(),
+                    ..Thing::default()
                 });
             }
         }
@@ -343,6 +495,8 @@ fn rule(
 fn save_tasks(here: &Here, id: &str, round: &mut Round) -> Outcome<()> {
     let count = here.settle(id, |transaction, item, state| {
         let plan = state.plan.take().ok_or("the plan is gone")?;
+        // the code gets its own looks, from the first
+        state.look = Look::default();
         let texts: Vec<String> = (1..)
             .zip(&plan.tasks)
             .map(|(at, task)| {

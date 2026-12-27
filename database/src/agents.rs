@@ -9,7 +9,9 @@ use crate::{
     branch,
     database::{self, Choice, Plan, Stuck, Thing, Unsettled, unsettled},
     edit::{ITEM_TEXTS, texts_of},
-    review::{self, BUILDER, OUTSIDE, PLANNER, check_choice, is_empty, read_result, refuse},
+    review::{
+        self, BUILDER, OUTSIDE, PLANNER, VERIFIER, check_choice, is_empty, read_result, refuse,
+    },
     round::{Asked, Here, Outcome, Refusal, Round, its_epic, open_one, rows},
 };
 /// The one command an agent is given. It gets the order with it and hands in with it.
@@ -78,7 +80,8 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
     }
     match result {
         None => {
-            if let Value::Object(mut order) = order(&asked.looked, item, role, state) {
+            let folder = here.project_folder(&asked.looked);
+            if let Value::Object(mut order) = order(&asked.looked, item, &folder, role, state) {
                 order.insert("hand_in".into(), HAND_IN.into());
                 round.told = order;
             }
@@ -88,9 +91,13 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
             round.saved.push(line);
         }
         Some(result) => {
-            here.settle(id, |_, _, state| {
+            here.settle(id, |transaction, item, state| {
                 if role == PLANNER {
                     take_plan(read_plan(result, state.is_whole)?, state);
+                } else if role == VERIFIER {
+                    let mut criteria = rows(item, "acceptance_criteria").to_vec();
+                    state.seen = review::check(&mut state.look, result, &mut criteria)?;
+                    database::save_criteria(transaction, &item["id"], &criteria)?;
                 } else {
                     let tasks = state.plan.as_ref().map_or(0, |plan| plan.tasks.len());
                     review::take(&mut state.look, role, result, tasks)?;
@@ -115,7 +122,7 @@ fn item_of(item: &Value) -> Value {
 }
 
 /// What an agent works from, straight from the database.
-fn order(looked: &Value, item: &Value, role: &str, state: Unsettled) -> Value {
+fn order(looked: &Value, item: &Value, here_folder: &Path, role: &str, state: Unsettled) -> Value {
     let epic = its_epic(looked, item);
     let mut order = json!({
         "item": item_of(item),
@@ -124,7 +131,10 @@ fn order(looked: &Value, item: &Value, role: &str, state: Unsettled) -> Value {
     if role == BUILDER {
         return build_order(looked, item, order, state);
     }
-    let plan = state.plan.unwrap_or_default();
+    if !rows(item, "tasks").is_empty() {
+        return code_order(here_folder, item, role, order, state);
+    }
+    let plan = state.plan.clone().unwrap_or_default();
     if !plan.tasks.is_empty() {
         order["plan"] = json!({"tasks": plan.tasks, "choices": plan.choices});
     }
@@ -145,12 +155,9 @@ fn order(looked: &Value, item: &Value, role: &str, state: Unsettled) -> Value {
         }
         return order;
     }
-    order["settled"] = state.kept.into();
+    order["settled"] = state.kept.clone().into();
     if review::is_judging(&state.look, role) {
-        let findings = (1..).zip(&state.look.found).map(|(number, finding)| {
-            json!({"finding": number, "where": finding.place, "what": finding.what, "fails": finding.fails})
-        });
-        order["findings"] = findings.collect();
+        order["findings"] = findings_of(&state);
     } else if role == review::CHECKER && state.look.count > 0 {
         order["asked_for"] = json!(plan.asked_for);
     }
@@ -199,6 +206,70 @@ fn plan_text(plan: &Plan) -> String {
     tasks.chain(choices).collect::<Vec<_>>().join("\n\n")
 }
 
+fn findings_of(state: &Unsettled) -> Value {
+    let findings = (1..).zip(&state.look.found).map(|(number, finding)| {
+        json!({"finding": number, "where": finding.place, "what": finding.what, "fails": finding.fails})
+    });
+    findings.collect()
+}
+
+/// The git commands that show the work, one for each repository that has commits to look at: everything
+/// on the item's branch the first time, and what came after the last look later.
+fn commands(item: &Value, folder: &Path, state: &Unsettled) -> Vec<String> {
+    let name = branch::item_branch(item);
+    let repos: Vec<String> = state.branches.keys().cloned().collect();
+    let heads = branch::heads(folder, &repos);
+    let mut commands = Vec::new();
+    for (repo, back) in &state.branches {
+        let at = folder.join(repo);
+        let at = at.display();
+        let since = state
+            .looked
+            .as_ref()
+            .and_then(|looked| looked.commits.get(repo));
+        let command = match since {
+            Some(since) if heads.get(repo) == Some(since) => continue,
+            Some(since) => format!("git -C '{at}' log -p --cc --first-parent {since}..{name}"),
+            None if branch::has_nothing(&folder.join(repo), back, &name) => continue,
+            None => format!("git -C '{at}' diff {back}...{name}"),
+        };
+        commands.push(command);
+    }
+    commands
+}
+
+/// What the reviewer and the check work from once the tasks are built.
+fn code_order(
+    folder: &Path,
+    item: &Value,
+    role: &str,
+    mut order: Value,
+    state: Unsettled,
+) -> Value {
+    let tasks = rows(item, "tasks")
+        .iter()
+        .map(|task| task["description"].clone());
+    order["tasks"] = tasks.collect();
+    order["settled"] = state.kept.clone().into();
+    if role == VERIFIER {
+        let criteria = (1..).zip(review::criteria_of(item));
+        order["item"]["acceptance_criteria"] = criteria
+            .map(|(number, text)| json!({"criterion": number, "text": text}))
+            .collect();
+    } else if review::is_judging(&state.look, role) {
+        order["findings"] = findings_of(&state);
+    } else {
+        order["commands"] = json!(commands(item, folder, &state));
+        if !state.fix.is_empty() {
+            let fixed = state.fix.iter();
+            order["to_fix"] = fixed
+                .map(|thing| json!({"what": thing.what, "do": thing.would}))
+                .collect();
+        }
+    }
+    order
+}
+
 /// What the builder works from: every task, where it goes, and what you've ruled.
 fn build_order(looked: &Value, item: &Value, mut order: Value, state: Unsettled) -> Value {
     let tasks = (1..).zip(rows(item, "tasks")).map(|(number, task)| {
@@ -214,6 +285,11 @@ fn build_order(looked: &Value, item: &Value, mut order: Value, state: Unsettled)
     order["repositories"] = repositories.collect();
     order["write_tests"] = (looked["settings"]["testing.write_tests"] != false).into();
     order["settled"] = state.kept.into();
+    let fix = (1..).zip(&state.fix).filter(|(_, thing)| !thing.is_done);
+    order["fix"] = fix
+        .map(|(number, thing)| json!({"fix": number, "what": thing.what, "do": thing.would}))
+        .collect();
+    order["told"] = state.told.into();
     if state.is_committing {
         order["commit_what_was_left"] = true.into();
     }
@@ -224,8 +300,9 @@ fn build_order(looked: &Value, item: &Value, mut order: Value, state: Unsettled)
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Report {
-    /// The number of a task it finished.
+    /// The number of a task it finished, or of a fix.
     task: Option<usize>,
+    fix: Option<usize>,
     /// What a cut-off build left is committed.
     committed: bool,
     /// How the suite went: passed, or none there.
@@ -245,16 +322,25 @@ fn take_report(
     state: Unsettled,
     result: Value,
 ) -> Outcome<String> {
-    let report: Report = read_result(result)?;
+    let mut report: Report = read_result(result)?;
+    report
+        .failing
+        .iter_mut()
+        .for_each(|thing| thing.criterion = None);
     let id = item["id"].to_string();
     let folder = here.project_folder(looked);
-    let repos: Vec<String> = state.branches.into_keys().collect();
+    let repos: Vec<String> = state.branches.keys().cloned().collect();
     if let Some(stuck) = report.stuck {
         let all = [&stuck.what, &stuck.would, &stuck.downside];
         if all.iter().any(|text| is_empty(text)) {
             return Err(
                 refuse("say what you're stuck on, what you would do and the downside").into(),
             );
+        }
+        let is_one =
+            |number: Option<usize>, of: usize| number.is_none_or(|n| (1..=of).contains(&n));
+        if !is_one(stuck.task, rows(item, "tasks").len()) || !is_one(stuck.fix, state.fix.len()) {
+            return Err(refuse("there's no such task or fix").into());
         }
         here.settle(&id, |_, _, state| {
             state.stuck = Some(stuck);
@@ -276,9 +362,13 @@ fn take_report(
         return Ok("Saved.".to_owned());
     }
     let is_suite = report.suite.is_some() || !report.failing.is_empty();
-    let said =
-        usize::from(report.task.is_some()) + usize::from(report.committed) + usize::from(is_suite);
-    if said != 1 {
+    let each = [
+        report.task.is_some(),
+        report.fix.is_some(),
+        report.committed,
+        is_suite,
+    ];
+    if each.iter().filter(|&&is| is).count() != 1 {
         return Err(refuse("report one thing at a time").into());
     }
     if report
@@ -311,10 +401,18 @@ fn take_report(
             database::close_task(transaction, &task["id"])?;
             return Ok(());
         }
+        if let Some(number) = report.fix {
+            let fix = number.checked_sub(1).and_then(|at| state.fix.get_mut(at));
+            fix.ok_or_else(|| refuse(format!("there's no fix {number}")))?.is_done = true;
+            state.is_fixed = true;
+            return Ok(());
+        }
         if is_suite {
             state.suite = branch::heads(&folder, &repos);
-            state.failing = report.failing;
+            let failing = report.failing.into_iter();
+            state.failing = failing.map(|thing| Thing { is_test: true, ..thing }).collect();
         }
+        state.told.clear();
         state.is_committing = false;
         state.started.retain(|started| started != BUILDER);
         Ok(())

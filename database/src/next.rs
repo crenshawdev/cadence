@@ -21,7 +21,7 @@ const BRANCH_NAMES: [&str; 2] = ["Branch", "New branch"];
 
 pub const COMMAND: Command = Command {
     names: &[&BRANCH_NAMES],
-    numbered: &["Draft", "Choice"],
+    numbered: &["Draft", "Choice", "Left", "Criterion"],
     takes_agents: true,
     takes_picks: true,
     unsaved: |_, _| "nothing was saved",
