@@ -349,7 +349,9 @@ fn refine(here: &Here, asked: Asked, pick: Pick) -> Outcome<Round> {
 fn start_refined(here: &Here, asked: &Asked, id: &str, mut round: Round) -> Outcome<Round> {
     let folder = here.project_folder(&asked.looked);
     if branch::repositories(&folder).iter().any(String::is_empty) {
-        go_on(here, asked, id, &mut round)?;
+        if !run::mark(here, &format!("/cadence:cad-next {id}"), &mut round)? {
+            go_on(here, asked, id, &mut round)?;
+        }
     } else {
         let why = branch::NO_REPOSITORY;
         round

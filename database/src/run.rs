@@ -1,6 +1,6 @@
 //! What a ready item goes through to get built. What's saved says which step is next, so a run can be cut off anywhere.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fs};
 
 use serde_json::{Value, json};
 
@@ -78,6 +78,17 @@ pub fn check_pick(here: &Here, asked: &Asked, item: Option<&Value>) -> Outcome<(
     }
     branch::check_pick(&here.project_folder(&asked.looked), item)?;
     Ok(())
+}
+
+/// Mark a safe point for Headroom to clear at, with the command that carries on. True means the run ends here.
+pub fn mark(here: &Here, next: &str, round: &mut Round) -> Outcome<bool> {
+    let Some(file) = &here.outside.clear_point else {
+        return Ok(false);
+    };
+    fs::write(file, json!({"next": next}).to_string())?;
+    round.is_done = true;
+    round.needs_claude = false;
+    Ok(true)
 }
 
 /// Pick up a ready item. A pick starts again whoever didn't hand in.
@@ -183,7 +194,12 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
                     return Ok(None);
                 }
             }
-            Step::SaveTasks => save_tasks(here, id, round)?,
+            Step::SaveTasks => {
+                save_tasks(here, id, round)?;
+                if mark(here, &format!("/cadence:cad-next {id}"), round)? {
+                    return Ok(None);
+                }
+            }
             Step::Build => {
                 build(here, asked, &looked, item, round)?;
                 return Ok(None);
@@ -482,6 +498,16 @@ fn merge(here: &Here, looked: &Value, item: &Value, round: &mut Round) -> Outcom
     round
         .saved
         .extend(left_out.map(|file| format!("New file, not committed: {file}")));
+    // plain /cad-next would go straight on with another started item, so then it's the backlog
+    let others = rows(&here.look()?, "items")
+        .iter()
+        .any(|other| other["is_started"] == true);
+    let next = if others {
+        "/cadence:cad-backlog"
+    } else {
+        "/cadence:cad-next"
+    };
+    mark(here, next, round)?;
     Ok(())
 }
 

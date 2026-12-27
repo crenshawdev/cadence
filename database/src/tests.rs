@@ -28,6 +28,8 @@ struct Test {
     review: fn(&Path, &[&str], &str) -> Value,
     /// The Claude Code sessions there are.
     sessions: Vec<Value>,
+    /// Where Headroom reads a safe point from, while its auto-clear is on.
+    clear_point: Option<PathBuf>,
 }
 
 impl Test {
@@ -47,6 +49,7 @@ impl Test {
             route: routed,
             review: unreviewed,
             sessions: Vec::new(),
+            clear_point: None,
         }
     }
 
@@ -75,6 +78,7 @@ impl Test {
             review: &self.review,
             sessions: &|| Some(self.sessions.clone()),
             session: Some("own".into()),
+            clear_point: self.clear_point.clone(),
         };
         round::answer(&outside, command, call, input.as_bytes())
     }
@@ -1766,23 +1770,33 @@ fn carries_on_with_the_one_started_item_or_says_no() {
     );
 }
 
+/// The command the safe point names, which is taken away as Headroom does.
+fn cleared(test: &Test) -> Option<String> {
+    let file = test.base.join("clear.json");
+    let text = fs::read_to_string(&file).ok()?;
+    fs::remove_file(file).unwrap();
+    let marked: Value = serde_json::from_str(&text).unwrap();
+    Some(marked["next"].as_str().unwrap().to_owned())
+}
+
 #[test]
-fn asks_which_story_to_start_after_an_epic_is_broken_up() {
-    let test = Test::new();
-    on_v7(&test);
-    test.epic(&test.project(), "Exports", &[]);
+fn asks_which_story_to_start_after_an_epic_and_marks_the_safe_points() {
+    let mut test = Test::new();
+    let project = on_v7(&test);
+    test.epic(&project, "Exports", &[]);
     change(&test, "UPDATE epic SET branch = 'v7'");
-    let ask = |request: Value| next_call(&test, "panel", request);
+    let file = test.base.join("clear.json");
+    test.clear_point = Some(file.clone());
+    let ask = |test: &Test, request: Value| next_call(test, "panel", request);
     let drafts = json!([
         drafted("bottom", "Write CSV"),
         drafted("bottom", "Pick columns")
     ]);
-    let shown = ask(json!({"typed": "epic 1", "drafts": drafts}));
+    let shown = ask(&test, json!({"typed": "epic 1", "drafts": drafts}));
     let answers = json!({"Draft 1": "Yes", "Draft 2": "Yes"});
-    let saved = ask(
-        json!({"typed": "epic 1", "drafts": drafts, "hash": shown["hash"],
-        "answers": answers}),
-    );
+    let request = json!({"typed": "epic 1", "drafts": drafts, "hash": shown["hash"],
+        "answers": answers});
+    let saved = ask(&test, request);
     let which = question(&saved, "Start");
     assert_eq!(which["choices"], json!(["1", "None for now"]));
     let reasons = which["reasons"].as_str().unwrap();
@@ -1791,7 +1805,8 @@ fn asks_which_story_to_start_after_an_epic_is_broken_up() {
         "{reasons}"
     );
 
-    let none = ask(json!({"typed": "epic 1", "answers": {"Start": "None for now"}}));
+    let start = |answer: &str| json!({"typed": "epic 1", "answers": {"Start": answer}});
+    let none = ask(&test, start("None for now"));
     assert_eq!(
         (none["done"].clone(), none["saved"].clone()),
         (
@@ -1799,7 +1814,56 @@ fn asks_which_story_to_start_after_an_epic_is_broken_up() {
             json!("Nothing was started. /cad-next 1 starts the first one.")
         )
     );
-    let second = ask(json!({"typed": "epic 1", "answers": {"Start": "2"}}));
-    assert_eq!(second["saved"], "Planning item 2.");
-    assert_eq!(starts(&second), ["cad-planner"]);
+    assert_eq!(cleared(&test), None);
+    // another open story's number works too
+    let second = ask(&test, start("2"));
+    assert_eq!(
+        (second["done"].clone(), starts(&second)),
+        (json!(true), vec![])
+    );
+    assert_eq!(cleared(&test).as_deref(), Some("/cadence:cad-next 2"));
+
+    // refined stories are saved
+    let item = json!({"title": "Sign in", "type": "story", "epic": 1});
+    test.put(&project, database::add_item, json!({"item": item}));
+    let draft = json!([drafted("item 3", "Sign in")]);
+    let shown = ask(&test, json!({"typed": "3", "drafts": draft}));
+    ask(
+        &test,
+        json!({"typed": "3", "drafts": draft, "hash": shown["hash"],
+        "answers": {"Draft 1": "Yes"}}),
+    );
+    assert_eq!(cleared(&test).as_deref(), Some("/cadence:cad-next 3"));
+
+    // the tasks are saved
+    planned(&test, &["Write the file"]);
+    assert_eq!(ask(&test, json!({"typed": "1"}))["done"], true);
+    assert_eq!(cleared(&test).as_deref(), Some("/cadence:cad-next 1"));
+
+    // without the variable the run goes on
+    test.clear_point = None;
+    let other = ask(&test, json!({"typed": "2", "isFirst": true}));
+    assert_eq!(starts(&other), ["cad-planner"]);
+    let building = ask(&test, json!({"typed": "1", "isFirst": true}));
+    assert_eq!(starts(&building), ["cad-executor"]);
+    commit(&project, "export.txt");
+    hand_in(&test, "cad-executor", json!({"task": 1}));
+    hand_in(&test, "cad-executor", json!({"suite": "passed"}));
+    look_passes(&test);
+    assert!(!file.exists());
+
+    // the end of an item, with another one started
+    test.clear_point = Some(file.clone());
+    ask(&test, json!({"typed": "1"}));
+    assert_eq!(cleared(&test).as_deref(), Some("/cadence:cad-backlog"));
+
+    // and with none
+    let mut alone = Test::new();
+    let project = ready(&alone, &["Write CSV"]);
+    let inner = inside(&project, "tests");
+    build(&alone, &project, &inner);
+    look_passes(&alone);
+    alone.clear_point = Some(alone.base.join("clear.json"));
+    ask(&alone, json!({"typed": "1"}));
+    assert_eq!(cleared(&alone).as_deref(), Some("/cadence:cad-next"));
 }

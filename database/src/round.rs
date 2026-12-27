@@ -152,6 +152,8 @@ pub struct Outside<'a> {
     pub sessions: &'a dyn Fn() -> Option<Vec<Value>>,
     /// The ID of the session Claude runs this in, when it does.
     pub session: Option<String>,
+    /// The file Headroom reads a safe point from, while its auto-clear is on.
+    pub clear_point: Option<PathBuf>,
 }
 
 /// The database, as this project sees it.

@@ -65,6 +65,9 @@ fn answer(command: &str, call: &str) -> Value {
             serde_json::from_slice(&run.ok()??.stdout).ok()
         },
         session: env::var("CLAUDE_CODE_SESSION_ID").ok(),
+        clear_point: env::var_os("HEADROOM_CLEAR_POINT")
+            .map(PathBuf::from)
+            .filter(|file| file.is_absolute()),
         route: &|project, role| {
             let args = ["resolve", "--role", role];
             setup::run_script(project, "route.mjs", &args, None, setup::LOOKUP)
