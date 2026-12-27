@@ -222,7 +222,9 @@ with the same `what`. A suite that can't be finished is one failing test. Run it
 is left to do. When the order says not to write tests, write none.
 
 When you can't go on, report `stuck`: `what`, `would` and `downside` for that one
-thing, with `task` or `fix`, its number, when it's about one. Then stop.
+thing, with `task` or `fix`, its number, when it's about one. `would` is what you do
+when the user takes it, so it has to be something you can do yourself. Uncommitted
+changes that aren't yours are about no task and no fix. Then stop.
 </items>
 
 <limits>

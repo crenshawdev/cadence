@@ -1859,6 +1859,17 @@ fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
         true
     );
     assert!(!is_merging());
+    // whatever the builder names while it's at that, what isn't its own can't be left
+    let stuck = json!({"what": "export.txt has your line.", "would": "Commit it.",
+        "downside": "It goes in with the item.", "task": 1});
+    hand_in(&test, "cad-executor", json!({"stuck": stuck}));
+    let shown = ask(json!({"typed": "1"}));
+    assert_eq!(
+        question(&shown, "Left 1")["choices"],
+        json!(["Commit it.", "Stop here"])
+    );
+    let answers = json!({"Left 1": "Commit it."});
+    ask(json!({"typed": "1", "hash": shown["hash"], "answers": answers}));
     git(&project, &["commit", "-q", "-a", "-m", "left"]);
     hand_in(&test, "cad-executor", json!({"committed": true}));
 

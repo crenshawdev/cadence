@@ -376,8 +376,10 @@ fn settle_stuck(
     };
     let repos: Vec<String> = state.branches.keys().cloned().collect();
     let is_merging = !branch::merging(&here.project_folder(&asked.looked), &repos).is_empty();
-    // a clash can't be left, and neither can changes that aren't the builder's
-    let other = if !is_merging && (stuck.task.is_some() || stuck.fix.is_some()) {
+    // a clash can't be left, and neither can changes that aren't the builder's, which is what it's
+    // stuck on while it commits what a cut-off build left
+    let is_one_thing = stuck.task.is_some() || stuck.fix.is_some();
+    let other = if !is_merging && !state.is_committing && is_one_thing {
         LEAVE_IT
     } else {
         STOP_HERE
