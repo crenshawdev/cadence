@@ -176,9 +176,9 @@ pub fn merge_back(
         if let Err(words) = done {
             // there's nothing to abort when git refused before it began
             let _ = git_says(&folder, &["merge", "--abort"]);
-            git_switch(&folder, &[name])?;
+            switch_back(&folder, name)?;
             for (folder, back, before) in merged {
-                git_switch(&folder, &[name])?;
+                switch_back(&folder, name)?;
                 let back = format!("refs/heads/{back}");
                 git_says(&folder, &["update-ref", &back, &before])?;
             }
@@ -187,6 +187,15 @@ pub fn merge_back(
         merged.push((folder, back, before));
     }
     Ok(())
+}
+
+/// Switch back while undoing. A hook can fail a switch that has happened, so where you end up counts.
+fn switch_back(folder: &Path, name: &str) -> Result<(), String> {
+    let said = git_switch(folder, &[name]);
+    if current(folder) == name {
+        return Ok(());
+    }
+    said.map(drop)
 }
 
 /// Delete the item's branch once it's merged, which git only does when it is.
@@ -335,29 +344,24 @@ fn make_item_branch(here: &Here, project: &Path, item: &Value, round: &mut Round
     let target = target.map_or_else(|| current(project), str::to_owned);
     let name = item_branch(item);
     check_clean(project, &repos, NOT_SWITCHED)?;
-    let refused = |said: String| git_refused(&format!("make {name}"), &said);
     let mut branches = BTreeMap::new();
+    let mut tried = Vec::new();
     for repo in &repos {
         let folder = project.join(repo);
-        let now = current(&folder);
-        // one inside the project without a branch of that name keeps the one it's on, unless that's released
-        let is_own = !repo.is_empty() && !project::has_branch(&folder, &target);
-        let back = if is_own && !now.is_empty() && !project::RELEASED.contains(&now.as_str()) {
-            now.clone()
-        } else {
-            if is_own {
-                let made = project::git(&folder, &["branch", &target]);
-                if made.is_none_or(|run| !run.status.success()) {
-                    return Err(refused(format!("{repo} has no branch {target}")).into());
-                }
+        let before = Before::of(&folder, [&target, &name]);
+        let back = branch_off(&folder, repo, &target, &name);
+        tried.push((folder, before));
+        match back {
+            Ok(back) => branches.insert(repo.clone(), back),
+            // all of them or none, so the next pick just tries again
+            Err(said) => {
+                tried
+                    .iter()
+                    .rev()
+                    .for_each(|(folder, before)| before.put_back(folder));
+                return Err(git_refused(&format!("make {name}"), &said).into());
             }
-            target.clone()
         };
-        if now != back {
-            git_switch(&folder, &[&back]).map_err(refused)?;
-        }
-        git_switch(&folder, &["--no-track", "-c", &name]).map_err(refused)?;
-        branches.insert(repo.clone(), back);
     }
     let new = untracked(project, &repos);
     here.settle(&item["id"].to_string(), |_, _, state| {
@@ -367,6 +371,63 @@ fn make_item_branch(here: &Here, project: &Path, item: &Value, round: &mut Round
     })?;
     round.saved.push(format!("Made {name} and switched to it"));
     Ok(())
+}
+
+/// Make the item's branch in one repository, and give the branch it came off.
+fn branch_off(folder: &Path, repo: &str, target: &str, name: &str) -> Result<String, String> {
+    let now = current(folder);
+    // one inside the project without a branch of that name keeps the one it's on, unless that's released
+    let is_own = !repo.is_empty() && !project::has_branch(folder, target);
+    let back = if is_own && !now.is_empty() && !project::RELEASED.contains(&now.as_str()) {
+        now.clone()
+    } else {
+        if is_own {
+            let made = project::git(folder, &["branch", target]);
+            if made.is_none_or(|run| !run.status.success()) {
+                return Err(format!("{repo} has no branch {target}"));
+            }
+        }
+        target.to_owned()
+    };
+    if now != back {
+        git_switch(folder, &[&back])?;
+    }
+    git_switch(folder, &["--no-track", "-c", name])?;
+    Ok(back)
+}
+
+/// How a repository stood before its branch was made.
+struct Before {
+    /// What switches back to where it was.
+    at: Vec<String>,
+    /// The branches it didn't have yet.
+    missing: Vec<String>,
+}
+
+impl Before {
+    fn of(folder: &Path, names: [&str; 2]) -> Self {
+        let at = match current(folder) {
+            on if on.is_empty() => {
+                vec!["--detach".to_owned(), said(folder, &["rev-parse", "HEAD"])]
+            }
+            on => vec![on],
+        };
+        let missing = names
+            .into_iter()
+            .filter(|name| !project::has_local_branch(folder, name))
+            .map(str::to_owned)
+            .collect();
+        Self { at, missing }
+    }
+
+    /// Git may refuse here too: a hook that fails still switches, and a branch that was never made is gone already.
+    fn put_back(&self, folder: &Path) {
+        let at: Vec<&str> = self.at.iter().map(String::as_str).collect();
+        let _ = git_switch(folder, &at);
+        for name in &self.missing {
+            let _ = git_says(folder, &["branch", "-q", "-D", name]);
+        }
+    }
 }
 
 /// Get onto the epic's branch before anyone reads its code. False means there's a question first.

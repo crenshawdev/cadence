@@ -1512,6 +1512,26 @@ fn builds_an_item_on_its_own_branch_and_goes_on_at_the_first_task_that_is_not_do
     assert_eq!(current(&project), "v7");
 
     git(&project, &["checkout", "-q", "notes.txt"]);
+    // a refusal in one repository leaves them all as they were, so the next pick just tries again
+    let as_before = || {
+        for (folder, branch) in [(&project, "v7"), (&inner, "side")] {
+            assert_eq!(current(folder), branch);
+            assert_eq!(git(folder, &["branch", "--list", "cadence/1"]), "");
+        }
+    };
+    let refused = || {
+        let pick = json!({"typed": "1", "isFirst": true});
+        let why = no_pick(&test, "panel", pick);
+        assert!(why.starts_with("Cadence couldn't make cadence/1."), "{why}");
+        as_before();
+    };
+    git(&inner, &["branch", "cadence"]);
+    refused();
+    git(&inner, &["branch", "-d", "cadence"]);
+    // this one fails after git has made the branch and switched to it
+    let hook = refusing_hook(&inner, "post-checkout");
+    refused();
+    fs::remove_file(hook).unwrap();
     let building = next_call(&test, "panel", json!({"typed": "1", "isFirst": true}));
     assert_eq!(starts(&building), ["cad-executor"]);
     assert_eq!(
@@ -1799,6 +1819,18 @@ fn merges_an_item_when_nothing_is_wrong() {
         saved.contains("Item 1 isn't merged") && saved.contains("no merging today"),
         "{saved}"
     );
+    assert_eq!(
+        (current(&project), current(&inner)),
+        ("cadence/1".to_owned(), "cadence/1".to_owned())
+    );
+    assert_eq!(git(&inner, &["rev-parse", "side"]), before);
+
+    fs::remove_file(hook).unwrap();
+    // and one that fails on the way to the branch, after the repository inside was merged
+    let hook = refusing_hook(&project, "post-checkout");
+    let refused = ask(json!({"typed": "1", "isFirst": true}));
+    let saved = refused["saved"].as_str().unwrap();
+    assert!(saved.contains("Item 1 isn't merged"), "{saved}");
     assert_eq!(
         (current(&project), current(&inner)),
         ("cadence/1".to_owned(), "cadence/1".to_owned())
