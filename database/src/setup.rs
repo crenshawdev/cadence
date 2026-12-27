@@ -22,8 +22,11 @@ const HOSTS: [(&str, &str); 4] = [
     ("None", "none"),
 ];
 
-const TIERS: [&str; 3] = ["flagship", "balanced", "cheap"];
+pub const TIERS: [&str; 3] = ["flagship", "balanced", "cheap"];
 pub const LOOKUP: Duration = Duration::from_secs(30);
+
+/// Longer than this and Claude's ten minutes for the whole command run out.
+const REVIEW: Duration = Duration::from_secs(570);
 
 /// Run one of the plugin's scripts and read the JSON it prints.
 pub fn run_script(
@@ -49,19 +52,23 @@ pub fn run_script(
     }
 }
 
-/// Ask review-provider.mjs one thing about every reviewer at once.
-pub fn ask_providers(folder: &Path, settings: &Path, call: &str) -> Lookups {
+/// One call of review-provider.mjs, with the key file the settings file names.
+pub fn provider(folder: &Path, settings: &Path, args: &[&str], input: Option<&str>) -> Value {
     let settings = read_settings(settings).unwrap_or_default();
     let key_file = settings["review"]["key_file"]
         .as_str()
         .filter(|file| !file.is_empty());
-    let ask = |name: &str| {
-        let mut args = vec![call, "--provider", name];
-        if let Some(file) = key_file {
-            args.extend(["--key-file", file]);
-        }
-        run_script(folder, "review-provider.mjs", &args, None, LOOKUP)
-    };
+    let mut args = args.to_vec();
+    if let Some(file) = key_file {
+        args.extend(["--key-file", file]);
+    }
+    let limit = if input.is_some() { REVIEW } else { LOOKUP };
+    run_script(folder, "review-provider.mjs", &args, input, limit)
+}
+
+/// Ask review-provider.mjs one thing about every reviewer at once.
+pub fn ask_providers(folder: &Path, settings: &Path, call: &str) -> Lookups {
+    let ask = |name: &str| provider(folder, settings, &[call, "--provider", name], None);
     thread::scope(|scope| {
         let asked = REVIEWERS.map(|name| (name, scope.spawn(move || ask(name))));
         asked
@@ -84,7 +91,8 @@ fn read_settings(file: &Path) -> Result<Value, String> {
     }
 }
 
-fn why_missing(lookup: &Value) -> String {
+/// Why a reviewer gave nothing back, in a few words.
+pub fn why_missing(lookup: &Value) -> String {
     let detail = &lookup["detail"];
     let status = &detail["status"];
     let body = detail["body"].as_str().unwrap_or_default();

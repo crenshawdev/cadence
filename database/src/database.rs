@@ -401,6 +401,8 @@ pub struct Unsettled {
     pub look: Look,
     /// What you left as it is, which the agents take as settled.
     pub kept: Vec<String>,
+    /// Lines for you that came up while nobody could show them.
+    pub notes: Vec<String>,
 }
 
 /// One look at a piece of work, and how many there were before it.

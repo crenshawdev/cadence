@@ -143,6 +143,8 @@ pub struct Outside<'a> {
     pub reviewers: &'a dyn Fn(&str) -> Lookups,
     /// What route.mjs says about a role's agent, in the project's folder.
     pub route: &'a dyn Fn(&Path, &str) -> Value,
+    /// What review-provider.mjs finds: its arguments, and the work on its input.
+    pub review: &'a (dyn Fn(&Path, &[&str], &str) -> Value + Sync),
 }
 
 /// The database, as this project sees it.
@@ -1026,12 +1028,12 @@ fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
     let missing = round.setup.missing;
     let saved: Vec<String> = round.setup.saved.into_iter().chain(round.saved).collect();
     out.insert("ok".into(), true.into());
+    out.insert("saved".into(), saved.join("\n").into());
     // an agent gets its order and no more
     if call == "agent" {
         return Value::Object(out);
     }
     out.insert("missing".into(), missing.clone().into());
-    out.insert("saved".into(), saved.join("\n").into());
     if round.is_done {
         out.insert("done".into(), true.into());
     }

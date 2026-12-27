@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     database::{Choice, Plan, Unsettled, unsettled},
     edit::{ITEM_TEXTS, texts_of},
-    review::{self, PLANNER, check_choice, is_empty, read_result, refuse},
+    review::{self, OUTSIDE, PLANNER, check_choice, is_empty, read_result, refuse},
     round::{Asked, Here, Outcome, Refusal, Round, its_epic, open_one, rows},
 };
 /// The one command an agent is given. It gets the order with it and hands in with it.
@@ -30,6 +30,10 @@ pub fn start(
     let folder = here.project_folder(looked);
     let mut agents = Vec::new();
     for role in roles {
+        if *role == OUTSIDE {
+            round.told.insert("run".into(), command(role, id).into());
+            continue;
+        }
         let route = (here.outside.route)(&folder, role);
         let Some(kind) = route["agent_type"].as_str() else {
             let detail = route["detail"]
@@ -66,6 +70,11 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
         return Err(Refusal::new("not-waiting", detail, "stop here").into());
     }
     let mut round = Round::done();
+    if role == OUTSIDE {
+        review_outside(here, &asked.looked, item, state)?;
+        round.saved.push("Saved.".to_owned());
+        return Ok(round);
+    }
     match result {
         None => {
             if let Value::Object(mut order) = order(&asked.looked, item, role, state) {
@@ -138,6 +147,48 @@ fn order(looked: &Value, item: &Value, role: &str, state: Unsettled) -> Value {
         order["asked_for"] = json!(plan.asked_for);
     }
     order
+}
+
+/// Ask the outside models about the work. They see the brief, the item and the work, and nothing else.
+fn review_outside(here: &Here, looked: &Value, item: &Value, state: Unsettled) -> Outcome<()> {
+    let brief = include_str!("../../cadence-core/references/reviewer-brief.md");
+    let instruction = format!("{brief}\n## The item\n\n{}", item_text(item));
+    let plan = state.plan.ok_or("there's no plan to review")?;
+    let (found, missed) =
+        review::ask_outside(here, looked, "plan", &instruction, &plan_text(&plan));
+    let id = item["id"].to_string();
+    here.settle(&id, |_, _, state| {
+        state.look.found.extend(found);
+        state.look.handed_in.push(OUTSIDE.to_owned());
+        state.notes.extend(missed);
+        state.started.retain(|started| started != OUTSIDE);
+        Ok(())
+    })
+}
+
+/// The item as an outside model reads it.
+fn item_text(item: &Value) -> String {
+    let text = |field: &str| item[field].as_str().unwrap_or_default();
+    let criteria: String = rows(item, "acceptance_criteria")
+        .iter()
+        .map(|one| format!("\n- {}", one["text"].as_str().unwrap_or_default()))
+        .collect();
+    let (title, description) = (text("title"), text("description"));
+    format!("{title}\n\n{description}\n\nAcceptance criteria:{criteria}")
+}
+
+fn plan_text(plan: &Plan) -> String {
+    let tasks = (1..).zip(&plan.tasks);
+    let tasks = tasks.map(|(number, task)| format!("Task {number}:\n{task}"));
+    let choices = plan.choices.iter().map(|choice| {
+        let answer = choice.ruling.as_ref().or(choice.pick.as_ref());
+        let answer = answer.map_or("not answered yet", String::as_str);
+        format!(
+            "Choice in task {}: {} {answer}",
+            choice.task, choice.question
+        )
+    });
+    tasks.chain(choices).collect::<Vec<_>>().join("\n\n")
 }
 
 /// What the planner hands in: a plan, or why the story is too big for one.

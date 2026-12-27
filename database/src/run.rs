@@ -50,7 +50,14 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
             round.told.insert("waiting".into(), state.started.into());
             return Ok(None);
         }
-        match step(item, state) {
+        if !state.notes.is_empty() {
+            round.saved.extend(state.notes.clone());
+            here.settle(id, |_, _, state| {
+                state.notes.clear();
+                Ok(())
+            })?;
+        }
+        match step(item, &looked["settings"], state) {
             Step::Split(why) => return Ok(Some(why)),
             Step::Plan(is_new) => {
                 let what = if is_new {
@@ -87,7 +94,7 @@ pub fn go(here: &Here, asked: &Asked, id: &str, round: &mut Round) -> Outcome<Op
     }
 }
 
-fn step(item: &Value, state: Unsettled) -> Step {
+fn step(item: &Value, settings: &Value, state: Unsettled) -> Step {
     if !rows(item, "tasks").is_empty() {
         return Step::Build;
     }
@@ -101,7 +108,7 @@ fn step(item: &Value, state: Unsettled) -> Step {
         return Step::Plan(false);
     }
     if !plan.is_checked {
-        let roles = review::waiting(&state.look);
+        let roles = review::waiting(&state.look, settings);
         if roles.is_empty() {
             return Step::Conclude;
         }

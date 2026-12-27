@@ -1,25 +1,45 @@
 //! Looking at a piece of work: who looks, proving what they find wrong, and what holds up.
 
+use std::thread;
+
 use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     database::{Choice, Finding, Look, Thing},
     list::one_line,
-    round::Refusal,
+    round::{Here, Refusal},
+    setup::{self, TIERS},
 };
 
 pub const PLANNER: &str = "cad-planner";
 pub const CHECKER: &str = "cad-plan-checker";
 pub const REVIEWER: &str = "cad-reviewer";
+/// Not an agent but a command, which asks every outside model.
+pub const OUTSIDE: &str = "outside";
 
-/// The first look is the checker and the reviewer, and the later ones the checker alone.
-fn lookers(look: &Look) -> &'static [&'static str] {
-    if look.count == 0 {
-        &[CHECKER, REVIEWER]
-    } else {
-        &[CHECKER]
+/// The outside models this project has saved to review.
+pub fn outside_names(settings: &Value) -> Vec<&str> {
+    let saved = settings["review.reviewers"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    saved
+        .filter_map(Value::as_str)
+        .filter(|&name| name != "claude-subagent")
+        .collect()
+}
+
+/// The first look is the checker, the reviewer and the outside models, and the later ones the checker alone.
+fn lookers(look: &Look, settings: &Value) -> Vec<&'static str> {
+    if look.count > 0 {
+        return vec![CHECKER];
     }
+    let mut lookers = vec![CHECKER, REVIEWER];
+    if !outside_names(settings).is_empty() {
+        lookers.push(OUTSIDE);
+    }
+    lookers
 }
 
 fn has_handed_in(look: &Look, role: &str) -> bool {
@@ -27,12 +47,9 @@ fn has_handed_in(look: &Look, role: &str) -> bool {
 }
 
 /// Who has to hand in before this look is done. Findings get someone who tries to prove them wrong.
-pub fn waiting(look: &Look) -> Vec<&'static str> {
-    let missing: Vec<&str> = lookers(look)
-        .iter()
-        .copied()
-        .filter(|role| !has_handed_in(look, role))
-        .collect();
+pub fn waiting(look: &Look, settings: &Value) -> Vec<&'static str> {
+    let mut missing = lookers(look, settings);
+    missing.retain(|role| !has_handed_in(look, role));
     if missing.is_empty() && !look.found.is_empty() && !look.is_judged {
         vec![REVIEWER]
     } else {
@@ -143,6 +160,70 @@ struct Verdict {
     would: String,
     #[serde(default)]
     downside: String,
+}
+
+/// Send the work to every outside model at once. What they found goes beside Claude's, and each one
+/// that gave nothing is named. `trigger` is the kind of review route.mjs knows: plan or diff.
+pub fn ask_outside(
+    here: &Here,
+    looked: &Value,
+    trigger: &str,
+    instruction: &str,
+    artifact: &str,
+) -> (Vec<Finding>, Vec<String>) {
+    let folder = here.project_folder(looked);
+    let settings = &looked["settings"];
+    let route = (here.outside.route)(&folder, REVIEWER);
+    let tier = route["reviewer_tiers"][trigger].as_str();
+    let effort = route["reviewer_efforts"][trigger].as_str();
+    let work = json!({"instruction": instruction, "artifact": artifact}).to_string();
+    let review = here.outside.review;
+    let ask = |name: &str| {
+        let saved = |tier: &str| settings[format!("review.providers.{name}.tiers.{tier}")].as_str();
+        let model = tier
+            .and_then(saved)
+            .or_else(|| TIERS.into_iter().find_map(saved));
+        let Some(model) = model else {
+            return json!({"ok": false, "detail": "no model is saved for it"});
+        };
+        let mut args = vec!["review", "--provider", name, "--model", model];
+        if let Some(effort) = effort {
+            args.extend(["--effort", effort]);
+        }
+        review(&folder, &args, &work)
+    };
+    let answers: Vec<(&str, Value)> = thread::scope(|scope| {
+        let asked: Vec<_> = outside_names(settings)
+            .into_iter()
+            .map(|name| (name, scope.spawn(move || ask(name))))
+            .collect();
+        asked
+            .into_iter()
+            .map(|(name, answer)| (name, answer.join().expect("a review doesn't panic")))
+            .collect()
+    });
+    let mut found = Vec::new();
+    let mut missed = Vec::new();
+    for (name, answer) in answers {
+        let Some(findings) = answer["findings"]
+            .as_array()
+            .filter(|_| answer["ok"] == true)
+        else {
+            let why = setup::why_missing(&answer);
+            missed.push(format!("{name} can't review: {why}"));
+            continue;
+        };
+        found.extend(findings.iter().map(|finding| {
+            let text = |field: &str| finding[field].as_str().unwrap_or_default().to_owned();
+            Finding {
+                place: format!("{}:{}", text("file"), finding["line"]),
+                what: text("claim"),
+                fails: text("failure_scenario"),
+                ..Finding::default()
+            }
+        }));
+    }
+    (found, missed)
 }
 
 /// Take what one of the lookers hands in. `tasks` is how many the plan has.

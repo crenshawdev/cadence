@@ -24,6 +24,8 @@ struct Test {
     reviewers: fn(&str) -> Lookups,
     /// What route.mjs says about an agent.
     route: fn(&Path, &str) -> Value,
+    /// What an outside model finds.
+    review: fn(&Path, &[&str], &str) -> Value,
 }
 
 impl Test {
@@ -41,6 +43,7 @@ impl Test {
             who: |_| None,
             reviewers: no_keys,
             route: routed,
+            review: unreviewed,
         }
     }
 
@@ -66,6 +69,7 @@ impl Test {
             settings: &self.base.join("config.json"),
             reviewers: &self.reviewers,
             route: &self.route,
+            review: &self.review,
         };
         round::answer(&outside, command, call, input.as_bytes())
     }
@@ -127,7 +131,34 @@ impl Drop for Test {
 
 /// Every role has an agent, on the session's model.
 fn routed(_: &Path, role: &str) -> Value {
-    json!({"ok": true, "agent_type": format!("cadence:{role}"), "model": null})
+    json!({"ok": true, "agent_type": format!("cadence:{role}"), "model": null,
+        "reviewer_tiers": {"plan": "balanced", "diff": "flagship"},
+        "reviewer_efforts": {"plan": "high", "diff": "high"}})
+}
+
+/// No outside model is there to be asked.
+fn unreviewed(_: &Path, args: &[&str], _: &str) -> Value {
+    panic!("no outside review was expected: {args:?}")
+}
+
+/// OpenAI reads the plan and finds one thing, and Gemini's key is refused.
+fn one_reviews(_: &Path, args: &[&str], work: &str) -> Value {
+    assert!(
+        work.contains("Write CSV") && work.contains("Write the file"),
+        "{work}"
+    );
+    match args[2] {
+        "openai" => {
+            assert_eq!(args[3..], ["--model", "mid-1", "--effort", "high"]);
+            json!({"ok": true, "findings": [{"file": "plan", "line": 1, "severity": "low",
+                "claim": "No header.", "failure_scenario": "The columns have no names."}]})
+        }
+        _ => {
+            // it has no model of the kind a plan review takes, so it gets the one it has
+            assert_eq!(args[4], "g-1");
+            failed("http", json!({"status": 401, "body": "bad key"}))
+        }
+    }
 }
 
 fn every_reviewer(answer: impl Fn(&str) -> Value) -> Lookups {
@@ -1263,8 +1294,17 @@ fn finding(what: &str) -> Value {
 
 #[test]
 fn fixes_what_holds_up_in_the_plan_before_you_see_the_choices() {
-    let test = Test::new();
+    let mut test = Test::new();
+    test.review = one_reviews;
     ready(&test, &["Write CSV"]);
+    let settings = json!({"review.reviewers": ["claude-subagent", "openai", "gemini"],
+        "review.providers.openai.tiers.balanced": "mid-1",
+        "review.providers.gemini.tiers.cheap": "g-1"});
+    test.put(
+        &test.project(),
+        database::save_settings,
+        json!({"settings": settings}),
+    );
     let ask = || next_call(&test, "panel", json!({"typed": "1"}));
     next_call(&test, "panel", json!({"typed": "1", "isFirst": true}));
     hand_in(
@@ -1273,17 +1313,31 @@ fn fixes_what_holds_up_in_the_plan_before_you_see_the_choices() {
         json!({"tasks": ["Write the file"], "choices": []}),
     );
 
-    assert_eq!(starts(&ask()), ["cad-plan-checker", "cad-reviewer"]);
+    let looking = ask();
+    assert_eq!(starts(&looking), ["cad-plan-checker", "cad-reviewer"]);
+    let outside = looking["run"].as_str().unwrap();
+    assert!(
+        outside.contains(r#"{"role":"outside","typed":"1"}"#),
+        "{outside}"
+    );
     let header = choice("A header row?", "Yes", "No", 1);
     hand_in(
         &test,
         "cad-plan-checker",
         json!({"wrong": [], "choices": [header]}),
     );
-    let found = json!({"findings": [finding("No rows."), finding("No header.")]});
-    hand_in(&test, "cad-reviewer", found);
+    hand_in(
+        &test,
+        "cad-reviewer",
+        json!({"findings": [finding("No rows.")]}),
+    );
+    next_call(&test, "agent", json!({"typed": "1", "role": "outside"}));
 
     let judging = ask();
+    assert_eq!(
+        judging["saved"],
+        "gemini can't review: the key was refused\nTrying to prove 2 findings wrong."
+    );
     assert_eq!(starts(&judging), ["cad-reviewer"]);
     let order = order_of(&test, "cad-reviewer");
     assert_eq!(order["findings"][1]["what"], "No header.");

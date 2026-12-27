@@ -52,6 +52,7 @@ fn answer(command: &str, call: &str) -> Value {
         who: &project::who,
         settings: &settings,
         reviewers: &|call| setup::ask_providers(&folder, &settings, call),
+        review: &|project, args, work| setup::provider(project, &settings, args, Some(work)),
         route: &|project, role| {
             let args = ["resolve", "--role", role];
             setup::run_script(project, "route.mjs", &args, None, setup::LOOKUP)
