@@ -38,8 +38,9 @@ read code, call anything or ask anything: every line word for word, each on its 
 folded into a sentence of yours. Add nothing to the program's text, here or below. Then:
 
 - When `typed` came back, send that as `typed` from then on.
-- When `done` came back, show `text` too when there is one, and stop. It's saved, and another
-  call could save it a second time.
+- When `done` came back, the run is over and the lines in `saved` are its report. Show every
+  one of them word for word, with no summary of yours in their place or beside them, and `text`
+  too when there is one. Then stop. It's saved, and another call could save it a second time.
 - When `write` came back for an edit, write the new text yourself: `write.words` is what the user wants,
   and `write.now` holds the texts as they are. Change only what they asked for. Call again with
   `"text": {"title": "..."}` beside `typed` and `answers`, holding only the fields you
