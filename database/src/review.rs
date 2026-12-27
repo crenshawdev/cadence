@@ -6,7 +6,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    database::{Choice, Finding, Look, Looked, Thing, Unsettled},
+    database::{Choice, Finding, Look, Looked, Plan, Thing, Unsettled},
     edit::go_through,
     list::one_line,
     round::{Asked, Here, Question, Refusal, Round, rows},
@@ -97,7 +97,7 @@ pub fn is_empty(text: &str) -> bool {
 }
 
 /// A choice is answered by picking, so its texts have to come back exactly: one line each, no two alike.
-pub fn check_choice(choice: &mut Choice, tasks: usize) -> Result<(), Refusal> {
+fn check_choice(choice: &mut Choice, tasks: usize) -> Result<(), Refusal> {
     choice.ruling = None;
     choice.is_finding = false;
     for text in choice.pick.iter_mut().chain(&mut choice.others) {
@@ -128,6 +128,25 @@ pub fn check_choice(choice: &mut Choice, tasks: usize) -> Result<(), Refusal> {
     }
     if is_empty(&choice.why) || is_empty(&choice.downside) {
         return why_not("needs why and the downside of the pick");
+    }
+    Ok(())
+}
+
+/// A ruling finds its choice by the question, so no two share one. `there` are the ones the plan has already.
+pub fn check_choices(
+    choices: &mut [Choice],
+    tasks: usize,
+    there: &[Choice],
+) -> Result<(), Refusal> {
+    for at in 0..choices.len() {
+        check_choice(&mut choices[at], tasks)?;
+        let question = &choices[at].question;
+        let mut others = there.iter().chain(&choices[..at]);
+        if others.any(|one| one.question == *question) {
+            return Err(refuse(format!(
+                "\"{question}\" is already the question of a choice, so each one takes its own"
+            )));
+        }
     }
     Ok(())
 }
@@ -305,16 +324,21 @@ pub fn ask_outside(
     (found, missed)
 }
 
-/// Take what one of the lookers hands in. `tasks` is how many the plan has.
-pub fn take(look: &mut Look, role: &str, result: Value, tasks: usize) -> Result<(), Refusal> {
+/// Take what one of the lookers hands in. `plan` is the one looked at, when it's a plan.
+pub fn take(
+    look: &mut Look,
+    role: &str,
+    result: Value,
+    plan: Option<&Plan>,
+) -> Result<(), Refusal> {
     if is_judging(look, role) {
         judge(look, read_result(result)?)?;
     } else if role == CHECKER {
         let mut checked: Checked = read_result(result)?;
         checked.wrong.iter().try_for_each(check_thing)?;
-        for choice in &mut checked.choices {
-            check_choice(choice, tasks)?;
-        }
+        let (tasks, there) =
+            plan.map_or((0, &[][..]), |plan| (plan.tasks.len(), &plan.choices[..]));
+        check_choices(&mut checked.choices, tasks, there)?;
         look.wrong = checked.wrong;
         look.added = checked.choices;
         look.handed_in.push(role.to_owned());

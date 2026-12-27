@@ -10,7 +10,7 @@ use crate::{
     database::{self, Choice, Plan, Stuck, Thing, Unsettled, unsettled},
     edit::{ITEM_TEXTS, texts_of},
     review::{
-        self, BUILDER, OUTSIDE, PLANNER, VERIFIER, check_choice, is_empty, read_result, refuse,
+        self, BUILDER, OUTSIDE, PLANNER, VERIFIER, check_choices, is_empty, read_result, refuse,
     },
     round::{Asked, Here, Outcome, Refusal, Round, its_epic, open_one, rows},
 };
@@ -99,8 +99,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
                     state.seen = review::check(&mut state.look, result, &mut criteria)?;
                     database::save_criteria(transaction, &item["id"], &criteria)?;
                 } else {
-                    let tasks = state.plan.as_ref().map_or(0, |plan| plan.tasks.len());
-                    review::take(&mut state.look, role, result, tasks)?;
+                    review::take(&mut state.look, role, result, state.plan.as_ref())?;
                 }
                 state.started.retain(|started| started != role);
                 Ok(())
@@ -533,10 +532,7 @@ fn read_plan(result: Value, is_whole: bool) -> Result<Planned, Refusal> {
             "a plan has at least one task, and each task has its text",
         ));
     }
-    let tasks = planned.tasks.len();
-    for choice in &mut planned.choices {
-        check_choice(choice, tasks)?;
-    }
+    check_choices(&mut planned.choices, planned.tasks.len(), &[])?;
     Ok(planned)
 }
 

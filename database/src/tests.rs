@@ -1277,6 +1277,11 @@ fn plans_an_item_and_saves_its_tasks_once_every_choice_is_ruled_on() {
     assert_eq!(order["other_items"], json!(["Pick columns"]));
     let separator = choice("Which separator?", "A comma", "A tab", 1);
     let header = choice("A header row?", "Yes", "No", 2);
+    // a ruling finds its choice by the question
+    let twice = json!({"tasks": ["Write the file", "Add the button"],
+        "choices": [separator, choice("Which separator?", "A space", "A colon", 2)]});
+    let why = refusal(&test, "cad-planner", twice);
+    assert!(why.starts_with("\"Which separator?\" is already"), "{why}");
     let plan = json!({"tasks": ["Write the file", "Add the button"],
         "choices": [separator, header]});
     hand_in(&test, "cad-planner", plan);
@@ -1299,7 +1304,17 @@ fn plans_an_item_and_saves_its_tasks_once_every_choice_is_ruled_on() {
     let plan = json!({"tasks": ["Write the file", "Add the button and a tick box"],
         "choices": [separator, header, quotes]});
     hand_in(&test, "cad-planner", plan);
-    quiet_recheck(&test);
+    assert_eq!(starts(&ask(json!({"typed": "1"}))), ["cad-plan-checker"]);
+    // and that goes for one the plan checker adds to what's there
+    let header_again = choice("A header row?", "No", "Yes", 1);
+    let added = json!({"wrong": [], "choices": [header_again]});
+    let why = refusal(&test, "cad-plan-checker", added);
+    assert!(why.starts_with("\"A header row?\" is already"), "{why}");
+    hand_in(
+        &test,
+        "cad-plan-checker",
+        json!({"wrong": [], "choices": []}),
+    );
 
     let again = ask(json!({"typed": "1"}));
     assert_eq!(question(&again, "Choice 1")["ask"], "Quote every field?");
@@ -1470,9 +1485,9 @@ fn planned(test: &Test, tasks: &[&str]) {
     quiet_look(test);
 }
 
-/// Why a call of item 1's builder was refused.
-fn refusal(test: &Test, result: Value) -> String {
-    let input = json!({"typed": "1", "role": "cad-executor", "result": result}).to_string();
+/// Why what an agent of item 1 handed in was refused.
+fn refusal(test: &Test, role: &str, result: Value) -> String {
+    let input = json!({"typed": "1", "role": role, "result": result}).to_string();
     let answer = test.send(&test.project(), &next::COMMAND, "agent", &input);
     assert_eq!(answer["ok"], false, "{answer}");
     answer["detail"].as_str().unwrap().to_owned()
@@ -1512,7 +1527,7 @@ fn builds_an_item_on_its_own_branch_and_goes_on_at_the_first_task_that_is_not_do
 
     commit(&project, "export.txt");
     fs::write(inner.join("export.test"), "new").unwrap();
-    let why = refusal(&test, json!({"task": 1}));
+    let why = refusal(&test, "cad-executor", json!({"task": 1}));
     assert!(why.starts_with("tests/export.test is new"), "{why}");
     git(&inner, &["add", "export.test"]);
     git(&inner, &["commit", "-q", "-m", "test"]);
@@ -1527,10 +1542,18 @@ fn builds_an_item_on_its_own_branch_and_goes_on_at_the_first_task_that_is_not_do
     commit(&project, "button.txt");
     // a file from before the build and one that turned up go along with what the report is about
     fs::write(project.join("stray.log"), "").unwrap();
-    let why = refusal(&test, json!({"task": 2, "not_mine": ["stray.lgo"]}));
+    let why = refusal(
+        &test,
+        "cad-executor",
+        json!({"task": 2, "not_mine": ["stray.lgo"]}),
+    );
     assert!(why.starts_with("stray.lgo under not_mine"), "{why}");
     let failing = json!({"what": "It fails.", "would": "Fix it.", "downside": "It takes longer."});
-    let why = refusal(&test, json!({"suite": "passed", "failing": [failing]}));
+    let why = refusal(
+        &test,
+        "cad-executor",
+        json!({"suite": "passed", "failing": [failing]}),
+    );
     assert!(why.starts_with("suite is"), "{why}");
     hand_in(
         &test,
@@ -1540,7 +1563,11 @@ fn builds_an_item_on_its_own_branch_and_goes_on_at_the_first_task_that_is_not_do
     assert_eq!(test.rows("state_id", "task"), [json!([2]), json!([2])]);
     fs::write(project.join("other.log"), "").unwrap();
     let stuck = json!({"what": "No suite.", "would": "Skip it.", "downside": "Nothing runs."});
-    let why = refusal(&test, json!({"stuck": stuck, "suite": "none"}));
+    let why = refusal(
+        &test,
+        "cad-executor",
+        json!({"stuck": stuck, "suite": "none"}),
+    );
     assert_eq!(why, "report one thing at a time");
     hand_in(
         &test,
@@ -1823,7 +1850,7 @@ fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
         order_of(&test, "cad-executor")["clash"],
         json!(["export.txt"])
     );
-    let why = refusal(&test, json!({"settled": true}));
+    let why = refusal(&test, "cad-executor", json!({"settled": true}));
     assert!(why.starts_with("a merge is still open"), "{why}");
     let stuck = json!({"what": "Both sides wrote export.txt.", "would": "Keep the item's.",
         "downside": "The other line is lost."});
