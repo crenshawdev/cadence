@@ -56,6 +56,11 @@ fn read_change<'a>(kind: &Kind, line: &'a str) -> (Found<'a>, &'a str, bool) {
     (found, words, needs_text)
 }
 
+/// Whether a line is about new text, which Claude has to write.
+pub fn is_about_text(kind: &Kind, line: &str) -> bool {
+    read_change(kind, line).2
+}
+
 pub fn not_edited(kind: &Kind, line: &str) -> &'static str {
     let (_, _, needs_text) = read_change(kind, line);
     if needs_text {
@@ -337,11 +342,21 @@ pub fn edit(kind: &Kind, here: &Here, asked: Asked, id: &str, line: &str) -> Out
         let of_each = of_each
             .iter()
             .map(|&(field, now, next)| (field, Some(now), next));
+        // only an item can be started, and only its title leaves the plan alone
+        let is_replanned =
+            row["is_started"] == true && fields.iter().any(|&field| field != "title");
+        let downside = if is_replanned {
+            format!(
+                "The old text is gone, and so are its tasks and the rulings you've given on its plan. The next /cad-next {id} plans it again from the code on its branch."
+            )
+        } else {
+            "The old text is gone.".to_owned()
+        };
         round.questions = vec![approval(
             "Save this",
             "Save this?",
             "It's what you asked for, in Claude's words.",
-            "The old text is gone.",
+            &downside,
             versions(of_each),
         )];
         round.is_done = false;

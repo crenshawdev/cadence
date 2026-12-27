@@ -554,7 +554,7 @@ pub fn settle<T>(
 fn save_unsettled(transaction: &Transaction, id: i64, unsettled: &Value) -> rusqlite::Result<()> {
     transaction.execute(
         "UPDATE backlog SET unsettled = ?2 WHERE id = ?1",
-        (id, unsettled.to_string()),
+        (id, (!unsettled.is_null()).then(|| unsettled.to_string())),
     )?;
     Ok(())
 }
@@ -620,6 +620,7 @@ pub fn edit(transaction: &Transaction, request: &Value) -> Answer {
         return Ok(json!({"is_stale": true}));
     }
     let initiative = row["initiative"].clone();
+    let before = row.clone();
     for (field, value) in request["fields"].as_object().into_iter().flatten() {
         row[field] = value.clone();
     }
@@ -640,6 +641,12 @@ pub fn edit(transaction: &Transaction, request: &Value) -> Answer {
                 row["acceptance_criteria"].to_string(),
             ),
         )?;
+        let is_reworded = ["description", "acceptance_criteria"]
+            .iter()
+            .any(|&field| row[field] != before[field]);
+        if is_reworded && before["is_started"] == true {
+            forget_plan(transaction, &before)?;
+        }
         return Ok(json!({}));
     }
     check_epic(transaction, &row)?;
@@ -674,6 +681,30 @@ pub fn edit(transaction: &Transaction, request: &Value) -> Answer {
         ),
     )?;
     Ok(json!({"initiative": row["initiative"]}))
+}
+
+/// A started item's new text makes its plan wrong: the tasks go, and so does what was left to settle.
+/// What stays is what git needs to know about the branch it has.
+fn forget_plan(transaction: &Transaction, item: &Value) -> Result<(), Box<dyn Error>> {
+    transaction.execute(
+        "DELETE FROM task WHERE backlog_id = ?1",
+        [item["id"].as_i64()],
+    )?;
+    let old = unsettled(item)?;
+    let kept = Unsettled {
+        branches: old.branches,
+        untracked: old.untracked,
+        ..Unsettled::default()
+    };
+    // with no branch yet there's nothing to keep, so it's as if it was never started
+    let kept = if kept.branches.is_empty() {
+        Value::Null
+    } else {
+        serde_json::to_value(kept)?
+    };
+    let id = item["id"].as_i64().unwrap_or_default();
+    save_unsettled(transaction, id, &kept)?;
+    Ok(())
 }
 
 fn type_number(transaction: &Transaction, name: &Value) -> Result<i64, Box<dyn Error>> {

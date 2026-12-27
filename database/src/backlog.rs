@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     branch, database,
-    edit::{Change, ITEM_TEXTS, Kind, edit, not_edited, read_edit},
+    edit::{Change, ITEM_TEXTS, Kind, edit, is_about_text, not_edited, read_edit},
     list::{item_line, window},
     round::{
         Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Flags, Found, Here, Outcome,
@@ -371,6 +371,16 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     }
     let typed = asked.typed.clone();
     if let Some((id, line)) = read_edit(&typed) {
+        let is_text = asked.text.is_some() || is_about_text(&ITEM, line);
+        // flags alone still work while it's being built
+        let is_started = with_number(rows(&asked.looked, "items"), id)
+            .is_some_and(|item| item["is_started"] == true);
+        if is_text
+            && is_started
+            && let Some(why) = run::why_busy(here, &asked)
+        {
+            return Err(why.into());
+        }
         return edit(&ITEM, here, asked, id, line);
     }
     let words: Vec<&str> = asked.typed.split_whitespace().collect();

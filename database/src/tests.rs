@@ -777,6 +777,53 @@ fn an_edit_saves_its_flags_at_once_and_new_text_only_after_a_yes_to_what_was_sho
     yes["answers"] = json!({"Save this": "Yes"});
     assert_eq!(ask(&agile::COMMAND, yes)["done"], true);
     assert_eq!(epic(), json!(["Sign in", "Everyone gets in."]));
+
+    // new text for a started item takes its tasks, and waits while it's being built
+    database()
+        .execute_batch(
+            r#"INSERT INTO task (backlog_id, state_id, "order", description) VALUES (1, 1, 1, 'Time it');
+            UPDATE backlog SET unsettled = '{"branches":{"":"v7"},"started":["cad-executor"]}' WHERE id = 1"#,
+        )
+        .unwrap();
+    let typed = "edit 1 say ten";
+    let building = json!({"typed": typed, "agentsWorking": true});
+    let answer = test.send(
+        &test.project(),
+        &backlog::COMMAND,
+        "line",
+        &building.to_string(),
+    );
+    assert_eq!(
+        answer["detail"],
+        "A Cadence agent is still working in this session"
+    );
+    let flags = json!({"typed": "edit 1 --story", "agentsWorking": true});
+    assert_eq!(
+        test.send(
+            &test.project(),
+            &backlog::COMMAND,
+            "line",
+            &flags.to_string()
+        )["ok"],
+        true
+    );
+    assert_eq!(test.rows("id", "task").len(), 1);
+    let text = json!({"description": "After ten seconds."});
+    let shown = ask(&backlog::COMMAND, json!({"typed": typed, "text": text}));
+    let downside = question(&shown, "Save this")["downside"].clone();
+    assert!(
+        downside.as_str().unwrap().contains("so are its tasks"),
+        "{downside}"
+    );
+    let yes = json!({"typed": typed, "text": text, "hash": shown["hash"],
+        "answers": {"Save this": "Yes"}});
+    assert_eq!(ask(&backlog::COMMAND, yes)["done"], true);
+    assert!(test.rows("id", "task").is_empty());
+    let kept = test.rows("json(unsettled)", "backlog")[0][0].clone();
+    assert_eq!(
+        (kept["branches"][""].clone(), kept["started"].clone()),
+        (json!("v7"), json!([]))
+    );
 }
 
 /// The open items' numbers, top first.
