@@ -1481,7 +1481,7 @@ fn refusal(test: &Test, result: Value) -> String {
 #[test]
 fn builds_an_item_on_its_own_branch_and_goes_on_at_the_first_task_that_is_not_done() {
     let test = Test::new();
-    let project = ready(&test, &["Write CSV"]);
+    let project = ready(&test, &["Write CSV", "Pick columns"]);
     let inner = inside(&project, "tests");
     commit(&project, "notes.txt");
     fs::write(project.join("old.log"), "").unwrap();
@@ -1548,9 +1548,41 @@ fn builds_an_item_on_its_own_branch_and_goes_on_at_the_first_task_that_is_not_do
         json!({"stuck": stuck, "not_mine": ["other.log"]}),
     );
     assert_eq!(
-        test.rows("json_extract(unsettled, '$.left_out')", "backlog"),
-        [json!([["stray.log", "other.log"]])]
+        test.rows("json_extract(unsettled, '$.left_out')", "backlog")[0],
+        json!([["stray.log", "other.log"]])
     );
+
+    // the repository inside stands on item 1's branch, which nothing else comes off or reads
+    let pick = |typed: &str| next_call(&test, "panel", json!({"typed": typed, "isFirst": true}));
+    let go = || next_call(&test, "panel", json!({"typed": "2"}));
+    let of_two = |role: &str, result: Value| {
+        let request = json!({"typed": "2", "role": role, "result": result});
+        next_call(&test, "agent", request)
+    };
+    assert_eq!(starts(&pick("2")), ["cad-planner"]);
+    assert_eq!(current(&inner), "side");
+    of_two(
+        "cad-planner",
+        json!({"tasks": ["Pick them"], "choices": []}),
+    );
+    go();
+    of_two("cad-plan-checker", json!({"wrong": [], "choices": []}));
+    of_two("cad-reviewer", json!({"findings": []}));
+    assert_eq!(starts(&go()), ["cad-executor"]);
+    assert_eq!(
+        test.rows("json_extract(unsettled, '$.branches')", "backlog")[1],
+        json!([{"": "v7", "tests": "side"}])
+    );
+    // and an epic without a branch yet isn't offered an item's own
+    test.epic(&project, "Imports", &[("story", "Read CSV")]);
+    let offered = question(&pick("3"), "Branch")["choices"].clone();
+    assert_eq!(offered, json!(["v7", "A new one"]));
+    // nor does a new one come off it when there's no main
+    git(&project, &["switch", "-q", "cadence/1"]);
+    let answers = json!({"Branch": "A new one", "New branch": "imports"});
+    next_call(&test, "panel", json!({"typed": "3", "answers": answers}));
+    let at = |branch: &str| git(&project, &["rev-parse", branch]);
+    assert_eq!(at("imports"), at("v7"));
 }
 
 /// What the check says of the one criterion.

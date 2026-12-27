@@ -374,7 +374,54 @@ pub fn onto_epic(here: &Here, asked: &Asked, epic: &Value, round: &mut Round) ->
     if asked.is_busy {
         return Ok(true);
     }
-    Ok(epic_branch(here, asked, epic, None, round)?.is_some())
+    let Some(target) = epic_branch(here, asked, epic, None, round)? else {
+        return Ok(false);
+    };
+    leave_item_branches(here, &asked.looked, &target, round)?;
+    Ok(true)
+}
+
+/// The unfinished item whose branch a repository stands on, and where that item goes back to there.
+fn standing_on(looked: &Value, folder: &Path, repo: &str) -> Outcome<Option<(String, String)>> {
+    let now = current(&folder.join(repo));
+    let Some(item) = rows(looked, "items")
+        .iter()
+        .find(|item| item_branch(item) == now)
+    else {
+        return Ok(None);
+    };
+    let back = unsettled(item)?.branches.remove(repo);
+    Ok(back.map(|back| (item["id"].to_string(), back)))
+}
+
+/// A repository inside the project can still stand on an unfinished item's branch. The next item isn't
+/// read there and doesn't come off it: it goes to the epic's branch, or else to where that item goes back to.
+fn leave_item_branches(
+    here: &Here,
+    looked: &Value,
+    target: &str,
+    round: &mut Round,
+) -> Outcome<()> {
+    let folder = here.project_folder(looked);
+    let mut moves = Vec::new();
+    for repo in repositories(&folder) {
+        if repo.is_empty() {
+            continue;
+        }
+        let Some((_, back)) = standing_on(looked, &folder, &repo)? else {
+            continue;
+        };
+        let has_target = project::has_branch(&folder.join(&repo), target);
+        moves.push((repo, if has_target { target.to_owned() } else { back }));
+    }
+    let repos: Vec<String> = moves.iter().map(|(repo, _)| repo.clone()).collect();
+    check_clean(&folder, &repos, NOT_SWITCHED)?;
+    for (repo, to) in moves {
+        git_switch(&folder.join(&repo), &[&to])
+            .map_err(|said| git_refused(&format!("switch {repo} to {to}"), &said))?;
+        round.saved.push(format!("Switched {repo} to {to}"));
+    }
+    Ok(())
 }
 
 /// The branch an epic's work goes on, asked for once. You end up on it, unless an item's own branch is
@@ -412,11 +459,20 @@ fn epic_branch(
     let gone = saved.map(|name| format!("The epic's branch, {name}, is gone."));
     let gone = gone.unwrap_or_default();
     let answers = asked.given.clone().unwrap_or_default();
-    let offered = Some(current.as_str()).filter(|&name| {
+    // on an unfinished item's branch, it's where that one goes back to that's offered
+    let item = standing_on(&asked.looked, &folder, "")?;
+    let on = item.as_ref().map_or(current.as_str(), |(_, back)| back);
+    let offered = Some(on).filter(|&name| {
         !name.is_empty() && !project::RELEASED.contains(&name) && Some(name) != own
     });
     let is_new = offered.is_none() || answered(&answers, "Branch") == NEW_ONE;
-    let existing = offered.map(|current| branch_question(&folder, current, &gone));
+    let now = item.as_ref().map_or_else(
+        || format!("You're on {current} now."),
+        |(id, back)| {
+            format!("You're on item {id}'s branch now, and that item goes back into {back}.")
+        },
+    );
+    let existing = offered.map(|name| branch_question(&folder, name, &now, &gone));
     let new = is_new.then(|| new_branch_question(epic, &current, &gone));
     let questions: Vec<Question> = existing.iter().chain(&new).cloned().collect();
     let open = still_open(questions, &answers, &Doubts::new());
@@ -439,7 +495,8 @@ fn epic_branch(
         if project::has_branch(&folder, name) {
             switch(&folder, name, &current).map(Some)
         } else {
-            make_branch(&folder, name, &current, is_switching).map(Some)
+            let back = item.as_ref().map(|(_, back)| back.as_str());
+            make_branch(&folder, name, &current, back, is_switching).map(Some)
         }
     };
     match switched {
@@ -455,7 +512,7 @@ fn epic_branch(
     Ok(Some(name.to_owned()))
 }
 
-fn branch_question(folder: &Path, current: &str, gone: &str) -> Question {
+fn branch_question(folder: &Path, offered: &str, now: &str, gone: &str) -> Question {
     let folder = folder.to_path_buf();
     let why_not = move |answer: &str| {
         let is_other = answer != NEW_ONE;
@@ -464,10 +521,10 @@ fn branch_question(folder: &Path, current: &str, gone: &str) -> Question {
             .flatten()
     };
     let reasons = format!(
-        "You're on {current} now. Finished items collect there until the release, and Cadence switches to it for this epic from now on."
+        "{now} Finished items collect there until the release, and Cadence switches to it for this epic from now on."
     );
     Question {
-        choices: choices(&[current, NEW_ONE]),
+        choices: choices(&[offered, NEW_ONE]),
         reasons: Some(format!("{gone} {reasons}").trim_start().to_owned()),
         downside: Some("Whatever is on it goes out with the same release.".into()),
         why_not: Some(Rc::new(why_not)),
@@ -529,23 +586,26 @@ fn switch(folder: &Path, name: &str, current: &str) -> Result<String, String> {
 }
 
 /// Make a branch off your main, or off where you are when you're on no branch or there's none.
+/// `back` is where the item whose branch you're on goes back to, which is then where you are.
 fn make_branch(
     folder: &Path,
     name: &str,
     current: &str,
+    back: Option<&str>,
     is_switching: bool,
 ) -> Result<String, String> {
     let main = project::RELEASED
         .into_iter()
         .filter(|_| !current.is_empty())
         .find(|main| project::has_local_branch(folder, main));
-    let from = match main {
-        Some(main) => main.to_owned(),
+    let start = main.or(back);
+    let from = match start {
+        Some(start) => start.to_owned(),
         None => project::said(project::git(folder, &["rev-parse", "--short", "HEAD"]))
             .unwrap_or_default(),
     };
     // the whole ref, so a tag called main can't get in the way
-    let base = main.map(|main| format!("refs/heads/{main}"));
+    let base = start.map(|start| format!("refs/heads/{start}"));
     if !is_switching {
         let args = [
             "branch",
