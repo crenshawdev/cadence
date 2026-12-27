@@ -234,7 +234,13 @@ pub fn check_pick(project: &Path, looked: &Value, item: Option<&Value>) -> Resul
     let name = item.map(item_branch);
     // on the item's own branch, what's uncommitted is the builder's
     if name.as_ref().is_none_or(|name| current(project) != *name) {
-        check_clean(looked, project, &repos, "nothing was started")?;
+        // so is a merge it stopped on in a repository that's still on its branch
+        let open = merging(project, &repos);
+        let is_own =
+            |repo: &&String| open.contains(repo) && Some(current(&project.join(repo))) == name;
+        let others = repos.iter().filter(|repo| !is_own(repo));
+        let others: Vec<String> = others.cloned().collect();
+        check_clean(looked, project, &others, "nothing was started")?;
     }
     let Some((item, name)) = item.zip(name) else {
         return Ok(());

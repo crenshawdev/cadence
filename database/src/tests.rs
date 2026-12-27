@@ -1998,6 +1998,27 @@ fn brings_in_the_epics_branch_first_and_the_builder_settles_a_clash() {
         question(&ask(json!({"typed": "1"})), "Left 1")["choices"],
         json!(["Keep the item's.", "Stop here"])
     );
+
+    // the item whose merge is open goes on with it, also from another branch in the project
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    let inner = inside(&project, "tests");
+    planned(&test, &["Write the file"]);
+    let ask = |request: Value| next_call(&test, "panel", request);
+    ask(json!({"typed": "1"}));
+    commit(&inner, "export.txt");
+    git(&inner, &["switch", "-q", "side"]);
+    fs::write(inner.join("export.txt"), "theirs").unwrap();
+    git(&inner, &["add", "export.txt"]);
+    git(&inner, &["commit", "-q", "-m", "theirs"]);
+    git(&inner, &["switch", "-q", "cadence/1"]);
+    hand_in(&test, "cad-executor", json!({"task": 1}));
+    hand_in(&test, "cad-executor", json!({"suite": "passed"}));
+    ask(json!({"typed": "1"}));
+    assert!(inner.join(".git/MERGE_HEAD").exists());
+    git(&project, &["switch", "-q", "v7"]);
+    let again = ask(json!({"typed": "1", "isFirst": true}));
+    assert_eq!(starts(&again), ["cad-executor"]);
 }
 
 /// Why a /cad-next pick was refused.
