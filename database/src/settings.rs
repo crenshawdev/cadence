@@ -70,9 +70,20 @@ macro_rules! named {
 pub(crate) use named;
 
 named!(
-    /// The outside models that can review, in the order review-provider.mjs lists them.
-    Reviewer { OpenAI = "openai", Gemini = "gemini", DeepSeek = "deepseek", DeepInfra = "deepinfra" }
+    /// Who can review.
+    Reviewer {
+        Claude = "claude",
+        OpenAI = "openai",
+        Gemini = "gemini",
+        DeepSeek = "deepseek",
+        DeepInfra = "deepinfra"
+    }
 );
+
+impl Reviewer {
+    /// The outside models, in the order review-provider.mjs lists them.
+    pub const OUTSIDE: [Self; 4] = [Self::OpenAI, Self::Gemini, Self::DeepSeek, Self::DeepInfra];
+}
 
 named!(Tier { Flagship = "flagship", Balanced = "balanced", Cheap = "cheap" });
 
@@ -89,12 +100,19 @@ pub struct OutsideReviewer {
 impl OutsideReviewer {
     pub fn read(pick: &str) -> Result<Self, String> {
         let (name, models) = pick.split_once(" - ").unwrap_or((pick, ""));
-        let name = Reviewer::named(name)
-            .ok_or_else(|| format!("\"{pick}\" isn't a reviewer Cadence knows"))?;
+        let name = Reviewer::named(name).filter(|name| Reviewer::OUTSIDE.contains(name));
+        let name = name.ok_or_else(|| format!("\"{pick}\" isn't a reviewer Cadence knows"))?;
         let models: Option<Vec<Model>> = models.split(", ").map(Model::read).collect();
         let models = models
             .ok_or_else(|| format!("\"{pick}\" doesn't name its models the way the choice did"))?;
         Ok(Self { name, models })
+    }
+
+    /// The model of this tier, or its first one when it has none of that tier.
+    pub fn model_at(&self, tier: Option<Tier>) -> Option<&Model> {
+        let mut models = self.models.iter();
+        let at_tier = models.find(|model| Some(model.tier) == tier);
+        at_tier.or(self.models.first())
     }
 }
 
@@ -131,6 +149,12 @@ impl fmt::Display for Model {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct ModelId(String);
+
+impl ModelId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 impl TryFrom<String> for ModelId {
     type Error = String;

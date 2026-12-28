@@ -7,35 +7,20 @@ use crate::{
     epic::Epic,
     item::{Item, Stage},
     project::Project,
+    text::in_one_line,
 };
-
-/// The text on one line, even when a title has a line break in it.
-pub fn one_line(whole: &str) -> String {
-    let mut line = String::new();
-    let mut is_broken = false;
-    for c in whole.chars() {
-        let is_break = c == '\r' || c == '\n';
-        if !is_break {
-            line.push(c);
-        } else if !is_broken {
-            line.push(' ');
-        }
-        is_broken = is_break;
-    }
-    line
-}
 
 pub fn item_line(epic: &Epic, item: &Item) -> String {
     let (id, epic_id) = (number_of(item.id), number_of(epic.id));
     let name = item.item_type.name();
-    one_line(&format!(
+    in_one_line(&format!(
         "{id}  {name}  {}  {epic_id} {}",
         item.title, epic.title
     ))
 }
 
 pub fn epic_line(epic: &Epic) -> String {
-    one_line(&format!("{}  epic  {}", number_of(epic.id), epic.title))
+    in_one_line(&format!("{}  epic  {}", number_of(epic.id), epic.title))
 }
 
 /// The rows of the window, as board.tsx reads them.

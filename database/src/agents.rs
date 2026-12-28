@@ -1,572 +1,605 @@
-//! The agents a run starts: the model each runs on, the command it's given, its order and what it hands in.
+//! The agents a run starts: the command each is given, what it works from and what it hands in.
 
-use std::{collections::BTreeSet, env, path::Path};
+use std::env;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    branch,
-    database::{self, Choice, Plan, Stuck, Thing, Unsettled, unsettled},
-    edit::{ITEM_TEXTS, texts_of},
-    review::{
-        self, BUILDER, OUTSIDE, PLANNER, VERIFIER, check_choices, is_empty, read_result, refuse,
-    },
-    round::{Asked, Here, Outcome, Refusal, Round, its_epic, open_one, rows},
+    database::ItemId,
+    epic::Epic,
+    item::{Item, ItemType},
+    look::{Finding, LeftOut, PlanCheck, Problem, Review, Role, Unavailable, Verdict},
+    outside::{NoRoute, ToReview},
+    plan::{AddChoiceError, Choice, Pick, PickError, Plan},
+    planning::Planning,
+    program::at_once,
+    project::Project,
+    round::{Asked, Here, Outcome, Refusal, Round, open_item},
+    settings::{OutsideReviewer, Reviewer},
+    text::{Editable, Texts},
 };
-/// The one command an agent is given. It gets the order with it and hands in with it.
-fn command(role: &str, id: &str) -> String {
+
+// --- starting them ---
+
+/// The one command an agent is given. It gets its order with it and hands in with it.
+fn command(role: Role, number: &str) -> String {
     let program = env::current_exe().unwrap_or_default();
-    let input = json!({"typed": id, "role": role});
+    let input = json!({"typed": number, "role": role});
     let program = program.display();
     format!("\"{program}\" cad-next agent <<'CADENCE'\n{input}\nCADENCE")
 }
 
-/// What Claude has to start: each agent's type, its model when there's one, and its prompt.
+/// An agent for Claude to start.
+#[derive(Serialize)]
+struct Agent {
+    #[serde(rename = "type")]
+    agent_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    prompt: String,
+}
+
+fn no_agent(role: Role, NoRoute(why): NoRoute) -> Refusal {
+    let detail = format!("there's no agent for {}: {why}", role.name());
+    Refusal::new("no-agent", detail, "sort that out, then pick it again")
+}
+
+/// Tell Claude who to start for this item.
 pub fn start(
     here: &Here,
-    looked: &Value,
-    roles: &[&str],
-    id: &str,
+    project: &Project,
+    roles: &[Role],
+    number: &str,
     round: &mut Round,
 ) -> Outcome<()> {
-    let folder = here.project_folder(looked);
+    let folder = here.project_folder(project);
     let mut agents = Vec::new();
-    for role in roles {
-        if *role == OUTSIDE {
-            round.told.insert("run".into(), command(role, id).into());
+    for &role in roles {
+        if role == Role::Outside {
+            let run = command(role, number);
+            round.told.insert("run".into(), run.into());
             continue;
         }
-        let route = (here.outside.route)(&folder, role);
-        let Some(kind) = route["agent_type"].as_str() else {
-            let detail = route["detail"]
-                .as_str()
-                .unwrap_or("route.mjs gave no answer");
-            let detail = format!("there's no agent for {role}: {detail}");
-            return Err(
-                Refusal::new("no-agent", detail, "sort that out, then pick it again").into(),
-            );
-        };
-        let mut agent = json!({"type": kind, "prompt": command(role, id)});
-        if let Some(model) = route["model"].as_str() {
-            agent["model"] = model.into();
-        }
-        agents.push(agent);
-        for warning in route["warnings"].as_array().into_iter().flatten() {
-            let line = warning.as_str().unwrap_or_default().to_owned();
-            if !round.saved.contains(&line) {
-                round.saved.push(line);
+        let route = (here.outside.route)(&folder, role).map_err(|why| no_agent(role, why))?;
+        agents.push(Agent {
+            agent_type: route.agent_type,
+            model: route.model,
+            prompt: command(role, number),
+        });
+        for warning in route.warnings {
+            if !round.saved.contains(&warning) {
+                round.saved.push(warning);
             }
         }
     }
-    round.told.insert("agents".into(), agents.into());
+    round.told.insert("agents".into(), json!(agents));
     Ok(())
+}
+
+// --- when one calls ---
+
+/// What an agent is there for.
+#[derive(Clone, Copy)]
+enum Job {
+    Plan,
+    Check,
+    Review,
+    /// Try to prove the findings wrong.
+    Judge,
+}
+
+/// What somebody hands in, once it's read.
+enum HandedIn {
+    Plan(Plan),
+    TooBig(String),
+    Check(PlanCheck),
+    Reviews(Vec<Result<Review, Unavailable>>),
+    Verdicts(Vec<Verdict>),
 }
 
 /// An agent calling: without a result it wants its order, with one it hands in.
 pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Outcome<Round> {
-    let id = asked.typed.trim();
-    let item = open_one(rows(&asked.looked, "items"), id, "item")?;
-    let state = unsettled(item)?;
-    if !state.started.iter().any(|started| started == role) {
-        let detail = format!("Item {id} isn't waiting for {role}");
-        return Err(Refusal::new("not-waiting", detail, "stop here").into());
-    }
+    let number = asked.typed.trim();
+    let (epic, item) = open_item(&asked.project, number)?;
+    let not_waiting = || {
+        let detail = format!("Item {number} isn't waiting for {role}");
+        Refusal::new("not-waiting", detail, "stop here")
+    };
+    let caller = Role::named(role).filter(|&role| item.waits_for(role));
+    let caller = caller.ok_or_else(not_waiting)?;
+    let planning = item.planning();
+    let job = match caller {
+        Role::Planner => Some(Job::Plan),
+        Role::PlanChecker => Some(Job::Check),
+        // one that has reviewed already is here to prove the findings wrong
+        Role::Reviewer if planning.look.has_heard_from(Reviewer::Claude) => Some(Job::Judge),
+        Role::Reviewer => Some(Job::Review),
+        Role::Outside => None,
+    };
     let mut round = Round::done();
-    if role == OUTSIDE {
-        review_outside(here, &asked.looked, item, state)?;
-        round.saved.push("Saved.".to_owned());
-        return Ok(round);
-    }
-    match result {
-        None => {
-            let folder = here.project_folder(&asked.looked);
-            if let Value::Object(mut order) = order(&asked.looked, item, &folder, role, state) {
-                order.insert("hand_in".into(), HAND_IN.into());
+    let handed_in = match (job, result) {
+        (None, _) => HandedIn::Reviews(ask_outside(here, &asked.project, &item, &planning)?),
+        (Some(job), Some(result)) => read(job, result, &planning)?,
+        (Some(job), None) => {
+            let order = Order::new(job, &asked.project, epic, &item, &planning)?;
+            if let Value::Object(order) = json!(order) {
                 round.told = order;
             }
+            return Ok(round);
         }
-        Some(result) if role == BUILDER => {
-            let line = take_report(here, &asked.looked, item, state, result)?;
-            round.saved.push(line);
+    };
+    here.change_item(number, |item| {
+        // new text can have thrown the plan away while it was at work
+        if !item.waits_for(caller) {
+            return Err(not_waiting());
         }
-        Some(result) => {
-            here.settle(id, |transaction, item, state| {
-                if role == PLANNER {
-                    take_plan(read_plan(result, state.is_whole)?, state);
-                } else if role == VERIFIER {
-                    let mut criteria = rows(item, "acceptance_criteria").to_vec();
-                    state.seen = review::check(&mut state.look, result, &mut criteria)?;
-                    database::save_criteria(transaction, &item["id"], &criteria)?;
-                } else {
-                    review::take(&mut state.look, role, result, state.plan.as_ref())?;
-                }
-                state.started.retain(|started| started != role);
-                Ok(())
-            })?;
-            round.saved.push("Saved.".to_owned());
-        }
-    }
+        let unsettled = item.unsettled.get_or_insert_default();
+        unsettled.waiting_for.retain(|&role| role != caller);
+        take(handed_in, unsettled.planning.get_or_insert_default());
+        Ok(())
+    })?;
+    round.saved.push("Saved.".to_owned());
     Ok(round)
 }
 
-const HAND_IN: &str = "Run the same command again, with your result under \"result\" in its JSON.";
-
-/// The item as an agent reads it.
-fn item_of(item: &Value) -> Value {
-    let mut shown = Value::from(texts_of(item, &ITEM_TEXTS));
-    shown["id"] = item["id"].clone();
-    shown["type"] = item["type"].clone();
-    shown
-}
-
-/// What an agent works from, straight from the database.
-fn order(looked: &Value, item: &Value, here_folder: &Path, role: &str, state: Unsettled) -> Value {
-    let epic = its_epic(looked, item);
-    let mut order = json!({
-        "item": item_of(item),
-        "epic": {"title": epic["title"], "description": epic["description"]},
-    });
-    if role == BUILDER {
-        return build_order(looked, item, here_folder, order, state);
-    }
-    if !rows(item, "tasks").is_empty() {
-        return code_order(here_folder, item, role, order, state);
-    }
-    let plan = state.plan.clone().unwrap_or_default();
-    if !plan.tasks.is_empty() {
-        order["plan"] = json!({"tasks": plan.tasks, "choices": plan.choices});
-    }
-    if role == PLANNER {
-        let others: Vec<&Value> = rows(looked, "items")
-            .iter()
-            .filter(|one| one["epic"]["id"] == epic["id"] && one["id"] != item["id"])
-            .map(|one| &one["title"])
-            .collect();
-        order["other_items"] = json!(others);
-        order["write_tests"] = (looked["settings"]["testing.write_tests"] != false).into();
-        if plan.is_revising {
-            order["fix"] = json!(plan.fix);
-            order["left_out"] = json!(plan.add);
-        }
-        if state.is_whole {
-            order["plan_as_one"] = true.into();
-        }
-        return order;
-    }
-    order["settled"] = state.settled().into();
-    if review::is_judging(&state.look, role) {
-        order["findings"] = findings_of(&state);
-    } else if role == review::CHECKER && state.look.count > 0 {
-        order["asked_for"] = json!(plan.asked_for);
-    }
-    order
-}
-
-/// Ask the outside models about the work. They see the brief, the item and the work, and nothing else.
-fn review_outside(here: &Here, looked: &Value, item: &Value, state: Unsettled) -> Outcome<()> {
-    let brief = include_str!("../../cadence-core/references/reviewer-brief.md");
-    let instruction = format!("{brief}\n## The item\n\n{}", item_text(item));
-    // once there are tasks, it's what was built from them that's reviewed
-    let (trigger, work) = match &state.plan {
-        Some(plan) if rows(item, "tasks").is_empty() => ("plan", plan_text(plan)),
-        _ => (
-            "diff",
-            code_text(&here.project_folder(looked), item, &state),
-        ),
-    };
-    let (found, missed) = review::ask_outside(here, looked, trigger, &instruction, &work);
-    let id = item["id"].to_string();
-    here.settle(&id, |_, _, state| {
-        state.look.found.extend(found);
-        state.look.handed_in.push(OUTSIDE.to_owned());
-        state.notes.extend(missed);
-        state.started.retain(|started| started != OUTSIDE);
-        Ok(())
-    })
-}
-
-/// The item as an outside model reads it.
-fn item_text(item: &Value) -> String {
-    let text = |field: &str| item[field].as_str().unwrap_or_default();
-    let criteria: String = rows(item, "acceptance_criteria")
-        .iter()
-        .map(|one| format!("\n- {}", one["text"].as_str().unwrap_or_default()))
-        .collect();
-    let (title, description) = (text("title"), text("description"));
-    format!("{title}\n\n{description}\n\nAcceptance criteria:{criteria}")
-}
-
-fn numbered<'a>(tasks: impl Iterator<Item = &'a str>) -> impl Iterator<Item = String> {
-    (1..)
-        .zip(tasks)
-        .map(|(number, task)| format!("Task {number}:\n{task}"))
-}
-
-/// The tasks, and the diff of each repository that has something on the item's branch.
-fn code_text(folder: &Path, item: &Value, state: &Unsettled) -> String {
-    let tasks = rows(item, "tasks").iter();
-    let tasks = numbered(tasks.filter_map(|task| task["description"].as_str()));
-    let name = branch::item_branch(item);
-    let diffs = state.branches.iter().filter_map(|(repo, back)| {
-        let diff = branch::diff(&folder.join(repo), back, &name);
-        let inside = if repo.is_empty() {
-            String::new()
-        } else {
-            format!("In the repository {repo}/:\n")
-        };
-        (!diff.is_empty()).then(|| format!("{inside}{diff}"))
-    });
-    tasks.chain(diffs).collect::<Vec<_>>().join("\n\n")
-}
-
-fn plan_text(plan: &Plan) -> String {
-    let tasks = numbered(plan.tasks.iter().map(String::as_str));
-    let choices = plan.choices.iter().map(|choice| {
-        let answer = choice.ruling.as_ref().or(choice.pick.as_ref());
-        let answer = answer.map_or("not answered yet", String::as_str);
-        format!(
-            "Choice in task {}: {} {answer}",
-            choice.task, choice.question
-        )
-    });
-    tasks.chain(choices).collect::<Vec<_>>().join("\n\n")
-}
-
-fn findings_of(state: &Unsettled) -> Value {
-    let findings = (1..).zip(&state.look.found).map(|(number, finding)| {
-        json!({"finding": number, "where": finding.place, "what": finding.what, "fails": finding.fails})
-    });
-    findings.collect()
-}
-
-/// The git commands that show the work, one for each repository that has commits to look at: everything
-/// on the item's branch the first time, and what came after the last look later.
-fn commands(item: &Value, folder: &Path, state: &Unsettled) -> Vec<String> {
-    let name = branch::item_branch(item);
-    let repos: Vec<String> = state.branches.keys().cloned().collect();
-    let heads = branch::heads(folder, &repos);
-    let mut commands = Vec::new();
-    for (repo, back) in &state.branches {
-        let at = folder.join(repo);
-        let at = at.display();
-        let since = state
-            .looked
-            .as_ref()
-            .and_then(|looked| looked.commits.get(repo));
-        let command = match since {
-            Some(since) if heads.get(repo) == Some(since) => continue,
-            Some(since) => format!("git -C '{at}' log -p --cc --first-parent {since}..{name}"),
-            None if branch::has_nothing(&folder.join(repo), back, &name) => continue,
-            None => format!("git -C '{at}' diff {back}...{name}"),
-        };
-        commands.push(command);
-    }
-    commands
-}
-
-/// What the reviewer and the check work from once the tasks are built.
-fn code_order(
-    folder: &Path,
-    item: &Value,
-    role: &str,
-    mut order: Value,
-    state: Unsettled,
-) -> Value {
-    let tasks = rows(item, "tasks")
-        .iter()
-        .map(|task| task["description"].clone());
-    order["tasks"] = tasks.collect();
-    order["settled"] = state.settled().into();
-    if role == VERIFIER {
-        let criteria = (1..).zip(review::criteria_of(item));
-        order["item"]["acceptance_criteria"] = criteria
-            .map(|(number, text)| json!({"criterion": number, "text": text}))
-            .collect();
-    } else if review::is_judging(&state.look, role) {
-        order["findings"] = findings_of(&state);
-    } else {
-        order["commands"] = json!(commands(item, folder, &state));
-        if !state.fix.is_empty() {
-            let fixed = state.fix.iter();
-            order["to_fix"] = fixed
-                .map(|thing| json!({"what": thing.what, "do": thing.would}))
-                .collect();
-        }
-    }
-    order
-}
-
-/// What the builder works from: every task, where it goes, and what you've ruled.
-fn build_order(
-    looked: &Value,
-    item: &Value,
-    folder: &Path,
-    mut order: Value,
-    state: Unsettled,
-) -> Value {
-    let tasks = (1..).zip(rows(item, "tasks")).map(|(number, task)| {
-        let is_done = task["state"] != "open";
-        json!({"task": number, "text": task["description"], "done": is_done})
-    });
-    order["tasks"] = tasks.collect();
-    let name = branch::item_branch(item);
-    let repositories = state.branches.keys().map(|repo| {
-        let folder = if repo.is_empty() { "." } else { repo };
-        json!({"folder": folder, "branch": name})
-    });
-    order["repositories"] = repositories.collect();
-    order["write_tests"] = (looked["settings"]["testing.write_tests"] != false).into();
-    order["settled"] = state.settled().into();
-    let fix = (1..).zip(&state.fix).filter(|(_, thing)| !thing.is_done);
-    order["fix"] = fix
-        .map(|(number, thing)| json!({"fix": number, "what": thing.what, "do": thing.would}))
-        .collect();
-    order["told"] = state.told.into();
-    let repos: Vec<String> = state.branches.keys().cloned().collect();
-    let merging = branch::merging(folder, &repos);
-    if !merging.is_empty() {
-        let files = merging
-            .iter()
-            .flat_map(|repo| branch::clashing(folder, repo));
-        order["clash"] = files.collect();
-    }
-    if state.is_committing {
-        order["commit_what_was_left"] = true.into();
-    }
-    order
-}
-
-/// What the builder reports, one thing at a time.
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct Report {
-    /// The number of a task it finished, or of a fix.
-    task: Option<usize>,
-    fix: Option<usize>,
-    /// What a cut-off build left is committed.
-    committed: bool,
-    /// The clash is settled and the merge is committed.
-    settled: bool,
-    /// How the suite went: passed, or none there.
-    suite: Option<String>,
-    /// The tests that still fail.
-    failing: Vec<Thing>,
-    stuck: Option<Stuck>,
-    /// New files that aren't the item's.
-    not_mine: Vec<String>,
-}
-
-/// Take a report of the builder's, once its repositories are in order. Gives the line to tell it.
-fn take_report(
-    here: &Here,
-    looked: &Value,
-    item: &Value,
-    state: Unsettled,
-    result: Value,
-) -> Outcome<String> {
-    let mut report: Report = read_result(result)?;
-    report
-        .failing
-        .iter_mut()
-        .for_each(|thing| thing.criterion = None);
-    let id = item["id"].to_string();
-    let folder = here.project_folder(looked);
-    let repos: Vec<String> = state.branches.keys().cloned().collect();
-    if let Some(stuck) = &report.stuck {
-        let all = [&stuck.what, &stuck.would, &stuck.downside];
-        if all.iter().any(|text| is_empty(text)) {
-            return Err(
-                refuse("say what you're stuck on, what you would do and the downside").into(),
-            );
-        }
-        let is_one =
-            |number: Option<usize>, of: usize| number.is_none_or(|n| (1..=of).contains(&n));
-        if !is_one(stuck.task, rows(item, "tasks").len()) || !is_one(stuck.fix, state.fix.len()) {
-            return Err(refuse("there's no such task or fix").into());
-        }
-    }
-    let is_suite = report.suite.is_some() || !report.failing.is_empty();
-    let each = [
-        report.stuck.is_some(),
-        report.task.is_some(),
-        report.fix.is_some(),
-        report.committed,
-        report.settled,
-        is_suite,
-    ];
-    // a finished task or fix can come with what the builder is stuck on
-    let is_stuck = report.stuck.is_some();
-    let is_beside = is_stuck && (report.task.is_some() || report.fix.is_some());
-    // files that aren't the item's can go along with any of these, or come alone
-    let things = each.iter().filter(|&&is| is).count() - usize::from(is_beside);
-    if things > 1 || (things == 0 && report.not_mine.is_empty()) {
-        return Err(refuse("report one thing at a time").into());
-    }
-    if report
-        .suite
-        .as_ref()
-        .is_some_and(|suite| !report.failing.is_empty() || (suite != "passed" && suite != "none"))
-    {
-        return Err(
-            refuse("suite is \"passed\" or \"none\", and failing tests go in failing").into(),
-        );
-    }
-    report.failing.iter().try_for_each(review::check_thing)?;
-    let number = report.task.map(|number| {
-        let task = number
-            .checked_sub(1)
-            .and_then(|at| rows(item, "tasks").get(at));
-        task.ok_or_else(|| refuse(format!("there's no task {number}")))
-    });
-    let task = number.transpose()?;
-    // being stuck can always be said, and naming files says nothing about the work
-    let is_work = things == 1 && (!is_stuck || is_beside);
-    if is_work {
-        check_committed(item, &folder, &repos, is_stuck)?;
-    }
-    here.settle(&id, |transaction, item, state| {
-        let new = branch::untracked(&folder, &repos);
-        leave_out(state, &new, report.not_mine)?;
-        if is_stuck {
-            state.stuck = report.stuck;
-            state.started.retain(|started| started != BUILDER);
-        }
-        if !is_work {
-            return Ok(());
-        }
-        if let Some(file) = new.difference(&state.untracked).next() {
-            let what = format!(
-                "{file} is new and not committed. Commit it, delete it if a command of yours made it, or report it under not_mine."
-            );
-            return Err(refuse(what).into());
-        }
-        if let Some(task) = task {
-            database::close(transaction, "task", &task["id"])?;
-            return Ok(());
-        }
-        if let Some(number) = report.fix {
-            let fix = number.checked_sub(1).and_then(|at| state.fix.get_mut(at));
-            fix.ok_or_else(|| refuse(format!("there's no fix {number}")))?.is_done = true;
-            state.is_fixed = true;
-            return Ok(());
-        }
-        // the suite comes next, from the same builder
-        if report.settled {
-            return Ok(());
-        }
-        if is_suite {
-            state.suite = branch::heads(&folder, &repos);
-            let failing = report.failing.into_iter();
-            state.failing = failing.map(|thing| Thing { is_test: true, ..thing }).collect();
-        }
-        // what you said can be about anything still to be built, so it stays until that's done
-        if !database::is_unbuilt(item, state) {
-            state.told.clear();
-        }
-        state.is_committing = false;
-        state.started.retain(|started| started != BUILDER);
-        Ok(())
-    })?;
-    Ok("Saved.".to_owned())
-}
-
-/// Put the files the builder says aren't the item's on the list, so they get named at the end.
-fn leave_out(
-    state: &mut Unsettled,
-    new: &BTreeSet<String>,
-    files: Vec<String>,
-) -> Result<(), Refusal> {
-    for file in files {
-        // one from before the build is on it already
-        if state.untracked.contains(&file) {
-            continue;
-        }
-        if !new.contains(&file) {
-            let what =
-                format!("{file} under not_mine isn't a new file git sees, so take it off the list");
-            return Err(refuse(what));
-        }
-        state.untracked.insert(file.clone());
-        state.left_out.push(file);
-    }
-    Ok(())
-}
-
-/// A report only counts on the item's branch, with everything committed unless the builder is stuck,
-/// which can be why it isn't.
-fn check_committed(item: &Value, folder: &Path, repos: &[String], is_stuck: bool) -> Outcome<()> {
-    let name = branch::item_branch(item);
-    if !branch::merging(folder, repos).is_empty() {
-        return Err(refuse("a merge is still open: settle the clash and commit it").into());
-    }
-    if let Some(repo) = branch::off(folder, repos, &name).first() {
-        let repo = if repo.is_empty() { "the project" } else { repo };
-        return Err(refuse(format!("{repo} isn't on {name}")).into());
-    }
-    let changed = branch::uncommitted(folder, repos);
-    if !is_stuck && !changed.is_empty() {
-        let changed = changed.join("\n");
-        return Err(refuse(format!("commit these first:\n{changed}")).into());
-    }
-    Ok(())
-}
-
-/// What the planner hands in: a plan, or why the story is too big for one.
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct Planned {
-    tasks: Vec<String>,
-    choices: Vec<Choice>,
-    too_big: Option<String>,
-}
-
-fn read_plan(result: Value, is_whole: bool) -> Result<Planned, Refusal> {
-    let mut planned: Planned = read_result(result)?;
-    if let Some(why) = &planned.too_big {
-        if is_whole {
-            return Err(refuse("this story is planned as one, so it takes a plan"));
-        }
-        if is_empty(why) || !planned.tasks.is_empty() || !planned.choices.is_empty() {
-            return Err(refuse(
-                "too_big says why and where to split, and comes without a plan",
-            ));
-        }
-        return Ok(planned);
-    }
-    if planned.tasks.is_empty() || planned.tasks.iter().any(|task| is_empty(task)) {
-        return Err(refuse(
-            "a plan has at least one task, and each task has its text",
-        ));
-    }
-    check_choices(&mut planned.choices, planned.tasks.len(), &[])?;
-    Ok(planned)
-}
-
-/// A new plan in place of the old one. What you've ruled stays ruled, and nothing left out gets lost.
-fn take_plan(planned: Planned, state: &mut Unsettled) {
-    if planned.too_big.is_some() {
-        state.too_big = planned.too_big;
-        return;
-    }
-    state.too_big = None;
-    let old = state.plan.take().unwrap_or_default();
-    let mut choices = planned.choices;
-    let last = planned.tasks.len();
-    let ruled = old.choices.into_iter().filter(|one| one.ruling.is_some());
-    for mut kept in ruled.chain(old.add) {
-        match choices.iter_mut().find(|one| one.question == kept.question) {
-            Some(one) => one.ruling = kept.ruling,
-            None => {
-                kept.task = kept.task.min(last);
-                choices.push(kept);
+fn take(handed_in: HandedIn, planning: &mut Planning) {
+    match handed_in {
+        HandedIn::Plan(plan) => planning.take_plan(plan),
+        HandedIn::TooBig(why) => planning.too_big = Some(why),
+        HandedIn::Check(check) => planning.look.check = Some(check),
+        HandedIn::Verdicts(verdicts) => planning.look.judge(verdicts),
+        HandedIn::Reviews(reviews) => {
+            for review in reviews {
+                match review {
+                    Ok(review) => planning.look.reviews.push(review),
+                    Err(unavailable) => planning.look.unavailable.push(unavailable),
+                }
             }
         }
     }
-    state.plan = Some(Plan {
-        tasks: planned.tasks,
-        choices,
-        asked_for: old.fix,
-        ..Plan::default()
+}
+
+// --- what they work from ---
+
+const HAND_IN: &str = "Run the same command again, with your result under \"result\" in its JSON.";
+
+/// What an agent works from, straight from the database.
+#[derive(Serialize)]
+struct Order<'a> {
+    item: ItemToRead,
+    epic: Texts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan: Option<SentPlan>,
+    #[serde(flatten)]
+    job: JobOrder<'a>,
+    hand_in: &'static str,
+}
+
+#[derive(Serialize)]
+struct ItemToRead {
+    id: Option<ItemId>,
+    #[serde(rename = "type")]
+    item_type: ItemType,
+    #[serde(flatten)]
+    texts: Texts,
+}
+
+/// What only one job needs.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum JobOrder<'a> {
+    Plan {
+        other_items: Vec<String>,
+        write_tests: bool,
+        #[serde(flatten)]
+        changes: Option<Changes<'a>>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        plan_as_one: bool,
+    },
+    Check {
+        settled: &'a [String],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        asked_for: Option<&'a [Problem]>,
+    },
+    Review {
+        settled: &'a [String],
+    },
+    Judge {
+        settled: &'a [String],
+        findings: Vec<ToJudge<'a>>,
+    },
+}
+
+/// What the planner has to change in the plan there is.
+#[derive(Serialize)]
+struct Changes<'a> {
+    fix: &'a [Problem],
+    left_out: Vec<SentChoice>,
+}
+
+#[derive(Serialize)]
+struct ToJudge<'a> {
+    finding: usize,
+    #[serde(rename = "where")]
+    place: &'a str,
+    what: &'a str,
+    fails: &'a str,
+}
+
+impl<'a> Order<'a> {
+    fn new(
+        job: Job,
+        project: &Project,
+        epic: &Epic,
+        item: &'a Item,
+        planning: &'a Planning,
+    ) -> Outcome<Self> {
+        let unsettled = item.unsettled.as_ref();
+        let settled = unsettled.map_or(&[][..], |unsettled| &unsettled.left_as_it_is);
+        let look = &planning.look;
+        let job = match job {
+            Job::Plan => JobOrder::Plan {
+                other_items: epic.titles_beside(item.id)?,
+                write_tests: project.settings.writes_tests != Some(false),
+                changes: planning.plan.as_ref().map(|_| {
+                    let left_out = planning.left_out.iter();
+                    let left_out = left_out.map(|one| SentChoice::of(one.task, &one.choice));
+                    Changes {
+                        fix: &planning.to_fix,
+                        left_out: left_out.collect(),
+                    }
+                }),
+                plan_as_one: planning.as_one,
+            },
+            Job::Check => JobOrder::Check {
+                settled,
+                asked_for: (look.number > 1).then_some(&look.asked_for),
+            },
+            Job::Review => JobOrder::Review { settled },
+            Job::Judge => {
+                let findings = (1..).zip(look.findings());
+                let findings = findings.map(|(number, finding)| ToJudge {
+                    finding: number,
+                    place: &finding.place,
+                    what: &finding.what,
+                    fails: &finding.fails,
+                });
+                JobOrder::Judge {
+                    settled,
+                    findings: findings.collect(),
+                }
+            }
+        };
+        Ok(Self {
+            item: ItemToRead {
+                id: item.id,
+                item_type: item.item_type,
+                texts: item.texts(),
+            },
+            epic: epic.texts(),
+            plan: planning.plan.as_ref().map(SentPlan::of),
+            job,
+            hand_in: HAND_IN,
+        })
+    }
+}
+
+// --- what they hand in ---
+
+/// A result that can't be used, and what's wrong with it.
+struct BadResult(String);
+
+impl BadResult {
+    fn new(why: impl Into<String>) -> Self {
+        Self(why.into())
+    }
+}
+
+impl From<BadResult> for Refusal {
+    fn from(BadResult(why): BadResult) -> Self {
+        let hint = "correct the result, then hand it in again";
+        Self::new("bad-result", why, hint)
+    }
+}
+
+fn parse<T: DeserializeOwned>(result: Value) -> Result<T, BadResult> {
+    serde_json::from_value(result).map_err(|error| BadResult::new(error.to_string()))
+}
+
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
+fn read(job: Job, result: Value, planning: &Planning) -> Result<HandedIn, BadResult> {
+    match job {
+        Job::Plan => read_plan(parse(result)?, planning.as_one),
+        Job::Check => read_check(parse(result)?, planning.plan.as_ref()),
+        Job::Review => read_review(parse(result)?),
+        Job::Judge => read_verdicts(parse(result)?, planning.look.findings().count()),
+    }
+}
+
+/// A plan as the agents write and read it, with its choices beside the tasks.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct SentPlan {
+    tasks: Vec<String>,
+    choices: Vec<SentChoice>,
+    #[serde(skip_serializing)]
+    too_big: Option<String>,
+}
+
+impl SentPlan {
+    fn of(plan: &Plan) -> Self {
+        let tasks = plan.tasks.iter().map(|task| task.text.clone());
+        let choices = plan.choices();
+        Self {
+            tasks: tasks.collect(),
+            choices: choices
+                .map(|(task, choice)| SentChoice::of(task, choice))
+                .collect(),
+            too_big: None,
+        }
+    }
+}
+
+fn read_plan(sent: SentPlan, as_one: bool) -> Result<HandedIn, BadResult> {
+    if let Some(why) = sent.too_big {
+        if as_one {
+            let why = "this story is planned as one, so it takes a plan";
+            return Err(BadResult::new(why));
+        }
+        if is_blank(&why) || !sent.tasks.is_empty() || !sent.choices.is_empty() {
+            let why = "too_big says why and where to split, and comes without a plan";
+            return Err(BadResult::new(why));
+        }
+        return Ok(HandedIn::TooBig(why));
+    }
+    let no_tasks = || BadResult::new("a plan has at least one task, and each task has its text");
+    let mut plan = Plan::new(sent.tasks).ok_or_else(no_tasks)?;
+    for choice in sent.choices {
+        choice.add_to(&mut plan)?;
+    }
+    Ok(HandedIn::Plan(plan))
+}
+
+/// A choice as the agents write and read it, with the number of its task.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct SentChoice {
+    question: String,
+    pick: Option<String>,
+    others: Vec<String>,
+    why: String,
+    downside: String,
+    task: usize,
+    /// They see yours, and one that comes back with it doesn't count.
+    ruling: Option<String>,
+}
+
+impl SentChoice {
+    fn of(task: usize, choice: &Choice) -> Self {
+        let sent = Self {
+            question: choice.question.clone(),
+            why: choice.why.clone(),
+            task,
+            ruling: choice.ruling.clone(),
+            ..Self::default()
+        };
+        match choice.pick.clone() {
+            Some(pick) => Self {
+                pick: Some(pick.answer),
+                others: pick.others,
+                downside: pick.downside,
+                ..sent
+            },
+            None => sent,
+        }
+    }
+
+    /// Gives back what was added.
+    fn add_to(self, plan: &mut Plan) -> Result<LeftOut, BadResult> {
+        let Self { question, task, .. } = self;
+        let bad = |what: &str| BadResult::new(format!("\"{question}\" {what}"));
+        if is_blank(&question) {
+            return Err(bad("is a choice without its question"));
+        }
+        let no_reasons = "needs why and the downside of the pick";
+        let pick = match self.pick {
+            Some(answer) => {
+                let pick = Pick::new(&answer, &self.others, self.downside);
+                Some(pick.map_err(|why| bad(match why {
+                    PickError::Answers => "needs one to three other answers beside the pick, each one line and no two alike",
+                    PickError::NoDownside => no_reasons,
+                }))?)
+            }
+            None if self.others.is_empty() => None,
+            None => return Err(bad("has no pick, so it has no other answers either")),
+        };
+        let choice = Choice::new(question.clone(), self.why, pick);
+        let choice = choice.ok_or_else(|| bad(no_reasons))?;
+        let added = plan.add(task, choice.clone());
+        added.map_err(|why| {
+            bad(match why {
+                AddChoiceError::NoSuchTask => "belongs to no task of the plan",
+                AddChoiceError::SameQuestion => {
+                    "is already the question of a choice, so each one takes its own"
+                }
+            })
+        })?;
+        Ok(LeftOut { task, choice })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SentCheck {
+    wrong: Vec<Problem>,
+    choices: Vec<SentChoice>,
+}
+
+fn read_check(sent: SentCheck, plan: Option<&Plan>) -> Result<HandedIn, BadResult> {
+    for Problem {
+        what,
+        fix,
+        downside,
+    } in &sent.wrong
+    {
+        if [what, fix, downside].into_iter().any(|text| is_blank(text)) {
+            let why = "each thing that's wrong needs what, would and downside";
+            return Err(BadResult::new(why));
+        }
+    }
+    // tried on a copy, because the planner gets to add them first
+    let mut plan = plan
+        .cloned()
+        .ok_or_else(|| BadResult::new("there's no plan to check"))?;
+    let left_out = sent.choices.into_iter();
+    let left_out: Result<_, _> = left_out.map(|choice| choice.add_to(&mut plan)).collect();
+    Ok(HandedIn::Check(PlanCheck {
+        wrong: sent.wrong,
+        left_out: left_out?,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SentReview {
+    findings: Vec<SentFinding>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SentFinding {
+    #[serde(rename = "where")]
+    place: String,
+    what: String,
+    fails: String,
+}
+
+fn read_review(sent: SentReview) -> Result<HandedIn, BadResult> {
+    if sent.findings.iter().any(|one| is_blank(&one.what)) {
+        return Err(BadResult::new("each finding says what is wrong"));
+    }
+    let findings = sent.findings.into_iter().map(|one| Finding {
+        place: one.place,
+        what: one.what,
+        fails: one.fails,
+        verdict: None,
     });
+    Ok(HandedIn::Reviews(vec![Ok(Review {
+        by: Reviewer::Claude,
+        findings: findings.collect(),
+    })]))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SentVerdicts {
+    verdicts: Vec<SentVerdict>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SentVerdict {
+    finding: usize,
+    wrong: bool,
+    #[serde(default)]
+    would: String,
+    #[serde(default)]
+    downside: String,
+}
+
+/// They come by the number of the finding, and go on in the order of the findings.
+fn read_verdicts(sent: SentVerdicts, findings: usize) -> Result<HandedIn, BadResult> {
+    let not_each = || BadResult::new("give one verdict for each finding, under its number");
+    let mut each: Vec<Option<SentVerdict>> = (0..findings).map(|_| None).collect();
+    for one in sent.verdicts {
+        let at = one.finding.checked_sub(1);
+        match at.and_then(|at| each.get_mut(at)) {
+            Some(slot) if slot.is_none() => *slot = Some(one),
+            _ => return Err(not_each()),
+        }
+    }
+    let mut verdicts = Vec::new();
+    for one in each {
+        let one = one.ok_or_else(not_each)?;
+        verdicts.push(if one.wrong {
+            Verdict::ProvedWrong
+        } else if is_blank(&one.would) || is_blank(&one.downside) {
+            let why = "a finding that holds needs would and downside";
+            return Err(BadResult::new(why));
+        } else {
+            Verdict::Holds {
+                fix: one.would,
+                downside: one.downside,
+            }
+        });
+    }
+    Ok(HandedIn::Verdicts(verdicts))
+}
+
+// --- the outside models ---
+
+/// The kind of review, as route.mjs knows it.
+const PLAN_REVIEW: &str = "plan";
+
+/// Have every outside model that hasn't answered yet review the plan. They see the brief, the item and
+/// the plan, and nothing else.
+fn ask_outside(
+    here: &Here,
+    project: &Project,
+    item: &Item,
+    planning: &Planning,
+) -> Outcome<Vec<Result<Review, Unavailable>>> {
+    let folder = here.project_folder(project);
+    let route = (here.outside.route)(&folder, Role::Reviewer);
+    let route = route.map_err(|why| no_agent(Role::Reviewer, why))?;
+    let tier = route.reviewer_tiers.get(PLAN_REVIEW).copied().flatten();
+    let effort = route.reviewer_efforts.get(PLAN_REVIEW);
+    let effort = effort.and_then(|effort| effort.as_deref());
+    let brief = include_str!("../../cadence-core/references/reviewer-brief.md");
+    let instruction = format!("{brief}\n## The item\n\n{}", item_text(item));
+    let plan = planning.plan.as_ref().map(plan_text);
+    let work = json!({"instruction": instruction, "artifact": plan}).to_string();
+    let left = project.settings.reviewers.iter().flatten();
+    let left = left.filter(|one| !planning.look.has_heard_from(one.name));
+    let left: Vec<&OutsideReviewer> = left.collect();
+    let review = here.outside.review;
+    Ok(at_once(&left, |reviewer| {
+        let by = reviewer.name;
+        let Some(model) = reviewer.model_at(tier) else {
+            let why = "no model is saved for it".to_owned();
+            return Err(Unavailable { by, why });
+        };
+        let ask = ToReview {
+            by,
+            model: &model.id,
+            effort,
+            work: &work,
+        };
+        review(&folder, &ask)
+    }))
+}
+
+fn item_text(item: &Item) -> String {
+    let criteria = item.criteria.iter().map(|one| format!("\n- {}", one.text));
+    let criteria: String = criteria.collect();
+    let Item {
+        title, description, ..
+    } = item;
+    format!("{title}\n\n{description}\n\nAcceptance criteria:{criteria}")
+}
+
+fn plan_text(plan: &Plan) -> String {
+    let tasks = (1..).zip(&plan.tasks);
+    let tasks = tasks.map(|(number, task)| format!("Task {number}:\n{}", task.text));
+    let choices = plan.choices().map(|(task, choice)| {
+        let pick = choice.pick.as_ref().map(|pick| &pick.answer);
+        let answer = choice.ruling.as_ref().or(pick);
+        let answer = answer.map_or("not answered yet", String::as_str);
+        format!("Choice in task {task}: {} {answer}", choice.question)
+    });
+    tasks.chain(choices).collect::<Vec<_>>().join("\n\n")
 }

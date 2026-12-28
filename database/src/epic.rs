@@ -2,7 +2,7 @@
 
 use crate::{
     database::{
-        Database, DatabaseError, EpicId, List, Listed, ProjectId, Row, Save, SaveError,
+        Database, DatabaseError, EpicId, ItemId, List, Listed, ProjectId, Row, Save, SaveError,
         Transaction, is_number_of, number_of,
     },
     initiative::Initiative,
@@ -88,6 +88,13 @@ impl Epic {
         let items = self.items.all()?.iter();
         let stories = items.filter(|item| item.item_type == ItemType::Story);
         Ok(stories.collect())
+    }
+
+    /// The titles of its other open items, or of all of them without one to leave out.
+    pub fn titles_beside(&self, own: Option<ItemId>) -> Result<Vec<String>, DatabaseError> {
+        let items = self.items.all()?.iter();
+        let others = items.filter(|item| own.is_none() || item.id != own);
+        Ok(others.map(|item| item.title.to_string()).collect())
     }
 
     /// Another initiative has to be open, and a new one is saved along.

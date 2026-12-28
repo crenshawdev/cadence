@@ -8,6 +8,22 @@ use std::{
     time::Duration,
 };
 
+/// Ask something about each of these at the same time. The answers come in the order they're in.
+pub fn at_once<T: Sync, A: Send>(all: &[T], ask: impl Fn(&T) -> A + Sync) -> Vec<A> {
+    let ask = &ask;
+    thread::scope(|scope| {
+        // all of them have to be started before the first one is waited for
+        let asked: Vec<_> = all
+            .iter()
+            .map(|one| scope.spawn(move || ask(one)))
+            .collect();
+        let answers = asked.into_iter();
+        answers
+            .map(|answer| answer.join().expect("asking doesn't panic"))
+            .collect()
+    })
+}
+
 /// Run a program, give it its input and keep what it prints. None means it ran past the time and was stopped.
 pub fn within(
     command: &mut Command,

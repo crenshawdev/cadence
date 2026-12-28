@@ -1,0 +1,191 @@
+//! What a started item still has to settle, from picking it to saving its tasks.
+
+use std::mem;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    look::{LeftOut, Look, Problem, Role},
+    plan::{Choice, Plan},
+    settings::Settings,
+};
+
+/// What's saved with an item while it's started.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Unsettled {
+    /// Who was started and hasn't handed in.
+    pub waiting_for: Vec<Role>,
+    /// What's wrong that you ruled to leave. The builder has to know it too.
+    pub left_as_it_is: Vec<String>,
+    /// None once its tasks are saved.
+    pub planning: Option<Planning>,
+}
+
+/// Whose turn it is.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum Turn {
+    #[default]
+    Planner,
+    Lookers,
+    You,
+}
+
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Planning {
+    pub turn: Turn,
+    /// None until the planner has handed one in.
+    pub plan: Option<Plan>,
+    /// Why the planner wants the story split.
+    pub too_big: Option<String>,
+    /// You said no to splitting it.
+    pub as_one: bool,
+    /// What the planner is sent back with: what to fix, and the choices to add.
+    pub to_fix: Vec<Problem>,
+    pub left_out: Vec<LeftOut>,
+    /// What's wrong after the planner has had its turn to fix it, so you get asked.
+    pub still_wrong: Vec<Problem>,
+    pub look: Look,
+}
+
+/// What has to happen next.
+#[derive(PartialEq, Debug)]
+pub enum Step {
+    /// The planner writes a plan, or changes the one there is.
+    Plan,
+    Look(Vec<Role>),
+    /// Somebody tries to prove the findings wrong.
+    Judge,
+    CloseLook,
+    /// The story is too big for one plan, and why.
+    Split(String),
+    Ask(Vec<Open>),
+    SaveTasks,
+}
+
+/// Something you haven't ruled on.
+#[derive(PartialEq, Debug)]
+pub enum Open {
+    Choice(Choice),
+    StillWrong(Problem),
+}
+
+/// What you said to it.
+pub enum Ruled {
+    Choice {
+        question: String,
+        ruling: String,
+    },
+    /// It has to be fixed, the way it says there.
+    Fix(Problem),
+    LeaveIt(Problem),
+}
+
+impl Planning {
+    pub fn next(&self, settings: &Settings) -> Step {
+        match self.turn {
+            Turn::Planner => match &self.too_big {
+                Some(why) => Step::Split(why.clone()),
+                None => Step::Plan,
+            },
+            Turn::Lookers => {
+                let left = self.look.still_to_look(settings);
+                if !left.is_empty() {
+                    Step::Look(left)
+                } else if self.look.is_unjudged() {
+                    Step::Judge
+                } else {
+                    Step::CloseLook
+                }
+            }
+            Turn::You => {
+                let choices = self.plan.iter().flat_map(Plan::open).map(Open::Choice);
+                let wrong = self.still_wrong.iter().cloned().map(Open::StillWrong);
+                let open: Vec<Open> = choices.chain(wrong).collect();
+                if open.is_empty() {
+                    Step::SaveTasks
+                } else {
+                    Step::Ask(open)
+                }
+            }
+        }
+    }
+
+    /// A new plan in place of the old one. What you've ruled stays ruled, and nothing left out gets lost.
+    pub fn take_plan(&mut self, new: Plan) {
+        let mut plan = match self.plan.take() {
+            Some(mut plan) => {
+                plan.replace(new);
+                plan
+            }
+            None => new,
+        };
+        for LeftOut { task, choice } in mem::take(&mut self.left_out) {
+            plan.keep(task, choice);
+        }
+        self.plan = Some(plan);
+        self.look.asked_for = mem::take(&mut self.to_fix);
+        self.turn = Turn::Lookers;
+    }
+
+    /// You said whether the story gets split.
+    pub fn answer_split(&mut self, is_split: bool) {
+        self.too_big = None;
+        self.as_one = !is_split;
+    }
+
+    /// What the first look finds goes to the planner without asking you. What a later one finds, you get asked.
+    pub fn close_look(&mut self) {
+        let next = Look {
+            number: self.look.number + 1,
+            ..Look::default()
+        };
+        let done = mem::replace(&mut self.look, next);
+        let problems = done.problems();
+        let left_out = done.check.map(|check| check.left_out).unwrap_or_default();
+        self.turn = Turn::You;
+        if done.number == 1 {
+            if !problems.is_empty() || !left_out.is_empty() {
+                self.turn = Turn::Planner;
+            }
+            self.to_fix = problems;
+            self.left_out = left_out;
+            return;
+        }
+        for problem in problems {
+            let mut asked = self.still_wrong.iter();
+            if !asked.any(|one| one.what == problem.what) {
+                self.still_wrong.push(problem);
+            }
+        }
+        if let Some(plan) = &mut self.plan {
+            for LeftOut { task, choice } in left_out {
+                plan.keep(task, choice);
+            }
+        }
+    }
+
+    /// Take what you said to everything that was open. The planner gets another turn when the plan has to change.
+    pub fn rule(&mut self, ruled: Vec<Ruled>, left_as_it_is: &mut Vec<String>) {
+        self.still_wrong.clear();
+        for one in ruled {
+            match one {
+                Ruled::Choice { question, ruling } => {
+                    let plan = self.plan.as_mut();
+                    let Some(choice) = plan.and_then(|plan| plan.choice_mut(&question)) else {
+                        continue;
+                    };
+                    let pick = choice.pick.as_ref().map(|pick| &pick.answer);
+                    if pick != Some(&ruling) {
+                        self.turn = Turn::Planner;
+                    }
+                    choice.ruling = Some(ruling);
+                }
+                Ruled::Fix(problem) => {
+                    self.turn = Turn::Planner;
+                    self.to_fix.push(problem);
+                }
+                Ruled::LeaveIt(problem) => left_as_it_is.push(problem.what),
+            }
+        }
+    }
+}

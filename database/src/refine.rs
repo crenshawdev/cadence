@@ -6,22 +6,20 @@ use serde::{Serialize, Serializer};
 use serde_json::json;
 
 use crate::{
-    branch::onto_epic,
+    branch::{NO_REPOSITORY, onto_epic},
     database::{DatabaseError, ItemId, Save, SaveError, number_of},
     edit::{Verdict, approval, drafted, verdict},
     epic::Epic,
-    item::{Item, ItemType, Stage},
-    list::one_line,
+    item::{Item, ItemType},
     project::Project,
     repository::Repository,
     round::{
         Asked, Doubts, Here, Outcome, Question, Refusal, Round, SentDraft, answered, choices,
-        hash_of, is_number, number, still_open,
+        hash_of, is_number, number, open_item, still_open,
     },
-    text::{Editable, Texts},
+    run::Run,
+    text::{Editable, Texts, in_one_line},
 };
-
-const NO_REPOSITORY: &str = "There's no git repository with a commit here, so nothing can be built";
 
 /// The choice that starts none of the stories.
 const NOT_NOW: &str = "None for now";
@@ -37,26 +35,52 @@ pub struct Refining<'a> {
     pub item: Option<&'a Item>,
 }
 
+/// Run an item as far as it goes. A story the planner finds too big gets split, with its reason as the words.
+pub fn run_or_split(here: &Here, asked: &Asked, number: &str, round: &mut Round) -> Outcome<()> {
+    let run = Run {
+        here,
+        asked,
+        number,
+    };
+    let Some(why) = run.go_on(round)? else {
+        return Ok(());
+    };
+    let project = here.look()?;
+    let (epic, item) = open_item(&project, number)?;
+    let refining = Refining {
+        here,
+        asked,
+        project: &project,
+        epic,
+        item: Some(&item),
+    };
+    round.title = refining.title();
+    refining.begin(Some(&why), round)
+}
+
 impl Refining<'_> {
-    pub fn round(&self) -> Round {
-        Round::started(match self.item {
+    fn title(&self) -> String {
+        match self.item {
             Some(item) => format!("Refine item {}", number_of(item.id)),
             None => format!("Break up epic {}", number_of(self.epic.id)),
-        })
+        }
     }
 
-    /// Have Claude draft it, once you're on the epic's branch.
-    pub fn begin(&self) -> Outcome<Round> {
-        let mut round = self.round();
-        if onto_epic(self.here, self.asked, self.epic, &mut round)? {
+    pub fn round(&self) -> Round {
+        Round::started(self.title())
+    }
+
+    /// Have Claude draft it, once you're on the epic's branch. `words` say how, when there's something to say.
+    pub fn begin(&self, words: Option<&str>, round: &mut Round) -> Outcome<()> {
+        if onto_epic(self.here, self.asked, self.epic, round)? {
             let first = ToWrite {
                 place: self.own_place(),
                 text: self.item.map(Editable::texts).unwrap_or_default(),
-                words: None,
+                words,
             };
-            self.hand_to_claude(&mut round, self.epic, vec![first])?;
+            self.hand_to_claude(round, self.epic, vec![first])?;
         }
-        Ok(round)
+        Ok(())
     }
 
     /// Ask about the drafts Claude sent, and save the ones with a yes once each has an answer.
@@ -64,10 +88,8 @@ impl Refining<'_> {
     pub fn answer(&self, sent: &[SentDraft]) -> Outcome<Option<Round>> {
         let drafts = self.read(sent)?;
         let mut round = self.round();
-        // an answer only counts for the drafts it was given for
         let hash = self.hash(sent);
-        let given = self.asked.given.as_ref();
-        let given = given.filter(|_| self.asked.hash == hash);
+        let given = self.asked.given_for(&hash);
         let mut ruled = Vec::new();
         for (at, draft) in (1..).zip(drafts) {
             let question = draft.question(at, self.item);
@@ -179,11 +201,18 @@ impl Refining<'_> {
             return self.which_story(round);
         };
         let number = number_of(item.id);
-        let now = self.here.look()?.item(&number)?;
-        let now = now.ok_or_else(|| Refusal::not_open(&number, "item"))?;
-        let is_left = |one: &Ruled| one.draft.is_itself() && matches!(one.verdict, Verdict::No);
-        let can_start = now.stage() != Stage::NotReady && now.check_start().is_ok();
-        if can_start && !ruled.iter().any(is_left) {
+        // the first part of a split story is the item itself, so that's the one that says if it's split
+        let own = ruled.iter().find(|one| one.draft.is_itself());
+        let is_left = own.is_some_and(|one| matches!(one.verdict, Verdict::No));
+        let now = self.here.change_item(&number, |item| {
+            let unsettled = item.unsettled.as_mut();
+            let planning = unsettled.and_then(|one| one.planning.as_mut());
+            if let Some(planning) = planning.filter(|one| one.too_big.is_some() && own.is_some()) {
+                planning.answer_split(!is_left);
+            }
+            Ok(item.clone())
+        })?;
+        if now.can_be_planned() && now.planning().too_big.is_none() && !is_left {
             return self.start(&number, round);
         }
         let closing = match ruled.iter().filter(|one| one.saved.is_some()).count() {
@@ -228,6 +257,8 @@ impl Refining<'_> {
             ));
         } else if self.here.mark(&format!("/cadence:cad-next {number}"))? {
             round.end();
+        } else {
+            run_or_split(self.here, self.asked, number, &mut round)?;
         }
         Ok(round)
     }
@@ -241,13 +272,9 @@ impl Refining<'_> {
 
     /// What Claude drafts from: the epic, what else is in it, and the drafts to write.
     fn hand_to_claude(&self, round: &mut Round, epic: &Epic, drafts: Vec<ToWrite>) -> Outcome<()> {
-        let own = self.item.and_then(|item| item.id);
-        let others = epic.items.all()?.iter();
-        let others = others.filter(|one| own.is_none() || one.id != own);
-        let others: Vec<String> = others.map(|one| one.title.to_string()).collect();
         let write = json!({
-            "epic": {"title": epic.title.to_string(), "description": epic.description},
-            "other_items": others,
+            "epic": epic.texts(),
+            "other_items": epic.titles_beside(self.item.and_then(|item| item.id))?,
             "drafts": drafts,
         });
         round.told.insert("write".into(), write);
@@ -258,7 +285,7 @@ impl Refining<'_> {
 fn start_question(first: &str, stories: &[&Item]) -> Question {
     let numbers: Vec<String> = stories.iter().map(|story| number_of(story.id)).collect();
     let listed = numbers.iter().zip(stories);
-    let listed = listed.map(|(number, story)| one_line(&format!("- {number}: {}", story.title)));
+    let listed = listed.map(|(number, story)| in_one_line(&format!("- {number}: {}", story.title)));
     let listed: Vec<String> = listed.collect();
     let reasons = format!(
         "They're saved in the order they're built, so {first} comes first.\n\n{}",

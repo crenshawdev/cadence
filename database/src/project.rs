@@ -163,14 +163,18 @@ impl Project {
         Ok(items)
     }
 
-    /// The item with this number, in whichever epic it is. The others aren't read for it.
-    pub fn item(&self, number: &str) -> Result<Option<Item>, DatabaseError> {
+    /// The item with this number and the epic it's in. The others aren't read for it.
+    pub fn item_with_epic(&self, number: &str) -> Result<Option<(&Epic, Item)>, DatabaseError> {
         for epic in self.epics.all()? {
             if let Some(item) = epic.items.one(number)? {
-                return Ok(Some(item));
+                return Ok(Some((epic, item)));
             }
         }
         Ok(None)
+    }
+
+    pub fn item(&self, number: &str) -> Result<Option<Item>, DatabaseError> {
+        Ok(self.item_with_epic(number)?.map(|(_, item)| item))
     }
 
     /// The started items, top first. One you've turned into a spike since keeps what it has, but it can't go on.

@@ -1,3 +1,4 @@
+mod agents;
 mod agile;
 mod backlog;
 mod branch;
@@ -7,12 +8,17 @@ mod epic;
 mod initiative;
 mod item;
 mod list;
+mod look;
 mod next;
+mod outside;
+mod plan;
+mod planning;
 mod program;
 mod project;
 mod refine;
 mod repository;
 mod round;
+mod run;
 mod settings;
 mod setup;
 mod task;
@@ -63,7 +69,7 @@ fn answer(command: &str, call: &str) -> Value {
         who: &repository::Repository::who,
         settings: &settings,
         reviewers: &|call| setup::ask_providers(&folder, &settings, call),
-        review: &|project, args, work| setup::provider(project, &settings, args, Some(work)),
+        review: &|project, ask| setup::review(project, &settings, ask),
         sessions: &|| {
             let mut command = Command::new("claude");
             command.args(["agents", "--json"]);
@@ -78,8 +84,9 @@ fn answer(command: &str, call: &str) -> Value {
             .map(PathBuf::from)
             .filter(|file| file.is_absolute()),
         route: &|project, role| {
-            let args = ["resolve", "--role", role];
-            setup::run_script(project, "route.mjs", &args, None, setup::LOOKUP)
+            let args = ["resolve", "--role", role.name()];
+            let answer = setup::run_script(project, "route.mjs", &args, None, setup::LOOKUP);
+            outside::Route::read(answer)
         },
     };
     round::answer(&outside, command, call, io::stdin())

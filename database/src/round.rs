@@ -13,7 +13,11 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Erro
 use serde_json::{Map, Value, json};
 
 use crate::{
-    database::{Database, DatabaseError, SaveError, Transaction},
+    database::{Database, DatabaseError, Save, SaveError, Transaction},
+    epic::Epic,
+    item::Item,
+    look::{Review, Role, Unavailable},
+    outside::{NoRoute, Route, Session, ToReview},
     project::{self, Places, Project},
     repository::{GitError, Repository, Who},
     settings::{ALONE, Reviewer},
@@ -118,11 +122,11 @@ pub struct Outside<'a> {
     /// What review-provider.mjs says for one of its calls.
     pub reviewers: &'a dyn Fn(&str) -> Lookups,
     /// What route.mjs says about a role's agent, in the project's folder.
-    pub route: &'a dyn Fn(&Path, &str) -> Value,
-    /// What review-provider.mjs finds: its arguments, and the work on its input.
-    pub review: &'a (dyn Fn(&Path, &[&str], &str) -> Value + Sync),
+    pub route: &'a dyn Fn(&Path, Role) -> Result<Route, NoRoute>,
+    /// What an outside model finds, in the project's folder.
+    pub review: &'a (dyn Fn(&Path, &ToReview) -> Result<Review, Unavailable> + Sync),
     /// The Claude Code sessions there are, when that can be read.
-    pub sessions: &'a dyn Fn() -> Option<Vec<Value>>,
+    pub sessions: &'a dyn Fn() -> Option<Vec<Session>>,
     /// The ID of the session Claude runs this in, when it does.
     pub session: Option<String>,
     /// The file Headroom reads a safe point from, while its auto-clear is on.
@@ -174,6 +178,20 @@ impl<'a> Here<'a> {
         })
     }
 
+    /// Change one open item and save it. What two agents hand in at the same moment both gets in.
+    pub fn change_item<T>(
+        &self,
+        number: &str,
+        make: impl FnOnce(&mut Item) -> Outcome<T>,
+    ) -> Outcome<T> {
+        self.change(|project, db| {
+            let (_, mut item) = open_item(project, number)?;
+            let made = make(&mut item)?;
+            item.save(db)?;
+            Ok(made)
+        })
+    }
+
     fn database(&self) -> Result<&Database, DatabaseError> {
         if let Some(database) = self.database.get() {
             return Ok(database);
@@ -203,6 +221,12 @@ impl<'a> Here<'a> {
             .map_err(|error| Refusal::new("database", error.to_string(), FIX_IT))?;
         Ok(true)
     }
+}
+
+/// The open item somebody means with this number, and the epic it's in.
+pub fn open_item<'a>(project: &'a Project, number: &str) -> Outcome<(&'a Epic, Item)> {
+    let found = project.item_with_epic(number)?;
+    found.ok_or_else(|| Refusal::not_open(number, "item"))
 }
 
 /// Why nothing happened, and what to do about it.
@@ -294,6 +318,13 @@ pub struct Asked {
     /// The session this was typed in, and whether a Cadence agent works in it.
     pub session: String,
     pub agents_working: bool,
+}
+
+impl Asked {
+    /// The answers so far. They only count for what was shown when they were given, which this hash names.
+    pub fn given_for(&self, hash: &str) -> Option<&Answers> {
+        self.given.as_ref().filter(|_| self.hash == hash)
+    }
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -740,7 +771,7 @@ fn part_of(name: &str) -> Option<(usize, usize)> {
 fn picks(part: &str) -> Vec<&str> {
     let starts_a_choice = |rest: &str| {
         let rest = rest.trim_start();
-        let reviewers = Reviewer::ALL.iter().map(|one| one.name());
+        let reviewers = Reviewer::OUTSIDE.iter().map(|one| one.name());
         reviewers.chain([ALONE]).any(|name| {
             rest.strip_prefix(name).is_some_and(|after| {
                 let next = after.trim_start();

@@ -128,10 +128,9 @@ impl<T: Editable> Edit<'_, T> {
             round.saved = vec![format!("Nothing to change: {name}, already has this text")];
             return Ok(Some(round));
         }
-        // an answer only counts for the two versions it was given for
         let hash = hash_of(&json!([self.title, rewrites]));
-        let answer = self.answer("Save this").filter(|_| self.asked.hash == hash);
-        let Some(answer) = answer else {
+        let given = self.asked.given_for(&hash);
+        let Some(answer) = given.and_then(|given| given.get("Save this")) else {
             round.questions = vec![Question {
                 reasons: Some("It's what you asked for, in Claude's words.".into()),
                 downside: Some("The old text is gone.".into()),

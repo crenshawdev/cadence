@@ -3,19 +3,21 @@
 use serde_json::{Value, json};
 
 use crate::{
-    branch::{BRANCH_NAMES, check_pick, onto_epic},
+    agents,
+    branch::BRANCH_NAMES,
     database::number_of,
     item::{CantStart, Item, Stage},
     list::{epic_line, item_line, window},
     project::Project,
-    refine::Refining,
-    round::{Asked, Command, Here, Outcome, Refusal, Round, is_number, number},
+    refine::{Refining, run_or_split},
+    round::{Asked, Command, Here, Outcome, Refusal, Round, is_number, number, open_item},
+    run::{Run, check_pick},
 };
 
 pub const COMMAND: Command = Command {
     names: &[&BRANCH_NAMES, &["Start"]],
-    numbered: &["Draft"],
-    takes_agents: false,
+    numbered: &["Draft", "Choice"],
+    takes_agents: true,
     takes_picks: true,
     unsaved: |_, _| "nothing was saved",
     round,
@@ -48,7 +50,10 @@ impl<'a> Pick<'a> {
     }
 }
 
-fn round(here: &Here, asked: Asked) -> Outcome<Round> {
+fn round(here: &Here, mut asked: Asked) -> Outcome<Round> {
+    if let Some((role, result)) = asked.agent.take() {
+        return agents::call(here, &asked, &role, result);
+    }
     let pick = Pick::read(&asked.typed).ok_or_else(|| {
         let detail = format!("I can't read \"{}\"", asked.typed);
         Refusal::new("unreadable", detail, LINES)
@@ -75,19 +80,15 @@ fn nothing_typed(here: &Here, asked: &Asked) -> Outcome<Round> {
 
 /// A ready item goes on to be built, and the rest get refined first.
 fn start_item(here: &Here, asked: &Asked, project: &Project, number: &str) -> Outcome<Round> {
-    let item = project.item(number)?;
-    let item = item.ok_or_else(|| refused("item", CantStart::NotOpen(number.into()), &[]))?;
+    let (epic, item) = open_item(project, number)?;
     if asked.is_pick {
-        check_pick(here, project)?;
+        check_pick(here, asked, project, item.can_be_planned())?;
     }
-    let its_epic = number_of(item.epic);
-    let epic = project.epics.one(&its_epic)?;
-    let epic = epic.ok_or_else(|| Refusal::not_open(&its_epic, "epic"))?;
     let refining = Refining {
         here,
         asked,
         project,
-        epic: &epic,
+        epic,
         item: Some(&item),
     };
     // drafts that come in are about what was picked, even when it has changed since
@@ -100,12 +101,22 @@ fn start_item(here: &Here, asked: &Asked, project: &Project, number: &str) -> Ou
     item.check_start()
         .map_err(|why| refused("item", why, &[]))?;
     if item.stage() == Stage::NotReady {
-        return refining.begin();
+        let mut round = refining.round();
+        refining.begin(None, &mut round)?;
+        return Ok(round);
+    }
+    if asked.is_pick {
+        let run = Run {
+            here,
+            asked,
+            number,
+        };
+        run.forget_waiting()?;
     }
     let mut round = Round::started(format!("Item {number}"));
     // the typed line ends here, and Claude's own call goes on
     if !asked.is_line {
-        onto_epic(here, asked, &epic, &mut round)?;
+        run_or_split(here, asked, number, &mut round)?;
     }
     Ok(round)
 }
@@ -113,7 +124,7 @@ fn start_item(here: &Here, asked: &Asked, project: &Project, number: &str) -> Ou
 /// An epic without stories gets broken up into them.
 fn start_epic(here: &Here, asked: &Asked, project: &Project, number: &str) -> Outcome<Round> {
     if asked.is_pick {
-        check_pick(here, project)?;
+        check_pick(here, asked, project, false)?;
     }
     let epic = project.epics.one(number)?;
     let epic = epic.ok_or_else(|| refused("epic", CantStart::NotOpen(number.into()), &[]))?;
@@ -138,7 +149,9 @@ fn start_epic(here: &Here, asked: &Asked, project: &Project, number: &str) -> Ou
     let stories = epic.open_stories()?;
     epic.check_break_up()
         .map_err(|why| refused("epic", why, &stories))?;
-    refining.begin()
+    let mut round = refining.round();
+    refining.begin(None, &mut round)?;
+    Ok(round)
 }
 
 /// `kind` is what was picked, an item or an epic, and `stories` are the epic's open ones.

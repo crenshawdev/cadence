@@ -14,11 +14,15 @@ use crate::{
     database::{ItemId, Save, SaveError},
     epic::{Epic, EpicKind},
     item::{CantStart, Criterion, Item, ItemType, Stage},
+    look::{Finding, LeftOut, PlanCheck, Problem, Review, Role, Unavailable, Verdict},
     next,
+    outside::{NoRoute, Route, Session, ToReview},
+    plan::{AddChoiceError, Choice, Pick, PickError, Plan},
+    planning::{Open, Planning, Ruled, Step, Unsettled},
     project::{MoveError, Place, Places, Project},
     repository::{self, GitError, Repository, Who, WhoPart},
     round::{self, Here, Lookups},
-    settings::Reviewer,
+    settings::{OutsideReviewer, Reviewer, Settings},
     text::{Editable, Texts, Title},
 };
 
@@ -33,6 +37,10 @@ struct Test {
     script: Box<round::Script>,
     /// Where Headroom looks for a safe point.
     clear_point: Option<PathBuf>,
+    /// What an outside model finds.
+    review: fn(&Path, &ToReview) -> Result<Review, Unavailable>,
+    /// The Claude Code sessions there are.
+    sessions: Vec<Session>,
 }
 
 /// A settings file with nothing set, which is all most tests ask about.
@@ -57,6 +65,8 @@ impl Test {
             reviewers: no_keys,
             script: Box::new(unset),
             clear_point: None,
+            review: |_, _| panic!("no outside review was expected"),
+            sessions: Vec::new(),
         }
     }
 
@@ -88,9 +98,9 @@ impl Test {
             who: &self.who,
             settings: &self.base.join("config.json"),
             reviewers: &self.reviewers,
-            route: &|_, _| panic!("no agent was expected"),
-            review: &|_, _, _| panic!("no outside review was expected"),
-            sessions: &|| None,
+            route: &routed,
+            review: &self.review,
+            sessions: &|| Some(self.sessions.clone()),
             session: None,
             clear_point: self.clear_point.clone(),
             script: &self.script,
@@ -143,9 +153,16 @@ impl Drop for Test {
     }
 }
 
+/// Every role has an agent, on the session's model.
+fn routed(_: &Path, role: Role) -> Result<Route, NoRoute> {
+    let agent_type = format!("cadence:{}", role.name());
+    Route::read(json!({"ok": true, "agent_type": agent_type, "model": null,
+        "reviewer_tiers": {"plan": "balanced"}, "reviewer_efforts": {"plan": "high"}}))
+}
+
 fn every_reviewer(answer: impl Fn(Reviewer) -> Value) -> Lookups {
-    let answered = |&reviewer| (reviewer, answer(reviewer));
-    Reviewer::ALL.iter().map(answered).collect()
+    let answered = |reviewer| (reviewer, answer(reviewer));
+    Reviewer::OUTSIDE.into_iter().map(answered).collect()
 }
 
 /// No reviewer has a key.
@@ -183,6 +200,7 @@ fn one_answers(_call: &str) -> Lookups {
         ),
         Reviewer::DeepSeek => failed("no-key", json!(null)),
         Reviewer::DeepInfra => failed("http", json!({"status": 503, "body": "down for repairs"})),
+        Reviewer::Claude => panic!("Claude isn't an outside model"),
     })
 }
 
@@ -684,7 +702,7 @@ fn an_inserted_item_goes_before_another_or_at_the_bottom_even_a_bug() {
 }
 
 #[test]
-fn an_item_is_ready_with_a_criterion_or_as_a_spike_and_started_with_a_task() {
+fn an_item_is_ready_with_a_criterion_or_as_a_spike_and_started_once_it_is_planned() {
     let mut story = Item::new(ItemType::Story, title("Export to CSV"));
     assert_eq!(story.stage(), Stage::NotReady);
     story.criteria.push(Criterion {
@@ -692,6 +710,9 @@ fn an_item_is_ready_with_a_criterion_or_as_a_spike_and_started_with_a_task() {
         is_met: false,
     });
     assert_eq!(story.stage(), Stage::Ready);
+    story.unsettled = Some(Unsettled::default());
+    assert_eq!(story.stage(), Stage::Started);
+    story.unsettled = None;
     story.has_tasks = true;
     assert_eq!(story.stage(), Stage::Started);
     assert_eq!(
@@ -984,6 +1005,7 @@ fn what_can_be_started_is_listed_with_the_one_to_pick() {
         )
     );
     run("INSERT INTO task (backlog_id, state_id, description) VALUES (2, 1, 'Add the boxes')");
+    on_main(&test.project());
     assert_eq!(next_line(&test, "")["typed"], "2");
     run("INSERT INTO task (backlog_id, state_id, description) VALUES (1, 1, 'Write the file')");
     let both = text();
@@ -1262,4 +1284,473 @@ fn an_epic_is_broken_up_in_build_order_and_asks_which_story_to_start() {
     let marked = fs::read_to_string(&file).unwrap();
     assert_eq!(marked, r#"{"next":"/cadence:cad-next 3"}"#);
     assert_eq!(test.rows("id", "backlog").len(), 3);
+}
+
+fn plan(tasks: &[&str]) -> Plan {
+    Plan::new(tasks.iter().map(|&text| text.to_owned()).collect()).unwrap()
+}
+
+fn choice(question: &str, pick: &str, other: &str) -> Choice {
+    let pick = Pick::new(pick, &[other.into()], "It's harder to change.".into()).unwrap();
+    Choice::new(question.into(), "It's less code.".into(), Some(pick)).unwrap()
+}
+
+fn problem(what: &str) -> Problem {
+    Problem {
+        what: what.into(),
+        fix: "Write the header.".into(),
+        downside: "One more line.".into(),
+    }
+}
+
+/// Settings with OpenAI beside Claude.
+fn with_openai() -> Settings {
+    let reviewer = OutsideReviewer::read("openai - flagship big-2, balanced mid-1").unwrap();
+    Settings {
+        reviewers: Some(vec![reviewer]),
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn a_pick_has_one_to_three_other_answers_and_says_why_and_what_it_costs() {
+    let pick = |others: &[&str], downside: &str| {
+        let others: Vec<String> = others.iter().map(|&one| one.to_owned()).collect();
+        Pick::new("A comma", &others, downside.into())
+    };
+    for others in [
+        &[][..],
+        &["A tab", "A pipe", "A colon", "A space"],
+        &[" A comma "],
+        &["A\ntab"],
+        &[""],
+    ] {
+        assert_eq!(pick(others, "Commas get quoted."), Err(PickError::Answers));
+    }
+    assert_eq!(pick(&["A tab"], " "), Err(PickError::NoDownside));
+    let pick = pick(&["A tab"], "Commas get quoted.").unwrap();
+    let with = |why: &str, pick| Choice::new("Which separator?".into(), why.into(), pick);
+    assert!(with("It's the default.", Some(pick.clone())).is_some());
+    assert!(with(" ", Some(pick)).is_none());
+    assert!(with("", None).is_some());
+}
+
+#[test]
+fn a_choice_goes_under_a_task_there_is_and_no_two_ask_the_same() {
+    let mut plan = plan(&["Write the file", "Add the button"]);
+    let header = || choice("A header row?", "Yes", "No");
+    assert_eq!(plan.add(3, header()), Err(AddChoiceError::NoSuchTask));
+    assert_eq!(plan.add(2, header()), Ok(()));
+    assert_eq!(plan.add(1, header()), Err(AddChoiceError::SameQuestion));
+    assert_eq!(plan.tasks[1].choices, [header()]);
+}
+
+#[test]
+fn everyone_looks_at_a_plan_first_and_without_choices_its_tasks_are_saved() {
+    let settings = with_openai();
+    let mut planning = Planning::default();
+    assert_eq!(planning.next(&settings), Step::Plan);
+    planning.take_plan(plan(&["Write the file"]));
+    let all = vec![Role::PlanChecker, Role::Reviewer, Role::Outside];
+    assert_eq!(planning.next(&settings), Step::Look(all));
+    planning.look.check = Some(PlanCheck {
+        wrong: Vec::new(),
+        left_out: Vec::new(),
+    });
+    planning.look.reviews.push(Review {
+        by: Reviewer::Claude,
+        findings: Vec::new(),
+    });
+    assert_eq!(planning.next(&settings), Step::Look(vec![Role::Outside]));
+    planning.look.unavailable.push(Unavailable {
+        by: Reviewer::OpenAI,
+        why: "no key".into(),
+    });
+    assert_eq!(planning.next(&settings), Step::CloseLook);
+    planning.close_look();
+    assert_eq!(planning.next(&settings), Step::SaveTasks);
+}
+
+#[test]
+fn what_the_first_look_finds_goes_to_the_planner_and_what_a_later_one_finds_to_you() {
+    let settings = Settings::default();
+    let mut planning = Planning::default();
+    planning.take_plan(plan(&["Write the file", "Add the button"]));
+    let header = choice("A header row?", "Yes", "No");
+    planning.look.check = Some(PlanCheck {
+        wrong: vec![problem("Task 2 has no check.")],
+        left_out: vec![LeftOut {
+            task: 2,
+            choice: header.clone(),
+        }],
+    });
+    let finding = |what: &str| Finding {
+        place: "Task 1".into(),
+        what: what.into(),
+        fails: "The columns have no names.".into(),
+        verdict: None,
+    };
+    planning.look.reviews.push(Review {
+        by: Reviewer::Claude,
+        findings: vec![finding("No rows."), finding("No\nheader.")],
+    });
+    assert_eq!(planning.next(&settings), Step::Judge);
+    planning.look.judge(vec![
+        Verdict::ProvedWrong,
+        Verdict::Holds {
+            fix: "Write the header.".into(),
+            downside: "One more line.".into(),
+        },
+    ]);
+    assert_eq!(planning.next(&settings), Step::CloseLook);
+    planning.close_look();
+    assert_eq!(planning.next(&settings), Step::Plan);
+    let to_fix = [
+        problem("Task 1: No header. The columns have no names."),
+        problem("Task 2 has no check."),
+    ];
+    assert_eq!(planning.to_fix, to_fix);
+
+    // the planner forgets the choice that was left out, and has one task now
+    planning.take_plan(plan(&["Write the file with a header"]));
+    assert_eq!(planning.look.asked_for, to_fix);
+    assert_eq!(
+        planning.next(&settings),
+        Step::Look(vec![Role::PlanChecker])
+    );
+    planning.look.check = Some(PlanCheck {
+        wrong: vec![problem("Task 1 has no check.")],
+        left_out: Vec::new(),
+    });
+    planning.close_look();
+    let wrong = problem("Task 1 has no check.");
+    let open = vec![Open::Choice(header), Open::StillWrong(wrong.clone())];
+    assert_eq!(planning.next(&settings), Step::Ask(open));
+
+    let mut left = Vec::new();
+    let yes = Ruled::Choice {
+        question: "A header row?".into(),
+        ruling: "Yes".into(),
+    };
+    planning.rule(vec![yes, Ruled::LeaveIt(wrong)], &mut left);
+    assert_eq!(left, ["Task 1 has no check."]);
+    assert_eq!(planning.next(&settings), Step::SaveTasks);
+}
+
+#[test]
+fn a_ruling_that_is_not_the_pick_changes_the_plan_and_stays_ruled_in_the_new_one() {
+    let settings = Settings::default();
+    let header = || choice("A header row?", "Yes", "No");
+    let mut first = plan(&["Write the file"]);
+    first.add(1, header()).unwrap();
+    let mut planning = Planning::default();
+    planning.take_plan(first);
+    planning.close_look();
+    let ruled = Ruled::Choice {
+        question: "A header row?".into(),
+        ruling: "only when asked".into(),
+    };
+    planning.rule(vec![ruled], &mut Vec::new());
+    assert_eq!(planning.next(&settings), Step::Plan);
+
+    let mut second = plan(&["Add a tick box", "Write the file"]);
+    second.add(2, header()).unwrap();
+    planning.take_plan(second);
+    planning.close_look();
+    assert_eq!(planning.next(&settings), Step::SaveTasks);
+    let task = &planning.plan.unwrap().tasks[1];
+    assert_eq!(
+        task.with_rulings(),
+        "Write the file\n\nRulings:\n- A header row? only when asked"
+    );
+}
+
+#[test]
+fn saved_tasks_end_the_planning_and_keep_what_you_left() {
+    let test = Test::new();
+    stories(&test, &["Write CSV"]);
+    let unsettled = Unsettled {
+        left_as_it_is: vec!["No check.".into()],
+        planning: Some(Planning {
+            plan: Some(plan(&["Write the file", "Add the button"])),
+            ..Planning::default()
+        }),
+        ..Unsettled::default()
+    };
+    let saved = test.here(|here| {
+        here.change_item("1", |item| {
+            item.unsettled = Some(unsettled);
+            Ok(())
+        })
+        .unwrap();
+        here.change_item("1", |item| Ok(item.save_tasks()?))
+            .unwrap();
+        here.look().unwrap().item("1").unwrap().unwrap()
+    });
+    let left = saved.unsettled.unwrap();
+    assert_eq!((left.planning, left.left_as_it_is.len()), (None, 1));
+    assert!(saved.has_tasks);
+    assert_eq!(
+        test.rows("backlog_id, state_id, \"order\", description", "task"),
+        [
+            json!([1, 1, 1, "Write the file"]),
+            json!([1, 1, 2, "Add the button"])
+        ]
+    );
+}
+
+#[test]
+fn new_text_throws_the_plan_away_and_a_new_title_does_not() {
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    item.unsettled = Some(Unsettled::default());
+    let with = |new: Texts| item.with_text(&new).unwrap().unsettled.is_some();
+    assert!(with(Texts {
+        title: Some("Export".into()),
+        description: Some(String::new()),
+        ..Texts::default()
+    }));
+    assert!(!with(Texts {
+        description: Some("With a header".into()),
+        ..Texts::default()
+    }));
+    assert!(!with(Texts {
+        acceptance_criteria: Some(vec!["It opens".into()]),
+        ..Texts::default()
+    }));
+}
+
+/// A repository on v7, and a story in it for each of these titles that's ready to be planned.
+fn ready(test: &Test, titles: &[&str]) -> PathBuf {
+    let project = test.project();
+    on_main(&project);
+    git(&project, &["switch", "-q", "-c", "v7"]);
+    stories(test, titles);
+    test.panel(&agile::COMMAND, json!({"typed": "edit 1 --branch v7"}));
+    test.here(|here| {
+        for number in 1..=titles.len() {
+            here.change_item(&number.to_string(), |item| {
+                item.criteria.push(Criterion {
+                    text: "It works".into(),
+                    is_met: false,
+                });
+                Ok(())
+            })
+            .unwrap();
+        }
+    });
+    project
+}
+
+/// An agent of item 1 calls, with a result or without.
+fn agent(test: &Test, role: &str, result: Option<Value>) -> Value {
+    let mut request = json!({"typed": "1", "role": role});
+    if let Some(result) = result {
+        request["result"] = result;
+    }
+    let input = request.to_string();
+    test.send(&test.project(), &next::COMMAND, "agent", &input)
+}
+
+fn hand_in(test: &Test, role: &str, result: Value) {
+    let answer = agent(test, role, Some(result));
+    assert_eq!(answer["saved"], "Saved.", "{answer}");
+}
+
+/// Who Claude has to start.
+fn starts(answer: &Value) -> Vec<&str> {
+    let agents = answer["agents"].as_array().into_iter().flatten();
+    agents.map(|one| one["type"].as_str().unwrap()).collect()
+}
+
+/// OpenAI finds one thing in the plan.
+fn no_header(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
+    assert_eq!((ask.model.as_str(), ask.effort), ("mid-1", Some("high")));
+    let work: Value = serde_json::from_str(ask.work).unwrap();
+    assert_eq!(work["artifact"], "Task 1:\nWrite the file");
+    let finding = Finding {
+        place: "plan:1".into(),
+        what: "No header.".into(),
+        fails: "The columns have no names.".into(),
+        verdict: None,
+    };
+    Ok(Review {
+        by: ask.by,
+        findings: vec![finding],
+    })
+}
+
+#[test]
+fn an_item_goes_from_the_planner_to_saved_tasks() {
+    let mut test = Test::new();
+    test.review = no_header;
+    ready(&test, &["Write CSV", "Pick columns"]);
+    test.here(|here| {
+        here.change(|project, db| {
+            project.settings = with_openai();
+            project.save(db)
+        })
+        .unwrap();
+    });
+    let go_on = |request: Value| test.panel(&next::COMMAND, request);
+    let typed = || json!({"typed": "1"});
+
+    let first = go_on(json!({"typed": "1", "isFirst": true}));
+    assert_eq!(first["saved"], "Planning item 1.");
+    assert_eq!(starts(&first), ["cadence:cad-planner"]);
+    let prompt = first["agents"][0]["prompt"].as_str().unwrap();
+    assert!(prompt.contains(r#"cad-next agent <<'CADENCE'"#), "{prompt}");
+    assert!(prompt.contains(r#"{"role":"cad-planner","typed":"1"}"#));
+    assert_eq!(go_on(typed())["waiting"], json!(["cad-planner"]));
+    let order = agent(&test, "cad-planner", None);
+    assert_eq!(order["item"]["acceptance_criteria"], json!(["It works"]));
+    assert_eq!(order["other_items"], json!(["Pick columns"]));
+
+    // one that can't be used is refused, and the right one can still come
+    let empty = agent(&test, "cad-planner", Some(json!({"tasks": []})));
+    assert_eq!(empty["reason"], "bad-result");
+    hand_in(
+        &test,
+        "cad-planner",
+        json!({"tasks": ["Write the file"], "choices": []}),
+    );
+    let twice = agent(&test, "cad-planner", None);
+    assert_eq!(twice["detail"], "Item 1 isn't waiting for cad-planner");
+
+    let looking = go_on(typed());
+    assert_eq!(
+        starts(&looking),
+        ["cadence:cad-plan-checker", "cadence:cad-reviewer"]
+    );
+    let run = looking["run"].as_str().unwrap();
+    assert!(run.contains(r#"{"role":"outside","typed":"1"}"#), "{run}");
+    let nothing = || json!({"wrong": [], "choices": []});
+    hand_in(&test, "cad-plan-checker", nothing());
+    hand_in(&test, "cad-reviewer", json!({"findings": []}));
+    assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");
+    let judging = go_on(typed());
+    assert_eq!(judging["saved"], "Trying to prove 1 finding wrong.");
+    let order = agent(&test, "cad-reviewer", None);
+    assert_eq!(order["findings"][0]["what"], "No header.");
+    let verdict = json!({"finding": 1, "wrong": false, "would": "Write the header.",
+        "downside": "One more line."});
+    hand_in(&test, "cad-reviewer", json!({"verdicts": [verdict]}));
+
+    let fixing = go_on(typed());
+    assert_eq!(fixing["saved"], "Changing the plan of item 1.");
+    let order = agent(&test, "cad-planner", None);
+    assert_eq!(order["fix"][0]["would"], "Write the header.");
+    let separator = json!({"question": "Which separator?", "pick": "A comma", "others": ["A tab"],
+        "why": "It's the default.", "downside": "Commas get quoted.", "task": 1});
+    let changed = json!({"tasks": ["Write the file with a header"], "choices": [separator]});
+    hand_in(&test, "cad-planner", changed);
+    assert_eq!(starts(&go_on(typed())), ["cadence:cad-plan-checker"]);
+    hand_in(&test, "cad-plan-checker", nothing());
+
+    let asking = go_on(typed());
+    let shown = question(&asking, "Choice 1");
+    assert_eq!(shown["choices"], json!(["A comma", "A tab"]));
+    assert_eq!(shown["reasons"], "It's the default.");
+    assert_eq!(shown["downside"], "Commas get quoted.");
+    let answers = json!({"Choice 1": "A comma (recommended)"});
+    let stale = json!({"typed": "1", "hash": "other", "answers": answers});
+    assert_eq!(asked(&go_on(stale)), ["Choice 1"]);
+    let saved = go_on(json!({"typed": "1", "hash": asking["hash"], "answers": answers}));
+    assert_eq!(saved["saved"], "Saved 1 task for item 1.");
+    assert_eq!(saved["done"], true);
+    assert_eq!(
+        test.rows("description", "task"),
+        [json!([
+            "Write the file with a header\n\nRulings:\n- Which separator? A comma"
+        ])]
+    );
+}
+
+#[test]
+fn a_story_too_big_for_one_plan_is_split_or_planned_as_one() {
+    let test = Test::new();
+    ready(&test, &["Export"]);
+    let too_big = || {
+        let request = json!({"typed": "1", "isFirst": true});
+        test.panel(&next::COMMAND, request);
+        let why = json!({"too_big": "It's two exports."});
+        hand_in(&test, "cad-planner", why);
+        test.panel(&next::COMMAND, json!({"typed": "1"}))
+    };
+    let splitting = too_big();
+    let write = &splitting["write"]["drafts"][0];
+    assert_eq!(write["words"], "It's two exports.");
+    assert_eq!(write["place"], "item 1");
+
+    let parts = json!([draft("item 1", "Write CSV"), draft("item 1", "Write PDF")]);
+    let answers = json!({"Draft 1": "Yes", "Draft 2": "Yes"});
+    let split = answer_drafts(&test, "1", &parts, answers);
+    assert_eq!(starts(&split), ["cadence:cad-planner"]);
+    assert_eq!(
+        split["saved"],
+        "Saved item 1: Write CSV\nSaved item 2: Write PDF\nPlanning item 1."
+    );
+
+    too_big();
+    let one = json!([draft("item 1", "Write rows")]);
+    let kept = answer_drafts(&test, "1", &one, json!({"Draft 1": "No"}));
+    assert_eq!(kept["done"], true);
+    let request = json!({"typed": "1", "isFirst": true});
+    let planning = test.panel(&next::COMMAND, request);
+    assert_eq!(starts(&planning), ["cadence:cad-planner"]);
+    assert_eq!(agent(&test, "cad-planner", None)["plan_as_one"], true);
+    let again = agent(&test, "cad-planner", Some(json!({"too_big": "It is."})));
+    assert_eq!(again["reason"], "bad-result");
+}
+
+#[test]
+fn nothing_is_planned_while_somebody_works_or_without_a_repository() {
+    let mut test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    let request = json!({"typed": "1", "agentsWorking": true}).to_string();
+    let working = test.send(&project, &next::COMMAND, "line", &request);
+    assert_eq!(
+        working["detail"],
+        "A Cadence agent is still working in this session"
+    );
+    let busy = json!({"pid": 7, "sessionId": "other", "cwd": project, "status": "busy"});
+    test.sessions = vec![serde_json::from_value(busy).unwrap()];
+    // nothing is started yet, so it can't be in the way
+    let request = json!({"typed": "1", "isFirst": true});
+    test.panel(&next::COMMAND, request);
+    assert_eq!(
+        next_line(&test, "1")["detail"],
+        "Another Claude Code session is busy in this project"
+    );
+    test.sessions.clear();
+    fs::remove_dir_all(project.join(".git")).unwrap();
+    assert_eq!(
+        next_line(&test, "1")["detail"],
+        "There's no git repository with a commit here, so nothing can be built"
+    );
+}
+
+#[test]
+fn a_question_only_you_can_answer_says_why_it_is_asked() {
+    let test = Test::new();
+    ready(&test, &["Write CSV"]);
+    let why = "The story doesn't say who gets it.";
+    let mut plan = plan(&["Write the file"]);
+    let only_you = Choice::new("Who gets the file?".into(), why.into(), None);
+    plan.add(1, only_you.unwrap()).unwrap();
+    test.here(|here| {
+        here.change_item("1", |item| {
+            let unsettled = item.unsettled.get_or_insert_default();
+            let planning = unsettled.planning.get_or_insert_default();
+            planning.take_plan(plan);
+            planning.close_look();
+            Ok(())
+        })
+        .unwrap();
+    });
+    let asking = test.panel(&next::COMMAND, json!({"typed": "1"}));
+    let shown = question(&asking, "Choice 1");
+    assert_eq!(
+        (&shown["reasons"], &shown["required"]),
+        (&json!(why), &json!(true))
+    );
 }

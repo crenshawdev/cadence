@@ -5,7 +5,6 @@ use std::{path::Path, rc::Rc};
 use crate::{
     database::{Save, number_of},
     epic::Epic,
-    list::one_line,
     project::Project,
     repository::{GitError, Repository, is_released},
     round::{
@@ -13,7 +12,7 @@ use crate::{
         answered, choices, still_open,
     },
     setup::base_branch,
-    text::BranchName,
+    text::{BranchName, in_one_line},
 };
 
 pub const BRANCH_NAMES: [&str; 2] = ["Branch", "New branch"];
@@ -75,16 +74,28 @@ fn check_clean(repositories: &[Repository]) -> Result<(), Blocked> {
     }
 }
 
+/// Why nothing can be built here.
+pub const NO_REPOSITORY: &str =
+    "There's no git repository with a commit here, so nothing can be built";
+
 /// A pick starts nothing while something is uncommitted, in the project or in a repository inside it.
-pub fn check_pick(here: &Here, project: &Project) -> Outcome<()> {
-    let Some(own) = Repository::at(&here.project_folder(project))? else {
-        return Ok(());
-    };
-    let mut repositories = own.inside()?;
-    if own.has_commit()? {
-        repositories.insert(0, own);
+/// One that goes to the planner needs a repository to be built in too.
+pub fn check_pick(here: &Here, project: &Project, is_planned: bool) -> Outcome<()> {
+    let mut repositories = Vec::new();
+    let mut has_own = false;
+    if let Some(own) = Repository::at(&here.project_folder(project))? {
+        repositories = own.inside()?;
+        has_own = own.has_commit()?;
+        if has_own {
+            repositories.insert(0, own);
+        }
     }
-    check_clean(&repositories).map_err(|why| why.refusal("nothing was started"))
+    check_clean(&repositories).map_err(|why| why.refusal("nothing was started"))?;
+    if is_planned && !has_own {
+        let hint = "make one and commit what's there, then pick it again";
+        return Err(Refusal::new("no-repository", NO_REPOSITORY, hint));
+    }
+    Ok(())
 }
 
 // --- which branch can be an epic's ---
@@ -220,7 +231,7 @@ impl<'a> EpicBranch<'a> {
     /// The epic the way a sentence names it: epic 3, Reports.
     fn epic_name(&self) -> String {
         let id = number_of(self.epic.id);
-        one_line(&format!("epic {id}, {}", self.epic.title))
+        in_one_line(&format!("epic {id}, {}", self.epic.title))
     }
 
     /// Switch to a branch, or make it first when there's no such branch. Gives back what happened, if anything did.

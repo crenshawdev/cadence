@@ -8,9 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     database::{
-        Database, EpicId, ItemId, Json, List, Listed, Row, Save, SaveError, Transaction,
-        is_number_of, is_open, number_of,
+        Database, DatabaseError, EpicId, ItemId, Json, List, Listed, Row, Save, SaveError,
+        Transaction, is_number_of, is_open, number_of,
     },
+    look::Role,
+    planning::{Planning, Unsettled},
     settings::named,
     task::Task,
     text::{Editable, Texts, Title, one_line},
@@ -46,7 +48,7 @@ pub enum Stage {
     /// It has to be refined first.
     NotReady,
     Ready,
-    /// It has tasks, so it's planned or partly built.
+    /// It's being planned or built.
     Started,
 }
 
@@ -85,6 +87,8 @@ pub struct Item {
     pub has_tasks: bool,
     /// Where it is in the backlog, lowest first. None until the project gives it a place.
     pub order: Option<i64>,
+    /// None until it's started.
+    pub unsettled: Option<Unsettled>,
     /// As it was when it was read, without its tasks. None for a new one.
     was: Option<Box<Self>>,
 }
@@ -101,12 +105,13 @@ impl Item {
             tasks: List::default(),
             has_tasks: false,
             order: None,
+            unsettled: None,
             was: None,
         }
     }
 
     pub fn stage(&self) -> Stage {
-        if self.has_tasks {
+        if self.has_tasks || self.unsettled.is_some() {
             Stage::Started
         } else if self.item_type == ItemType::Spike || !self.criteria.is_empty() {
             Stage::Ready
@@ -120,6 +125,35 @@ impl Item {
             return Err(CantStart::Spike(self.id));
         }
         Ok(())
+    }
+
+    /// Whether it can go to the planner as it is.
+    pub fn can_be_planned(&self) -> bool {
+        self.stage() != Stage::NotReady && self.check_start().is_ok()
+    }
+
+    pub fn waits_for(&self, role: Role) -> bool {
+        let unsettled = self.unsettled.as_ref();
+        unsettled.is_some_and(|unsettled| unsettled.waiting_for.contains(&role))
+    }
+
+    /// Its planning as it stands, or a new one.
+    pub fn planning(&self) -> Planning {
+        let unsettled = self.unsettled.as_ref();
+        let planning = unsettled.and_then(|unsettled| unsettled.planning.clone());
+        planning.unwrap_or_default()
+    }
+
+    /// The plan's tasks become the item's own, each with your rulings under it. Gives back how many there are.
+    pub fn save_tasks(&mut self) -> Result<usize, DatabaseError> {
+        let planning = self.unsettled.as_mut().and_then(|one| one.planning.take());
+        let plan = planning.and_then(|planning| planning.plan);
+        for (order, planned) in (1..).zip(plan.iter().flat_map(|plan| &plan.tasks)) {
+            self.tasks.add(Task::new(planned.with_rulings(), order))?;
+        }
+        let count = self.tasks.all()?.len();
+        self.has_tasks = count > 0;
+        Ok(count)
     }
 
     /// Another epic has to be open.
@@ -155,7 +189,7 @@ impl Listed for Item {
 
     const SELECT: &'static str =
         "SELECT b.id, b.epic_id, t.name, b.title, b.description, b.acceptance_criteria, b.\"order\",
-           EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id)
+           EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id), b.unsettled
          FROM backlog b JOIN type t ON t.id = b.type_id
          JOIN state s ON s.id = b.state_id AND s.name = 'open'";
     const ORDER: &'static str = "b.\"order\", b.id";
@@ -174,6 +208,7 @@ impl Listed for Item {
             tasks: List::of(db, id),
             has_tasks: row.get(7)?,
             order: row.get(6)?,
+            unsettled: row.get::<_, Option<Json<_>>>(8)?.map(|json| json.0),
             was: None,
         };
         Ok(item.remembered())
@@ -212,11 +247,11 @@ impl Row for Item {
     fn write(&mut self, db: &Transaction) -> Result<(), SaveError> {
         self.check_epic(db)?;
         self.id = db.query_row(
-            "INSERT INTO backlog (id, epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, last_looked_at)
-             VALUES (?1, ?2, (SELECT id FROM type WHERE name = ?3), (SELECT id FROM state WHERE name = 'open'), ?4, ?5, ?6, ?7, date('now', 'localtime'))
+            "INSERT INTO backlog (id, epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, unsettled, last_looked_at)
+             VALUES (?1, ?2, (SELECT id FROM type WHERE name = ?3), (SELECT id FROM state WHERE name = 'open'), ?4, ?5, ?6, ?7, ?8, date('now', 'localtime'))
              ON CONFLICT (id) DO UPDATE SET epic_id = excluded.epic_id, type_id = excluded.type_id,
                \"order\" = excluded.\"order\", title = excluded.title, description = excluded.description,
-               acceptance_criteria = excluded.acceptance_criteria
+               acceptance_criteria = excluded.acceptance_criteria, unsettled = excluded.unsettled
              RETURNING id",
             (
                 self.id,
@@ -226,6 +261,7 @@ impl Row for Item {
                 &self.title,
                 &self.description,
                 Json(&self.criteria),
+                self.unsettled.as_ref().map(Json),
             ),
             |row| row.get(0),
         )?;
@@ -235,7 +271,9 @@ impl Row for Item {
 
 impl Save for Item {
     fn save(&mut self, db: &Transaction) -> Result<(), SaveError> {
-        self.save_row(db)
+        self.save_row(db)?;
+        let id = self.id;
+        self.tasks.save(db, |task| task.item = id)
     }
 }
 
@@ -253,6 +291,7 @@ impl Editable for Item {
         }
     }
 
+    /// A plan is made for its description and criteria, so new ones throw it away.
     fn with_text(&self, new: &Texts) -> Result<Self, String> {
         let title = new.title_or(&self.title)?;
         let criteria = match &new.acceptance_criteria {
@@ -262,10 +301,13 @@ impl Editable for Item {
                 .collect::<Result<_, _>>()?,
             None => self.criteria.clone(),
         };
+        let description = new.description_or(&self.description);
+        let is_same = description == self.description && criteria == self.criteria;
         Ok(Self {
             title,
-            description: new.description_or(&self.description),
+            description,
             criteria,
+            unsettled: self.unsettled.clone().filter(|_| is_same),
             ..self.clone()
         })
     }

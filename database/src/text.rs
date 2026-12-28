@@ -140,6 +140,22 @@ pub fn one_line(name: &str, text: &str) -> Result<String, String> {
         .ok_or_else(|| format!("{name} can't have an empty text or a line break"))
 }
 
+/// The text on one line, even when a title has a line break in it.
+pub fn in_one_line(whole: &str) -> String {
+    let mut line = String::new();
+    let mut is_broken = false;
+    for c in whole.chars() {
+        let is_break = c == '\r' || c == '\n';
+        if !is_break {
+            line.push(c);
+        } else if !is_broken {
+            line.push(' ');
+        }
+        is_broken = is_break;
+    }
+    line
+}
+
 /// Leaving a name out is fine, but null isn't the same thing.
 pub fn some<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     given: D,

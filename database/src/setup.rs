@@ -1,8 +1,7 @@
 //! The questions a project is asked once, and saving their answers.
 
 use std::{
-    collections::BTreeMap, env, fmt, fs, io, mem, path::Path, process::Command, thread,
-    time::Duration,
+    collections::BTreeMap, env, fmt, fs, io, mem, path::Path, process::Command, time::Duration,
 };
 
 use serde::Deserialize;
@@ -10,7 +9,9 @@ use serde_json::{Value, json};
 
 use crate::{
     database::{Save, SaveError},
-    program::within,
+    look::{Finding, Review, Unavailable},
+    outside::ToReview,
+    program::{at_once, within},
     project,
     repository::{Repository, Who, WhoPart},
     round::{
@@ -114,14 +115,43 @@ pub fn provider(folder: &Path, config: &Path, args: &[&str], input: Option<&str>
 /// Ask review-provider.mjs one thing about every reviewer at once.
 pub fn ask_providers(folder: &Path, config: &Path, call: &str) -> Lookups {
     let ask = |name: &str| provider(folder, config, &[call, "--provider", name], None);
-    thread::scope(|scope| {
-        let start = |&reviewer: &Reviewer| (reviewer, scope.spawn(move || ask(reviewer.name())));
-        // all of them have to be started before the first one is waited for
-        let asked: Vec<_> = Reviewer::ALL.iter().map(start).collect();
-        asked
-            .into_iter()
-            .map(|(reviewer, answer)| (reviewer, answer.join().expect("a lookup doesn't panic")))
-            .collect()
+    at_once(&Reviewer::OUTSIDE, |&reviewer| {
+        (reviewer, ask(reviewer.name()))
+    })
+}
+
+/// A finding as review-provider.mjs prints it.
+#[derive(Deserialize)]
+struct Printed {
+    file: String,
+    line: i64,
+    claim: String,
+    failure_scenario: String,
+}
+
+/// Have an outside model review something.
+pub fn review(folder: &Path, config: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
+    let (by, model) = (ask.by, ask.model.as_str());
+    let mut args = vec!["review", "--provider", by.name(), "--model", model];
+    if let Some(effort) = ask.effort {
+        args.extend(["--effort", effort]);
+    }
+    let answer = provider(folder, config, &args, Some(ask.work));
+    let unavailable = |why| Unavailable { by, why };
+    if answer["ok"] != true {
+        return Err(unavailable(why_missing(&answer)));
+    }
+    let printed = Vec::<Printed>::deserialize(&answer["findings"]);
+    let printed = printed.map_err(|error| unavailable(error.to_string()))?;
+    let findings = printed.into_iter().map(|one| Finding {
+        place: format!("{}:{}", one.file, one.line),
+        what: one.claim,
+        fails: one.failure_scenario,
+        verdict: None,
+    });
+    Ok(Review {
+        by,
+        findings: findings.collect(),
     })
 }
 
