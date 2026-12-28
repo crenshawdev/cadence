@@ -49,6 +49,9 @@ pub type Lookups = Vec<(Reviewer, Value)>;
 
 pub const EDIT_NAMES: [&str; 2] = ["Change", "Save this"];
 
+/// The choice that makes something new, such as a branch or an initiative.
+pub const NEW_ONE: &str = "A new one";
+
 /// What comes in on standard input. Any name can be left out, but null isn't the same as leaving it out.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]

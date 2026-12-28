@@ -3,7 +3,7 @@
 use std::{
     env, fmt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
     time::Duration,
 };
 
@@ -16,6 +16,17 @@ pub struct GitError {
     code: Option<i32>,
     /// Git's own words.
     words: String,
+}
+
+impl GitError {
+    /// Git's hints are for somebody typing git, and that's not who reads this.
+    fn without_hints(self) -> Self {
+        let lines = self.words.lines().filter(|line| !line.starts_with("hint:"));
+        Self {
+            words: lines.collect::<Vec<_>>().join("\n"),
+            ..self
+        }
+    }
 }
 
 impl fmt::Display for GitError {
@@ -31,15 +42,22 @@ pub fn git(folder: &Path, args: &[&str]) -> Command {
     command
 }
 
+fn trimmed(printed: &[u8]) -> String {
+    String::from_utf8_lossy(printed).trim().to_owned()
+}
+
 /// What git prints, trimmed.
 pub fn said(command: &mut Command) -> Result<String, GitError> {
+    run(command).map(|output| trimmed(&output.stdout))
+}
+
+fn run(command: &mut Command) -> Result<Output, GitError> {
     let output = command.output().map_err(|error| GitError {
         code: None,
         words: format!("can't run git: {error}"),
     })?;
-    let trimmed = |printed: &[u8]| String::from_utf8_lossy(printed).trim().to_owned();
     if output.status.success() {
-        return Ok(trimmed(&output.stdout));
+        return Ok(output);
     }
     Err(GitError {
         code: output.status.code(),
@@ -104,6 +122,8 @@ impl WhoPart {
 pub struct Repository {
     /// Where git runs, which can be a folder inside it.
     folder: PathBuf,
+    /// Its folder in the project, such as tests. None for the project's own.
+    place: Option<String>,
 }
 
 impl Repository {
@@ -112,7 +132,101 @@ impl Repository {
         let inside = if_inside(said(&mut git(folder, &["rev-parse", "--git-dir"])))?;
         Ok(inside.map(|_| Self {
             folder: folder.to_path_buf(),
+            place: None,
         }))
+    }
+
+    /// The ones inside the project, which it ignores. One without a commit is left alone.
+    pub fn inside(&self) -> Result<Vec<Self>, GitError> {
+        let ignored = self.said(&[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ])?;
+        let mut inside = Vec::new();
+        for place in ignored.lines().filter_map(|line| line.strip_suffix('/')) {
+            let repository = Self {
+                folder: self.folder.join(place),
+                place: Some(place.to_owned()),
+            };
+            if repository.folder.join(".git").exists() && repository.has_commit()? {
+                inside.push(repository);
+            }
+        }
+        Ok(inside)
+    }
+
+    /// As a message names it.
+    pub fn name(&self) -> String {
+        match &self.place {
+            Some(place) => format!("{place}/"),
+            None => "the project".to_owned(),
+        }
+    }
+
+    pub fn has_commit(&self) -> Result<bool, GitError> {
+        self.knows("HEAD")
+    }
+
+    /// A merge that stopped and is still open.
+    pub fn has_open_merge(&self) -> Result<bool, GitError> {
+        self.knows("MERGE_HEAD")
+    }
+
+    fn knows(&self, commit: &str) -> Result<bool, GitError> {
+        self.finds(&["rev-parse", "--verify", "--quiet", commit])
+    }
+
+    /// For what ends with 1 when git can't find it.
+    fn finds(&self, args: &[&str]) -> Result<bool, GitError> {
+        Ok(unless(1, self.said(args))?.is_some())
+    }
+
+    /// The branch you're on. None when you're on none.
+    pub fn current(&self) -> Result<Option<BranchName>, GitError> {
+        Ok(BranchName::new(&self.said(&["branch", "--show-current"])?))
+    }
+
+    /// The commit you're on, the short way.
+    pub fn commit(&self) -> Result<String, GitError> {
+        self.said(&["rev-parse", "--short", "HEAD"])
+    }
+
+    /// The files git tracks with changes nobody committed, named from the project's folder.
+    pub fn uncommitted(&self) -> Result<Vec<String>, GitError> {
+        let listed = self.said(&["diff", "--name-only", "-z", "HEAD"])?;
+        let files = listed.split('\0').filter(|file| !file.is_empty());
+        let named = files.map(|file| match &self.place {
+            Some(place) => format!("{place}/{file}"),
+            None => file.to_owned(),
+        });
+        Ok(named.collect())
+    }
+
+    /// Gives back what git said about it.
+    pub fn switch_to(&self, branch: &BranchName) -> Result<String, GitError> {
+        self.switch(&[&branch.to_string()])
+    }
+
+    /// Make a branch and switch to it. Without a branch to come from, it comes from where you are.
+    pub fn make(&self, branch: &BranchName, from: Option<&BranchName>) -> Result<(), GitError> {
+        let name = branch.to_string();
+        let mut args = vec!["--no-track", "-c", &name];
+        // the whole ref, so a tag called main can't get in the way
+        let from = from.map(|from| format!("refs/heads/{from}"));
+        args.extend(from.as_deref());
+        self.switch(&args).map(drop)
+    }
+
+    /// git switch that won't write over an ignored file.
+    fn switch(&self, args: &[&str]) -> Result<String, GitError> {
+        let args = [&["switch", "--no-overwrite-ignore"], args].concat();
+        let switched = run(&mut git(&self.folder, &args));
+        switched
+            .map(|output| trimmed(&output.stderr))
+            .map_err(GitError::without_hints)
     }
 
     fn said(&self, args: &[&str]) -> Result<String, GitError> {
@@ -156,9 +270,13 @@ impl Repository {
         saved()
     }
 
+    pub fn has_here(&self, branch: &BranchName) -> Result<bool, GitError> {
+        self.has_ref(&format!("refs/heads/{branch}"))
+    }
+
     /// Here, or in what git last fetched from a remote.
     pub fn has(&self, branch: &BranchName) -> Result<bool, GitError> {
-        if self.has_ref(&format!("refs/heads/{branch}"))? {
+        if self.has_here(branch)? {
             return Ok(true);
         }
         for remote in self.said(&["remote"])?.lines() {
@@ -170,8 +288,7 @@ impl Repository {
     }
 
     fn has_ref(&self, name: &str) -> Result<bool, GitError> {
-        let found = unless(1, self.said(&["show-ref", "--verify", "--quiet", name]))?;
-        Ok(found.is_some())
+        self.finds(&["show-ref", "--verify", "--quiet", name])
     }
 
     /// None when git can tell who commits here.

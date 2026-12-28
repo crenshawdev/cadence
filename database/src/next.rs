@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::{
+    branch::{BRANCH_NAMES, check_pick, onto_epic},
     database::{ItemId, number_of},
     item::{CantStart, Stage},
     list::{epic_line, item_line, window},
@@ -11,7 +12,7 @@ use crate::{
 };
 
 pub const COMMAND: Command = Command {
-    names: &[],
+    names: &[&BRANCH_NAMES],
     numbered: &[],
     takes_agents: false,
     takes_picks: true,
@@ -46,50 +47,71 @@ impl<'a> Pick<'a> {
     }
 }
 
-fn round(_: &Here, asked: Asked) -> Outcome<Round> {
-    let project = &asked.project;
+fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     let pick = Pick::read(&asked.typed).ok_or_else(|| {
         let detail = format!("I can't read \"{}\"", asked.typed);
         Refusal::new("unreadable", detail, LINES)
     })?;
     match pick {
-        Pick::Nothing => nothing_typed(project),
-        Pick::Item(number) => start_item(project, number),
-        Pick::Epic(number) => start_epic(project, number),
+        Pick::Nothing => nothing_typed(here, &asked),
+        Pick::Item(number) => start_item(here, &asked, number),
+        Pick::Epic(number) => start_epic(here, &asked, number),
     }
 }
 
 /// With one item to carry on with, plain /cad-next goes on with it. Otherwise it's the list.
-fn nothing_typed(project: &Project) -> Outcome<Round> {
+fn nothing_typed(here: &Here, asked: &Asked) -> Outcome<Round> {
+    let project = &asked.project;
     let [item] = project.to_carry_on()?[..] else {
         return list(project);
     };
     let number = number_of(item.id);
-    let mut round = start_item(project, &number)?;
+    let mut round = start_item(here, asked, &number)?;
     // Claude sends it as typed from here on
     round.told.insert("typed".into(), number.into());
     Ok(round)
 }
 
 /// A ready item goes on to be built, and the rest get refined first.
-fn start_item(project: &Project, number: &str) -> Outcome<Round> {
+fn start_item(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
+    let project = &asked.project;
     let item = project.item(number)?;
     let item = item.ok_or_else(|| refused("item", CantStart::NotOpen(number.into()), &[]))?;
+    if asked.is_pick {
+        check_pick(here, project)?;
+    }
     item.check_start()
         .map_err(|why| refused("item", why, &[]))?;
-    Ok(started(match item.stage() {
-        Stage::NotReady => format!("Refine item {number}"),
-        Stage::Ready | Stage::Started => format!("Item {number}"),
-    }))
+    let is_ready = item.stage() != Stage::NotReady;
+    let mut round = started(if is_ready {
+        format!("Item {number}")
+    } else {
+        format!("Refine item {number}")
+    });
+    // for a ready one the typed line ends here, and Claude's own call goes on
+    if is_ready && asked.is_line {
+        return Ok(round);
+    }
+    let number = number_of(item.epic);
+    let epic = project.epics.one(&number)?;
+    let epic = epic.ok_or_else(|| Refusal::not_open(&number, "epic"))?;
+    onto_epic(here, asked, &epic, &mut round)?;
+    Ok(round)
 }
 
-fn start_epic(project: &Project, number: &str) -> Outcome<Round> {
+fn start_epic(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
+    let project = &asked.project;
+    if asked.is_pick {
+        check_pick(here, project)?;
+    }
     let epic = project.epics.one(number)?;
     let epic = epic.ok_or_else(|| refused("epic", CantStart::NotOpen(number.into()), &[]))?;
     let stories = epic.open_stories()?;
     epic.check_break_up()
         .map_err(|why| refused("epic", why, &stories))?;
-    Ok(started(format!("Break up epic {number}")))
+    let mut round = started(format!("Break up epic {number}"));
+    onto_epic(here, asked, &epic, &mut round)?;
+    Ok(round)
 }
 
 fn started(title: String) -> Round {

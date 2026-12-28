@@ -998,3 +998,99 @@ fn a_pick_that_cannot_start_says_why() {
     }
     assert_eq!(next_line(&test, "1")["title"], "Refine item 1");
 }
+
+/// Run git in this folder, which has to work.
+fn git(folder: &Path, args: &[&str]) -> String {
+    let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    repository::said(&mut repository::git(folder, &[&who, args].concat())).unwrap()
+}
+
+/// A repository with one commit, on main.
+fn on_main(folder: &Path) {
+    repository(folder, None);
+    git(folder, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    fs::write(folder.join("notes.txt"), "one").unwrap();
+    git(folder, &["add", "."]);
+    git(folder, &["commit", "-q", "-m", "start"]);
+}
+
+/// What /cad-next asks or says about item 1 with these answers.
+fn pick_with(test: &Test, answers: Value) -> Value {
+    test.panel(&next::COMMAND, json!({"typed": "1", "answers": answers}))
+}
+
+#[test]
+fn when_git_fails_that_is_an_error_and_never_no_changes() {
+    let test = Test::new();
+    let project = test.project();
+    on_main(&project);
+    let repository = Repository::at(&project).unwrap().unwrap();
+    assert!(repository.uncommitted().unwrap().is_empty());
+    fs::remove_file(project.join(".git/HEAD")).unwrap();
+    assert!(repository.uncommitted().is_err());
+    assert!(repository.current().is_err());
+    assert!(repository.has_open_merge().is_err());
+}
+
+#[test]
+fn an_epics_branch_is_asked_for_once_and_again_when_it_is_gone() {
+    let test = Test::new();
+    let project = test.project();
+    stories(&test, &["One"]);
+    on_main(&project);
+    let current = || git(&project, &["branch", "--show-current"]);
+
+    assert_eq!(asked(&pick_with(&test, json!({}))), ["New branch"]);
+    let released = pick_with(&test, json!({"New branch": "main"}));
+    assert_eq!(asked(&released), ["New branch"]);
+    let made = pick_with(&test, json!({"New branch": "v7"}));
+    assert_eq!(
+        made["saved"],
+        "Made v7 from main and switched to it\nSaved Branch: v7"
+    );
+    git(&project, &["switch", "-q", "main"]);
+    let back = pick_with(&test, json!({}));
+    assert_eq!(
+        (&back["saved"], current()),
+        (&json!("Switched to v7"), "v7".into())
+    );
+
+    git(&project, &["switch", "-q", "-c", "work"]);
+    git(&project, &["branch", "-q", "-D", "v7"]);
+    let gone = question(&pick_with(&test, json!({})), "Branch");
+    assert_eq!(gone["choices"], json!(["work", "A new one"]));
+    let reasons = gone["reasons"].as_str().unwrap();
+    assert!(reasons.starts_with("The epic's branch, v7, is gone."));
+    let picked = pick_with(&test, json!({"Branch": "work"}));
+    assert_eq!(picked["saved"], "Saved Branch: work");
+    assert_eq!(test.rows("branch", "epic"), [json!(["work"])]);
+}
+
+#[test]
+fn a_pick_starts_nothing_while_something_is_uncommitted() {
+    let test = Test::new();
+    let project = test.project();
+    stories(&test, &["One"]);
+    on_main(&project);
+    fs::write(project.join(".gitignore"), "/tests/\n").unwrap();
+    git(&project, &["add", "."]);
+    git(&project, &["commit", "-q", "-m", "ignore the tests"]);
+    let tests = project.join("tests");
+    on_main(&tests);
+    assert_eq!(next_line(&test, "1")["ok"], true);
+
+    fs::write(tests.join("notes.txt"), "mine").unwrap();
+    assert_eq!(
+        next_line(&test, "1")["detail"],
+        "There are uncommitted changes, so nothing was started:\ntests/notes.txt"
+    );
+    git(&tests, &["commit", "-q", "-a", "-m", "mine"]);
+    git(&tests, &["switch", "-q", "-c", "other", "HEAD~1"]);
+    fs::write(tests.join("notes.txt"), "theirs").unwrap();
+    git(&tests, &["commit", "-q", "-a", "-m", "theirs"]);
+    let _ = repository::git(&tests, &["merge", "main"]).output();
+    assert_eq!(
+        next_line(&test, "1")["detail"],
+        "There's a merge open in tests/, so nothing was started."
+    );
+}

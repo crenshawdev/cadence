@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// The text on one line, even when a title has a line break in it.
-fn one_line(whole: &str) -> String {
+pub fn one_line(whole: &str) -> String {
     let mut line = String::new();
     let mut is_broken = false;
     for c in whole.chars() {

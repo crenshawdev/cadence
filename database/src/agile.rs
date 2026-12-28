@@ -5,17 +5,18 @@ use std::rc::Rc;
 use serde_json::json;
 
 use crate::{
+    branch::{main_of, why_not_branch},
     database::{Save, is_number_of, number_of},
     edit::{Edit, Flagged, not_edited, read_edit, read_wanted},
     epic::{Epic, EpicKind},
     initiative::Initiative,
     project::Project,
-    repository::{Repository, is_released},
+    repository::Repository,
     round::{
-        Answers, Asked, Command, Doubts, EDIT_NAMES, Flags, Found, Here, Outcome, Question,
-        Refusal, Round, answered, choices, is_number, settle, still_open, which_of,
+        Answers, Asked, Command, Doubts, EDIT_NAMES, Flags, Found, Here, NEW_ONE, Outcome,
+        Question, Refusal, Round, answered, choices, is_number, settle, still_open, which_of,
     },
-    setup::{base_branch, set_up},
+    setup::set_up,
     text::{BranchName, ReviewDate, Title},
 };
 
@@ -83,7 +84,6 @@ fn add_epic(here: &Here, asked: Asked) -> Outcome<Round> {
 }
 
 const HAVE_ONE: &str = "One you already have";
-const NEW_ONE: &str = "A new one";
 
 /// The epic these answers describe, or the questions that are still open.
 pub fn read_epic(
@@ -412,25 +412,11 @@ impl EpicFlags<'_> {
         })
     }
 
-    /// Why a branch can't be the epic's: it has to exist, and it can't be main.
-    fn why_not_branch(&self, branch: &BranchName) -> Result<Option<String>, Refusal> {
+    fn why_not_branch(&self, branch: &BranchName) -> Outcome<Option<String>> {
         let folder = self.here.project_folder(self.project);
         let repository = Repository::at(&folder)?;
-        let main = match (base_branch(self.here.outside, &folder)?, &repository) {
-            (Some(main), _) => Some(main),
-            (None, Some(repository)) => repository.main()?,
-            (None, None) => None,
-        };
-        if is_released(main.as_ref(), branch) {
-            let why = "holds only what's been released, so work doesn't go on it.";
-            return Ok(Some(format!("{branch} {why}")));
-        }
-        let is_there = match &repository {
-            Some(repository) => repository.has(branch)?,
-            None => false,
-        };
-        let why = || format!("There's no branch \"{branch}\" here or in your last fetch.");
-        Ok((!is_there).then(why))
+        let main = main_of(self.here.outside, &folder, repository.as_ref())?;
+        Ok(why_not_branch(repository.as_ref(), main.as_ref(), branch)?)
     }
 
     fn is_flagged_none(&self, flag: &str) -> bool {

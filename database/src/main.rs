@@ -1,5 +1,6 @@
 mod agile;
 mod backlog;
+mod branch;
 mod database;
 mod edit;
 mod epic;
