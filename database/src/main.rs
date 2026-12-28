@@ -6,6 +6,7 @@ mod epic;
 mod initiative;
 mod item;
 mod list;
+mod next;
 mod program;
 mod project;
 mod repository;
@@ -44,7 +45,8 @@ fn answer(command: &str, call: &str) -> Value {
     let command = match command {
         "cad-agile" => &agile::COMMAND,
         "cad-backlog" => &backlog::COMMAND,
-        _ => return round::usage("commands", &["cad-agile", "cad-backlog"]),
+        "cad-next" => &next::COMMAND,
+        _ => return round::usage("commands", &["cad-agile", "cad-backlog", "cad-next"]),
     };
     let (Some(home), Ok(folder)) = (env::home_dir(), env::current_dir()) else {
         let detail = "can't find your home folder";

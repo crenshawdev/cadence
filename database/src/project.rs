@@ -2,13 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, Transaction};
+use rusqlite::OptionalExtension;
 
 use crate::{
-    database::{ItemId, Json, ProjectId, Row, Save, SaveError},
+    database::{
+        Database, DatabaseError, ItemId, Json, List, ProjectId, Row, Save, SaveError, Transaction,
+    },
     epic::Epic,
     initiative::Initiative,
-    item::Item,
+    item::{Item, Stage},
     repository::{GitError, git, if_inside, said, unless},
     settings::Settings,
 };
@@ -21,10 +23,8 @@ pub struct Project {
     repository: Option<String>,
     folder: String,
     pub settings: Settings,
-    /// The open ones.
-    pub initiatives: Vec<Initiative>,
-    /// The open ones.
-    pub epics: Vec<Epic>,
+    pub initiatives: List<Initiative>,
+    pub epics: List<Epic>,
     /// As it was when it was read, without what's in it. None for a new one.
     was: Option<Box<Self>>,
 }
@@ -36,14 +36,14 @@ impl Project {
             repository: places.new.repository.clone(),
             folder: places.new.folder.clone(),
             settings: Settings::default(),
-            initiatives: Vec::new(),
-            epics: Vec::new(),
+            initiatives: List::default(),
+            epics: List::default(),
             was: None,
         }
     }
 
-    /// The project at the first of these places that has one.
-    pub fn find(db: &Connection, places: &Places) -> rusqlite::Result<Option<Self>> {
+    /// The project at the first of these places that has one, with its epics.
+    pub fn find(db: &Database, places: &Places) -> Result<Option<Self>, DatabaseError> {
         for place in &places.from_here_up {
             let id = db
                 .query_row(
@@ -57,8 +57,7 @@ impl Project {
                 continue;
             };
             let mut project = Self::read(db, id)?;
-            project.initiatives = Initiative::of(db, id)?;
-            project.epics = Epic::of(db, id)?;
+            project.epics.all()?;
             // it can have got its remote since
             if project.repository.is_none() {
                 project.repository.clone_from(&place.repository);
@@ -68,7 +67,7 @@ impl Project {
         Ok(None)
     }
 
-    fn read(db: &Connection, id: ProjectId) -> rusqlite::Result<Self> {
+    fn read(db: &Database, id: ProjectId) -> rusqlite::Result<Self> {
         let query = "SELECT id, repository, folder, settings FROM project WHERE id = ?1";
         db.query_row(query, [id], |row| {
             let project = Self {
@@ -76,8 +75,8 @@ impl Project {
                 repository: row.get(1)?,
                 folder: row.get(2)?,
                 settings: row.get::<_, Json<_>>(3)?.0,
-                initiatives: Vec::new(),
-                epics: Vec::new(),
+                initiatives: List::of(db, id),
+                epics: List::of(db, id),
                 was: None,
             };
             Ok(project.remembered())
@@ -89,63 +88,86 @@ impl Project {
         is_its_repository || place.folder == self.folder
     }
 
-    /// Gives back where it is in the project's epics.
-    pub fn add_epic(&mut self, epic: Epic) -> usize {
-        self.epics.push(epic);
-        self.epics.len() - 1
-    }
-
     /// Add an item to an open epic, or to a new one, and give it its place in the backlog.
     /// Gives back where the epic is in the project, and the item in the epic.
     pub fn add_item(&mut self, epic: Epic, mut item: Item) -> Result<(usize, usize), SaveError> {
         let at = match epic.id {
-            None => self.add_epic(epic),
+            None => self.epics.add(epic)?,
             Some(id) => {
-                let at = self.epics.iter().position(|open| open.id == Some(id));
+                let mut epics = self.epics.all()?.iter();
+                let at = epics.position(|open| open.id == Some(id));
                 at.ok_or(SaveError::EpicNotOpen(id))?
             }
         };
         item.order = Some(if item.item_type.goes_on_top() {
-            self.make_room_on_top()
+            self.make_room_on_top()?
         } else {
-            self.last_place() + 1
+            self.last_place()? + 1
         });
-        let items = &mut self.epics[at].items;
-        items.push(item);
-        Ok((at, items.len() - 1))
+        let epic = &mut self.epics.all_mut()?[at];
+        Ok((at, epic.items.add(item)?))
     }
 
     /// Everything in the backlog goes down one place, which leaves the first one free.
-    fn make_room_on_top(&mut self) -> i64 {
-        for item in self.epics.iter_mut().flat_map(|epic| &mut epic.items) {
+    fn make_room_on_top(&mut self) -> Result<i64, DatabaseError> {
+        for item in self.items_mut()? {
             item.order = item.order.map(|order| order + 1);
         }
-        1
+        Ok(1)
     }
 
-    fn last_place(&self) -> i64 {
-        let last = self.backlog().last().and_then(|(_, item)| item.order);
-        last.unwrap_or(0)
+    fn last_place(&self) -> Result<i64, DatabaseError> {
+        let backlog = self.backlog()?;
+        let last = backlog.last().and_then(|(_, item)| item.order);
+        Ok(last.unwrap_or(0))
     }
 
     /// Every item with its epic, top first.
-    pub fn backlog(&self) -> Vec<(&Epic, &Item)> {
+    pub fn backlog(&self) -> Result<Vec<(&Epic, &Item)>, DatabaseError> {
         let mut backlog: Vec<(&Epic, &Item)> = Vec::new();
-        for epic in &self.epics {
-            backlog.extend(epic.items.iter().map(|item| (epic, item)));
+        for epic in self.epics.all()? {
+            backlog.extend(epic.items.all()?.iter().map(|item| (epic, item)));
         }
         backlog.sort_by_key(|(_, item)| (item.order, item.id));
-        backlog
+        Ok(backlog)
+    }
+
+    /// The backlog to change, in the same order.
+    fn items_mut(&mut self) -> Result<Vec<&mut Item>, DatabaseError> {
+        let mut items: Vec<&mut Item> = Vec::new();
+        for epic in self.epics.all_mut()? {
+            items.extend(epic.items.all_mut()?);
+        }
+        items.sort_by_key(|item| (item.order, item.id));
+        Ok(items)
+    }
+
+    /// The item with this number, in whichever epic it is. The others aren't read for it.
+    pub fn item(&self, number: &str) -> Result<Option<Item>, DatabaseError> {
+        for epic in self.epics.all()? {
+            if let Some(item) = epic.items.one(number)? {
+                return Ok(Some(item));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The started items, top first. One you've turned into a spike since keeps what it has, but it can't go on.
+    pub fn to_carry_on(&self) -> Result<Vec<&Item>, DatabaseError> {
+        let items = self.backlog()?.into_iter().map(|(_, item)| item);
+        let started = items.filter(|item| item.stage() == Stage::Started);
+        Ok(started.filter(|item| item.check_start().is_ok()).collect())
+    }
+
+    /// The epics that can be broken up into stories.
+    pub fn to_break_up(&self) -> Result<Vec<&Epic>, DatabaseError> {
+        let epics = self.epics.all()?.iter();
+        Ok(epics.filter(|epic| epic.check_break_up().is_ok()).collect())
     }
 
     /// Put an item at this place in the backlog, where 1 is the top. The others keep their order.
     pub fn move_item(&mut self, id: ItemId, place: usize) -> Result<(), MoveError> {
-        let mut items: Vec<&mut Item> = self
-            .epics
-            .iter_mut()
-            .flat_map(|epic| &mut epic.items)
-            .collect();
-        items.sort_by_key(|item| (item.order, item.id));
+        let mut items = self.items_mut()?;
         let last = items.len();
         let at = items.iter().position(|item| item.id == Some(id));
         let item = items.remove(at.ok_or(MoveError::NotOpen(id))?);
@@ -161,12 +183,21 @@ impl Project {
 }
 
 /// Why an item can't be moved.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum MoveError {
     /// It isn't open, or isn't this project's.
     NotOpen(ItemId),
     /// The backlog ends before it.
-    NoSuchPlace { last: usize },
+    NoSuchPlace {
+        last: usize,
+    },
+    Database(DatabaseError),
+}
+
+impl From<DatabaseError> for MoveError {
+    fn from(cause: DatabaseError) -> Self {
+        Self::Database(cause)
+    }
 }
 
 impl Row for Project {
@@ -182,14 +213,14 @@ impl Row for Project {
 
     fn row(&self) -> Self {
         Self {
-            initiatives: Vec::new(),
-            epics: Vec::new(),
+            initiatives: List::default(),
+            epics: List::default(),
             was: None,
             ..self.clone()
         }
     }
 
-    fn read_again(db: &Connection, id: ProjectId) -> Result<Self, SaveError> {
+    fn read_again(db: &Database, id: ProjectId) -> Result<Self, SaveError> {
         Ok(Self::read(db, id)?)
     }
 
@@ -213,14 +244,10 @@ impl Row for Project {
 impl Save for Project {
     fn save(&mut self, db: &Transaction) -> Result<(), SaveError> {
         self.save_row(db)?;
-        for initiative in &mut self.initiatives {
-            initiative.project = self.id;
-        }
-        self.initiatives.save(db)?;
-        for epic in &mut self.epics {
-            epic.project = self.id;
-        }
-        self.epics.save(db)
+        let id = self.id;
+        self.initiatives
+            .save(db, |initiative| initiative.project = id)?;
+        self.epics.save(db, |epic| epic.project = id)
     }
 }
 

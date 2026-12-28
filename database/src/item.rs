@@ -1,13 +1,16 @@
 //! An item of the backlog: a story, a bug or a spike.
 
 use rusqlite::{
-    Connection, ToSql, Transaction,
+    Connection,
     types::{FromSql, FromSqlError, FromSqlResult, ValueRef},
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    database::{EpicId, ItemId, Json, Row, Save, SaveError, is_open, number_of},
+    database::{
+        Database, EpicId, ItemId, Json, List, Listed, Row, Save, SaveError, Transaction,
+        is_number_of, is_open, number_of,
+    },
     settings::named,
     task::Task,
     text::{Editable, Texts, Title, one_line},
@@ -47,6 +50,19 @@ pub enum Stage {
     Started,
 }
 
+/// Why something can't be started. The numbers are what it's about.
+#[derive(Debug, PartialEq)]
+pub enum CantStart {
+    /// It isn't open, or isn't this project's.
+    NotOpen(String),
+    /// A spike can't run yet.
+    Spike(Option<ItemId>),
+    /// Its items come one at a time.
+    CatchAll(Option<EpicId>),
+    /// It's broken up already.
+    HasStories(Option<EpicId>),
+}
+
 /// Something that has to be true when the item is done.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Criterion {
@@ -64,7 +80,9 @@ pub struct Item {
     pub title: Title,
     pub description: String,
     pub criteria: Vec<Criterion>,
-    pub tasks: Vec<Task>,
+    pub tasks: List<Task>,
+    /// Known without reading them, for the backlog.
+    pub has_tasks: bool,
     /// Where it is in the backlog, lowest first. None until the project gives it a place.
     pub order: Option<i64>,
     /// As it was when it was read, without its tasks. None for a new one.
@@ -80,25 +98,15 @@ impl Item {
             title,
             description: String::new(),
             criteria: Vec::new(),
-            tasks: Vec::new(),
+            tasks: List::default(),
+            has_tasks: false,
             order: None,
             was: None,
         }
     }
 
-    /// The open ones of an epic, in their order and with their tasks.
-    pub fn of(db: &Connection, epic: EpicId) -> rusqlite::Result<Vec<Self>> {
-        let mut items = Self::read(db, "b.epic_id", epic)?;
-        for item in &mut items {
-            if let Some(id) = item.id {
-                item.tasks = Task::of(db, id)?;
-            }
-        }
-        Ok(items)
-    }
-
     pub fn stage(&self) -> Stage {
-        if !self.tasks.is_empty() {
+        if self.has_tasks {
             Stage::Started
         } else if self.item_type == ItemType::Spike || !self.criteria.is_empty() {
             Stage::Ready
@@ -107,27 +115,11 @@ impl Item {
         }
     }
 
-    fn read(db: &Connection, column: &str, id: impl ToSql) -> rusqlite::Result<Vec<Self>> {
-        let mut query = db.prepare(&format!(
-            "SELECT b.id, b.epic_id, t.name, b.title, b.description, b.acceptance_criteria, b.\"order\"
-             FROM backlog b JOIN type t ON t.id = b.type_id JOIN state s ON s.id = b.state_id
-             WHERE {column} = ?1 AND s.name = 'open' ORDER BY b.\"order\", b.id"
-        ))?;
-        let items = query.query_map([id], |row| {
-            let item = Self {
-                id: row.get(0)?,
-                epic: row.get(1)?,
-                item_type: row.get(2)?,
-                title: row.get(3)?,
-                description: row.get(4)?,
-                criteria: row.get::<_, Json<_>>(5)?.0,
-                tasks: Vec::new(),
-                order: row.get(6)?,
-                was: None,
-            };
-            Ok(item.remembered())
-        })?;
-        items.collect()
+    pub fn check_start(&self) -> Result<(), CantStart> {
+        if self.item_type == ItemType::Spike {
+            return Err(CantStart::Spike(self.id));
+        }
+        Ok(())
     }
 
     /// Another epic has to be open.
@@ -158,6 +150,40 @@ impl Item {
     }
 }
 
+impl Listed for Item {
+    type Parent = EpicId;
+
+    const SELECT: &'static str =
+        "SELECT b.id, b.epic_id, t.name, b.title, b.description, b.acceptance_criteria, b.\"order\",
+           EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id)
+         FROM backlog b JOIN type t ON t.id = b.type_id
+         JOIN state s ON s.id = b.state_id AND s.name = 'open'";
+    const ORDER: &'static str = "b.\"order\", b.id";
+    const PARENT: &'static str = "b.epic_id";
+    const NUMBER: &'static str = "b.id";
+
+    fn from_row(db: &Database, row: &rusqlite::Row) -> rusqlite::Result<Self> {
+        let id = row.get(0)?;
+        let item = Self {
+            id: Some(id),
+            epic: row.get(1)?,
+            item_type: row.get(2)?,
+            title: row.get(3)?,
+            description: row.get(4)?,
+            criteria: row.get::<_, Json<_>>(5)?.0,
+            tasks: List::of(db, id),
+            has_tasks: row.get(7)?,
+            order: row.get(6)?,
+            was: None,
+        };
+        Ok(item.remembered())
+    }
+
+    fn is_number(&self, number: &str) -> bool {
+        is_number_of(self.id, number)
+    }
+}
+
 impl Row for Item {
     type Id = ItemId;
 
@@ -171,14 +197,15 @@ impl Row for Item {
 
     fn row(&self) -> Self {
         Self {
-            tasks: Vec::new(),
+            tasks: List::default(),
+            has_tasks: false,
             was: None,
             ..self.clone()
         }
     }
 
-    fn read_again(db: &Connection, id: ItemId) -> Result<Self, SaveError> {
-        let open = Self::read(db, "b.id", id)?.pop();
+    fn read_again(db: &Database, id: ItemId) -> Result<Self, SaveError> {
+        let open = Self::read(db, "b.id = ?1", [id])?.pop();
         open.ok_or(SaveError::ItemNotOpen(id))
     }
 

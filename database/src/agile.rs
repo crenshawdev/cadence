@@ -5,7 +5,7 @@ use std::rc::Rc;
 use serde_json::json;
 
 use crate::{
-    database::{Save, number_of},
+    database::{Save, is_number_of, number_of},
     edit::{Edit, Flagged, not_edited, read_edit, read_wanted},
     epic::{Epic, EpicKind},
     initiative::Initiative,
@@ -57,7 +57,7 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
 
 /// Every answer so far. A typed line is the title.
 fn add_epic(here: &Here, asked: Asked) -> Outcome<Round> {
-    let initiatives = &asked.project.initiatives;
+    let initiatives = asked.project.initiatives.all()?;
     let setup = set_up(here, &asked.project.settings, asked.given.as_ref())?;
     let mut answers = Answers::new();
     if !asked.typed.trim().is_empty() {
@@ -72,9 +72,9 @@ fn add_epic(here: &Here, asked: Asked) -> Outcome<Round> {
     let described = read_epic(&answers, &Doubts::new(), initiatives);
     round.ask_or_save(described, |epic, round| {
         let epic = here.change(|project, db| -> Outcome<_> {
-            let at = project.add_epic(epic);
+            let at = project.epics.add(epic)?;
             project.save(db)?;
-            Ok(project.epics.remove(at))
+            Ok(project.epics.all_mut()?.remove(at))
         })?;
         round.saved = epic_saved(&epic, initiatives);
         round.told.insert("epic".into(), json!(epic.id));
@@ -141,10 +141,6 @@ fn read_initiative(
 /// The initiative with this number, as somebody typed it.
 fn numbered<'a>(initiatives: &'a [Initiative], number: &str) -> Option<&'a Initiative> {
     initiatives.iter().find(|one| is_number_of(one.id, number))
-}
-
-pub fn is_number_of(id: Option<impl ToString>, number: &str) -> bool {
-    id.is_some_and(|id| id.to_string() == number)
 }
 
 /// The questions these answers call for.
@@ -293,9 +289,9 @@ fn edit_epic(
     number: &str,
     line: &str,
 ) -> Outcome<Round> {
-    let mut epics = project.epics.iter();
-    let seen = epics.find(|epic| is_number_of(epic.id, number));
-    let seen = seen.ok_or_else(|| Refusal::not_open(number, "epic"))?;
+    let seen = project.epics.one(number)?;
+    let seen = &seen.ok_or_else(|| Refusal::not_open(number, "epic"))?;
+    let initiatives = project.initiatives.all()?;
     let edit = Edit {
         here,
         asked,
@@ -312,7 +308,7 @@ fn edit_epic(
     };
     let edited = edit.make(
         || flags.read(),
-        |saved| flags_saved(seen, saved, &project.initiatives),
+        |saved| flags_saved(seen, saved, initiatives),
     )?;
     match edited {
         Some(round) => Ok(round),
@@ -335,7 +331,7 @@ struct EpicFlags<'a> {
 impl EpicFlags<'_> {
     /// The epic as its flags and the answers to them want it, as far as they can be used.
     fn read(&self) -> Outcome<Flagged<Epic>> {
-        let initiatives = &self.project.initiatives;
+        let initiatives = self.project.initiatives.all()?;
         let has = |flag: &str| self.flags.contains_key(flag);
         let (mut answers, mut doubts) = self.flag_answers(initiatives);
         answers.extend(self.given.cloned().unwrap_or_default());

@@ -1,9 +1,12 @@
 //! An initiative, the really large work an epic can be part of.
 
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, Row};
 
 use crate::{
-    database::{InitiativeId, ProjectId, Save, SaveError, is_open},
+    database::{
+        Database, InitiativeId, Listed, ProjectId, Save, SaveError, Transaction, is_number_of,
+        is_open,
+    },
     text::Title,
 };
 
@@ -27,24 +30,6 @@ impl Initiative {
         }
     }
 
-    /// The open ones of a project.
-    pub fn of(db: &Connection, project: ProjectId) -> rusqlite::Result<Vec<Self>> {
-        let mut query = db.prepare(
-            "SELECT i.id, i.project_id, i.title, i.description
-             FROM initiative i JOIN state s ON s.id = i.state_id
-             WHERE i.project_id = ?1 AND s.name = 'open' ORDER BY i.id",
-        )?;
-        let initiatives = query.query_map([project], |row| {
-            Ok(Self {
-                id: row.get(0)?,
-                project: row.get(1)?,
-                title: row.get(2)?,
-                description: row.get(3)?,
-            })
-        })?;
-        initiatives.collect()
-    }
-
     /// A new one isn't closed either.
     pub fn check_open(&self, db: &Connection) -> Result<(), SaveError> {
         let Some(id) = self.id else {
@@ -55,6 +40,29 @@ impl Initiative {
         } else {
             Err(SaveError::InitiativeNotOpen(id))
         }
+    }
+}
+
+impl Listed for Initiative {
+    type Parent = ProjectId;
+
+    const SELECT: &'static str = "SELECT i.id, i.project_id, i.title, i.description
+         FROM initiative i JOIN state s ON s.id = i.state_id AND s.name = 'open'";
+    const ORDER: &'static str = "i.id";
+    const PARENT: &'static str = "i.project_id";
+    const NUMBER: &'static str = "i.id";
+
+    fn from_row(_: &Database, row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            project: row.get(1)?,
+            title: row.get(2)?,
+            description: row.get(3)?,
+        })
+    }
+
+    fn is_number(&self, number: &str) -> bool {
+        is_number_of(self.id, number)
     }
 }
 

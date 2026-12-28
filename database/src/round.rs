@@ -1,6 +1,7 @@
 //! One round of a command: the JSON that comes in, the questions, the answers and the four forms they go out in.
 
 use std::{
+    cell::OnceCell,
     collections::BTreeMap,
     fmt,
     io::Read,
@@ -8,12 +9,11 @@ use std::{
     rc::Rc,
 };
 
-use rusqlite::{Connection, Transaction};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    database::{self, DatabaseError, SaveError},
+    database::{Database, DatabaseError, SaveError, Transaction},
     project::{self, Places, Project},
     repository::{GitError, Repository, Who},
     settings::{ALONE, Reviewer},
@@ -137,6 +137,8 @@ pub struct Here<'a> {
     /// A line that was just typed gets its answer at once, so no models are looked up for it.
     pub is_line: bool,
     places: Places,
+    /// Opened once, and kept open for whatever is read later.
+    database: OnceCell<Database>,
 }
 
 impl<'a> Here<'a> {
@@ -145,13 +147,16 @@ impl<'a> Here<'a> {
             outside,
             is_line,
             places: project::places(outside.folder)?,
+            database: OnceCell::new(),
         })
     }
 
     /// The project this was typed in, or a new one. Looking saves nothing.
     pub fn look(&self) -> Result<Project, DatabaseError> {
-        let found = database::read(self.outside.cadence, |db| self.project(db))?;
-        Ok(found.unwrap_or_else(|| Project::new(&self.places)))
+        if !self.outside.cadence.join("cadence.db").exists() {
+            return Ok(Project::new(&self.places));
+        }
+        self.project(self.database()?)
     }
 
     /// Change the project whole or not at all. It's read again first, so nobody can get in between.
@@ -159,13 +164,22 @@ impl<'a> Here<'a> {
         &self,
         make: impl FnOnce(&mut Project, &Transaction) -> Result<T, E>,
     ) -> Result<T, E> {
-        database::change(self.outside.cadence, |db| {
+        let database = self.database().map_err(SaveError::from)?;
+        database.change(|db| {
             let mut project = self.project(db).map_err(SaveError::from)?;
             make(&mut project, db)
         })
     }
 
-    fn project(&self, db: &Connection) -> rusqlite::Result<Project> {
+    fn database(&self) -> Result<&Database, DatabaseError> {
+        if let Some(database) = self.database.get() {
+            return Ok(database);
+        }
+        let database = Database::open(self.outside.cadence)?;
+        Ok(self.database.get_or_init(|| database))
+    }
+
+    fn project(&self, db: &Database) -> Result<Project, DatabaseError> {
         let found = Project::find(db, &self.places)?;
         Ok(found.unwrap_or_else(|| Project::new(&self.places)))
     }

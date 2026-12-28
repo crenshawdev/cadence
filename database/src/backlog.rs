@@ -3,10 +3,11 @@
 use serde_json::json;
 
 use crate::{
-    agile::{EPIC_NAMES, epic_saved, is_number_of, read_epic},
-    database::{ItemId, Save, number_of},
+    agile::{EPIC_NAMES, epic_saved, read_epic},
+    database::{ItemId, Save, is_number_of, number_of},
     edit::{Edit, Flagged, not_edited, read_edit, read_wanted},
     epic::Epic,
+    initiative::Initiative,
     item::{Item, ItemType, Stage},
     list::{item_line, window},
     project::{MoveError, Project},
@@ -50,7 +51,7 @@ fn unsaved(typed: &str, project: Option<&Project>) -> &'static str {
         not_edited(line, FLAGS)
     } else if added(typed).is_none() {
         "no change was saved"
-    } else if project.is_some_and(|project| project.epics.is_empty()) {
+    } else if project.is_some_and(|project| project.epics.all().is_ok_and(<[_]>::is_empty)) {
         "no epic or item was saved"
     } else {
         "no item was saved"
@@ -66,7 +67,7 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     }
     let words: Vec<&str> = asked.typed.split_whitespace().collect();
     if words.is_empty() {
-        return Ok(list(&asked.project));
+        return list(&asked.project);
     }
     if let Some(moving) = Move::read(&words) {
         return moving.make(here, &asked.project);
@@ -84,18 +85,18 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
 
 const EMPTY: &str = "The backlog is empty. /cad-backlog add and your line adds an item.";
 
-fn list(project: &Project) -> Round {
-    let backlog = project.backlog().into_iter();
+fn list(project: &Project) -> Outcome<Round> {
+    let backlog = project.backlog()?.into_iter();
     let lines: Vec<String> = backlog.map(|(epic, item)| item_line(epic, item)).collect();
     let text = if lines.is_empty() {
         EMPTY.to_owned()
     } else {
         lines.join("\n")
     };
-    Round {
-        window: Some(window(project)),
+    Ok(Round {
+        window: Some(window(project)?),
         ..Round::saying(text)
-    }
+    })
 }
 
 // --- move ---
@@ -140,12 +141,12 @@ impl<'a> Move<'a> {
             let place = self.place(project, id)?;
             project
                 .move_item(id, place)
-                .map_err(|error| self.refused(&error))?;
+                .map_err(|error| self.refused(error))?;
             project.save(db)?;
             let moved = format!("Moved item {id} to place {place}: {title}");
             Ok(Round {
                 saved: vec![moved],
-                window: Some(window(project)),
+                window: Some(window(project)?),
                 ..Round::done()
             })
         })
@@ -164,7 +165,7 @@ impl<'a> Move<'a> {
             return Err(Refusal::new("no-such-place", detail, FIX_IT));
         }
         let (other, _) = open_item(project, other)?;
-        let backlog = project.backlog().into_iter();
+        let backlog = project.backlog()?.into_iter();
         let others = backlog
             .filter_map(|(_, item)| item.id)
             .filter(|one| *one != id);
@@ -172,7 +173,7 @@ impl<'a> Move<'a> {
         Ok(above + 1 + further)
     }
 
-    fn refused(&self, error: &MoveError) -> Refusal {
+    fn refused(&self, error: MoveError) -> Refusal {
         match error {
             MoveError::NotOpen(id) => Refusal::not_open(id, "item"),
             MoveError::NoSuchPlace { last } => {
@@ -180,17 +181,15 @@ impl<'a> Move<'a> {
                 let detail = format!("the list has no place {place}, it ends at {last}");
                 Refusal::new("no-such-place", detail, FIX_IT)
             }
+            MoveError::Database(error) => error.into(),
         }
     }
 }
 
 /// The open item with this number, as somebody typed it.
-fn open_item<'a>(project: &'a Project, number: &str) -> Outcome<(ItemId, &'a Item)> {
-    let mut items = project
-        .backlog()
-        .into_iter()
-        .filter_map(|(_, item)| Some((item.id?, item)));
-    let found = items.find(|(id, _)| id.to_string() == number);
+fn open_item(project: &Project, number: &str) -> Outcome<(ItemId, Item)> {
+    let found = project.item(number)?;
+    let found = found.and_then(|item| Some((item.id?, item)));
     found.ok_or_else(|| Refusal::not_open(number, "item"))
 }
 
@@ -201,7 +200,7 @@ fn drop_item(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
     let (id, item) = open_item(&asked.project, number)?;
     let name = format!("{id}, \"{}\"", item.title);
     let answers = asked.given.clone().unwrap_or_default();
-    let open = still_open(vec![drop_question(item, &name)], &answers, &Doubts::new());
+    let open = still_open(vec![drop_question(&item, &name)], &answers, &Doubts::new());
     let round = Round {
         title: format!("Drop item {id}"),
         ..Round::done()
@@ -214,7 +213,7 @@ fn drop_item(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
     round.ask_or_save(answered, |is_dropped, round| {
         if !is_dropped {
             round.saved = vec![format!("Item {name}, stays in the backlog")];
-            round.window = Some(window(&asked.project));
+            round.window = Some(window(&asked.project)?);
             return Ok(());
         }
         here.change(|project, db| -> Outcome<_> {
@@ -222,7 +221,7 @@ fn drop_item(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
             Ok(item.delete(db)?)
         })?;
         round.saved = vec![format!("Dropped item {name}")];
-        round.window = Some(window(&here.look()?));
+        round.window = Some(window(&here.look()?)?);
         Ok(())
     })
 }
@@ -251,7 +250,7 @@ const FLAGS: Flags = &[
 ];
 
 fn add_item(here: &Here, asked: &Asked, line: &str) -> Outcome<Round> {
-    let adding = Adding::new(asked, line);
+    let adding = Adding::new(asked, line)?;
     let round = Round {
         title: adding.title().into(),
         setup: adding.set_up(here, asked)?,
@@ -261,8 +260,8 @@ fn add_item(here: &Here, asked: &Asked, line: &str) -> Outcome<Round> {
         let (epic, item) = here.change(|project, db| -> Outcome<_> {
             let (epic_at, item_at) = project.add_item(epic, item)?;
             project.save(db)?;
-            let mut epic = project.epics.remove(epic_at);
-            let item = epic.items.remove(item_at);
+            let mut epic = project.epics.all_mut()?.remove(epic_at);
+            let item = epic.items.all_mut()?.remove(item_at);
             Ok((epic, item))
         })?;
         round.saved = adding.saved(&epic, &item);
@@ -274,17 +273,18 @@ fn add_item(here: &Here, asked: &Asked, line: &str) -> Outcome<Round> {
 /// One item on its way into the backlog, as the line and the answers so far describe it.
 struct Adding<'a> {
     said: Said<'a>,
+    initiatives: &'a [Initiative],
     /// Its epic is new too.
     is_epic_new: bool,
 }
 
 impl<'a> Adding<'a> {
-    fn new(asked: &'a Asked, line: &str) -> Self {
+    fn new(asked: &'a Asked, line: &str) -> Outcome<Self> {
         let project = &asked.project;
         // answers about a new epic count even when another session has just added one
-        let is_epic_new = project.epics.is_empty() || is_given(asked, &EPIC_NAMES);
+        let is_epic_new = project.epics.all()?.is_empty() || is_given(asked, &EPIC_NAMES);
         let (found, words) = read_flags(line, FLAGS);
-        let mut said = Said::new(project, &found, asked.given.as_ref());
+        let mut said = Said::new(project, &found, asked.given.as_ref())?;
         if !words.trim().is_empty() {
             let answers = &mut said.answers;
             answers.entry("Item".into()).or_insert(words.to_owned());
@@ -297,7 +297,11 @@ impl<'a> Adding<'a> {
             );
             said.doubts.insert("Title", why);
         }
-        Self { said, is_epic_new }
+        Ok(Self {
+            said,
+            initiatives: project.initiatives.all()?,
+            is_epic_new,
+        })
     }
 
     fn title(&self) -> &'static str {
@@ -321,14 +325,9 @@ impl<'a> Adding<'a> {
         // a new epic is asked about before its item, and which one it goes in after it
         if self.is_epic_new {
             let Said {
-                project,
-                answers,
-                doubts,
+                answers, doubts, ..
             } = &self.said;
-            both(
-                read_epic(answers, doubts, &project.initiatives),
-                self.item(),
-            )
+            both(read_epic(answers, doubts, self.initiatives), self.item())
         } else {
             let (item, epic) = both(self.item(), self.said.epic())?;
             Ok((epic.clone(), item))
@@ -348,7 +347,7 @@ impl<'a> Adding<'a> {
             type_saved(item),
         ];
         if self.is_epic_new {
-            lines.extend(epic_saved(epic, &self.said.project.initiatives));
+            lines.extend(epic_saved(epic, self.initiatives));
         } else {
             lines.push(self.said.epic_saved(epic));
         }
@@ -380,7 +379,7 @@ fn edit_item(
     number: &str,
     line: &str,
 ) -> Outcome<Round> {
-    let (_, seen) = open_item(project, number)?;
+    let (_, seen) = &open_item(project, number)?;
     let edit = Edit {
         here,
         asked,
@@ -389,7 +388,7 @@ fn edit_item(
         wanted: read_wanted(line, FLAGS),
     };
     let flags = &edit.wanted.flags;
-    let said = Said::new(project, flags, asked.given.as_ref());
+    let said = Said::new(project, flags, asked.given.as_ref())?;
     let edited = edit.make(
         || Ok(said.flagged(seen, flags)),
         |saved| said.flags_saved(seen, saved),
@@ -405,14 +404,15 @@ fn edit_item(
 
 /// What the flags of a line and the answers so far say about an item.
 struct Said<'a> {
-    project: &'a Project,
+    /// The project's open ones.
+    epics: &'a [Epic],
     answers: Answers,
     /// Why a flag gives no answer.
     doubts: Doubts,
 }
 
 impl<'a> Said<'a> {
-    fn new(project: &'a Project, found: &Found, given: Option<&Answers>) -> Self {
+    fn new(project: &'a Project, found: &Found, given: Option<&Answers>) -> Outcome<Self> {
         let types = ItemType::ALL
             .iter()
             .filter(|one| found.contains_key(flag_of(**one)))
@@ -420,11 +420,11 @@ impl<'a> Said<'a> {
         let epics = found.get("--epic").cloned().unwrap_or_default();
         let (mut answers, doubts) = settle(&[("Type", types.collect()), ("Epic", epics)]);
         answers.extend(given.cloned().unwrap_or_default());
-        Self {
-            project,
+        Ok(Self {
+            epics: project.epics.all()?,
             answers,
             doubts,
-        }
+        })
     }
 
     fn item_type(&self) -> Result<ItemType, Vec<Question>> {
@@ -436,17 +436,18 @@ impl<'a> Said<'a> {
 
     /// The only open epic needs no answer.
     fn epic(&self) -> Result<&'a Epic, Vec<Question>> {
-        let epics = &self.project.epics;
-        if let [only] = &epics[..]
+        if let [only] = self.epics
             && self.is_epic_unsaid()
             && !self.doubts.contains_key("Epic")
         {
             return Ok(only);
         }
         let number = answered(&self.answers, "Epic");
-        let picked = epics.iter().find(|epic| is_number_of(epic.id, number));
+        let mut epics = self.epics.iter();
+        let picked = epics.find(|epic| is_number_of(epic.id, number));
         picked.ok_or_else(|| {
-            let open = epics
+            let open = self
+                .epics
                 .iter()
                 .filter_map(|epic| Some((epic.id?, &epic.title)));
             self.ask(which_of("Epic", "epic", open))
@@ -489,7 +490,7 @@ impl<'a> Said<'a> {
         if saved.item_type != seen.item_type {
             lines.push(type_saved(saved));
         }
-        let mut epics = self.project.epics.iter();
+        let mut epics = self.epics.iter();
         if saved.epic != seen.epic
             && let Some(epic) = epics.find(|epic| epic.id == saved.epic)
         {

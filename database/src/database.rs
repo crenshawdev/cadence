@@ -1,13 +1,16 @@
 //! The database: reading it, changing it whole or not at all, and what an object needs to save itself.
 
 use std::{
+    cell::OnceCell,
     error::Error,
     fmt, fs,
+    ops::Deref,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use rusqlite::{
-    Connection, ToSql, Transaction, TransactionBehavior,
+    Connection, Params, ToSql, TransactionBehavior,
     types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -42,10 +45,16 @@ id!(ProjectId);
 id!(InitiativeId);
 id!(EpicId);
 id!(ItemId);
+id!(TaskId);
 
 /// The number of something saved, as it's shown.
 pub fn number_of(id: Option<impl ToString>) -> String {
     id.map(|id| id.to_string()).unwrap_or_default()
+}
+
+/// Whether somebody who types this number means this one.
+pub fn is_number_of(id: Option<impl ToString>, number: &str) -> bool {
+    id.is_some_and(|id| id.to_string() == number)
 }
 
 /// Something that's kept as JSON in one column.
@@ -97,16 +106,163 @@ impl From<rusqlite::Error> for DatabaseError {
     }
 }
 
+/// The open database. What's read from it holds on to it, so it can read more when it's asked.
+#[derive(Clone, Debug)]
+pub struct Database(Rc<Connection>);
+
+impl Deref for Database {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.0
+    }
+}
+
+impl Database {
+    /// It's made when there's none yet.
+    pub fn open(folder: &Path) -> Result<Self, DatabaseError> {
+        let made = make_database(folder).map_err(|cause| DatabaseError::NotMade {
+            folder: folder.to_path_buf(),
+            cause,
+        });
+        Ok(Self(Rc::new(made?)))
+    }
+
+    /// Make one change whole or not at all. It locks before it looks, so what it reads is still true when it writes.
+    pub fn change<T, E: From<SaveError>>(
+        &self,
+        make: impl FnOnce(&Transaction) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let begun = rusqlite::Transaction::new_unchecked(self, TransactionBehavior::Immediate);
+        let begun = begun.map_err(SaveError::from)?;
+        let made = make(&Transaction(self))?;
+        begun.commit().map_err(SaveError::from)?;
+        Ok(made)
+    }
+}
+
+/// The database while it's being changed. Only `change` gives one out, so nothing is saved outside it.
+pub struct Transaction<'a>(&'a Database);
+
+impl Deref for Transaction<'_> {
+    type Target = Database;
+
+    fn deref(&self) -> &Database {
+        self.0
+    }
+}
+
+/// Something that's in a list of something else.
+pub trait Listed: Clone {
+    /// The number of what it's in.
+    type Parent: Copy + ToSql;
+
+    /// The query for the open ones, up to its WHERE, and the order they're in.
+    const SELECT: &'static str;
+    const ORDER: &'static str;
+
+    /// What the query calls the number of what it's in, and its own.
+    const PARENT: &'static str;
+    const NUMBER: &'static str;
+
+    fn from_row(db: &Database, row: &rusqlite::Row) -> rusqlite::Result<Self>;
+
+    /// The ones that fit this condition.
+    fn read(db: &Database, condition: &str, values: impl Params) -> rusqlite::Result<Vec<Self>> {
+        let (select, order) = (Self::SELECT, Self::ORDER);
+        let mut query = db.prepare(&format!("{select} WHERE {condition} ORDER BY {order}"))?;
+        let rows = query.query_map(values, |row| Self::from_row(db, row))?;
+        rows.collect()
+    }
+
+    /// Whether somebody who types this number means this one.
+    fn is_number(&self, number: &str) -> bool;
+}
+
+/// The open ones in something, read the first time somebody asks for them.
+#[derive(Clone, Debug)]
+pub struct List<T: Listed> {
+    /// None when what they're in is new, so there's nothing to read.
+    from: Option<(Database, T::Parent)>,
+    rows: OnceCell<Vec<T>>,
+}
+
+impl<T: Listed> Default for List<T> {
+    fn default() -> Self {
+        Self {
+            from: None,
+            rows: OnceCell::new(),
+        }
+    }
+}
+
+/// Two are the same when the same has been read or put in them.
+impl<T: Listed + PartialEq> PartialEq for List<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows == other.rows
+    }
+}
+
+impl<T: Listed> List<T> {
+    pub fn of(db: &Database, parent: T::Parent) -> Self {
+        Self {
+            from: Some((db.clone(), parent)),
+            ..Self::default()
+        }
+    }
+
+    pub fn all(&self) -> Result<&[T], DatabaseError> {
+        if let Some(rows) = self.rows.get() {
+            return Ok(rows);
+        }
+        let rows = match &self.from {
+            Some((db, parent)) => T::read(db, &format!("{} = ?1", T::PARENT), [parent])?,
+            None => Vec::new(),
+        };
+        Ok(self.rows.get_or_init(|| rows))
+    }
+
+    pub fn all_mut(&mut self) -> Result<&mut Vec<T>, DatabaseError> {
+        self.all()?;
+        Ok(self.rows.get_mut().expect("they were just read"))
+    }
+
+    /// The one with this number, as somebody typed it. The others aren't read for it.
+    pub fn one(&self, number: &str) -> Result<Option<T>, DatabaseError> {
+        if let (None, Some((db, parent))) = (self.rows.get(), &self.from) {
+            // one too big for the database isn't in it either
+            let Ok(number) = number.parse::<i64>() else {
+                return Ok(None);
+            };
+            let condition = format!("{} = ?1 AND {} = ?2", T::PARENT, T::NUMBER);
+            return Ok(T::read(db, &condition, (parent, number))?.pop());
+        }
+        let mut rows = self.all()?.iter();
+        Ok(rows.find(|one| one.is_number(number)).cloned())
+    }
+
+    /// Gives back where it is in the list.
+    pub fn add(&mut self, one: T) -> Result<usize, DatabaseError> {
+        let rows = self.all_mut()?;
+        rows.push(one);
+        Ok(rows.len() - 1)
+    }
+}
+
+impl<T: Listed + Save> List<T> {
+    /// Save each one, once `put_in` has given it the number of what it's in. What was never read can't have changed.
+    pub fn save(&mut self, db: &Transaction, put_in: impl Fn(&mut T)) -> Result<(), SaveError> {
+        for one in self.rows.get_mut().into_iter().flatten() {
+            put_in(one);
+            one.save(db)?;
+        }
+        Ok(())
+    }
+}
+
 /// Something that saves itself, and everything in it.
 pub trait Save {
     fn save(&mut self, db: &Transaction) -> Result<(), SaveError>;
-}
-
-/// A list saves each one in it.
-impl<T: Save> Save for Vec<T> {
-    fn save(&mut self, db: &Transaction) -> Result<(), SaveError> {
-        self.iter_mut().try_for_each(|one| one.save(db))
-    }
 }
 
 /// Why something couldn't be saved. Not open can also mean that it's another project's.
@@ -144,7 +300,7 @@ pub trait Row: Clone + PartialEq {
     /// Only what its row holds: not what it was, and not what's in it.
     fn row(&self) -> Self;
 
-    fn read_again(db: &Connection, id: Self::Id) -> Result<Self, SaveError>;
+    fn read_again(db: &Database, id: Self::Id) -> Result<Self, SaveError>;
 
     /// Add it without a number, and update it with one.
     fn write(&mut self, db: &Transaction) -> Result<(), SaveError>;
@@ -178,38 +334,6 @@ pub fn is_open(db: &Connection, table: &str, id: impl ToSql) -> rusqlite::Result
          WHERE t.id = ?1 AND s.name = 'open')"
     );
     db.query_row(&query, [id], |row| row.get(0))
-}
-
-/// Read something. None when there's no database yet, because looking doesn't make one.
-pub fn read<T>(
-    folder: &Path,
-    look: impl FnOnce(&Connection) -> rusqlite::Result<T>,
-) -> Result<Option<T>, DatabaseError> {
-    if !folder.join("cadence.db").exists() {
-        return Ok(None);
-    }
-    Ok(Some(look(&open(folder)?)?))
-}
-
-/// Make one change whole or not at all. It locks before it looks, so what it reads is still true when it writes.
-pub fn change<T, E: From<SaveError>>(
-    folder: &Path,
-    make: impl FnOnce(&Transaction) -> Result<T, E>,
-) -> Result<T, E> {
-    let mut database = open(folder).map_err(SaveError::from)?;
-    let transaction = database
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(SaveError::from)?;
-    let made = make(&transaction)?;
-    transaction.commit().map_err(SaveError::from)?;
-    Ok(made)
-}
-
-fn open(folder: &Path) -> Result<Connection, DatabaseError> {
-    make_database(folder).map_err(|cause| DatabaseError::NotMade {
-        folder: folder.to_path_buf(),
-        cause,
-    })
 }
 
 fn make_database(folder: &Path) -> Result<Connection, Box<dyn Error>> {

@@ -13,12 +13,12 @@ use crate::{
     agile, backlog,
     database::{ItemId, Save, SaveError},
     epic::{Epic, EpicKind},
-    item::{Criterion, Item, ItemType, Stage},
+    item::{CantStart, Criterion, Item, ItemType, Stage},
+    next,
     project::{MoveError, Place, Places, Project},
     repository::{self, GitError, Repository, Who, WhoPart},
     round::{self, Here, Lookups},
     settings::Reviewer,
-    task::Task,
     text::{Editable, Texts, Title},
 };
 
@@ -560,16 +560,21 @@ fn title(text: &str) -> Title {
     Title::new(text).unwrap()
 }
 
-#[test]
-fn a_new_bug_goes_on_top_of_the_whole_backlog_and_the_rest_at_the_bottom() {
+/// One that isn't saved, for what needs no database.
+fn new_project() -> Project {
     let new = Place {
         repository: None,
         folder: String::new(),
     };
-    let mut project = Project::new(&Places {
+    Project::new(&Places {
         from_here_up: Vec::new(),
         new,
-    });
+    })
+}
+
+#[test]
+fn a_new_bug_goes_on_top_of_the_whole_backlog_and_the_rest_at_the_bottom() {
+    let mut project = new_project();
     for (item_type, text) in [
         (ItemType::Story, "Export to CSV"),
         (ItemType::Bug, "Links expire"),
@@ -585,11 +590,8 @@ fn a_new_bug_goes_on_top_of_the_whole_backlog_and_the_rest_at_the_bottom() {
         let item = Item::new(item_type, title(text));
         project.add_item(epic, item).unwrap();
     }
-    let mut backlog: Vec<&Item> = project.epics.iter().flat_map(|epic| &epic.items).collect();
-    backlog.sort_by_key(|item| item.order);
-    let titles: Vec<String> = backlog.iter().map(|item| item.title.to_string()).collect();
     assert_eq!(
-        titles,
+        order(&project),
         [
             "Slow page",
             "Links expire",
@@ -606,13 +608,13 @@ fn saving_never_undoes_what_somebody_else_saved_in_the_meantime() {
     let saved = || test.rows("title, description", "epic");
     test.here(|here| {
         let [mut mine, mut theirs] = [here.look().unwrap(), here.look().unwrap()];
-        theirs.epics[0].title = title("Reports");
+        theirs.epics.all_mut().unwrap()[0].title = title("Reports");
         here.change(|_, db| theirs.save(db)).unwrap();
 
         here.change(|_, db| mine.save(db)).unwrap();
         assert_eq!(saved(), [json!(["Reports", ""])]);
 
-        mine.epics[0].description = "CSV and PDF".into();
+        mine.epics.all_mut().unwrap()[0].description = "CSV and PDF".into();
         let refused = here.change(|_, db| mine.save(db));
         assert!(matches!(refused, Err(SaveError::Changed)));
         assert_eq!(saved(), [json!(["Reports", ""])]);
@@ -629,7 +631,7 @@ fn stories(test: &Test, titles: &[&str]) {
 }
 
 fn order(project: &Project) -> Vec<String> {
-    let backlog = project.backlog().into_iter();
+    let backlog = project.backlog().unwrap().into_iter();
     backlog.map(|(_, item)| item.title.to_string()).collect()
 }
 
@@ -640,6 +642,7 @@ fn a_moved_item_gets_its_place_and_the_others_keep_their_order() {
     let mut project = test.here(|here| here.look().unwrap());
     let ids: Vec<ItemId> = project
         .backlog()
+        .unwrap()
         .iter()
         .filter_map(|(_, item)| item.id)
         .collect();
@@ -647,23 +650,15 @@ fn a_moved_item_gets_its_place_and_the_others_keep_their_order() {
         let done = project.move_item(ids[at], place);
         (done, order(&project))
     };
-    assert_eq!(
-        moved(2, 1),
-        (
-            Ok(()),
-            ["Three", "One", "Two", "Four"].map(Into::into).into()
-        )
-    );
-    assert_eq!(
-        moved(2, 4),
-        (
-            Ok(()),
-            ["One", "Two", "Four", "Three"].map(Into::into).into()
-        )
-    );
+    let (done, after) = moved(2, 1);
+    assert!(done.is_ok());
+    assert_eq!(after, ["Three", "One", "Two", "Four"]);
+    let (done, after) = moved(2, 4);
+    assert!(done.is_ok());
+    assert_eq!(after, ["One", "Two", "Four", "Three"]);
     for place in [0, 5] {
         let (done, after) = moved(0, place);
-        assert_eq!(done, Err(MoveError::NoSuchPlace { last: 4 }));
+        assert!(matches!(done, Err(MoveError::NoSuchPlace { last: 4 })));
         assert_eq!(after, ["One", "Two", "Four", "Three"]);
     }
 }
@@ -677,10 +672,7 @@ fn an_item_is_ready_with_a_criterion_or_as_a_spike_and_started_with_a_task() {
         is_met: false,
     });
     assert_eq!(story.stage(), Stage::Ready);
-    story.tasks.push(Task {
-        description: "Write the file".into(),
-        is_done: false,
-    });
+    story.has_tasks = true;
     assert_eq!(story.stage(), Stage::Started);
     assert_eq!(
         Item::new(ItemType::Spike, title("Look into PDF")).stage(),
@@ -748,7 +740,7 @@ fn a_deleted_item_takes_its_tasks_with_it_and_nothing_else() {
     database.execute_batch(tasks).unwrap();
     test.here(|here| {
         here.change(|project, db| {
-            let backlog = project.backlog();
+            let backlog = project.backlog()?;
             backlog[0].1.delete(db)
         })
         .unwrap();
@@ -782,8 +774,9 @@ fn an_item_only_moves_to_an_open_epic() {
     stories(&test, &["One"]);
     test.epic("Logins");
     let mut project = test.here(|here| here.look().unwrap());
-    let logins = project.epics[1].id;
-    let mut item = project.epics[0].items.remove(0);
+    let epics = project.epics.all_mut().unwrap();
+    let logins = epics[1].id;
+    let mut item = epics[0].items.all_mut().unwrap().remove(0);
     item.epic = logins;
     let mut save = || test.here(|here| here.change(|_, db| item.save(db)));
 
@@ -861,4 +854,147 @@ fn an_edit_of_an_item_saves_its_flags_at_once_and_new_text_only_after_a_yes() {
     assert_eq!(saved()[3], "");
     assert_eq!(yes(&text)["done"], true);
     assert_eq!(saved()[3], "After ten minutes.");
+}
+
+#[test]
+fn a_list_is_read_when_it_is_first_asked_for_and_kept_from_then_on() {
+    let test = Test::new();
+    stories(&test, &["One"]);
+    let add = |title: &str| {
+        let typed = format!("add --story {title}");
+        test.panel(&backlog::COMMAND, json!({"typed": typed}));
+    };
+    let project = test.here(|here| here.look().unwrap());
+    let items = &project.epics.all().unwrap()[0].items;
+    add("Two");
+    let one = items.one("2").unwrap().unwrap();
+    assert_eq!(one.title.to_string(), "Two");
+    add("Three");
+    assert_eq!(items.all().unwrap().len(), 3);
+    add("Four");
+    assert_eq!(items.all().unwrap().len(), 3);
+}
+
+#[test]
+fn a_list_that_cannot_be_read_is_an_error_and_never_empty() {
+    let test = Test::new();
+    stories(&test, &["One"]);
+    let project = test.here(|here| here.look().unwrap());
+    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    database
+        .execute_batch("ALTER TABLE backlog RENAME TO gone")
+        .unwrap();
+    let items = &project.epics.all().unwrap()[0].items;
+    assert!(items.all().is_err());
+    assert!(items.one("1").is_err());
+}
+
+#[test]
+fn started_items_carry_on_top_first_except_a_spike() {
+    let mut epic = Epic::new(
+        title("Exports"),
+        String::new(),
+        EpicKind::Finishes(None),
+        None,
+    );
+    for (order, item_type, text, has_tasks) in [
+        (3, ItemType::Story, "Write CSV", true),
+        (1, ItemType::Spike, "Try PDF", true),
+        (2, ItemType::Bug, "Broken link", true),
+        (4, ItemType::Story, "Pick columns", false),
+    ] {
+        let mut item = Item::new(item_type, title(text));
+        item.order = Some(order);
+        item.has_tasks = has_tasks;
+        epic.items.add(item).unwrap();
+    }
+    let mut project = new_project();
+    project.epics.add(epic).unwrap();
+    let started = project.to_carry_on().unwrap();
+    let titles: Vec<String> = started.iter().map(|item| item.title.to_string()).collect();
+    assert_eq!(titles, ["Broken link", "Write CSV"]);
+}
+
+#[test]
+fn an_epic_is_broken_up_once_even_when_its_stories_are_finished() {
+    let test = Test::new();
+    stories(&test, &["One"]);
+    let check = || {
+        let project = test.here(|here| here.look().unwrap());
+        project.epics.all().unwrap()[0].check_break_up()
+    };
+    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let run = |change: &str| database.execute(change, []).unwrap();
+    assert!(matches!(check(), Err(CantStart::HasStories(_))));
+    run("UPDATE backlog SET state_id = 2");
+    assert!(matches!(check(), Err(CantStart::HasStories(_))));
+    run("UPDATE backlog SET type_id = 2");
+    assert_eq!(check(), Ok(()));
+    run("UPDATE epic SET catch_all = 1, review_date = '2027-03-01'");
+    assert!(matches!(check(), Err(CantStart::CatchAll(_))));
+}
+
+/// What /cad-next answers to a typed line.
+fn next_line(test: &Test, typed: &str) -> Value {
+    let input = json!({"typed": typed}).to_string();
+    test.send(&test.project(), &next::COMMAND, "line", &input)
+}
+
+#[test]
+fn what_can_be_started_is_listed_with_the_one_to_pick() {
+    let test = Test::new();
+    let text = || next_line(&test, "")["text"].clone();
+    assert_eq!(
+        text(),
+        "There's no project here yet. /cad-agile adds your first epic."
+    );
+    stories(&test, &["Write CSV", "Pick columns"]);
+    test.epic("Logins");
+    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let run = |change: &str| database.execute(change, []).unwrap();
+    run(
+        r#"UPDATE backlog SET acceptance_criteria = '[{"text":"It opens","is_met":false}]' WHERE id = 2"#,
+    );
+    let listed =
+        "  1  story  Write CSV  1 Exports\n✓ 2  story  Pick columns  1 Exports\n  2  epic  Logins";
+    assert_eq!(
+        text(),
+        format!(
+            "{listed}\n\n/cad-next 1 starts the one on top, which is recommended because it's first in your backlog."
+        )
+    );
+    run("INSERT INTO task (backlog_id, state_id, description) VALUES (2, 1, 'Add the boxes')");
+    assert_eq!(next_line(&test, "")["typed"], "2");
+    run("INSERT INTO task (backlog_id, state_id, description) VALUES (1, 1, 'Write the file')");
+    let both = text();
+    assert!(both.as_str().unwrap().ends_with(
+        "/cad-next 1 carries on with the highest one that's started, which is recommended."
+    ));
+}
+
+#[test]
+fn a_pick_that_cannot_start_says_why() {
+    let test = Test::new();
+    stories(&test, &["Write CSV"]);
+    test.panel(
+        &backlog::COMMAND,
+        json!({"typed": "add --spike --epic 1 Try PDF"}),
+    );
+    for (typed, why) in [
+        ("2", "Item 2 is a spike, and a spike can't run yet"),
+        (
+            "epic 1",
+            "Epic 1 has stories already, and these are open: 1",
+        ),
+        ("9", "9 isn't an open item of this project"),
+        ("epic 9", "9 isn't an open epic of this project"),
+        ("1 now", "I can't read \"1 now\""),
+    ] {
+        let answer = next_line(&test, typed);
+        assert_eq!(
+            (&answer["ok"], &answer["detail"]),
+            (&json!(false), &json!(why))
+        );
+    }
+    assert_eq!(next_line(&test, "1")["title"], "Refine item 1");
 }

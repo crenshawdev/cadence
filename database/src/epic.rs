@@ -1,11 +1,12 @@
 //! An epic and what it knows.
 
-use rusqlite::{Connection, ToSql, Transaction};
-
 use crate::{
-    database::{EpicId, ProjectId, Row, Save, SaveError, number_of},
+    database::{
+        Database, DatabaseError, EpicId, ItemId, List, Listed, ProjectId, Row, Save, SaveError,
+        Transaction, is_number_of, number_of,
+    },
     initiative::Initiative,
-    item::Item,
+    item::{CantStart, Item, ItemType},
     text::{BranchName, Editable, ReviewDate, Texts, Title},
 };
 
@@ -43,8 +44,9 @@ pub struct Epic {
     pub initiative: Option<Initiative>,
     /// None until it's picked.
     pub branch: Option<BranchName>,
-    /// The open ones.
-    pub items: Vec<Item>,
+    pub items: List<Item>,
+    /// Finished ones count too, and those aren't in its items.
+    had_stories: bool,
     /// As it was when it was read, without its items. None for a new one.
     was: Option<Box<Self>>,
 }
@@ -64,58 +66,27 @@ impl Epic {
             kind,
             initiative,
             branch: None,
-            items: Vec::new(),
+            items: List::default(),
+            had_stories: false,
             was: None,
         }
     }
 
-    /// The open ones of a project, with their items.
-    pub fn of(db: &Connection, project: ProjectId) -> rusqlite::Result<Vec<Self>> {
-        let mut epics = Self::read(db, "e.project_id", project)?;
-        for epic in &mut epics {
-            if let Some(id) = epic.id {
-                epic.items = Item::of(db, id)?;
-            }
+    /// Whether it can be broken up into stories.
+    pub fn check_break_up(&self) -> Result<(), CantStart> {
+        if self.kind.is_catch_all() {
+            return Err(CantStart::CatchAll(self.id));
         }
-        Ok(epics)
+        if self.had_stories {
+            return Err(CantStart::HasStories(self.id));
+        }
+        Ok(())
     }
 
-    fn read(db: &Connection, column: &str, id: impl ToSql) -> rusqlite::Result<Vec<Self>> {
-        let mut query = db.prepare(&format!(
-            "SELECT e.id, e.project_id, e.title, e.description, e.catch_all, e.review_date, e.branch,
-               i.id AS initiative, i.title AS initiative_title, i.description AS initiative_description
-             FROM epic e JOIN state s ON s.id = e.state_id LEFT JOIN initiative i ON i.id = e.initiative_id
-             WHERE {column} = ?1 AND s.name = 'open' ORDER BY e.id"
-        ))?;
-        let epics = query.query_map([id], |row| {
-            let kind = if row.get("catch_all")? {
-                EpicKind::CatchAll(row.get("review_date")?)
-            } else {
-                EpicKind::Finishes(row.get("review_date")?)
-            };
-            let initiative = match row.get("initiative")? {
-                Some(id) => Some(Initiative {
-                    id: Some(id),
-                    project: row.get("project_id")?,
-                    title: row.get("initiative_title")?,
-                    description: row.get("initiative_description")?,
-                }),
-                None => None,
-            };
-            let epic = Self {
-                id: row.get("id")?,
-                project: row.get("project_id")?,
-                title: row.get("title")?,
-                description: row.get("description")?,
-                kind,
-                initiative,
-                branch: row.get("branch")?,
-                items: Vec::new(),
-                was: None,
-            };
-            Ok(epic.remembered())
-        })?;
-        epics.collect()
+    pub fn open_stories(&self) -> Result<Vec<ItemId>, DatabaseError> {
+        let items = self.items.all()?.iter();
+        let stories = items.filter(|item| item.item_type == ItemType::Story);
+        Ok(stories.filter_map(|story| story.id).collect())
     }
 
     /// Another initiative has to be open, and a new one is saved along.
@@ -128,6 +99,56 @@ impl Epic {
         initiative.check_open(db)?;
         initiative.project = self.project;
         initiative.save(db)
+    }
+}
+
+impl Listed for Epic {
+    type Parent = ProjectId;
+
+    const SELECT: &'static str =
+        "SELECT e.id, e.project_id, e.title, e.description, e.catch_all, e.review_date, e.branch,
+           i.id AS initiative, i.title AS initiative_title, i.description AS initiative_description,
+           EXISTS (SELECT 1 FROM backlog b JOIN type t ON t.id = b.type_id
+             WHERE b.epic_id = e.id AND t.name = 'story') AS had_stories
+         FROM epic e JOIN state s ON s.id = e.state_id AND s.name = 'open'
+         LEFT JOIN initiative i ON i.id = e.initiative_id";
+    const ORDER: &'static str = "e.id";
+    const PARENT: &'static str = "e.project_id";
+    const NUMBER: &'static str = "e.id";
+
+    fn from_row(db: &Database, row: &rusqlite::Row) -> rusqlite::Result<Self> {
+        let id = row.get("id")?;
+        let kind = if row.get("catch_all")? {
+            EpicKind::CatchAll(row.get("review_date")?)
+        } else {
+            EpicKind::Finishes(row.get("review_date")?)
+        };
+        let initiative = match row.get("initiative")? {
+            Some(initiative) => Some(Initiative {
+                id: Some(initiative),
+                project: row.get("project_id")?,
+                title: row.get("initiative_title")?,
+                description: row.get("initiative_description")?,
+            }),
+            None => None,
+        };
+        let epic = Self {
+            id: Some(id),
+            project: row.get("project_id")?,
+            title: row.get("title")?,
+            description: row.get("description")?,
+            kind,
+            initiative,
+            branch: row.get("branch")?,
+            items: List::of(db, id),
+            had_stories: row.get("had_stories")?,
+            was: None,
+        };
+        Ok(epic.remembered())
+    }
+
+    fn is_number(&self, number: &str) -> bool {
+        is_number_of(self.id, number)
     }
 }
 
@@ -144,14 +165,16 @@ impl Row for Epic {
 
     fn row(&self) -> Self {
         Self {
-            items: Vec::new(),
+            items: List::default(),
+            // or the first story somebody adds would count as a change to the epic
+            had_stories: false,
             was: None,
             ..self.clone()
         }
     }
 
-    fn read_again(db: &Connection, id: EpicId) -> Result<Self, SaveError> {
-        let open = Self::read(db, "e.id", id)?.pop();
+    fn read_again(db: &Database, id: EpicId) -> Result<Self, SaveError> {
+        let open = Self::read(db, "e.id = ?1", [id])?.pop();
         open.ok_or(SaveError::EpicNotOpen(id))
     }
 
@@ -183,10 +206,8 @@ impl Row for Epic {
 impl Save for Epic {
     fn save(&mut self, db: &Transaction) -> Result<(), SaveError> {
         self.save_row(db)?;
-        for item in &mut self.items {
-            item.epic = self.id;
-        }
-        self.items.save(db)
+        let id = self.id;
+        self.items.save(db, |item| item.epic = id)
     }
 }
 

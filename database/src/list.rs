@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::{
-    database::number_of,
+    database::{DatabaseError, number_of},
     epic::Epic,
     item::{Item, Stage},
     project::Project,
@@ -34,8 +34,12 @@ pub fn item_line(epic: &Epic, item: &Item) -> String {
     ))
 }
 
+pub fn epic_line(epic: &Epic) -> String {
+    one_line(&format!("{}  epic  {}", number_of(epic.id), epic.title))
+}
+
 /// The rows of the window, as board.tsx reads them.
-pub fn window(project: &Project) -> Value {
+pub fn window(project: &Project) -> Result<Value, DatabaseError> {
     let row = |(epic, item): (&Epic, &Item)| {
         json!({
             "id": item.id,
@@ -47,6 +51,6 @@ pub fn window(project: &Project) -> Value {
             "is_started": item.stage() == Stage::Started,
         })
     };
-    let rows: Vec<Value> = project.backlog().into_iter().map(row).collect();
-    json!({"items": rows})
+    let rows: Vec<Value> = project.backlog()?.into_iter().map(row).collect();
+    Ok(json!({"items": rows}))
 }

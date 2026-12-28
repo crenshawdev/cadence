@@ -60,5 +60,11 @@ CREATE TABLE task (
   description TEXT
 );
 
+CREATE INDEX IF NOT EXISTS idx_backlog_epic_order
+ON backlog(epic_id, "order");
+
+CREATE INDEX IF NOT EXISTS idx_task_backlog_order
+ON task(backlog_id, "order");
+
 INSERT INTO state (name) VALUES ('open'), ('closed');
 INSERT INTO type (name) VALUES ('story'), ('bug'), ('spike');
