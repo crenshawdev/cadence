@@ -8,16 +8,18 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use eframe::egui::{Color32, FontFamily, FontId};
 use serde_json::{Value, json};
 
 use crate::{
-    agile, backlog,
+    agile, answer, backlog,
     branch::ItemBranch,
     building::{
         About, Answered, Building, Commits, Done, Fix, Instead, Job, LastLook, Reply, Report,
         ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun, WhatFor,
     },
     database::{ItemId, Save, SaveError},
+    design::{BRIGHT, Block, CODE, Design, DesignError, INK, styled},
     epic::{Epic, EpicKind},
     item::{CantStart, Criterion, Item, ItemType, NotTaken, Stage},
     look::{
@@ -3096,4 +3098,111 @@ fn dropping_a_started_item_leaves_its_branch_and_then_deletes_it() {
         assert_eq!(git(folder, &["branch", "--show-current"]), back);
         assert!(!git(folder, &["branch", "--list", "cadence/2"]).is_empty());
     }
+}
+
+/// The design that's in these words, read from a file of the test's own.
+fn design(test: &Test, words: &str) -> Design {
+    let file = test.project().join("design.md");
+    fs::write(&file, words).unwrap();
+    Design::read(&file).unwrap()
+}
+
+#[test]
+fn a_design_is_read_into_its_headings_paragraphs_and_points() {
+    let test = Test::new();
+    let words = "# A window\n\nIt shows a design.\n- one of them\n12. the twelfth\n";
+    let read = design(&test, words);
+    let [
+        Block::Heading { level: 1, text },
+        Block::Paragraph(paragraph),
+        Block::Point {
+            mark: bullet,
+            text: first,
+        },
+        Block::Point {
+            mark: number,
+            text: second,
+        },
+    ] = &read.blocks[..]
+    else {
+        panic!("{} blocks", read.blocks.len());
+    };
+    assert_eq!(
+        [text, paragraph, bullet, first, number, second],
+        [
+            "A window",
+            "It shows a design.",
+            "•",
+            "one of them",
+            "12.",
+            "the twelfth"
+        ]
+    );
+    assert_eq!(read.title(), "A window");
+    assert_eq!(design(&test, "No heading here.").title(), "Design");
+}
+
+#[test]
+fn a_line_shows_bold_in_the_bright_color_and_code_in_the_code_font() {
+    let job = styled("Say **why** with `answer()`.", 900.0);
+    let shown: Vec<(&str, Color32, FontFamily)> = job
+        .sections
+        .iter()
+        .map(|part| {
+            let FontId { family, .. } = part.format.font_id.clone();
+            let range = part.byte_range.start.0..part.byte_range.end.0;
+            (&job.text[range], part.format.color, family)
+        })
+        .collect();
+    let plain = FontFamily::Proportional;
+    assert_eq!(
+        shown,
+        [
+            ("Say ", INK, plain.clone()),
+            ("why", BRIGHT, plain.clone()),
+            (" with ", INK, plain.clone()),
+            ("answer()", CODE, FontFamily::Monospace),
+            (".", INK, plain),
+        ]
+    );
+}
+
+#[test]
+fn a_design_that_cant_be_read_is_refused_with_the_systems_words() {
+    let test = Test::new();
+    let missing = test.project().join("design.md");
+    for file in [missing.to_str().unwrap(), ""] {
+        let words = fs::read_to_string(file).unwrap_err();
+        assert_eq!(
+            answer("design", file),
+            json!({
+                "ok": false,
+                "reason": "design",
+                "detail": format!("can't read {file}: {words}"),
+                "hint": round::FIX_IT,
+            })
+        );
+    }
+}
+
+#[test]
+fn a_window_that_cant_open_is_refused_with_eframes_words() {
+    let error = DesignError::NoWindow(eframe::Error::AppCreation("no screen".into()));
+    assert_eq!(
+        round::Refusal::from(error).to_json(),
+        json!({
+            "ok": false,
+            "reason": "window",
+            "detail": "app creation error: no screen",
+            "hint": round::FIX_IT,
+        })
+    );
+}
+
+#[test]
+fn the_usage_answer_names_design_with_the_other_commands() {
+    assert_eq!(
+        answer("cad-nothing", "")["detail"],
+        "the commands are cad-agile, cad-backlog, cad-next, design"
+    );
 }

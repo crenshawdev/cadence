@@ -4,6 +4,7 @@ mod backlog;
 mod branch;
 mod building;
 mod database;
+mod design;
 mod edit;
 mod epic;
 mod initiative;
@@ -30,12 +31,14 @@ mod tests;
 
 use std::{
     env, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, ExitCode},
     time::Duration,
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
+
+use crate::design::Design;
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
@@ -49,13 +52,23 @@ fn main() -> ExitCode {
     }
 }
 
-/// One call of one command, such as cad-backlog panel.
+/// One call of one command, such as cad-backlog panel, or design with its file.
 fn answer(command: &str, call: &str) -> Value {
     let command = match command {
         "cad-agile" => &agile::COMMAND,
         "cad-backlog" => &backlog::COMMAND,
         "cad-next" => &next::COMMAND,
-        _ => return round::usage("commands", &["cad-agile", "cad-backlog", "cad-next"]),
+        // a design needs no home folder and no database, so it's answered right here
+        "design" => {
+            return match Design::read(Path::new(call)).and_then(Design::show) {
+                Ok(()) => json!({"ok": true}),
+                Err(error) => round::Refusal::from(error).to_json(),
+            };
+        }
+        _ => {
+            let known = ["cad-agile", "cad-backlog", "cad-next", "design"];
+            return round::usage("commands", &known);
+        }
     };
     let (Some(home), Ok(folder)) = (env::home_dir(), env::current_dir()) else {
         let detail = "can't find your home folder";
