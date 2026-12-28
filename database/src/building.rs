@@ -375,6 +375,15 @@ impl Building {
         }
     }
 
+    /// Clean slate, except where it goes back to and which new files are none of its business.
+    pub fn start_over(self) -> Self {
+        Self {
+            merges_into: self.merges_into,
+            new_files: self.new_files,
+            ..Self::default()
+        }
+    }
+
     /// Whether it still goes back to some other branch than this one in any of these places.
     pub fn goes_back_elsewhere(&self, epic_branch: &BranchName, places: &[&str]) -> bool {
         let mut back = places

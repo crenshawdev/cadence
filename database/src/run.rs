@@ -7,37 +7,16 @@ use crate::{
     branch::{self, EpicSettled, ItemBranch},
     building::{Answered, Building, Instead, Job, Reply},
     epic::Epic,
-    item::{Item, Stage},
+    item::Item,
     look::{Look, Problem, Role},
     planning::{Open, Planning, Ruled, Step},
     project::Project,
     repository::GitError,
-    round::{Answers, Asked, Here, Outcome, Question, Refusal, Round, choices, hash_of, open_item},
+    round::{
+        Answers, Asked, Here, Outcome, Question, Round, check_nobody_works, choices, hash_of,
+        open_item,
+    },
 };
-
-/// Another session only counts while an item is started.
-fn check_nobody_works(here: &Here, asked: &Asked, project: &Project) -> Outcome<()> {
-    let refuse = |detail: &str| {
-        let hint = "wait for it to finish, then try again";
-        Err(Refusal::new("busy", detail, hint))
-    };
-    if asked.agents_working {
-        return refuse("A Cadence agent is still working in this session");
-    }
-    let mut backlog = project.backlog()?.into_iter();
-    if !backlog.any(|(_, item)| item.stage() == Stage::Started) {
-        return Ok(());
-    }
-    let own = Some(&asked.session).filter(|session| !session.is_empty());
-    let own = own.or(here.outside.session.as_ref());
-    let folder = here.project_folder(project);
-    let sessions = (here.outside.sessions)().unwrap_or_default();
-    let mut others = sessions.iter().filter(|one| Some(&one.session_id) != own);
-    if others.any(|one| one.is_at_work_in(&folder)) {
-        return refuse("Another Claude Code session is busy in this project");
-    }
-    Ok(())
-}
 
 /// Whether a pick may start anything. `is_planned` says that it goes to the planner, and not to be refined.
 /// `picked` is None for an epic.
@@ -50,6 +29,15 @@ pub fn check_pick(
 ) -> Outcome<()> {
     check_nobody_works(here, asked, project)?;
     branch::check_pick(here, project, is_planned, picked)
+}
+
+/// What a look at the item comes to.
+enum Next {
+    Step(Step),
+    /// Something was saved that everything else goes by.
+    LookAgain,
+    /// There's a question first.
+    Asking,
 }
 
 /// One run of one item.
@@ -79,48 +67,14 @@ impl Run<'_> {
             if is_waiting(&item, round) {
                 return Ok(None);
             }
-            let planning = item.planning();
-            let step = if !item.has_tasks {
-                planning.next(&project.settings)
-            } else {
-                let unsettled = item.unsettled.as_ref();
-                let Some(building) = unsettled.and_then(|one| one.building.as_ref()) else {
-                    if !branch::onto_epic(self.here, self.asked, epic, round)? {
-                        return Ok(None);
-                    }
-                    self.make_branch(&project, &item, round)?;
-                    continue;
-                };
-                let branch = self.item_branch(&project, &item, building)?;
-                match branch::settle_epic(self.here, self.asked, epic, &branch.name, round)? {
-                    EpicSettled::Asking => return Ok(None),
-                    EpicSettled::NoRepository => {}
-                    // the item goes back into the branch of the epic it's in now
-                    EpicSettled::Branch(epic_branch) => {
-                        let places = branch.places_with(&epic_branch)?;
-                        if building.goes_back_elsewhere(&epic_branch, &places) {
-                            self.change_building(|saved| saved.follow(&epic_branch, &places))?;
-                            continue;
-                        }
-                    }
-                }
-                round.saved.extend(branch.get_onto(&self.asked.project)?);
-                // what you answered gets saved before a merge can clash and take the question away
-                let is_answering = self.asked.given.is_some()
-                    && (!building.still_wrong.is_empty() || building.stuck.is_some());
-                if !is_answering {
-                    branch.bring_in()?;
-                }
-                let standing = branch.standing()?;
-                if building.looking_at != standing.commits {
-                    self.change_building(|building| building.look_at(&standing.commits))?;
-                    continue;
-                }
-                item.next(&project.settings, &standing)?
+            let step = match self.what_next(&project, epic, &item, round)? {
+                Next::Step(step) => step,
+                Next::LookAgain => continue,
+                Next::Asking => return Ok(None),
             };
             // what's being looked at, and the epic whose branch they have to be on to read it
             let look = item.look();
-            let reads = (!item.has_tasks).then_some(epic);
+            let reads = item.own_building().is_none().then_some(epic);
             let goes_on = match step {
                 Step::Split(why) => return Ok(Some(why)),
                 Step::Ask(open) if item.has_tasks => self.ask_about_build(&item, open, round)?,
@@ -128,8 +82,8 @@ impl Run<'_> {
                 Step::CloseLook => self.close_look(&item, look, round)?,
                 Step::SaveTasks => self.save_tasks(round)?,
                 Step::Plan => {
-                    let line = self.plan_line(&planning);
-                    self.start(&project, Some(epic), &[Role::Planner], line, round)?
+                    let line = self.plan_line(&item.planning());
+                    self.start(&project, reads, &[Role::Planner], line, round)?
                 }
                 Step::Look(roles) => {
                     let what = if item.has_tasks {
@@ -160,6 +114,83 @@ impl Run<'_> {
                 return Ok(None);
             }
         }
+    }
+
+    /// Get onto the branch the item is worked on, and see what comes next there. Without one of its own it's
+    /// planned on the epic's, and gets its own once it has tasks.
+    fn what_next(
+        &self,
+        project: &Project,
+        epic: &Epic,
+        item: &Item,
+        round: &mut Round,
+    ) -> Outcome<Next> {
+        let Some(building) = item.own_building() else {
+            if !item.has_tasks {
+                return Ok(Next::Step(item.planning().next(&project.settings)));
+            }
+            if !branch::onto_epic(self.here, self.asked, epic, round)? {
+                return Ok(Next::Asking);
+            }
+            self.make_branch(project, item, round)?;
+            return Ok(Next::LookAgain);
+        };
+        let branch = self.item_branch(project, item, building)?;
+        if let Some(first) = self.onto_its_branch(epic, &branch, building, round)? {
+            return Ok(first);
+        }
+        if item.has_tasks {
+            self.what_to_build(project, item, building, &branch)
+        } else {
+            // nothing gets merged in under the planner's feet
+            Ok(Next::Step(item.planning().next(&project.settings)))
+        }
+    }
+
+    /// Get onto the item's own branch, with the epic's settled first. None means you're on it.
+    fn onto_its_branch(
+        &self,
+        epic: &Epic,
+        branch: &ItemBranch,
+        building: &Building,
+        round: &mut Round,
+    ) -> Outcome<Option<Next>> {
+        match branch::settle_epic(self.here, self.asked, epic, &branch.name, round)? {
+            EpicSettled::Asking => return Ok(Some(Next::Asking)),
+            EpicSettled::NoRepository => {}
+            // the item goes back into the branch of the epic it's in now
+            EpicSettled::Branch(epic_branch) => {
+                let places = branch.places_with(&epic_branch)?;
+                if building.goes_back_elsewhere(&epic_branch, &places) {
+                    self.change_building(|saved| saved.follow(&epic_branch, &places))?;
+                    return Ok(Some(Next::LookAgain));
+                }
+            }
+        }
+        round.saved.extend(branch.get_onto(&self.asked.project)?);
+        Ok(None)
+    }
+
+    /// Bring in what the epic's branch gained, and see what the build needs on the commits it's at then.
+    fn what_to_build(
+        &self,
+        project: &Project,
+        item: &Item,
+        building: &Building,
+        branch: &ItemBranch,
+    ) -> Outcome<Next> {
+        // what you answered gets saved before a merge can clash and take the question away
+        let is_answering = self.asked.given.is_some()
+            && (!building.still_wrong.is_empty() || building.stuck.is_some());
+        if !is_answering {
+            branch.bring_in()?;
+        }
+        let standing = branch.standing()?;
+        if building.looking_at != standing.commits {
+            self.change_building(|building| building.look_at(&standing.commits))?;
+            return Ok(Next::LookAgain);
+        }
+        Ok(Next::Step(item.next(&project.settings, &standing)?))
     }
 
     /// Merge the item back and close it. When git won't merge, you just hear why.
@@ -280,8 +311,8 @@ impl Run<'_> {
         Ok(true)
     }
 
-    /// Have Claude start them, and the run waits for them from there. While planning they read the epic's
-    /// branch, so that's `reads`, and you're put on it first. Building is on the item's branch already.
+    /// Have Claude start them, and the run waits for them from there. `reads` is the epic whose branch they
+    /// read the code on, and you're put on it first. With a building there's none, you're on the item's already.
     fn start(
         &self,
         project: &Project,

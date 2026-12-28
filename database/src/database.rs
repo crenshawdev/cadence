@@ -185,6 +185,8 @@ pub struct List<T: Listed> {
     /// None when what they're in is new, so there's nothing to read.
     from: Option<(Database, T::Parent)>,
     rows: OnceCell<Vec<T>>,
+    /// Cleared, and not saved since.
+    is_cleared: bool,
 }
 
 impl<T: Listed> Default for List<T> {
@@ -192,6 +194,7 @@ impl<T: Listed> Default for List<T> {
         Self {
             from: None,
             rows: OnceCell::new(),
+            is_cleared: false,
         }
     }
 }
@@ -247,6 +250,16 @@ impl<T: Listed> List<T> {
         rows.push(one);
         Ok(rows.len() - 1)
     }
+
+    /// Empties it without reading a thing. Deleting what was saved in it is on whoever holds the list.
+    pub fn clear(&mut self) {
+        self.rows = OnceCell::from(Vec::new());
+        self.is_cleared = true;
+    }
+
+    pub fn is_cleared(&self) -> bool {
+        self.is_cleared
+    }
 }
 
 impl<T: Listed + Save> List<T> {
@@ -256,6 +269,7 @@ impl<T: Listed + Save> List<T> {
             put_in(one);
             one.save(db)?;
         }
+        self.is_cleared = false;
         Ok(())
     }
 }

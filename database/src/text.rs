@@ -101,6 +101,8 @@ impl TryFrom<String> for BranchName {
     }
 }
 
+pub const OLD_TEXT_IS_GONE: &str = "The old text is gone.";
+
 /// Something an edit can change.
 pub trait Editable: Save + Clone + PartialEq {
     /// As a message names it, such as epic 3, "Logins".
@@ -111,6 +113,11 @@ pub trait Editable: Save + Clone + PartialEq {
 
     /// A copy with the new texts in it, or why one can't be used.
     fn with_text(&self, new: &Texts) -> Result<Self, String>;
+
+    /// What a yes to the changed one costs you. Most objects only lose the old words.
+    fn downside(&self, _changed: &Self) -> String {
+        OLD_TEXT_IS_GONE.to_owned()
+    }
 }
 
 /// The texts Claude reads and writes. What's left out stays as it is.

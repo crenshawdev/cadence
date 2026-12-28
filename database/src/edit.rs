@@ -133,7 +133,7 @@ impl<T: Editable> Edit<'_, T> {
         let Some(answer) = given.and_then(|given| given.get("Save this")) else {
             round.questions = vec![Question {
                 reasons: Some("It's what you asked for, in Claude's words.".into()),
-                downside: Some("The old text is gone.".into()),
+                downside: Some(self.seen.downside(&changed)),
                 ..approval("Save this", "Save this?", &rewrites)
             }];
             round.is_done = false;

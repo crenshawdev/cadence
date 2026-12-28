@@ -4,6 +4,7 @@ use serde_json::json;
 
 use crate::{
     agile::{EPIC_NAMES, epic_saved, read_epic},
+    branch::ItemBranch,
     database::{ItemId, Save, is_number_of, number_of},
     edit::{Edit, Flagged, not_edited, read_edit, read_wanted},
     epic::Epic,
@@ -13,8 +14,8 @@ use crate::{
     project::{MoveError, Project},
     round::{
         Answers, Asked, Command, Doubts, EDIT_NAMES, FIX_IT, Flags, Found, Here, Outcome, Question,
-        Refusal, Round, SETUP_NAMES, Setup, answered, choices, is_number, number, read_flags,
-        settle, still_open, which_of,
+        Refusal, Round, SETUP_NAMES, Setup, answered, check_nobody_works, choices, is_number,
+        number, read_flags, settle, still_open, which_of,
     },
     setup::set_up,
     text::Title,
@@ -198,6 +199,9 @@ fn open_item(project: &Project, number: &str) -> Outcome<(ItemId, Item)> {
 /// Shows the title, and deletes only after a yes.
 fn drop_item(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
     let (id, item) = open_item(&asked.project, number)?;
+    if item.stage() == Stage::Started {
+        check_nobody_works(here, asked, &asked.project)?;
+    }
     let name = format!("{id}, \"{}\"", item.title);
     let answers = asked.given.clone().unwrap_or_default();
     let open = still_open(vec![drop_question(&item, &name)], &answers, &Doubts::new());
@@ -216,11 +220,19 @@ fn drop_item(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
             round.window = Some(window(&asked.project)?);
             return Ok(());
         }
+        // off its branch first, because when git says no, the item has to still be there
+        let mut left = Vec::new();
+        if item.stage() == Stage::Started {
+            let folder = here.project_folder(&asked.project);
+            let branch = ItemBranch::new(&folder, item.branch(), Some(&item.building()))?;
+            left = branch.leave(&asked.project)?;
+        }
         here.change(|project, db| -> Outcome<_> {
             let (_, item) = open_item(project, number)?;
             Ok(item.delete(db)?)
         })?;
         round.saved = vec![format!("Dropped item {name}")];
+        round.saved.extend(left);
         round.window = Some(window(&here.look()?)?);
         Ok(())
     })
@@ -387,6 +399,11 @@ fn edit_item(
         seen,
         wanted: read_wanted(line, FLAGS),
     };
+    // until Claude has written it, nobody knows that only the title will change
+    let is_about_text = asked.text.is_some() || edit.wanted.needs_text;
+    if is_about_text && seen.stage() == Stage::Started {
+        check_nobody_works(here, asked, project)?;
+    }
     let flags = &edit.wanted.flags;
     let said = Said::new(project, flags, asked.given.as_ref())?;
     let edited = edit.make(

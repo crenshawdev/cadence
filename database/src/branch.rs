@@ -122,8 +122,7 @@ fn standing_on<'a>(
     let mut items = project.backlog()?.into_iter().map(|(_, item)| item);
     let item = items.find(|item| item.branch() == *on);
     Ok(item.map(|item| {
-        let unsettled = item.unsettled.as_ref();
-        let building = unsettled.and_then(|one| one.building.as_ref());
+        let building = item.own_building();
         (item, building.and_then(|one| one.merges_into.get(place)))
     }))
 }
@@ -564,8 +563,9 @@ fn leave_item_branches(
     epics: &BranchName,
     round: &mut Round,
 ) -> Outcome<()> {
+    let inside = own.inside()?;
     let mut moves = Vec::new();
-    for repository in own.inside()? {
+    for repository in &inside {
         let on = repository.current()?;
         let found = standing_on(project, repository.place(), on.as_ref())?;
         let Some((_, Some(back))) = found else {
@@ -578,15 +578,39 @@ fn leave_item_branches(
         };
         moves.push((repository, to));
     }
-    let leaving: Vec<&Repository> = moves.iter().map(|(repository, _)| repository).collect();
-    check_clean(&leaving).map_err(|why| why.refusal(project, NOT_SWITCHED))?;
-    for (repository, to) in &moves {
-        let what = format!("{} to {to}", repository.place());
-        let switched = repository.switch_to(to);
-        switched.map_err(|error| git_refused(&format!("switch {what}"), error))?;
-        round.saved.push(format!("Switched {what}"));
-    }
+    round
+        .saved
+        .extend(switch_all(&moves, project, NOT_SWITCHED)?);
     Ok(())
+}
+
+/// Switch each of these to the branch beside it, all of them or none, and give a line for each. `so` says
+/// what didn't happen when it's none.
+fn switch_all(
+    moves: &[(&Repository, BranchName)],
+    project: &Project,
+    so: &str,
+) -> Outcome<Vec<String>> {
+    let leaving: Vec<&Repository> = moves.iter().map(|&(repository, _)| repository).collect();
+    check_clean(&leaving).map_err(|why| why.refusal(project, so))?;
+    // noted for all of them before any is touched
+    let before = moves
+        .iter()
+        .map(|(repository, to)| Before::of(repository, [to]));
+    let before: Vec<Before> = before.collect::<Result<_, _>>()?;
+    let mut lines = Vec::new();
+    for (at, (repository, to)) in moves.iter().enumerate() {
+        let what = match repository.place() {
+            "" => format!("to {to}"),
+            place => format!("{place} to {to}"),
+        };
+        if let Err(error) = repository.switch_to(to) {
+            before[..=at].iter().rev().for_each(Before::put_back);
+            return Err(git_refused(&format!("switch {what}"), error));
+        }
+        lines.push(format!("Switched {what}"));
+    }
+    Ok(lines)
 }
 
 // --- an item's own branch ---
@@ -719,6 +743,26 @@ impl ItemBranch {
             }
         }
         Ok(places)
+    }
+
+    /// Step off it wherever a repository's on it, back to where the item came off there. The branch itself
+    /// isn't going anywhere. Gives back what you get to read.
+    pub fn leave(&self, project: &Project) -> Outcome<Vec<String>> {
+        let mut moves = Vec::new();
+        let mut is_here = false;
+        for repository in &self.repositories {
+            if repository.current()?.as_ref() == Some(&self.name)
+                && let Some(back) = self.merges_into.get(repository.place())
+            {
+                moves.push((repository, back.clone()));
+            }
+            is_here |= repository.has_here(&self.name)?;
+        }
+        let mut lines = switch_all(&moves, project, "nothing was dropped")?;
+        if is_here {
+            lines.push(format!("Its branch, {}, stays.", self.name));
+        }
+        Ok(lines)
     }
 
     /// The repositories that aren't on the item's branch.
@@ -880,7 +924,7 @@ enum WasOn {
     Commit(String),
 }
 
-/// How a repository stood before the item's branch was made in it.
+/// How a repository stood before it was touched.
 struct Before<'a> {
     repository: &'a Repository,
     on: WasOn,
@@ -889,7 +933,11 @@ struct Before<'a> {
 }
 
 impl<'a> Before<'a> {
-    fn of(repository: &'a Repository, names: [&'a BranchName; 2]) -> Result<Self, GitError> {
+    /// `names` are the branches that might turn up, so putting it back takes the new ones away again.
+    fn of(
+        repository: &'a Repository,
+        names: impl IntoIterator<Item = &'a BranchName>,
+    ) -> Result<Self, GitError> {
         let on = match repository.current()? {
             Some(branch) => WasOn::Branch(branch),
             None => WasOn::Commit(repository.commit()?),

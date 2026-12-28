@@ -15,7 +15,7 @@ use crate::{
     planning::{Open, Planning, Step, Unsettled},
     settings::{Settings, named},
     task::Task,
-    text::{BranchName, Editable, Texts, Title, in_one_line, one_line},
+    text::{BranchName, Editable, OLD_TEXT_IS_GONE, Texts, Title, in_one_line, one_line},
 };
 use rusqlite::{
     Connection,
@@ -216,6 +216,11 @@ impl Item {
         self.saved_or_new(|unsettled| &unsettled.planning)
     }
 
+    /// Its building, once it has a branch of its own.
+    pub fn own_building(&self) -> Option<&Building> {
+        self.unsettled.as_ref()?.building.as_ref()
+    }
+
     /// Its building as it stands, or a new one.
     pub fn building(&self) -> Building {
         self.saved_or_new(|unsettled| &unsettled.building)
@@ -224,11 +229,10 @@ impl Item {
     /// The look under way: at the code once there are tasks, and at the plan until then.
     pub fn look(&self) -> &Look {
         static NEW: Look = Look::numbered(1);
-        let unsettled = self.unsettled.as_ref();
         let saved = if self.has_tasks {
-            let building = unsettled.and_then(|one| one.building.as_ref());
-            building.map(|building| &building.look)
+            self.own_building().map(|building| &building.look)
         } else {
+            let unsettled = self.unsettled.as_ref();
             let planning = unsettled.and_then(|one| one.planning.as_ref());
             planning.map(|planning| &planning.look)
         };
@@ -412,6 +416,22 @@ impl Item {
         Ok(count)
     }
 
+    /// A plan only holds for the description and criteria it was made for.
+    fn needs_new_plan(&self, changed: &Self) -> bool {
+        self.description != changed.description || self.criteria != changed.criteria
+    }
+
+    /// Its tasks and its plan go. Its branch doesn't, so git still has to know where that goes back to.
+    fn start_over(&mut self) {
+        self.tasks.clear();
+        self.has_tasks = false;
+        let building = self.unsettled.take().and_then(|one| one.building);
+        self.unsettled = building.map(|building| Unsettled {
+            building: Some(building.start_over()),
+            ..Unsettled::default()
+        });
+    }
+
     /// Another epic has to be open.
     fn check_epic(&self, db: &Connection) -> Result<(), SaveError> {
         let was = self.was.as_ref().and_then(|was| was.epic);
@@ -434,8 +454,13 @@ impl Item {
 
     /// Its tasks go with it.
     pub fn delete(&self, db: &Transaction) -> Result<(), SaveError> {
-        db.execute("DELETE FROM task WHERE backlog_id = ?1", [self.id])?;
+        self.delete_tasks(db)?;
         db.execute("DELETE FROM backlog WHERE id = ?1", [self.id])?;
+        Ok(())
+    }
+
+    fn delete_tasks(&self, db: &Transaction) -> Result<(), SaveError> {
+        db.execute("DELETE FROM task WHERE backlog_id = ?1", [self.id])?;
         Ok(())
     }
 }
@@ -531,6 +556,10 @@ impl Row for Item {
 impl Save for Item {
     fn save(&mut self, db: &Transaction) -> Result<(), SaveError> {
         self.save_row(db)?;
+        // the old ones go first, or they'd take the new ones with them
+        if self.tasks.is_cleared() {
+            self.delete_tasks(db)?;
+        }
         let id = self.id;
         self.tasks.save(db, |task| task.item = id)
     }
@@ -550,7 +579,7 @@ impl Editable for Item {
         }
     }
 
-    /// A plan is made for its description and criteria, so new ones throw it away.
+    /// A plan is made for its description and criteria, so new ones start it over.
     fn with_text(&self, new: &Texts) -> Result<Self, String> {
         let title = new.title_or(&self.title)?;
         let criteria = match &new.acceptance_criteria {
@@ -560,14 +589,25 @@ impl Editable for Item {
                 .collect::<Result<_, _>>()?,
             None => self.criteria.clone(),
         };
-        let description = new.description_or(&self.description);
-        let is_same = description == self.description && criteria == self.criteria;
-        Ok(Self {
+        let mut changed = Self {
             title,
-            description,
+            description: new.description_or(&self.description),
             criteria,
-            unsettled: self.unsettled.clone().filter(|_| is_same),
             ..self.clone()
-        })
+        };
+        if self.needs_new_plan(&changed) {
+            changed.start_over();
+        }
+        Ok(changed)
+    }
+
+    fn downside(&self, changed: &Self) -> String {
+        if self.stage() != Stage::Started || !self.needs_new_plan(changed) {
+            return OLD_TEXT_IS_GONE.to_owned();
+        }
+        let number = number_of(self.id);
+        format!(
+            "The old text is gone, and so are its tasks and the rulings you've given on its plan. The next /cad-next {number} plans it again from the code on its branch."
+        )
     }
 }

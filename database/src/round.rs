@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     database::{Database, DatabaseError, Save, SaveError, Transaction},
     epic::Epic,
-    item::Item,
+    item::{Item, Stage},
     look::{Review, Role, Unavailable},
     outside::{NoRoute, Route, Session, ToReview},
     project::{self, Places, Project},
@@ -227,6 +227,30 @@ impl<'a> Here<'a> {
 pub fn open_item<'a>(project: &'a Project, number: &str) -> Outcome<(&'a Epic, Item)> {
     let found = project.item_with_epic(number)?;
     found.ok_or_else(|| Refusal::not_open(number, "item"))
+}
+
+/// Another session only counts while an item is started.
+pub fn check_nobody_works(here: &Here, asked: &Asked, project: &Project) -> Outcome<()> {
+    let refuse = |detail: &str| {
+        let hint = "wait for it to finish, then try again";
+        Err(Refusal::new("busy", detail, hint))
+    };
+    if asked.agents_working {
+        return refuse("A Cadence agent is still working in this session");
+    }
+    let mut backlog = project.backlog()?.into_iter();
+    if !backlog.any(|(_, item)| item.stage() == Stage::Started) {
+        return Ok(());
+    }
+    let own = Some(&asked.session).filter(|session| !session.is_empty());
+    let own = own.or(here.outside.session.as_ref());
+    let folder = here.project_folder(project);
+    let sessions = (here.outside.sessions)().unwrap_or_default();
+    let mut others = sessions.iter().filter(|one| Some(&one.session_id) != own);
+    if others.any(|one| one.is_at_work_in(&folder)) {
+        return refuse("Another Claude Code session is busy in this project");
+    }
+    Ok(())
 }
 
 /// Why nothing happened, and what to do about it.

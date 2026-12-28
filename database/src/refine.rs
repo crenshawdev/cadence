@@ -70,9 +70,18 @@ impl Refining<'_> {
         Round::started(self.title())
     }
 
-    /// Have Claude draft it, once you're on the epic's branch. `words` say how, when there's something to say.
+    /// Get onto the epic's branch, unless the item has one of its own, where what's built of it is.
+    /// False means there's a question first.
+    fn onto_branch(&self, round: &mut Round) -> Outcome<bool> {
+        if self.item.and_then(Item::own_building).is_some() {
+            return Ok(true);
+        }
+        onto_epic(self.here, self.asked, self.epic, round)
+    }
+
+    /// Have Claude draft it, once you're on the right branch. `words` say how, when there's something to say.
     pub fn begin(&self, words: Option<&str>, round: &mut Round) -> Outcome<()> {
-        if onto_epic(self.here, self.asked, self.epic, round)? {
+        if self.onto_branch(round)? {
             let first = ToWrite {
                 place: self.own_place(),
                 text: self.item.map(Editable::texts).unwrap_or_default(),
@@ -100,8 +109,7 @@ impl Refining<'_> {
         }
         // Claude writes again for your own words, so you're on the branch before anything is saved
         let can_save = round.questions.is_empty()
-            && (!ruled.iter().any(Ruled::is_rewrite)
-                || onto_epic(self.here, self.asked, self.epic, &mut round)?);
+            && (!ruled.iter().any(Ruled::is_rewrite) || self.onto_branch(&mut round)?);
         if !can_save {
             round.told.insert("hash".into(), hash.into());
             return Ok(Some(round));

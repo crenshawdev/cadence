@@ -2763,3 +2763,337 @@ fn something_else_can_start_while_an_item_stands_on_its_branch() {
     let at = |branch: &str| git(&project, &["rev-parse", branch]);
     assert_eq!(at("imports"), at("v7"));
 }
+
+#[test]
+fn a_cleared_list_is_deleted_when_what_it_is_in_is_saved() {
+    let test = Test::new();
+    stories(&test, &["One", "Two"]);
+    save_a_task(&test, "1");
+    save_a_task(&test, "2");
+    let saved = || test.rows("backlog_id, description", "task");
+    let before = [json!([1, "Write the file"]), json!([2, "Write the file"])];
+    test.here(|here| {
+        let mut item = here.look().unwrap().item("1").unwrap().unwrap();
+        item.tasks.clear();
+        assert!(item.tasks.all().unwrap().is_empty());
+        item.tasks.add(Task::new("Measure it".into(), 1)).unwrap();
+        assert_eq!(saved(), before);
+
+        let after = [json!([2, "Write the file"]), json!([1, "Measure it"])];
+        here.change(|_, db| item.save(db)).unwrap();
+        assert_eq!(saved(), after);
+        // and only that once, or the next save would take the new one too
+        here.change(|_, db| item.save(db)).unwrap();
+        assert_eq!(saved(), after);
+    });
+}
+
+#[test]
+fn an_item_with_a_branch_and_no_tasks_is_planned_on_that_branch() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    knows_who(&project);
+    let new = ItemBranch::new(&project, branch_name("cadence/1"), None).unwrap();
+    let nothing_in_it = test.here(|here| here.look().unwrap());
+    let merges_into = new.make(&nothing_in_it, &branch_name("v7")).unwrap();
+    test.here(|here| {
+        here.change_item("1", |item| {
+            item.unsettled = Some(Unsettled {
+                building: Some(Building::new(merges_into, BTreeSet::new())),
+                ..Unsettled::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+    // the epic moves to another branch that's further on, and you're off somewhere else
+    git(&project, &["switch", "-q", "v7"]);
+    git(&project, &["branch", "v8"]);
+    commit_on(&project, "v8", "later.txt", "from v8");
+    test.panel(&agile::COMMAND, json!({"typed": "edit 1 --branch v8"}));
+    let current = || git(&project, &["branch", "--show-current"]);
+    let goes_back_to = || {
+        let column = "json_extract(unsettled, '$.building.merges_into')";
+        test.rows(column, "backlog")[0][0].clone()
+    };
+
+    let planning = go_on_with(&test, true);
+    assert_eq!(planning["saved"], "Switched to cadence/1\nPlanning item 1.");
+    assert_eq!(starts(&planning), ["cadence:cad-planner"]);
+    assert_eq!(current(), "cadence/1");
+    assert_eq!(goes_back_to(), json!({"": "v8"}));
+    assert!(!project.join("later.txt").exists());
+
+    // too big, so it's drafted there too, and written again there
+    hand_in(
+        &test,
+        "cad-planner",
+        json!({"too_big": "It's two exports."}),
+    );
+    let splitting = go_on_with(&test, false);
+    assert_eq!(splitting["write"]["drafts"][0]["place"], "item 1");
+    assert_eq!(current(), "cadence/1");
+    let one = json!([draft("item 1", "Write rows")]);
+    let again = answer_drafts(&test, "1", &one, json!({"Draft 1": "say which rows"}));
+    assert_eq!(again["write"]["drafts"][0]["words"], "say which rows");
+    assert_eq!(current(), "cadence/1");
+
+    test.here(|here| {
+        here.change_item("1", |item| {
+            item.tasks.add(Task::new("Write the file".into(), 1))?;
+            Ok(())
+        })
+        .unwrap();
+    });
+    let building = go_on_with(&test, true);
+    assert_eq!(building["saved"], "Building item 1: 0 of 1 tasks are done.");
+    assert_eq!(starts(&building), ["cadence:cad-executor"]);
+    assert_eq!(current(), "cadence/1");
+    assert!(project.join("later.txt").exists());
+}
+
+#[test]
+fn new_text_starts_a_started_item_over_and_keeps_where_its_branch_goes() {
+    let fresh = || {
+        let merges_into = BTreeMap::from([
+            (String::new(), branch_name("v7")),
+            ("tests".to_owned(), branch_name("side")),
+        ]);
+        let mut building = Building::new(merges_into, BTreeSet::from(["old.txt".to_owned()]));
+        let named = Report {
+            done: None,
+            stuck: None,
+            not_the_items: vec!["mine.txt".into()],
+        };
+        let untracked = BTreeSet::from(["mine.txt".to_owned()]);
+        building
+            .take(named, false, &Commits::new(), &untracked)
+            .unwrap();
+        building
+    };
+    let mut built = fresh();
+    built.job = Job::Fixes;
+    built.to_fix = vec![fix("No header.", WhatFor::Finding)];
+    built.decided = vec!["Use commas.".into()];
+    built.looking_at = Commits::from([(String::new(), "abc".into())]);
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    item.tasks
+        .add(Task::new("Write the file".into(), 1))
+        .unwrap();
+    item.has_tasks = true;
+    item.unsettled = Some(Unsettled {
+        waiting_for: vec![Role::Builder],
+        left_as_it_is: vec!["No check.".into()],
+        planning: None,
+        building: Some(built),
+    });
+    let described = || Texts {
+        description: Some("With a header".into()),
+        ..Texts::default()
+    };
+    let criteria = Texts {
+        acceptance_criteria: Some(vec!["It opens".into()]),
+        ..Texts::default()
+    };
+
+    for new in [described(), criteria] {
+        let over = item.with_text(&new).unwrap();
+        assert!(!over.has_tasks && over.tasks.all().unwrap().is_empty());
+        assert!(over.tasks.is_cleared());
+        let left = Unsettled {
+            building: Some(fresh()),
+            ..Unsettled::default()
+        };
+        assert_eq!(over.unsettled, Some(left));
+    }
+
+    let renamed = item.with_text(&Texts {
+        title: Some("Export".into()),
+        ..Texts::default()
+    });
+    let renamed = renamed.unwrap();
+    assert!(renamed.has_tasks && !renamed.tasks.is_cleared());
+    assert_eq!(
+        (&renamed.tasks, &renamed.unsettled),
+        (&item.tasks, &item.unsettled)
+    );
+
+    // with no branch yet, it's as if it never started
+    item.unsettled = Some(Unsettled {
+        planning: Some(Planning::default()),
+        ..Unsettled::default()
+    });
+    assert_eq!(item.with_text(&described()).unwrap().unsettled, None);
+}
+
+#[test]
+fn the_question_about_new_text_says_when_the_plan_goes_with_it() {
+    let test = Test::new();
+    stories(&test, &["Write CSV"]);
+    let project = test.here(|here| here.look().unwrap());
+    let epic = &project.epics.all().unwrap()[0];
+    let mut item = project.item("1").unwrap().unwrap();
+    let described = Texts {
+        description: Some("With a header".into()),
+        ..Texts::default()
+    };
+    let criteria = Texts {
+        acceptance_criteria: Some(vec!["It opens".into()]),
+        ..Texts::default()
+    };
+    let renamed = Texts {
+        title: Some("Export".into()),
+        ..Texts::default()
+    };
+    let costs = |item: &Item, new: &Texts| item.downside(&item.with_text(new).unwrap());
+    let words = "The old text is gone.";
+    assert_eq!(epic.downside(&epic.with_text(&described).unwrap()), words);
+    assert_eq!(costs(&item, &described), words);
+
+    item.has_tasks = true;
+    assert_eq!(costs(&item, &renamed), words);
+    let plan_too = "The old text is gone, and so are its tasks and the rulings you've given on its plan. The next /cad-next 1 plans it again from the code on its branch.";
+    assert_eq!(costs(&item, &described), plan_too);
+    assert_eq!(costs(&item, &criteria), plan_too);
+}
+
+#[test]
+fn an_items_branch_is_left_in_every_repository_on_it_or_in_none() {
+    let test = Test::new();
+    let project = test.project();
+    on_main(&project);
+    git(&project, &["switch", "-q", "-c", "v7"]);
+    knows_who(&project);
+    let inner = inside(&project, "tests");
+    let new = ItemBranch::new(&project, branch_name("cadence/1"), None).unwrap();
+    let nothing_in_it = test.here(|here| here.look().unwrap());
+    let merges_into = new.make(&nothing_in_it, &branch_name("v7")).unwrap();
+    let building = Building::new(merges_into, BTreeSet::new());
+    let branch = ItemBranch::new(&project, branch_name("cadence/1"), Some(&building)).unwrap();
+    let leave = || branch.leave(&nothing_in_it);
+    let refused = || {
+        let why = leave().unwrap_err().to_json();
+        assert_eq!(standing_of(&project), ("cadence/1".into(), true));
+        assert_eq!(standing_of(&inner), ("cadence/1".into(), true));
+        why["detail"].as_str().unwrap().to_owned()
+    };
+
+    fs::write(inner.join("start.txt"), "half").unwrap();
+    assert_eq!(
+        refused(),
+        "There are uncommitted changes, so nothing was dropped:\ntests/start.txt"
+    );
+    git(&inner, &["checkout", "-q", "start.txt"]);
+
+    commit(&project, "export.txt", "mine");
+    commit_on(&project, "v7", "export.txt", "theirs");
+    let _ = repository::git(&project, &["merge", "v7"]).output();
+    assert_eq!(
+        refused(),
+        "There's a merge open in the project, so nothing was dropped."
+    );
+    git(&project, &["merge", "--abort"]);
+
+    // the project is switched by the time the one inside says no
+    let hook = refusing_hook(&inner, "post-checkout");
+    // git's words start with what it did before the hook spoke up
+    let why = refused();
+    assert!(
+        why.starts_with("Cadence couldn't switch tests to side. Git said:\n")
+            && why.ends_with("\nnot today"),
+        "{why}"
+    );
+    fs::remove_file(hook).unwrap();
+
+    let stays = "Its branch, cadence/1, stays.";
+    assert_eq!(
+        leave().unwrap(),
+        ["Switched to v7", "Switched tests to side", stays]
+    );
+    assert_eq!(standing_of(&project), ("v7".into(), true));
+    assert_eq!(standing_of(&inner), ("side".into(), true));
+
+    // one that's off it already stays put, whatever's lying around there
+    git(&project, &["switch", "-q", "cadence/1"]);
+    fs::write(inner.join("start.txt"), "half").unwrap();
+    assert_eq!(leave().unwrap(), ["Switched to v7", stays]);
+    assert_eq!(standing_of(&inner), ("side".into(), true));
+
+    for folder in [&project, &inner] {
+        git(folder, &["branch", "-q", "-D", "cadence/1"]);
+    }
+    assert!(leave().unwrap().is_empty());
+}
+
+#[test]
+fn a_started_item_is_not_dropped_or_rewritten_while_somebody_works() {
+    let test = Test::new();
+    stories(&test, &["Write CSV", "Pick columns"]);
+    save_a_task(&test, "1");
+    let send = |request: Value| {
+        let mut request = request;
+        request["agentsWorking"] = true.into();
+        let input = request.to_string();
+        test.send(&test.project(), &backlog::COMMAND, "panel", &input)
+    };
+    let saved = || test.rows("type_id, title", "backlog");
+    for request in [
+        json!({"typed": "drop 1"}),
+        json!({"typed": "drop 1", "answers": {"Drop": "Yes"}}),
+        json!({"typed": "edit 1"}),
+        json!({"typed": "edit 1 --bug say how long"}),
+        json!({"typed": "edit 1 --bug", "text": {"title": "Export"}}),
+    ] {
+        let answer = send(request.clone());
+        assert_eq!(
+            answer["detail"], "A Cadence agent is still working in this session",
+            "{request}"
+        );
+    }
+    assert_eq!(
+        saved(),
+        [json!([1, "Write CSV"]), json!([1, "Pick columns"])]
+    );
+
+    assert_eq!(send(json!({"typed": "edit 1 --bug"}))["done"], true);
+    assert_eq!(saved()[0], json!([2, "Write CSV"]));
+    // item 2 was never started, so there's nothing to be in the way of
+    let written = send(json!({"typed": "edit 2 say how long"}));
+    assert_eq!(written["write"]["words"], "say how long");
+    send(json!({"typed": "drop 2", "answers": {"Drop": "Yes"}}));
+    assert_eq!(saved(), [json!([2, "Write CSV"])]);
+}
+
+#[test]
+fn dropping_a_started_item_leaves_its_branch_and_then_deletes_it() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV", "Slow page"]);
+    knows_who(&project);
+    let inner = inside(&project, "tests");
+    save_a_task(&test, "2");
+    // this is where it gets its branch
+    test.panel(&next::COMMAND, json!({"typed": "2", "isFirst": true}));
+    let drop = || {
+        let request = json!({"typed": "drop 2", "answers": {"Drop": "Yes"}}).to_string();
+        test.send(&project, &backlog::COMMAND, "panel", &request)
+    };
+    let left = || (test.rows("id", "backlog"), test.rows("backlog_id", "task"));
+
+    fs::write(project.join("notes.txt"), "half").unwrap();
+    assert_eq!(
+        drop()["detail"],
+        "There are uncommitted changes, so nothing was dropped:\nnotes.txt"
+    );
+    assert_eq!(left(), (vec![json!([1]), json!([2])], vec![json!([2])]));
+    git(&project, &["checkout", "-q", "notes.txt"]);
+
+    assert_eq!(
+        drop()["saved"],
+        "Dropped item 2, \"Slow page\"\nSwitched to v7\nSwitched tests to side\nIts branch, cadence/2, stays."
+    );
+    assert_eq!(left(), (vec![json!([1])], Vec::new()));
+    for (folder, back) in [(&project, "v7"), (&inner, "side")] {
+        assert_eq!(git(folder, &["branch", "--show-current"]), back);
+        assert!(!git(folder, &["branch", "--list", "cadence/2"]).is_empty());
+    }
+}
