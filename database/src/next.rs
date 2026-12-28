@@ -4,16 +4,17 @@ use serde_json::{Value, json};
 
 use crate::{
     branch::{BRANCH_NAMES, check_pick, onto_epic},
-    database::{ItemId, number_of},
-    item::{CantStart, Stage},
+    database::number_of,
+    item::{CantStart, Item, Stage},
     list::{epic_line, item_line, window},
     project::Project,
+    refine::Refining,
     round::{Asked, Command, Here, Outcome, Refusal, Round, is_number, number},
 };
 
 pub const COMMAND: Command = Command {
-    names: &[&BRANCH_NAMES],
-    numbered: &[],
+    names: &[&BRANCH_NAMES, &["Start"]],
+    numbered: &["Draft"],
     takes_agents: false,
     takes_picks: true,
     unsaved: |_, _| "nothing was saved",
@@ -54,8 +55,8 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     })?;
     match pick {
         Pick::Nothing => nothing_typed(here, &asked),
-        Pick::Item(number) => start_item(here, &asked, number),
-        Pick::Epic(number) => start_epic(here, &asked, number),
+        Pick::Item(number) => start_item(here, &asked, &asked.project, number),
+        Pick::Epic(number) => start_epic(here, &asked, &asked.project, number),
     }
 }
 
@@ -66,65 +67,82 @@ fn nothing_typed(here: &Here, asked: &Asked) -> Outcome<Round> {
         return list(project);
     };
     let number = number_of(item.id);
-    let mut round = start_item(here, asked, &number)?;
+    let mut round = start_item(here, asked, project, &number)?;
     // Claude sends it as typed from here on
     round.told.insert("typed".into(), number.into());
     Ok(round)
 }
 
 /// A ready item goes on to be built, and the rest get refined first.
-fn start_item(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
-    let project = &asked.project;
+fn start_item(here: &Here, asked: &Asked, project: &Project, number: &str) -> Outcome<Round> {
     let item = project.item(number)?;
     let item = item.ok_or_else(|| refused("item", CantStart::NotOpen(number.into()), &[]))?;
     if asked.is_pick {
         check_pick(here, project)?;
     }
+    let its_epic = number_of(item.epic);
+    let epic = project.epics.one(&its_epic)?;
+    let epic = epic.ok_or_else(|| Refusal::not_open(&its_epic, "epic"))?;
+    let refining = Refining {
+        here,
+        asked,
+        project,
+        epic: &epic,
+        item: Some(&item),
+    };
+    // drafts that come in are about what was picked, even when it has changed since
+    if let Some(sent) = &asked.drafts {
+        return match refining.answer(sent)? {
+            Some(round) => Ok(round),
+            None => start_item(here, asked, &here.look()?, number),
+        };
+    }
     item.check_start()
         .map_err(|why| refused("item", why, &[]))?;
-    let is_ready = item.stage() != Stage::NotReady;
-    let mut round = started(if is_ready {
-        format!("Item {number}")
-    } else {
-        format!("Refine item {number}")
-    });
-    // for a ready one the typed line ends here, and Claude's own call goes on
-    if is_ready && asked.is_line {
-        return Ok(round);
+    if item.stage() == Stage::NotReady {
+        return refining.begin();
     }
-    let number = number_of(item.epic);
-    let epic = project.epics.one(&number)?;
-    let epic = epic.ok_or_else(|| Refusal::not_open(&number, "epic"))?;
-    onto_epic(here, asked, &epic, &mut round)?;
+    let mut round = Round::started(format!("Item {number}"));
+    // the typed line ends here, and Claude's own call goes on
+    if !asked.is_line {
+        onto_epic(here, asked, &epic, &mut round)?;
+    }
     Ok(round)
 }
 
-fn start_epic(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
-    let project = &asked.project;
+/// An epic without stories gets broken up into them.
+fn start_epic(here: &Here, asked: &Asked, project: &Project, number: &str) -> Outcome<Round> {
     if asked.is_pick {
         check_pick(here, project)?;
     }
     let epic = project.epics.one(number)?;
     let epic = epic.ok_or_else(|| refused("epic", CantStart::NotOpen(number.into()), &[]))?;
+    let refining = Refining {
+        here,
+        asked,
+        project,
+        epic: &epic,
+        item: None,
+    };
+    // it's broken up already, so drafts sent along again aren't saved twice
+    let given = asked.given.as_ref();
+    if given.is_some_and(|given| given.contains_key("Start")) {
+        return refining.which_story(refining.round());
+    }
+    if let Some(sent) = &asked.drafts {
+        return match refining.answer(sent)? {
+            Some(round) => Ok(round),
+            None => start_epic(here, asked, &here.look()?, number),
+        };
+    }
     let stories = epic.open_stories()?;
     epic.check_break_up()
         .map_err(|why| refused("epic", why, &stories))?;
-    let mut round = started(format!("Break up epic {number}"));
-    onto_epic(here, asked, &epic, &mut round)?;
-    Ok(round)
-}
-
-fn started(title: String) -> Round {
-    Round {
-        title,
-        is_done: false,
-        needs_claude: true,
-        ..Round::done()
-    }
+    refining.begin()
 }
 
 /// `kind` is what was picked, an item or an epic, and `stories` are the epic's open ones.
-fn refused(kind: &str, why: CantStart, stories: &[ItemId]) -> Refusal {
+fn refused(kind: &str, why: CantStart, stories: &[&Item]) -> Refusal {
     match why {
         CantStart::NotOpen(number) => Refusal::not_open(number, kind),
         CantStart::Spike(item) => {
@@ -140,7 +158,7 @@ fn refused(kind: &str, why: CantStart, stories: &[ItemId]) -> Refusal {
         }
         CantStart::HasStories(epic) => {
             let id = number_of(epic);
-            let open: Vec<String> = stories.iter().map(ToString::to_string).collect();
+            let open: Vec<String> = stories.iter().map(|story| number_of(story.id)).collect();
             let open = if open.is_empty() {
                 "none is open".to_owned()
             } else {

@@ -31,6 +31,8 @@ struct Test {
     reviewers: fn(&str) -> Lookups,
     /// What the plugin's scripts print.
     script: Box<round::Script>,
+    /// Where Headroom looks for a safe point.
+    clear_point: Option<PathBuf>,
 }
 
 /// A settings file with nothing set, which is all most tests ask about.
@@ -54,6 +56,7 @@ impl Test {
             who: |_| Ok(None),
             reviewers: no_keys,
             script: Box::new(unset),
+            clear_point: None,
         }
     }
 
@@ -89,7 +92,7 @@ impl Test {
             review: &|_, _, _| panic!("no outside review was expected"),
             sessions: &|| None,
             session: None,
-            clear_point: None,
+            clear_point: self.clear_point.clone(),
             script: &self.script,
         };
         run(&outside)
@@ -664,6 +667,23 @@ fn a_moved_item_gets_its_place_and_the_others_keep_their_order() {
 }
 
 #[test]
+fn an_inserted_item_goes_before_another_or_at_the_bottom_even_a_bug() {
+    let test = Test::new();
+    stories(&test, &["One", "Two"]);
+    let mut project = test.here(|here| here.look().unwrap());
+    let epic = project.epics.all().unwrap()[0].clone();
+    let two = epic.items.one("2").unwrap().unwrap().id;
+    for (text, before) in [("Before two", two), ("Also before", two), ("Last", None)] {
+        let bug = Item::new(ItemType::Bug, title(text));
+        project.insert_item(epic.clone(), bug, before).unwrap();
+    }
+    assert_eq!(
+        order(&project),
+        ["One", "Before two", "Also before", "Two", "Last"]
+    );
+}
+
+#[test]
 fn an_item_is_ready_with_a_criterion_or_as_a_spike_and_started_with_a_task() {
     let mut story = Item::new(ItemType::Story, title("Export to CSV"));
     assert_eq!(story.stage(), Stage::NotReady);
@@ -1093,4 +1113,153 @@ fn a_pick_starts_nothing_while_something_is_uncommitted() {
         next_line(&test, "1")["detail"],
         "There's a merge open in tests/, so nothing was started."
     );
+}
+
+/// A story as Claude drafts it.
+fn draft(place: &str, title: &str) -> Value {
+    json!({"place": place, "title": title, "description": format!("About {title}."),
+        "acceptance_criteria": [format!("{title} works")]})
+}
+
+/// What /cad-next says to these drafts once they have these answers.
+fn answer_drafts(test: &Test, typed: &str, drafts: &Value, answers: Value) -> Value {
+    let shown = test.panel(&next::COMMAND, json!({"typed": typed, "drafts": drafts}));
+    let request =
+        json!({"typed": typed, "drafts": drafts, "hash": shown["hash"], "answers": answers});
+    test.panel(&next::COMMAND, request)
+}
+
+#[test]
+fn refining_an_item_saves_only_what_gets_a_yes_and_keeps_its_parts_together() {
+    let test = Test::new();
+    stories(&test, &["Slow page"]);
+    test.panel(
+        &backlog::COMMAND,
+        json!({"typed": "add --bug Reset links break"}),
+    );
+    let backlog = || test.here(|here| order(&here.look().unwrap()));
+
+    let write = test.panel(&next::COMMAND, json!({"typed": "2"}))["write"].clone();
+    assert_eq!(
+        write["epic"],
+        json!({"title": "Exports", "description": ""})
+    );
+    assert_eq!(write["other_items"], json!(["Slow page"]));
+    assert_eq!(
+        write["drafts"],
+        json!([{"place": "item 2", "title": "Reset links break", "description": "",
+            "acceptance_criteria": []}])
+    );
+
+    let split = json!([
+        draft("item 2", "Links last"),
+        draft("item 2", "Links work once"),
+        draft("item 2", "Links say why"),
+    ]);
+    let shown = test.panel(&next::COMMAND, json!({"typed": "2", "drafts": split}));
+    assert_eq!(asked(&shown), ["Draft 1", "Draft 2", "Draft 3"]);
+    let first = question(&shown, "Draft 1");
+    assert_eq!(first["ask"], "Change item 2 to this?");
+    let text = first["reasons"].as_str().unwrap();
+    assert!(
+        text.starts_with(
+            "Title, old:\n\nReset links break\n\nTitle, new:\n\nLinks last\n\n\
+             Description:\n\nAbout Links last.\n\nAcceptance criteria:\n\n- Links last works"
+        ),
+        "{text}"
+    );
+    assert_eq!(question(&shown, "Draft 2")["ask"], "Add this as a new bug?");
+    assert_eq!(backlog(), ["Reset links break", "Slow page"]);
+
+    let answers = json!({"Draft 1": "Yes", "Draft 2": "say for how long", "Draft 3": "Yes"});
+    let some = answer_drafts(&test, "2", &split, answers);
+    assert_eq!(
+        some["saved"],
+        "Saved item 2: Links last\nSaved item 3: Links say why"
+    );
+    assert_eq!(backlog(), ["Links last", "Links say why", "Slow page"]);
+    let mut again = draft("before 3", "Links work once");
+    again["words"] = json!("say for how long");
+    assert_eq!(some["write"]["drafts"], json!([again]));
+
+    let redraft = json!([draft("before 3", "Links work for a day")]);
+    let done = answer_drafts(&test, "2", &redraft, json!({"Draft 1": "Yes"}));
+    assert_eq!(
+        done["saved"],
+        "Saved item 4: Links work for a day\nThere's no git repository with a commit here, so nothing can be built. Make one, then /cad-next 2."
+    );
+    assert_eq!(done["done"], true);
+    assert_eq!(
+        backlog(),
+        [
+            "Links last",
+            "Links work for a day",
+            "Links say why",
+            "Slow page"
+        ]
+    );
+}
+
+#[test]
+fn a_yes_only_counts_for_the_drafts_it_was_given_for() {
+    let test = Test::new();
+    stories(&test, &["Slow page"]);
+    let shown = json!([draft("item 1", "Load in a second")]);
+    let hash = test.panel(&next::COMMAND, json!({"typed": "1", "drafts": shown}))["hash"].clone();
+    let other = json!([draft("item 1", "Something else")]);
+    let request =
+        json!({"typed": "1", "drafts": other, "hash": hash, "answers": {"Draft 1": "Yes"}});
+    assert_eq!(asked(&test.panel(&next::COMMAND, request)), ["Draft 1"]);
+    assert_eq!(test.rows("title", "backlog"), [json!(["Slow page"])]);
+}
+
+#[test]
+fn an_epic_is_broken_up_in_build_order_and_asks_which_story_to_start() {
+    let mut test = Test::new();
+    on_main(&test.project());
+    git(&test.project(), &["switch", "-q", "-c", "v7"]);
+    let file = test.base.join("clear.json");
+    test.clear_point = Some(file.clone());
+    test.epic("Exports");
+    let ask = |request: Value| test.panel(&next::COMMAND, request);
+    let begun = ask(json!({"typed": "epic 1", "answers": {"Branch": "v7"}}));
+    assert_eq!(begun["write"]["drafts"], json!([{"place": "bottom"}]));
+
+    let drafts = json!([
+        draft("bottom", "Write CSV"),
+        draft("bottom", "Pick columns"),
+        draft("bottom", "Write PDF"),
+        draft("bottom", "Send by mail"),
+    ]);
+    let answers = json!({"Draft 1": "Yes", "Draft 2": "only the three we use",
+        "Draft 3": "No", "Draft 4": "Yes"});
+    let some = answer_drafts(&test, "epic 1", &drafts, answers);
+    assert_eq!(
+        some["saved"],
+        "Saved item 1: Write CSV\nSaved item 2: Send by mail"
+    );
+    assert_eq!(some["write"]["drafts"][0]["place"], "before 2");
+
+    let redraft = json!([draft("before 2", "Pick three columns")]);
+    let which = answer_drafts(&test, "epic 1", &redraft, json!({"Draft 1": "Yes"}));
+    let which = question(&which, "Start");
+    assert_eq!(which["choices"], json!(["1", "None for now"]));
+    let reasons = which["reasons"].as_str().unwrap();
+    assert!(
+        reasons.contains("- 1: Write CSV\n- 3: Pick three columns\n- 2: Send by mail"),
+        "{reasons}"
+    );
+
+    let start = |answer: &str| {
+        ask(json!({"typed": "epic 1", "drafts": redraft, "answers": {"Start": answer}}))
+    };
+    assert_eq!(
+        start("None for now")["saved"],
+        "Nothing was started. /cad-next 1 starts the first one."
+    );
+    assert!(!file.exists());
+    assert_eq!(start("3")["done"], true);
+    let marked = fs::read_to_string(&file).unwrap();
+    assert_eq!(marked, r#"{"next":"/cadence:cad-next 3"}"#);
+    assert_eq!(test.rows("id", "backlog").len(), 3);
 }

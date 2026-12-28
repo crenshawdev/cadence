@@ -2,7 +2,7 @@
 
 use crate::{
     database::{
-        Database, DatabaseError, EpicId, ItemId, List, Listed, ProjectId, Row, Save, SaveError,
+        Database, DatabaseError, EpicId, List, Listed, ProjectId, Row, Save, SaveError,
         Transaction, is_number_of, number_of,
     },
     initiative::Initiative,
@@ -83,10 +83,11 @@ impl Epic {
         Ok(())
     }
 
-    pub fn open_stories(&self) -> Result<Vec<ItemId>, DatabaseError> {
+    /// In the order of the backlog.
+    pub fn open_stories(&self) -> Result<Vec<&Item>, DatabaseError> {
         let items = self.items.all()?.iter();
         let stories = items.filter(|item| item.item_type == ItemType::Story);
-        Ok(stories.filter_map(|story| story.id).collect())
+        Ok(stories.collect())
     }
 
     /// Another initiative has to be open, and a new one is saved along.

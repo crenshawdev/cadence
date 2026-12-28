@@ -117,11 +117,16 @@ pub struct Texts {
 }
 
 impl Texts {
+    /// None when it's left out.
+    pub fn title(&self) -> Result<Option<Title>, String> {
+        let title = self.title.as_ref();
+        title
+            .map(|title| one_line("title", title).map(Title))
+            .transpose()
+    }
+
     pub fn title_or(&self, now: &Title) -> Result<Title, String> {
-        match &self.title {
-            Some(title) => Ok(Title(one_line("title", title)?)),
-            None => Ok(now.clone()),
-        }
+        Ok(self.title()?.unwrap_or_else(|| now.clone()))
     }
 
     pub fn description_or(&self, now: &str) -> String {

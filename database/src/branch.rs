@@ -140,12 +140,9 @@ struct EpicBranch<'a> {
 impl<'a> EpicBranch<'a> {
     /// None without a repository, or before its first commit, because then there's nothing to switch.
     fn new(here: &'a Here, project: &Project, epic: &'a Epic) -> Result<Option<Self>, GitError> {
-        let Some(repository) = Repository::at(&here.project_folder(project))? else {
+        let Some(repository) = Repository::with_commit(&here.project_folder(project))? else {
             return Ok(None);
         };
-        if !repository.has_commit()? {
-            return Ok(None);
-        }
         Ok(Some(Self {
             here,
             epic,

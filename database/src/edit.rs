@@ -132,7 +132,11 @@ impl<T: Editable> Edit<'_, T> {
         let hash = hash_of(&json!([self.title, rewrites]));
         let answer = self.answer("Save this").filter(|_| self.asked.hash == hash);
         let Some(answer) = answer else {
-            round.questions = vec![approval(&rewrites)];
+            round.questions = vec![Question {
+                reasons: Some("It's what you asked for, in Claude's words.".into()),
+                downside: Some("The old text is gone.".into()),
+                ..approval("Save this", "Save this?", &rewrites)
+            }];
             round.is_done = false;
             round.told.insert("hash".into(), hash.into());
             return Ok(Some(round));
@@ -184,16 +188,22 @@ impl<T: Editable> Edit<'_, T> {
     }
 }
 
-/// One text as it is, and as Claude wrote it.
+/// One text as Claude wrote it, and as it was when there's something to compare it with.
 #[derive(Serialize)]
-struct Rewrite {
+pub struct Rewrite {
     name: &'static str,
-    old: String,
+    old: Option<String>,
     new: String,
 }
 
-/// The texts that are different in the new version.
-fn rewrites(old: &Texts, new: &Texts) -> Vec<Rewrite> {
+impl Rewrite {
+    fn is_new(&self) -> bool {
+        self.old.as_ref() != Some(&self.new)
+    }
+}
+
+/// Each text as it's shown, before and after.
+fn versions(old: &Texts, new: &Texts) -> impl Iterator<Item = Rewrite> {
     let shown = |texts: &Texts| {
         let criteria = texts.acceptance_criteria.iter().flatten();
         let criteria: Vec<String> = criteria.map(|one| format!("- {one}")).collect();
@@ -204,37 +214,59 @@ fn rewrites(old: &Texts, new: &Texts) -> Vec<Rewrite> {
         ]
     };
     let names = ["Title", "Description", "Acceptance criteria"];
-    let versions = shown(old).into_iter().zip(shown(new));
-    let all = names.into_iter().zip(versions);
-    all.map(|(name, (old, new))| Rewrite { name, old, new })
-        .filter(|text| text.old != text.new)
-        .collect()
+    let texts = shown(old).into_iter().zip(shown(new));
+    let named = names.into_iter().zip(texts);
+    named.map(|(name, (old, new))| Rewrite {
+        name,
+        old: Some(old),
+        new,
+    })
+}
+
+/// The texts that are different in the new version.
+fn rewrites(old: &Texts, new: &Texts) -> Vec<Rewrite> {
+    versions(old, new).filter(Rewrite::is_new).collect()
+}
+
+/// Every text of a draft, with the old one where there was one and it's different.
+pub fn drafted(old: &Texts, new: &Texts) -> Vec<Rewrite> {
+    let mut texts: Vec<Rewrite> = versions(old, new).collect();
+    for text in &mut texts {
+        let is_new = text.is_new();
+        text.old.take_if(|old| old.trim().is_empty() || !is_new);
+    }
+    texts
 }
 
 /// The question that shows new text. Only a yes saves it.
-fn approval(rewrites: &[Rewrite]) -> Question {
-    let versions = rewrites.iter().map(|Rewrite { name, old, new }| {
-        let [old, new] = [old, new].map(|text| if text.is_empty() { "empty" } else { text });
-        format!("{name}, old:\n\n{old}\n\n{name}, new:\n\n{new}")
+pub fn approval(name: impl Into<String>, ask: impl Into<String>, texts: &[Rewrite]) -> Question {
+    let filled = |text: &str| if text.is_empty() { "empty" } else { text }.to_owned();
+    let versions = texts.iter().map(|Rewrite { name, old, new }| {
+        let new = filled(new);
+        match old {
+            Some(old) => {
+                let old = filled(old);
+                format!("{name}, old:\n\n{old}\n\n{name}, new:\n\n{new}")
+            }
+            None => format!("{name}:\n\n{new}"),
+        }
     });
     Question {
         choices: choices(&["Yes", "No"]),
-        reasons: Some("It's what you asked for, in Claude's words.".into()),
-        downside: Some("The old text is gone.".into()),
         versions: Some(versions.collect::<Vec<_>>().join("\n\n")),
-        ..Question::new("Save this", "Save this?")
+        ..Question::new(name, ask)
     }
 }
 
 /// What an answer to an approval says.
-enum Verdict<'a> {
+pub enum Verdict<'a> {
     Yes,
     No,
     /// What to change, in the user's own words.
     Words(&'a str),
 }
 
-fn verdict(answer: &str) -> Verdict<'_> {
+pub fn verdict(answer: &str) -> Verdict<'_> {
     if answer.eq_ignore_ascii_case("yes") {
         Verdict::Yes
     } else if answer.eq_ignore_ascii_case("no") {

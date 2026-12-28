@@ -136,6 +136,14 @@ impl Repository {
         }))
     }
 
+    /// The one here, once it has a commit. Before that there's nothing to build on.
+    pub fn with_commit(folder: &Path) -> Result<Option<Self>, GitError> {
+        match Self::at(folder)? {
+            Some(repository) if repository.has_commit()? => Ok(Some(repository)),
+            _ => Ok(None),
+        }
+    }
+
     /// The ones inside the project, which it ignores. One without a commit is left alone.
     pub fn inside(&self) -> Result<Vec<Self>, GitError> {
         let ignored = self.said(&[

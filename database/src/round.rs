@@ -3,7 +3,7 @@
 use std::{
     cell::OnceCell,
     collections::BTreeMap,
-    fmt,
+    fmt, fs,
     io::Read,
     path::{Path, PathBuf},
     rc::Rc,
@@ -62,7 +62,7 @@ pub struct Request {
     #[serde(deserialize_with = "new_text")]
     pub text: Option<Texts>,
     #[serde(deserialize_with = "new_drafts")]
-    pub drafts: Option<Vec<Draft>>,
+    pub drafts: Option<Vec<SentDraft>>,
     pub hash: String,
     pub is_busy: bool,
     /// Claude's first call of a run.
@@ -77,7 +77,7 @@ pub struct Request {
 }
 
 /// One story Claude drafted for /cad-next, and where it goes: `item 12`, `before 31` or `bottom`.
-pub struct Draft {
+pub struct SentDraft {
     pub place: String,
     pub text: Texts,
 }
@@ -93,11 +93,11 @@ fn new_text<'de, D: Deserializer<'de>>(given: D) -> Result<Option<Texts>, D::Err
         .map_err(D::Error::custom)
 }
 
-fn new_drafts<'de, D: Deserializer<'de>>(given: D) -> Result<Option<Vec<Draft>>, D::Error> {
+fn new_drafts<'de, D: Deserializer<'de>>(given: D) -> Result<Option<Vec<SentDraft>>, D::Error> {
     let read = |mut object: Map<String, Value>| {
         let place = serde_json::from_value(object.remove("place").unwrap_or_default())?;
         let text = from_object(object)?;
-        Ok(Draft { place, text })
+        Ok(SentDraft { place, text })
     };
     let drafts = Vec::<Map<String, Value>>::deserialize(given)?;
     let drafts = drafts.into_iter().map(read);
@@ -193,6 +193,16 @@ impl<'a> Here<'a> {
         let up = places.position(|place| project.is_at(place));
         project::above(self.outside.folder, up.unwrap_or_default())
     }
+
+    /// Mark a safe point for Headroom to clear at, with the command that carries on. True means the run ends here.
+    pub fn mark(&self, next: &str) -> Outcome<bool> {
+        let Some(file) = &self.outside.clear_point else {
+            return Ok(false);
+        };
+        fs::write(file, json!({"next": next}).to_string())
+            .map_err(|error| Refusal::new("database", error.to_string(), FIX_IT))?;
+        Ok(true)
+    }
 }
 
 /// Why nothing happened, and what to do about it.
@@ -271,7 +281,7 @@ pub struct Asked {
     /// The new text Claude wrote for an edit, and the hash that came with the question about it.
     pub text: Option<Texts>,
     /// The stories Claude drafted, with the same kind of hash.
-    pub drafts: Option<Vec<Draft>>,
+    pub drafts: Option<Vec<SentDraft>>,
     pub hash: String,
     /// A panel is open already, so a line that isn't finished by itself saves nothing.
     pub is_busy: bool,
@@ -522,6 +532,27 @@ impl Round {
             told: Map::new(),
             unsaved: None,
         }
+    }
+
+    /// A round Claude goes on with.
+    pub fn started(title: String) -> Self {
+        Self {
+            title,
+            is_done: false,
+            needs_claude: true,
+            ..Self::done()
+        }
+    }
+
+    /// End a started one.
+    pub fn end(&mut self) {
+        self.is_done = true;
+        self.needs_claude = false;
+    }
+
+    pub fn end_with(&mut self, line: impl Into<String>) {
+        self.saved.push(line.into());
+        self.end();
     }
 
     /// Ask what's still open, or save what the answers describe once nothing is.

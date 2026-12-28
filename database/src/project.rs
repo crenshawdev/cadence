@@ -91,14 +91,7 @@ impl Project {
     /// Add an item to an open epic, or to a new one, and give it its place in the backlog.
     /// Gives back where the epic is in the project, and the item in the epic.
     pub fn add_item(&mut self, epic: Epic, mut item: Item) -> Result<(usize, usize), SaveError> {
-        let at = match epic.id {
-            None => self.epics.add(epic)?,
-            Some(id) => {
-                let mut epics = self.epics.all()?.iter();
-                let at = epics.position(|open| open.id == Some(id));
-                at.ok_or(SaveError::EpicNotOpen(id))?
-            }
-        };
+        let at = self.place_of(epic)?;
         item.order = Some(if item.item_type.goes_on_top() {
             self.make_room_on_top()?
         } else {
@@ -106,6 +99,34 @@ impl Project {
         });
         let epic = &mut self.epics.all_mut()?[at];
         Ok((at, epic.items.add(item)?))
+    }
+
+    /// Add an item in front of another one, or at the bottom when there's none. Gives back the same as `add_item`.
+    pub fn insert_item(
+        &mut self,
+        epic: Epic,
+        mut item: Item,
+        before: Option<ItemId>,
+    ) -> Result<(usize, usize), SaveError> {
+        let at = self.place_of(epic)?;
+        let mut items = self.items_mut()?;
+        let other = items
+            .iter()
+            .position(|one| before.is_some() && one.id == before);
+        items.insert(other.unwrap_or(items.len()), &mut item);
+        number_again(items);
+        let epic = &mut self.epics.all_mut()?[at];
+        Ok((at, epic.items.add(item)?))
+    }
+
+    /// Where an open epic is in the project. A new one gets added.
+    fn place_of(&mut self, epic: Epic) -> Result<usize, SaveError> {
+        let Some(id) = epic.id else {
+            return Ok(self.epics.add(epic)?);
+        };
+        let mut epics = self.epics.all()?.iter();
+        let at = epics.position(|open| open.id == Some(id));
+        at.ok_or(SaveError::EpicNotOpen(id))
     }
 
     /// Everything in the backlog goes down one place, which leaves the first one free.
@@ -175,10 +196,15 @@ impl Project {
             return Err(MoveError::NoSuchPlace { last });
         }
         items.insert(place - 1, item);
-        for (order, item) in (1..).zip(items) {
-            item.order = Some(order);
-        }
+        number_again(items);
         Ok(())
+    }
+}
+
+/// Give the whole backlog its places again, in this order.
+fn number_again(backlog: Vec<&mut Item>) {
+    for (order, item) in (1..).zip(backlog) {
+        item.order = Some(order);
     }
 }
 
