@@ -11,6 +11,7 @@ use crate::{
     look::{Look, Problem, Role},
     planning::{Open, Planning, Ruled, Step},
     project::Project,
+    repository::GitError,
     round::{Answers, Asked, Here, Outcome, Question, Refusal, Round, choices, hash_of, open_item},
 };
 
@@ -90,8 +91,7 @@ impl Run<'_> {
                     self.make_branch(&project, &item, round)?;
                     continue;
                 };
-                let folder = self.here.project_folder(&project);
-                let branch = ItemBranch::new(&folder, item.branch(), Some(building))?;
+                let branch = self.item_branch(&project, &item, building)?;
                 match branch::settle_epic(self.here, self.asked, epic, &branch.name, round)? {
                     EpicSettled::Asking => return Ok(None),
                     EpicSettled::NoRepository => {}
@@ -109,7 +109,7 @@ impl Run<'_> {
                 let is_answering = self.asked.given.is_some()
                     && (!building.still_wrong.is_empty() || building.stuck.is_some());
                 if !is_answering {
-                    branch.bring_in(&building.merges_into)?;
+                    branch.bring_in()?;
                 }
                 let standing = branch.standing()?;
                 if building.looking_at != standing.commits {
@@ -151,6 +151,7 @@ impl Run<'_> {
                     self.start(&project, None, &[Role::Builder], line, round)?
                 }
                 Step::Merge => {
+                    self.finish(&project, &item, round)?;
                     round.end();
                     false
                 }
@@ -159,6 +160,52 @@ impl Run<'_> {
                 return Ok(None);
             }
         }
+    }
+
+    /// Merge the item back and close it. When git won't merge, you just hear why.
+    fn finish(&self, project: &Project, item: &Item, round: &mut Round) -> Outcome<()> {
+        let branch = self.item_branch(project, item, &item.building())?;
+        if let Err(error) = branch.merge_back(&item.merge_message()) {
+            round.saved.extend(self.not_merged(&error));
+            return Ok(());
+        }
+        // saved before the branch goes, so a refusal here still leaves you something to go back to
+        let finished = self
+            .here
+            .change_item(self.number, |item| Ok(item.finish()))?;
+        branch.delete();
+        round.saved.extend(finished.lines());
+        self.mark_next()
+    }
+
+    fn not_merged(&self, error: &GitError) -> [String; 2] {
+        let number = self.number;
+        [
+            format!("Item {number} isn't merged. Git said:\n{error}"),
+            format!("/cad-next {number} merges it once that's sorted out."),
+        ]
+    }
+
+    /// Where Headroom goes on after its clear. Plain /cad-next would go straight on with another started
+    /// item, so then it's the backlog.
+    fn mark_next(&self) -> Outcome<()> {
+        let next = if self.here.look()?.to_carry_on()?.is_empty() {
+            "/cadence:cad-next"
+        } else {
+            "/cadence:cad-backlog"
+        };
+        self.here.mark(next).map(drop)
+    }
+
+    /// The item's branch, in the repositories it was made in.
+    fn item_branch(
+        &self,
+        project: &Project,
+        item: &Item,
+        building: &Building,
+    ) -> Outcome<ItemBranch> {
+        let folder = self.here.project_folder(project);
+        Ok(ItemBranch::new(&folder, item.branch(), Some(building))?)
     }
 
     fn change_building(&self, change: impl FnOnce(&mut Building)) -> Outcome<()> {

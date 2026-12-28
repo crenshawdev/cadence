@@ -14,8 +14,8 @@ use crate::{
     agile, backlog,
     branch::ItemBranch,
     building::{
-        About, Answered, Building, Commits, Done, Fix, Instead, Job, Reply, Report, ReportError,
-        SentReport, SentStuck, Standing, Stuck, WhatFor,
+        About, Answered, Building, Commits, Done, Fix, Instead, Job, LastLook, Reply, Report,
+        ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun, WhatFor,
     },
     database::{ItemId, Save, SaveError},
     epic::{Epic, EpicKind},
@@ -2289,6 +2289,49 @@ fn the_builder_goes_first_then_the_look_one_round_of_fixes_and_then_you() {
     assert_eq!(next_of(&mut item, &building, &three), both());
 }
 
+#[test]
+fn finishing_an_item_closes_it_and_gives_back_what_it_came_to() {
+    let mut item = built();
+    item.criteria[0].is_met = true;
+    let commits = all_committed("abc").commits;
+    let mut building = Building {
+        last_look: Some(LastLook {
+            at: commits.clone(),
+            criteria: vec!["It works".into()],
+            saw: vec!["It wrote the rows.".into()],
+        }),
+        ..Building::default()
+    };
+    let report = read(SentReport {
+        not_mine: files(&["notes.txt"]),
+        ..SentReport::default()
+    });
+    let untracked = BTreeSet::from(["notes.txt".to_owned()]);
+    let taken = take_report(
+        &mut item,
+        &mut building,
+        report.unwrap(),
+        &commits,
+        &untracked,
+    );
+    assert_eq!(taken, Ok(false));
+    item.unsettled = Some(Unsettled {
+        left_as_it_is: vec!["No header.".into()],
+        building: Some(building),
+        ..Unsettled::default()
+    });
+
+    let finished = item.finish();
+    assert_eq!(
+        finished.met,
+        [("It works".to_owned(), "It wrote the rows.".to_owned())]
+    );
+    assert_eq!(finished.left_as_it_is, ["No header."]);
+    assert_eq!(finished.new_files, ["notes.txt"]);
+    assert!(item.is_finished);
+    assert_eq!(item.unsettled, None);
+}
+
 /// The outside model reads what was built, in both repositories, and finds nothing.
 fn reads_the_code(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
     let work: Value = serde_json::from_str(ask.work).unwrap();
@@ -2315,8 +2358,13 @@ fn go_on_with(test: &Test, is_first: bool) -> Value {
 
 /// Item 1 with one task saved, the way planning leaves it.
 fn with_a_task(test: &Test) {
+    save_a_task(test, "1");
+}
+
+/// The same for any item.
+fn save_a_task(test: &Test, number: &str) {
     test.here(|here| {
-        here.change_item("1", |item| {
+        here.change_item(number, |item| {
             let task = Task::new("Write the file".into(), 1);
             item.tasks.add(task)?;
             item.unsettled = Some(Unsettled::default());
@@ -2327,7 +2375,7 @@ fn with_a_task(test: &Test) {
 }
 
 #[test]
-fn an_item_goes_from_saved_tasks_to_ready_to_merge() {
+fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     let mut test = Test::new();
     test.review = reads_the_code;
     let project = ready(&test, &["Write CSV"]);
@@ -2368,7 +2416,9 @@ fn an_item_goes_from_saved_tasks_to_ready_to_merge() {
     let refused = agent(&test, "cad-executor", Some(json!({"task": 1})));
     assert_eq!(refused["detail"], "commit these first:\nexport.txt");
     git(&project, &["checkout", "-q", "export.txt"]);
-    hand_in(&test, "cad-executor", json!({"task": 1}));
+    fs::write(project.join("scratch.txt"), "mine").unwrap();
+    let task = json!({"task": 1, "not_mine": ["scratch.txt"]});
+    hand_in(&test, "cad-executor", task);
     hand_in(&test, "cad-executor", json!({"suite": "passed"}));
 
     let looking = go_on_with(&test, false);
@@ -2398,16 +2448,46 @@ fn an_item_goes_from_saved_tasks_to_ready_to_merge() {
     hand_in(&test, "cad-verifier", json!({"criteria": [met]}));
     assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");
 
-    let end = go_on_with(&test, false);
-    assert_eq!((&end["done"], &end["saved"]), (&json!(true), &json!("")));
+    test.here(|here| {
+        here.change_item("1", |item| {
+            let unsettled = item.unsettled.get_or_insert_default();
+            unsettled.left_as_it_is.push("No header.".into());
+            Ok(())
+        })
+        .unwrap();
+    });
+
+    let hook = refusing_hook(&project, "pre-merge-commit");
+    let refused = go_on_with(&test, false);
+    assert_eq!(refused["done"], true, "{refused}");
+    let said = refused["saved"].as_str().unwrap();
+    assert!(
+        said.starts_with("Item 1 isn't merged. Git said:\nnot today")
+            && said.ends_with("\n/cad-next 1 merges it once that's sorted out."),
+        "{said}"
+    );
     assert_eq!(standing_of(&project), ("cadence/1".into(), true));
     assert_eq!(standing_of(&inner), ("cadence/1".into(), true));
+    let saved = test.rows("state_id, unsettled IS NOT NULL", "backlog");
+    assert_eq!(saved, [json!([1, 1])]);
+    fs::remove_file(hook).unwrap();
+
+    let end = go_on_with(&test, true);
+    let came_to = "Item 1 is finished and merged into v7.\n\
+        Met: It works - It wrote the rows.\n\
+        Left as it is: No header.\n\
+        New file, not committed: scratch.txt";
     assert_eq!(
-        git(&project, &["log", "v7", "--oneline", "--", "export.txt"]),
-        ""
+        (&end["done"], &end["saved"]),
+        (&json!(true), &json!(came_to))
     );
-    let saved = test.rows("state_id, json(acceptance_criteria)", "backlog");
-    assert_eq!(saved, [json!([1, [{"text": "It works", "is_met": true}]])]);
+    for (folder, back) in [(&project, "v7"), (&inner, "side")] {
+        assert_eq!(standing_of(folder), (back.into(), false));
+        let last = git(folder, &["log", "-1", "--format=%s"]);
+        assert_eq!(last, "Merge item 1: Write CSV");
+    }
+    let saved = test.rows("state_id, unsettled", "backlog");
+    assert_eq!(saved, [json!([2, null])]);
 }
 
 /// A commit on another branch, and back to the one you were on.
@@ -2422,19 +2502,21 @@ fn coming_back_brings_in_the_epics_branch_and_leaves_a_clash_to_the_builder() {
     let test = Test::new();
     let project = ready(&test, &["Write CSV"]);
     knows_who(&project);
-    let branch = ItemBranch::new(&project, branch_name("cadence/1"), None).unwrap();
+    let new = ItemBranch::new(&project, branch_name("cadence/1"), None).unwrap();
     let nothing_in_it = test.here(|here| here.look().unwrap());
-    let merges_into = branch.make(&nothing_in_it, &branch_name("v7")).unwrap();
+    let merges_into = new.make(&nothing_in_it, &branch_name("v7")).unwrap();
+    let building = Building::new(merges_into, BTreeSet::new());
+    let branch = ItemBranch::new(&project, branch_name("cadence/1"), Some(&building)).unwrap();
     let text = |file: &str| fs::read_to_string(project.join(file)).unwrap();
 
     commit_on(&project, "v7", "notes.txt", "two");
-    branch.bring_in(&merges_into).unwrap();
+    branch.bring_in().unwrap();
     assert_eq!(text("notes.txt"), "two");
 
     // a file of yours in the way, which git won't write over
     commit_on(&project, "v7", "new.txt", "theirs");
     fs::write(project.join("new.txt"), "mine").unwrap();
-    let why = branch.bring_in(&merges_into).unwrap_err().to_json();
+    let why = branch.bring_in().unwrap_err().to_json();
     let detail = why["detail"].as_str().unwrap();
     assert!(
         detail.starts_with("Cadence couldn't merge the epic's branch in. Git said:\n")
@@ -2446,7 +2528,7 @@ fn coming_back_brings_in_the_epics_branch_and_leaves_a_clash_to_the_builder() {
 
     commit(&project, "export.txt", "mine");
     commit_on(&project, "v7", "export.txt", "theirs");
-    branch.bring_in(&merges_into).unwrap();
+    branch.bring_in().unwrap();
     let standing = branch.standing().unwrap();
     assert!(standing.has_clash);
     assert_eq!(
@@ -2457,7 +2539,7 @@ fn coming_back_brings_in_the_epics_branch_and_leaves_a_clash_to_the_builder() {
     let next = item.next(&Settings::default(), &standing).unwrap();
     assert_eq!(next, Step::Build(Job::Clash));
     // and it stays open for the builder, however often you come back
-    branch.bring_in(&merges_into).unwrap();
+    branch.bring_in().unwrap();
     assert!(branch.standing().unwrap().has_clash);
     commit(&project, "export.txt", "both");
 
@@ -2465,7 +2547,7 @@ fn coming_back_brings_in_the_epics_branch_and_leaves_a_clash_to_the_builder() {
         here.change_item("1", |item| {
             item.tasks.add(Task::new("Write the file".into(), 1))?;
             item.unsettled = Some(Unsettled {
-                building: Some(Building::new(merges_into, BTreeSet::new())),
+                building: Some(building),
                 ..Unsettled::default()
             });
             Ok(())
@@ -2499,6 +2581,92 @@ fn coming_back_brings_in_the_epics_branch_and_leaves_a_clash_to_the_builder() {
         (current(), goes_back_to()),
         ("cadence/1".into(), json!({"": "v9"}))
     );
+}
+
+#[test]
+fn an_item_is_merged_back_in_every_repository_or_in_none() {
+    let test = Test::new();
+    let project = test.project();
+    on_main(&project);
+    git(&project, &["switch", "-q", "-c", "v7"]);
+    knows_who(&project);
+    let inner = inside(&project, "tests");
+    let new = ItemBranch::new(&project, branch_name("cadence/1"), None).unwrap();
+    let nothing_in_it = test.here(|here| here.look().unwrap());
+    let merges_into = new.make(&nothing_in_it, &branch_name("v7")).unwrap();
+    let building = Building::new(merges_into, BTreeSet::new());
+    let branch = ItemBranch::new(&project, branch_name("cadence/1"), Some(&building)).unwrap();
+    commit(&project, "export.txt", "mine");
+    commit(&inner, "export.test", "a test");
+    let side_was_at = git(&inner, &["rev-parse", "side"]);
+    let message = "Merge item 1: Write CSV";
+    let refused = || {
+        let why = branch.merge_back(message).unwrap_err().to_string();
+        assert_eq!(standing_of(&project), ("cadence/1".into(), true));
+        assert_eq!(standing_of(&inner), ("cadence/1".into(), true));
+        assert_eq!(git(&inner, &["rev-parse", "side"]), side_was_at);
+        why
+    };
+
+    // the one inside is merged by the time the project's switch fails
+    let hook = refusing_hook(&project, "post-checkout");
+    refused();
+    fs::remove_file(hook).unwrap();
+
+    commit_on(&project, "v7", "export.txt", "theirs");
+    let why = refused();
+    assert!(why.contains("export.txt"), "{why}");
+    assert!(!project.join(".git/MERGE_HEAD").exists());
+
+    branch.bring_in().unwrap();
+    commit(&project, "export.txt", "both");
+    branch.merge_back(message).unwrap();
+    for (folder, back) in [(&project, "v7"), (&inner, "side")] {
+        assert_eq!(standing_of(folder), (back.into(), true));
+        assert_eq!(git(folder, &["log", "-1", "--format=%s"]), message);
+    }
+}
+
+#[test]
+fn a_finished_item_marks_where_headroom_goes_on() {
+    let mut test = Test::new();
+    let file = test.base.join("clear.json");
+    test.clear_point = Some(file.clone());
+    let project = ready(&test, &["Write CSV", "Pick columns"]);
+    knows_who(&project);
+    save_a_task(&test, "1");
+    save_a_task(&test, "2");
+    // no agents: one call makes its branch, then it's all saved as done, and the next one finishes it
+    let finish = |number: &str| {
+        let request = json!({"typed": number, "isFirst": true});
+        test.panel(&next::COMMAND, request.clone());
+        let at = Commits::from([(String::new(), git(&project, &["rev-parse", "HEAD"]))]);
+        test.here(|here| {
+            here.change_item(number, |item| {
+                item.tasks.all_mut()?[0].is_done = true;
+                item.criteria[0].is_met = true;
+                let unsettled = item.unsettled.get_or_insert_default();
+                let building = unsettled.building.get_or_insert_default();
+                building.suite_run = Some(SuiteRun {
+                    at: at.clone(),
+                    failing: Vec::new(),
+                });
+                building.last_look = Some(LastLook {
+                    at: at.clone(),
+                    criteria: vec!["It works".into()],
+                    saw: vec!["It does.".into()],
+                });
+                building.looking_at = at;
+                Ok(())
+            })
+            .unwrap();
+        });
+        test.panel(&next::COMMAND, request);
+        fs::read_to_string(&file).unwrap()
+    };
+
+    assert_eq!(finish("1"), r#"{"next":"/cadence:cad-backlog"}"#);
+    assert_eq!(finish("2"), r#"{"next":"/cadence:cad-next"}"#);
 }
 
 /// A story that's ready, in an epic of its own with no branch yet.

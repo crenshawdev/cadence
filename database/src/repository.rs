@@ -59,9 +59,11 @@ fn run(command: &mut Command) -> Result<Output, GitError> {
     if output.status.success() {
         return Ok(output);
     }
+    // git names a clash on its standard output, so that's kept too
+    let words = [trimmed(&output.stdout), trimmed(&output.stderr)].join("\n");
     Err(GitError {
         code: output.status.code(),
-        words: trimmed(&output.stderr),
+        words: words.trim().to_owned(),
     })
 }
 
@@ -293,8 +295,23 @@ impl Repository {
 
     /// Delete a branch here, merged or not.
     pub fn delete(&self, branch: &BranchName) -> Result<(), GitError> {
+        self.delete_branch("-D", branch)
+    }
+
+    /// The same, but git says no to one that isn't merged.
+    pub fn delete_merged(&self, branch: &BranchName) -> Result<(), GitError> {
+        self.delete_branch("-d", branch)
+    }
+
+    fn delete_branch(&self, how: &str, branch: &BranchName) -> Result<(), GitError> {
         let name = branch.to_string();
-        self.said(&["branch", "-q", "-D", &name]).map(drop)
+        self.said(&["branch", "-q", how, &name]).map(drop)
+    }
+
+    /// Put a branch on this commit, without switching to it.
+    pub fn move_branch(&self, branch: &BranchName, commit: &str) -> Result<(), GitError> {
+        self.said(&["update-ref", &whole_ref(branch), commit])
+            .map(drop)
     }
 
     /// Merge `branch` into the one you're on. A merge git won't even start is an error.
@@ -307,6 +324,26 @@ impl Repository {
             Err(_) if self.has_open_merge()? => Ok(Merged::Clashed),
             Err(error) => Err(error.without_hints()),
         }
+    }
+
+    /// Merge `branch` into the one you're on, always with a commit of its own. Unlike `merge`, a clash is
+    /// an error too, and it stays open for whoever asked to abort.
+    pub fn merge_as(&self, branch: &BranchName, message: &str) -> Result<(), GitError> {
+        // the whole ref, so a tag of the same name can't sneak in instead
+        let from = whole_ref(branch);
+        let args = [
+            "merge",
+            "--no-ff",
+            "--no-overwrite-ignore",
+            "-m",
+            message,
+            &from,
+        ];
+        self.said(&args).map(drop).map_err(GitError::without_hints)
+    }
+
+    pub fn abort_merge(&self) -> Result<(), GitError> {
+        self.said(&["merge", "--abort"]).map(drop)
     }
 
     /// The files a stopped merge left for somebody to settle, named from the project's folder.

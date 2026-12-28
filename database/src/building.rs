@@ -175,6 +175,11 @@ pub struct NewFiles {
 }
 
 impl NewFiles {
+    /// The ones the builder says aren't the item's.
+    pub fn named(self) -> Vec<String> {
+        self.named
+    }
+
     fn knows(&self, file: &String) -> bool {
         self.before.contains(file) || self.named.contains(file)
     }

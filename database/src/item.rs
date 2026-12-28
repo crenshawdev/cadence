@@ -15,7 +15,7 @@ use crate::{
     planning::{Open, Planning, Step, Unsettled},
     settings::{Settings, named},
     task::Task,
-    text::{BranchName, Editable, Texts, Title, one_line},
+    text::{BranchName, Editable, Texts, Title, in_one_line, one_line},
 };
 use rusqlite::{
     Connection,
@@ -96,6 +96,36 @@ impl From<DatabaseError> for NotTaken {
     }
 }
 
+/// What an item came to. Finishing empties the item, so this is where it all goes.
+pub struct Finished {
+    pub item: Option<ItemId>,
+    /// The branch it went into in the project. None when it was never built.
+    pub into: Option<BranchName>,
+    /// Each criterion with what the check saw of it.
+    pub met: Vec<(String, String)>,
+    pub left_as_it_is: Vec<String>,
+    /// The new files that aren't the item's.
+    pub new_files: Vec<String>,
+}
+
+impl Finished {
+    /// What you get to read about it.
+    pub fn lines(&self) -> Vec<String> {
+        let number = number_of(self.item);
+        let mut lines = vec![match &self.into {
+            Some(into) => format!("Item {number} is finished and merged into {into}."),
+            None => format!("Item {number} is finished."),
+        }];
+        let met = self.met.iter();
+        lines.extend(met.map(|(criterion, saw)| in_one_line(&format!("Met: {criterion} - {saw}"))));
+        let left = self.left_as_it_is.iter();
+        lines.extend(left.map(|what| in_one_line(&format!("Left as it is: {what}"))));
+        let new = self.new_files.iter();
+        lines.extend(new.map(|file| format!("New file, not committed: {file}")));
+        lines
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
     /// None until it's saved.
@@ -109,6 +139,8 @@ pub struct Item {
     pub tasks: List<Task>,
     /// Known without reading them, for the backlog.
     pub has_tasks: bool,
+    /// Never true for one that was read, since only open ones are.
+    pub is_finished: bool,
     /// Where it is in the backlog, lowest first. None until the project gives it a place.
     pub order: Option<i64>,
     /// None until it's started.
@@ -128,6 +160,7 @@ impl Item {
             criteria: Vec::new(),
             tasks: List::default(),
             has_tasks: false,
+            is_finished: false,
             order: None,
             unsettled: None,
             was: None,
@@ -342,6 +375,31 @@ impl Item {
         building.keep_look(done.number, last, wrong);
     }
 
+    /// What the commit is called that merges it back.
+    pub fn merge_message(&self) -> String {
+        in_one_line(&format!(
+            "Merge item {}: {}",
+            number_of(self.id),
+            self.title
+        ))
+    }
+
+    /// Close it. There's no checking here: `next` has already said nothing's left.
+    pub fn finish(&mut self) -> Finished {
+        self.is_finished = true;
+        let unsettled = self.unsettled.take().unwrap_or_default();
+        let mut building = unsettled.building.unwrap_or_default();
+        let criteria = self.criteria.iter().map(|one| one.text.clone());
+        let saw = building.last_look.into_iter().flat_map(|last| last.saw);
+        Finished {
+            item: self.id,
+            into: building.merges_into.remove(""),
+            met: criteria.zip(saw).collect(),
+            left_as_it_is: unsettled.left_as_it_is,
+            new_files: building.new_files.named(),
+        }
+    }
+
     /// The plan's tasks become the item's own, each with your rulings under it. Gives back how many there are.
     pub fn save_tasks(&mut self) -> Result<usize, DatabaseError> {
         let planning = self.unsettled.as_mut().and_then(|one| one.planning.take());
@@ -405,6 +463,7 @@ impl Listed for Item {
             criteria: row.get::<_, Json<_>>(5)?.0,
             tasks: List::of(db, id),
             has_tasks: row.get(7)?,
+            is_finished: false,
             order: row.get(6)?,
             unsettled: row.get::<_, Option<Json<_>>>(8)?.map(|json| json.0),
             was: None,
@@ -444,11 +503,12 @@ impl Row for Item {
 
     fn write(&mut self, db: &Transaction) -> Result<(), SaveError> {
         self.check_epic(db)?;
+        let state = if self.is_finished { "closed" } else { "open" };
         self.id = db.query_row(
             "INSERT INTO backlog (id, epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, unsettled, last_looked_at)
-             VALUES (?1, ?2, (SELECT id FROM type WHERE name = ?3), (SELECT id FROM state WHERE name = 'open'), ?4, ?5, ?6, ?7, ?8, date('now', 'localtime'))
+             VALUES (?1, ?2, (SELECT id FROM type WHERE name = ?3), (SELECT id FROM state WHERE name = ?9), ?4, ?5, ?6, ?7, ?8, date('now', 'localtime'))
              ON CONFLICT (id) DO UPDATE SET epic_id = excluded.epic_id, type_id = excluded.type_id,
-               \"order\" = excluded.\"order\", title = excluded.title, description = excluded.description,
+               state_id = excluded.state_id, \"order\" = excluded.\"order\", title = excluded.title, description = excluded.description,
                acceptance_criteria = excluded.acceptance_criteria, unsettled = excluded.unsettled
              RETURNING id",
             (
@@ -460,6 +520,7 @@ impl Row for Item {
                 &self.description,
                 Json(&self.criteria),
                 self.unsettled.as_ref().map(Json),
+                state,
             ),
             |row| row.get(0),
         )?;

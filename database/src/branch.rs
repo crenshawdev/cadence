@@ -614,6 +614,8 @@ impl From<GitError> for NotCounted {
 pub struct ItemBranch {
     pub name: BranchName,
     repositories: Vec<Repository>,
+    /// Where each one goes back to, by its place. Empty until there's a building to say.
+    merges_into: BTreeMap<String, BranchName>,
 }
 
 impl ItemBranch {
@@ -623,16 +625,19 @@ impl ItemBranch {
         name: BranchName,
         building: Option<&Building>,
     ) -> Result<Self, GitError> {
-        let repositories = match building {
+        let (repositories, merges_into) = match building {
             Some(building) => {
                 let places = building.merges_into.keys();
-                places
-                    .map(|place| Repository::placed(folder, place))
-                    .collect()
+                let placed = places.map(|place| Repository::placed(folder, place));
+                (placed.collect(), building.merges_into.clone())
             }
-            None => repositories(folder)?,
+            None => (repositories(folder)?, BTreeMap::new()),
         };
-        Ok(Self { name, repositories })
+        Ok(Self {
+            name,
+            repositories,
+            merges_into,
+        })
     }
 
     /// Make it in all of them or in none, and switch to it. Gives back the branch each one came off.
@@ -738,17 +743,48 @@ impl ItemBranch {
 
     /// Merge in what each repository's branch to go back to has gained. A clash stays open for the builder.
     /// With something uncommitted or a merge open, that waits.
-    pub fn bring_in(&self, merges_into: &BTreeMap<String, BranchName>) -> Outcome<()> {
+    pub fn bring_in(&self) -> Outcome<()> {
         if !uncommitted(&self.repositories)?.is_empty() || self.has_open_merge()? {
             return Ok(());
         }
         for repository in &self.repositories {
-            if let Some(back) = merges_into.get(repository.place()) {
+            if let Some(back) = self.merges_into.get(repository.place()) {
                 let merged = repository.merge(back);
                 merged.map_err(|error| git_refused("merge the epic's branch in", error))?;
             }
         }
         Ok(())
+    }
+
+    /// Merge it back in every repository or in none of them, the ones inside the project first.
+    pub fn merge_back(&self, message: &str) -> Result<(), GitError> {
+        let mut begun = Vec::new();
+        // the project's own is first in the list, so going backwards leaves it for last
+        for repository in self.repositories.iter().rev() {
+            let Some(back) = self.merges_into.get(repository.place()) else {
+                continue;
+            };
+            let mut one = MergeBack {
+                repository,
+                back,
+                was_at: None,
+            };
+            let merged = one.merge(&self.name, message);
+            begun.push(one);
+            if let Err(error) = merged {
+                begun.iter().rev().for_each(|one| one.undo(&self.name));
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete it in every repository, once it's merged.
+    pub fn delete(&self) {
+        for repository in &self.repositories {
+            // on purpose: a branch git won't delete just stays, and nobody needs to hear about it
+            let _ = repository.delete_merged(&self.name);
+        }
     }
 
     /// The files waiting to be settled. None when no merge is open.
@@ -806,6 +842,34 @@ impl ItemBranch {
             files.extend(repository.untracked()?);
         }
         Ok(files)
+    }
+}
+
+/// One repository the item's branch is being merged back in.
+struct MergeBack<'a> {
+    repository: &'a Repository,
+    back: &'a BranchName,
+    /// The commit `back` was on. None when git never got as far as merging.
+    was_at: Option<String>,
+}
+
+impl MergeBack<'_> {
+    fn merge(&mut self, branch: &BranchName, message: &str) -> Result<(), GitError> {
+        self.repository.switch_to(self.back)?;
+        self.was_at = Some(self.repository.head()?);
+        self.repository.merge_as(branch, message)
+    }
+
+    /// Get back onto the item's branch, and `back` to where it was. Whatever git says on the way, you've
+    /// already got the refusal that counts.
+    fn undo(&self, branch: &BranchName) {
+        if self.was_at.is_some() {
+            let _ = self.repository.abort_merge();
+        }
+        let _ = self.repository.switch_to(branch);
+        if let Some(commit) = &self.was_at {
+            let _ = self.repository.move_branch(self.back, commit);
+        }
     }
 }
 
