@@ -25,8 +25,8 @@ lists under `settled` the user has decided to leave as it is.
 A plan holds when someone who has never seen this code can build from it, gets
 every criterion and gets nothing more. Something is wrong when the builder would
 build something else than that, or couldn't tell whether a task is done, and you
-can say how. A name for code that doesn't exist is wrong, because the builder
-reads it as an order. Preferences aren't.
+can say how. A name for code that doesn't exist is wrong unless the plan marks it
+as new, because the builder reads it as an order. Preferences aren't.
 
 A choice is anything the story and the code don't settle. One the plan makes or
 leaves open without listing it among its choices is left out.

@@ -37,9 +37,9 @@ project working, and together they meet every criterion and add nothing.
 Each task is one text that says what has to become true, in which files, with a
 lockfile when a dependency changes, which existing code to use, and how the
 builder can tell it's done. Name existing functions and files only after opening
-them. Don't name ones that don't exist yet, because the builder reads a guessed
-name as an order. The check is something the builder can run or see for itself,
-and none needs a person.
+them. When the work needs a new class, method or file, name it and mark it as
+new, because the builder builds it under that name. The check is something the
+builder can run or see for itself, and none needs a person.
 
 When `write_tests` is false, no task writes a test.
 </tasks>
