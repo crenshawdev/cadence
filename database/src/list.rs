@@ -1,11 +1,16 @@
-//! The backlog as a list: one row on one line, and the rows the window gets.
+//! The backlog as a list: one item on one line, and the rows the window gets.
 
 use serde_json::{Value, json};
 
-use crate::round::rows;
+use crate::{
+    database::number_of,
+    epic::Epic,
+    item::{Item, Stage},
+    project::Project,
+};
 
 /// The text on one line, even when a title has a line break in it.
-pub fn one_line(whole: &str) -> String {
+fn one_line(whole: &str) -> String {
     let mut line = String::new();
     let mut is_broken = false;
     for c in whole.chars() {
@@ -20,30 +25,28 @@ pub fn one_line(whole: &str) -> String {
     line
 }
 
-pub fn item_line(item: &Value) -> String {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+pub fn item_line(epic: &Epic, item: &Item) -> String {
+    let (id, epic_id) = (number_of(item.id), number_of(epic.id));
+    let name = item.item_type.name();
     one_line(&format!(
-        "{}  {}  {}  {} {}",
-        item["id"],
-        text(&item["type"]),
-        text(&item["title"]),
-        item["epic"]["id"],
-        text(&item["epic"]["title"]),
+        "{id}  {name}  {}  {epic_id} {}",
+        item.title, epic.title
     ))
 }
 
-/// Whether plain /cad-next carries on with it. A started spike keeps what it has, but it can't run.
-pub fn is_carried_on(item: &Value) -> bool {
-    item["is_started"] == true && item["type"] != "spike"
-}
-
-/// The open epics with no stories yet. A catch-all's items come one at a time, so it's never one.
-pub fn bare_epics(looked: &Value) -> impl Iterator<Item = &Value> {
-    let is_bare = |epic: &&Value| epic["has_stories"] == false && epic["catch_all"] == false;
-    rows(looked, "epics").iter().filter(is_bare)
-}
-
-/// The window's rows: the items, and the epics that could be broken into stories.
-pub fn window(looked: &Value) -> Value {
-    json!({"items": looked["items"], "epics": bare_epics(looked).collect::<Vec<_>>()})
+/// The rows of the window, as board.tsx reads them.
+pub fn window(project: &Project) -> Value {
+    let row = |(epic, item): (&Epic, &Item)| {
+        json!({
+            "id": item.id,
+            "type": item.item_type,
+            "title": item.title.to_string(),
+            "description": item.description,
+            "epic": {"id": epic.id, "title": epic.title.to_string()},
+            "is_ready": item.stage() == Stage::Ready,
+            "is_started": item.stage() == Stage::Started,
+        })
+    };
+    let rows: Vec<Value> = project.backlog().into_iter().map(row).collect();
+    json!({"items": rows})
 }

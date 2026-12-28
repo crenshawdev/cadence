@@ -5,18 +5,21 @@ use std::rc::Rc;
 use serde_json::json;
 
 use crate::{
-    database::{self, EditEpicError, Looked},
-    edit::{Rewrite, Verdict, Wanted, approval, not_edited, read_edit, read_wanted, verdict},
-    epic::{BranchName, Epic, EpicKind, Initiative, ReviewDate, Title},
+    database::{Save, number_of},
+    edit::{Edit, Flagged, not_edited, read_edit, read_wanted},
+    epic::{Epic, EpicKind},
+    initiative::Initiative,
+    project::Project,
     repository::{Repository, is_released},
     round::{
-        Answers, Asked, Command, Doubts, EDIT_NAMES, Flags, Here, Outcome, Question, Refusal,
-        Round, Text, answered, choices, hash_of, is_number, settle, still_open,
+        Answers, Asked, Command, Doubts, EDIT_NAMES, Flags, Found, Here, Outcome, Question,
+        Refusal, Round, answered, choices, is_number, settle, still_open, which_of,
     },
     setup::{base_branch, set_up},
+    text::{BranchName, ReviewDate, Title},
 };
 
-const EPIC_NAMES: [&str; 8] = [
+pub const EPIC_NAMES: [&str; 8] = [
     "Title",
     "Description",
     "Catch-all",
@@ -36,7 +39,7 @@ pub const COMMAND: Command = Command {
     round,
 };
 
-fn unsaved(typed: &str, _looked: Option<&Looked>) -> &'static str {
+fn unsaved(typed: &str, _project: Option<&Project>) -> &'static str {
     match read_edit(typed) {
         Some((_, line)) => not_edited(line, FLAGS),
         None => "no epic was saved",
@@ -45,7 +48,7 @@ fn unsaved(typed: &str, _looked: Option<&Looked>) -> &'static str {
 
 fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     match read_edit(&asked.typed) {
-        Some((number, line)) => edit_epic(here, &asked, number, line),
+        Some((number, line)) => edit_epic(here, &asked, &asked.project, number, line),
         None => add_epic(here, asked),
     }
 }
@@ -54,50 +57,45 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
 
 /// Every answer so far. A typed line is the title.
 fn add_epic(here: &Here, asked: Asked) -> Outcome<Round> {
-    let setup = set_up(here, &asked.looked.settings, asked.given.as_ref())?;
+    let initiatives = &asked.project.initiatives;
+    let setup = set_up(here, &asked.project.settings, asked.given.as_ref())?;
     let mut answers = Answers::new();
     if !asked.typed.trim().is_empty() {
         answers.insert("Title".into(), asked.typed);
     }
     answers.extend(asked.given.unwrap_or_default());
-    let initiatives = here.initiatives()?;
-    let mut round = Round {
+    let round = Round {
         title: "Add an epic".into(),
-        is_done: false,
         setup,
         ..Round::done()
     };
-    let epic = match read_epic(&answers, &initiatives) {
-        Ok(epic) => epic,
-        Err(open) => {
-            round.questions = open;
-            return Ok(round);
-        }
-    };
-    if !round.setup.questions.is_empty() {
-        return Ok(round);
-    }
-    let added = here.change(|transaction, places| {
-        let project = database::find_or_make_project(transaction, places)?;
-        database::add_epic(transaction, project, epic)
-    });
-    let epic = added.map_err(Refusal::from)?;
-    round.is_done = true;
-    round.saved = epic_saved(&epic, &initiatives);
-    round.told.insert("epic".into(), json!(epic.id));
-    Ok(round)
+    let described = read_epic(&answers, &Doubts::new(), initiatives);
+    round.ask_or_save(described, |epic, round| {
+        let epic = here.change(|project, db| -> Outcome<_> {
+            let at = project.add_epic(epic);
+            project.save(db)?;
+            Ok(project.epics.remove(at))
+        })?;
+        round.saved = epic_saved(&epic, initiatives);
+        round.told.insert("epic".into(), json!(epic.id));
+        Ok(())
+    })
 }
 
 const HAVE_ONE: &str = "One you already have";
 const NEW_ONE: &str = "A new one";
 
 /// The epic these answers describe, or the questions that are still open.
-fn read_epic(answers: &Answers, initiatives: &[Initiative]) -> Result<Epic, Vec<Question>> {
+pub fn read_epic(
+    answers: &Answers,
+    doubts: &Doubts,
+    initiatives: &[Initiative],
+) -> Result<Epic, Vec<Question>> {
     let is_catch_all = answered(answers, "Catch-all") == "Yes";
     let open = still_open(
         epic_questions(answers, initiatives, is_catch_all),
         answers,
-        &Doubts::new(),
+        doubts,
     );
     let read = || {
         let kind = if is_catch_all {
@@ -106,14 +104,12 @@ fn read_epic(answers: &Answers, initiatives: &[Initiative]) -> Result<Epic, Vec<
         } else {
             EpicKind::Finishes(None)
         };
-        Ok(Epic {
-            id: None,
-            title: Title::new(answered(answers, "Title")).ok_or(Unanswered)?,
-            description: answered(answers, "Description").to_owned(),
+        Ok(Epic::new(
+            Title::new(answered(answers, "Title")).ok_or(Unanswered)?,
+            answered(answers, "Description").to_owned(),
             kind,
-            initiative: read_initiative(answers, initiatives)?,
-            branch: None,
-        })
+            read_initiative(answers, initiatives)?,
+        ))
     };
     match read() {
         Ok(epic) if open.is_empty() => Ok(epic),
@@ -134,11 +130,10 @@ fn read_initiative(
             let picked = numbered(initiatives, answered(answers, "Which one"));
             Ok(Some(picked.ok_or(Unanswered)?.clone()))
         }
-        NEW_ONE => Ok(Some(Initiative {
-            id: None,
-            title: Title::new(answered(answers, "New title")).ok_or(Unanswered)?,
-            description: answered(answers, "New purpose").to_owned(),
-        })),
+        NEW_ONE => Ok(Some(Initiative::new(
+            Title::new(answered(answers, "New title")).ok_or(Unanswered)?,
+            answered(answers, "New purpose").to_owned(),
+        ))),
         _ => Ok(None),
     }
 }
@@ -148,7 +143,7 @@ fn numbered<'a>(initiatives: &'a [Initiative], number: &str) -> Option<&'a Initi
     initiatives.iter().find(|one| is_number_of(one.id, number))
 }
 
-fn is_number_of(id: Option<impl ToString>, number: &str) -> bool {
+pub fn is_number_of(id: Option<impl ToString>, number: &str) -> bool {
     id.is_some_and(|id| id.to_string() == number)
 }
 
@@ -216,31 +211,16 @@ fn date_question() -> Question {
 }
 
 fn which_initiative(initiatives: &[Initiative]) -> Question {
-    // the bullet keeps Markdown from renumbering them
-    let listed: Vec<String> = initiatives
+    let open = initiatives
         .iter()
-        .filter_map(|one| Some(format!("- {}: {}", one.id?, one.title)))
-        .collect();
-    let initiatives = initiatives.to_vec();
-    let why_not = move |answer: &str| {
-        let is_open = numbered(&initiatives, answer).is_some();
-        (!is_open).then(|| {
-            format!("\"{answer}\" isn't the number of an open initiative of this project.")
-        })
-    };
-    Question {
-        required: true,
-        reasons: Some(listed.join("\n")),
-        why_not: Some(Rc::new(why_not)),
-        ..Question::new("Which one", "Which initiative? Type its number.")
-    }
+        .filter_map(|one| Some((one.id?, &one.title)));
+    which_of("Which one", "initiative", open)
 }
 
 /// What to say about an epic that was just added. The known initiatives are the ones from before.
-fn epic_saved(epic: &Epic, known: &[Initiative]) -> Vec<String> {
-    let number = epic.id.map(|id| format!(" {id}")).unwrap_or_default();
+pub fn epic_saved(epic: &Epic, known: &[Initiative]) -> Vec<String> {
     let mut lines = vec![
-        format!("Saved epic{number}: {}", epic.title),
+        format!("Saved epic {}: {}", number_of(epic.id), epic.title),
         format!("Saved Description: {}", or_empty(&epic.description)),
         catch_all_saved(&epic.kind),
     ];
@@ -257,21 +237,18 @@ fn catch_all_saved(kind: &EpicKind) -> String {
 }
 
 fn initiative_saved(initiative: Option<&Initiative>, known: &[Initiative]) -> Vec<String> {
-    let Some(Initiative {
-        id,
-        title,
-        description,
-    }) = initiative
-    else {
+    let Some(initiative) = initiative else {
         return vec!["Saved Initiative: None".to_owned()];
     };
-    let number = id.map(|id| format!("{id}, ")).unwrap_or_default();
-    if known.iter().any(|one| one.id == *id) {
-        return vec![format!("Saved Initiative: {number}{title}")];
+    let number = number_of(initiative.id);
+    let line = format!("Saved Initiative: {number}, {}", initiative.title);
+    if known.iter().any(|one| one.id == initiative.id) {
+        return vec![line];
     }
+    let purpose = or_empty(&initiative.description);
     vec![
-        format!("Saved Initiative: {number}{title} (new)"),
-        format!("Saved New purpose: {}", or_empty(description)),
+        format!("{line} (new)"),
+        format!("Saved New purpose: {purpose}"),
     ]
 }
 
@@ -309,140 +286,59 @@ fn looks_like_a_date(word: &str) -> bool {
 const INITIATIVE_NAMES: [&str; 4] = ["Initiative", "Which one", "New title", "New purpose"];
 
 /// Change one open epic: its flags at once, and its text once the user said yes to it.
-fn edit_epic(here: &Here, asked: &Asked, number: &str, line: &str) -> Outcome<Round> {
-    let epics = here.epics()?;
-    let seen = epics.iter().find(|epic| is_number_of(epic.id, number));
-    let not_open = || Refusal::not_open(number, "epic");
+fn edit_epic(
+    here: &Here,
+    asked: &Asked,
+    project: &Project,
+    number: &str,
+    line: &str,
+) -> Outcome<Round> {
+    let mut epics = project.epics.iter();
+    let seen = epics.find(|epic| is_number_of(epic.id, number));
+    let seen = seen.ok_or_else(|| Refusal::not_open(number, "epic"))?;
     let edit = Edit {
         here,
         asked,
-        number,
-        seen: seen.ok_or_else(not_open)?,
+        title: format!("Edit epic {number}"),
+        seen,
         wanted: read_wanted(line, FLAGS),
     };
-    let edited = match &asked.text {
-        Some(text) => edit.save_text(with_text(edit.seen, text)?),
-        None => {
-            let initiatives = here.initiatives()?;
-            edit.save_flags(edit.read_flagged(&initiatives)?, &initiatives)
-        }
+    let flags = EpicFlags {
+        here,
+        project,
+        given: asked.given.as_ref(),
+        seen,
+        flags: &edit.wanted.flags,
     };
+    let edited = edit.make(
+        || flags.read(),
+        |saved| flags_saved(seen, saved, &project.initiatives),
+    )?;
     match edited {
-        Ok(round) => Ok(round),
+        Some(round) => Ok(round),
         // somebody got there first, so start over with what they made of it
-        Err(EditEpicError::EpicChanged) => edit_epic(here, asked, number, line),
-        Err(EditEpicError::EpicNotOpen) => Err(not_open()),
-        Err(EditEpicError::InitiativeNotOpen(id)) => Err(Refusal::not_open(id, "initiative")),
-        Err(EditEpicError::Database(error)) => Err(error.into()),
+        None => edit_epic(here, asked, &here.look()?, number, line),
     }
 }
 
-/// The epic with the text Claude wrote, once that can be used.
-fn with_text(epic: &Epic, text: &Text) -> Result<Epic, Refusal> {
-    let refuse = |detail| {
-        let hint = "correct the new text, then try again";
-        Refusal::new("bad-answers", detail, hint)
-    };
-    let mut epic = epic.clone();
-    if let Some(title) = &text.title {
-        epic.title = Title::new(title)
-            .filter(|_| !title.contains(['\r', '\n']))
-            .ok_or_else(|| refuse("title can't have an empty text or a line break"))?;
-    }
-    if let Some(description) = &text.description {
-        epic.description.clone_from(description);
-    }
-    if text.acceptance_criteria.is_some() {
-        let detail = "\"acceptance_criteria\" isn't one of title, description";
-        return Err(refuse(detail));
-    }
-    Ok(epic)
-}
-
-/// One edit of one open epic.
-struct Edit<'a> {
+/// The flags of an edit, and the epic they change.
+struct EpicFlags<'a> {
     here: &'a Here<'a>,
-    asked: &'a Asked,
-    /// The epic's number as it was typed.
-    number: &'a str,
+    /// The project as the user saw it.
+    project: &'a Project,
+    given: Option<&'a Answers>,
     /// The epic as the user saw it.
     seen: &'a Epic,
-    wanted: Wanted<'a>,
+    flags: &'a Found<'a>,
 }
 
-impl Edit<'_> {
-    fn save(&self, changed: Epic) -> Result<Epic, EditEpicError> {
-        self.here.change(|transaction, places| {
-            let (project, _) =
-                database::find_project(transaction, places)?.ok_or(EditEpicError::EpicNotOpen)?;
-            database::edit_epic(transaction, project, self.seen, changed)
-        })
-    }
-
-    fn name(&self) -> String {
-        format!("epic {}, \"{}\"", self.number, self.seen.title)
-    }
-
-    fn done(&self) -> Round {
-        Round {
-            title: format!("Edit epic {}", self.number),
-            needs_claude: self.wanted.needs_text,
-            ..Round::done()
-        }
-    }
-
-    /// Has Claude write the text these words ask for.
-    fn hand_to_claude(&self, round: &mut Round, words: &str) {
-        let now =
-            json!({"title": self.seen.title.to_string(), "description": self.seen.description});
-        let write = json!({"words": words, "now": now});
-        round.told.insert("write".into(), write);
-        round.is_done = false;
-    }
-
-    fn save_flags(
-        &self,
-        Flagged { epic, questions }: Flagged,
-        initiatives: &[Initiative],
-    ) -> Result<Round, EditEpicError> {
-        let needs_text = self.wanted.needs_text;
-        let mut round = self.done();
-        // a panel is open already, so a line that isn't finished by itself saves nothing
-        let is_held = self.asked.is_busy && (!questions.is_empty() || needs_text);
-        if epic != *self.seen && !is_held {
-            let saved = self.save(epic)?;
-            round.saved = vec![format!("Changed {}", self.name())];
-            round
-                .saved
-                .extend(flags_saved(self.seen, &saved, initiatives));
-        }
-        round.questions = questions;
-        let given = self.asked.given.as_ref();
-        let words = given
-            .and_then(|given| given.get("Change"))
-            .map_or(self.wanted.words, String::as_str);
-        if round.questions.is_empty() && needs_text && words.is_empty() {
-            round.questions.push(Question {
-                required: true,
-                ..Question::new("Change", "What should change? Say it in your own words.")
-            });
-        }
-        if !round.questions.is_empty() {
-            round.is_done = false;
-        } else if needs_text {
-            self.hand_to_claude(&mut round, words);
-        } else if round.saved.is_empty() {
-            let name = self.name();
-            round.saved = vec![format!("Nothing to change: {name}, is already like that")];
-        }
-        Ok(round)
-    }
-
+impl EpicFlags<'_> {
     /// The epic as its flags and the answers to them want it, as far as they can be used.
-    fn read_flagged(&self, initiatives: &[Initiative]) -> Result<Flagged, Refusal> {
-        let has = |flag: &str| self.wanted.flags.contains_key(flag);
+    fn read(&self) -> Outcome<Flagged<Epic>> {
+        let initiatives = &self.project.initiatives;
+        let has = |flag: &str| self.flags.contains_key(flag);
         let (mut answers, mut doubts) = self.flag_answers(initiatives);
-        answers.extend(self.asked.given.clone().unwrap_or_default());
+        answers.extend(self.given.cloned().unwrap_or_default());
 
         let is_catch_all = match answers.get("Catch-all").map(String::as_str) {
             Some("Yes") if has("--catch-all") => true,
@@ -498,7 +394,10 @@ impl Edit<'_> {
         if has("--branch") && is_ready(&["Branch"]) {
             epic.branch = BranchName::new(answered(&answers, "Branch"));
         }
-        Ok(Flagged { epic, questions })
+        Ok(Flagged {
+            changed: epic,
+            questions,
+        })
     }
 
     /// Git looks at the answer here already, because a question's own check has no way to say that git failed.
@@ -519,7 +418,7 @@ impl Edit<'_> {
 
     /// Why a branch can't be the epic's: it has to exist, and it can't be main.
     fn why_not_branch(&self, branch: &BranchName) -> Result<Option<String>, Refusal> {
-        let folder = self.here.project_folder(&self.asked.looked);
+        let folder = self.here.project_folder(self.project);
         let repository = Repository::at(&folder)?;
         let main = match (base_branch(self.here.outside, &folder)?, &repository) {
             (Some(main), _) => Some(main),
@@ -539,14 +438,14 @@ impl Edit<'_> {
     }
 
     fn is_flagged_none(&self, flag: &str) -> bool {
-        let values = self.wanted.flags.get(flag);
+        let values = self.flags.get(flag);
         values
             .is_some_and(|values| !values.is_empty() && values.iter().all(|value| *value == "none"))
     }
 
     /// The answers the flags give, and why one gives none.
     fn flag_answers(&self, initiatives: &[Initiative]) -> (Answers, Doubts) {
-        let flag = |name: &str| self.wanted.flags.get(name).cloned().unwrap_or_default();
+        let flag = |name: &str| self.flags.get(name).cloned().unwrap_or_default();
         let (said, mut doubts) = settle(&[
             ("Initiative", flag("--initiative")),
             ("Catch-all", flag("--catch-all")),
@@ -578,69 +477,12 @@ impl Edit<'_> {
         }
         if let Some(branch) = said.get("Branch") {
             answers.insert("Branch".into(), branch.clone());
-        } else if self.wanted.flags.contains_key("--branch") {
+        } else if self.flags.contains_key("--branch") {
             let why = "--branch came without a name.";
             doubts.entry("Branch").or_insert_with(|| why.into());
         }
         (answers, doubts)
     }
-
-    /// The flags were saved before Claude wrote anything, so this is only about the text.
-    fn save_text(&self, changed: Epic) -> Result<Round, EditEpicError> {
-        let mut round = self.done();
-        let name = self.name();
-        let (old_title, new_title) = (self.seen.title.to_string(), changed.title.to_string());
-        let mut rewrites = vec![
-            Rewrite {
-                name: "Title",
-                old: &old_title,
-                new: &new_title,
-            },
-            Rewrite {
-                name: "Description",
-                old: &self.seen.description,
-                new: &changed.description,
-            },
-        ];
-        rewrites.retain(|text| text.old != text.new);
-        if rewrites.is_empty() {
-            round.saved = vec![format!("Nothing to change: {name}, already has this text")];
-            return Ok(round);
-        }
-        // an answer only counts for the two versions it was given for
-        let hash = hash_of(&json!(["epic", self.number, rewrites]));
-        let given = self.asked.given.as_ref();
-        let answer = given
-            .and_then(|given| given.get("Save this"))
-            .filter(|_| self.asked.hash == hash);
-        let Some(answer) = answer else {
-            round.questions = vec![approval(&rewrites)];
-            round.is_done = false;
-            round.told.insert("hash".into(), hash.into());
-            return Ok(round);
-        };
-        match verdict(answer) {
-            Verdict::Yes => {
-                let saved = rewrites.iter().map(|text| format!("Saved {}", text.name));
-                round.saved = [format!("Changed {name}")]
-                    .into_iter()
-                    .chain(saved)
-                    .collect();
-                self.save(changed)?;
-            }
-            Verdict::No => {
-                round.saved = vec![format!("The text of {name}, stays as it was")];
-            }
-            Verdict::Words(words) => self.hand_to_claude(&mut round, words),
-        }
-        Ok(round)
-    }
-}
-
-/// What the flags make of an epic, and what they still have to ask.
-struct Flagged {
-    epic: Epic,
-    questions: Vec<Question>,
 }
 
 /// What an edit does with the review date.

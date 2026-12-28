@@ -1,15 +1,70 @@
+//! The database: reading it, changing it whole or not at all, and what an object needs to save itself.
+
 use std::{
     error::Error,
     fmt, fs,
     path::{Path, PathBuf},
 };
 
-use crate::{
-    epic::{Epic, EpicId, EpicKind, Initiative, InitiativeId, ProjectId},
-    project::Places,
-    settings::Settings,
+use rusqlite::{
+    Connection, ToSql, Transaction, TransactionBehavior,
+    types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde::{Serialize, de::DeserializeOwned};
+
+/// The number of a row. Every table has a type of its own for it, so one can't stand in for another.
+macro_rules! id {
+    ($name:ident) => {
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize)]
+        pub struct $name(i64);
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+
+        impl ToSql for $name {
+            fn to_sql(&self, to: Assign) -> rusqlite::Result<()> {
+                self.0.to_sql(to)
+            }
+        }
+
+        impl FromSql for $name {
+            fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+                i64::column_result(value).map(Self)
+            }
+        }
+    };
+}
+
+id!(ProjectId);
+id!(InitiativeId);
+id!(EpicId);
+id!(ItemId);
+
+/// The number of something saved, as it's shown.
+pub fn number_of(id: Option<impl ToString>) -> String {
+    id.map(|id| id.to_string()).unwrap_or_default()
+}
+
+/// Something that's kept as JSON in one column.
+pub struct Json<T>(pub T);
+
+impl<T: Serialize> ToSql for Json<T> {
+    fn to_sql(&self, to: Assign) -> rusqlite::Result<()> {
+        serde_json::to_string(&self.0)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?
+            .to_sql(to)
+    }
+}
+
+impl<T: DeserializeOwned> FromSql for Json<T> {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let read = serde_json::from_str(value.as_str()?);
+        read.map(Self).map_err(FromSqlError::other)
+    }
+}
 
 /// Why the database couldn't do it.
 #[derive(Debug)]
@@ -42,44 +97,111 @@ impl From<rusqlite::Error> for DatabaseError {
     }
 }
 
-/// What there is to see of a project before anything is asked.
-#[derive(Default)]
-pub struct Looked {
-    /// How many folders up it was found. None is a project that's new.
-    pub found_at: Option<usize>,
-    pub settings: Settings,
+/// Something that saves itself, and everything in it.
+pub trait Save {
+    fn save(&mut self, db: &Transaction) -> Result<(), SaveError>;
 }
 
-/// Looking saves nothing, so it doesn't make the database either.
-pub fn look(folder: &Path, places: &Places) -> Result<Looked, DatabaseError> {
-    if !has_database(folder) {
-        return Ok(Looked::default());
+/// A list saves each one in it.
+impl<T: Save> Save for Vec<T> {
+    fn save(&mut self, db: &Transaction) -> Result<(), SaveError> {
+        self.iter_mut().try_for_each(|one| one.save(db))
     }
-    let database = open(folder)?;
-    let Some((project, up)) = find_project(&database, places)? else {
-        return Ok(Looked::default());
-    };
-    Ok(Looked {
-        found_at: Some(up),
-        settings: settings_of(&database, project)?,
-    })
 }
 
-fn has_database(folder: &Path) -> bool {
-    folder.join("cadence.db").exists()
+/// Why something couldn't be saved. Not open can also mean that it's another project's.
+#[derive(Debug)]
+pub enum SaveError {
+    InitiativeNotOpen(InitiativeId),
+    EpicNotOpen(EpicId),
+    ItemNotOpen(ItemId),
+    /// Somebody else changed it after it was read.
+    Changed,
+    Database(DatabaseError),
+}
+
+impl From<DatabaseError> for SaveError {
+    fn from(cause: DatabaseError) -> Self {
+        Self::Database(cause)
+    }
+}
+
+impl From<rusqlite::Error> for SaveError {
+    fn from(cause: rusqlite::Error) -> Self {
+        Self::Database(cause.into())
+    }
+}
+
+/// An object with a row of its own, which remembers how it was when it was read.
+pub trait Row: Clone + PartialEq {
+    type Id;
+
+    fn id(&self) -> Option<Self::Id>;
+
+    /// As it was when it was read. None for a new one.
+    fn was(&mut self) -> &mut Option<Box<Self>>;
+
+    /// Only what its row holds: not what it was, and not what's in it.
+    fn row(&self) -> Self;
+
+    fn read_again(db: &Connection, id: Self::Id) -> Result<Self, SaveError>;
+
+    /// Add it without a number, and update it with one.
+    fn write(&mut self, db: &Transaction) -> Result<(), SaveError>;
+
+    fn remembered(mut self) -> Self {
+        *self.was() = Some(Box::new(self.row()));
+        self
+    }
+
+    /// Write it when it's new or changed, unless somebody else changed it too.
+    fn save_row(&mut self, db: &Transaction) -> Result<(), SaveError> {
+        let now = self.row();
+        if let (Some(id), Some(was)) = (self.id(), self.was()) {
+            if now == **was {
+                return Ok(());
+            }
+            if Self::read_again(db, id)?.row() != **was {
+                return Err(SaveError::Changed);
+            }
+        }
+        self.write(db)?;
+        *self.was() = Some(Box::new(self.row()));
+        Ok(())
+    }
+}
+
+/// Whether the row with this number is open, in a table where rows have a state.
+pub fn is_open(db: &Connection, table: &str, id: impl ToSql) -> rusqlite::Result<bool> {
+    let query = format!(
+        "SELECT EXISTS (SELECT 1 FROM {table} t JOIN state s ON s.id = t.state_id
+         WHERE t.id = ?1 AND s.name = 'open')"
+    );
+    db.query_row(&query, [id], |row| row.get(0))
+}
+
+/// Read something. None when there's no database yet, because looking doesn't make one.
+pub fn read<T>(
+    folder: &Path,
+    look: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> Result<Option<T>, DatabaseError> {
+    if !folder.join("cadence.db").exists() {
+        return Ok(None);
+    }
+    Ok(Some(look(&open(folder)?)?))
 }
 
 /// Make one change whole or not at all. It locks before it looks, so what it reads is still true when it writes.
-pub fn changed<T, E: From<DatabaseError>>(
+pub fn change<T, E: From<SaveError>>(
     folder: &Path,
     make: impl FnOnce(&Transaction) -> Result<T, E>,
 ) -> Result<T, E> {
-    let mut database = open(folder)?;
+    let mut database = open(folder).map_err(SaveError::from)?;
     let transaction = database
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(DatabaseError::from)?;
+        .map_err(SaveError::from)?;
     let made = make(&transaction)?;
-    transaction.commit().map_err(DatabaseError::from)?;
+    transaction.commit().map_err(SaveError::from)?;
     Ok(made)
 }
 
@@ -100,300 +222,4 @@ fn make_database(folder: &Path) -> Result<Connection, Box<dyn Error>> {
     }
     transaction.commit()?;
     Ok(database)
-}
-
-/// The project at the first of these places that has one, and how many folders up that is.
-pub fn find_project(
-    database: &Connection,
-    places: &Places,
-) -> rusqlite::Result<Option<(ProjectId, usize)>> {
-    for (up, place) in places.from_here_up.iter().enumerate() {
-        let found = database
-            .query_row(
-                "SELECT id FROM project WHERE repository = ?1 OR folder = ?2
-                 ORDER BY repository IS ?1 DESC LIMIT 1",
-                (&place.repository, &place.folder),
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(id) = found {
-            return Ok(Some((id, up)));
-        }
-    }
-    Ok(None)
-}
-
-pub fn find_or_make_project(
-    transaction: &Transaction,
-    places: &Places,
-) -> Result<ProjectId, DatabaseError> {
-    if let Some((id, up)) = find_project(transaction, places)? {
-        transaction.execute(
-            "UPDATE project SET repository = ?2 WHERE id = ?1 AND repository IS NULL",
-            (id, &places.from_here_up[up].repository),
-        )?;
-        return Ok(id);
-    }
-    transaction.execute(
-        "INSERT INTO project (repository, folder) VALUES (?1, ?2)",
-        (&places.new.repository, &places.new.folder),
-    )?;
-    Ok(ProjectId::added(transaction))
-}
-
-fn settings_of(database: &Connection, project: ProjectId) -> rusqlite::Result<Settings> {
-    let query = "SELECT settings FROM project WHERE id = ?1";
-    database.query_row(query, [project], |row| row.get(0))
-}
-
-/// Save what was answered. The rest stays as it is now, and all of it comes back.
-pub fn save_settings(
-    transaction: &Transaction,
-    project: ProjectId,
-    answered: Settings,
-) -> Result<Settings, DatabaseError> {
-    let settings = answered.over(settings_of(transaction, project)?);
-    transaction.execute(
-        "UPDATE project SET settings = ?2 WHERE id = ?1",
-        (project, &settings),
-    )?;
-    Ok(settings)
-}
-
-/// The project's open initiatives.
-pub fn initiatives(folder: &Path, places: &Places) -> Result<Vec<Initiative>, DatabaseError> {
-    of_project(folder, places, open_initiatives)
-}
-
-/// The project's open epics.
-pub fn epics(folder: &Path, places: &Places) -> Result<Vec<Epic>, DatabaseError> {
-    of_project(folder, places, open_epics)
-}
-
-/// What a project has. One that was never saved has nothing.
-fn of_project<T>(
-    folder: &Path,
-    places: &Places,
-    read: fn(&Connection, ProjectId) -> rusqlite::Result<Vec<T>>,
-) -> Result<Vec<T>, DatabaseError> {
-    if !has_database(folder) {
-        return Ok(Vec::new());
-    }
-    let database = open(folder)?;
-    match find_project(&database, places)? {
-        Some((project, _)) => Ok(read(&database, project)?),
-        None => Ok(Vec::new()),
-    }
-}
-
-fn open_initiatives(
-    database: &Connection,
-    project: ProjectId,
-) -> rusqlite::Result<Vec<Initiative>> {
-    let mut query = database.prepare(
-        "SELECT i.id, i.title, i.description FROM initiative i JOIN state s ON s.id = i.state_id
-         WHERE i.project_id = ?1 AND s.name = 'open' ORDER BY i.id",
-    )?;
-    let initiatives = query.query_map([project], |row| {
-        Ok(Initiative {
-            id: row.get(0)?,
-            title: row.get(1)?,
-            description: row.get(2)?,
-        })
-    })?;
-    initiatives.collect()
-}
-
-fn open_epics(database: &Connection, project: ProjectId) -> rusqlite::Result<Vec<Epic>> {
-    let mut query = database.prepare(
-        "SELECT e.id, e.title, e.description, e.catch_all, e.review_date, e.branch,
-           i.id AS initiative, i.title AS initiative_title, i.description AS initiative_description
-         FROM epic e JOIN state s ON s.id = e.state_id LEFT JOIN initiative i ON i.id = e.initiative_id
-         WHERE e.project_id = ?1 AND s.name = 'open' ORDER BY e.id",
-    )?;
-    let epics = query.query_map([project], |row| {
-        let kind = if row.get("catch_all")? {
-            EpicKind::CatchAll(row.get("review_date")?)
-        } else {
-            EpicKind::Finishes(row.get("review_date")?)
-        };
-        let initiative = match row.get("initiative")? {
-            Some(id) => Some(Initiative {
-                id: Some(id),
-                title: row.get("initiative_title")?,
-                description: row.get("initiative_description")?,
-            }),
-            None => None,
-        };
-        Ok(Epic {
-            id: row.get("id")?,
-            title: row.get("title")?,
-            description: row.get("description")?,
-            kind,
-            initiative,
-            branch: row.get("branch")?,
-        })
-    })?;
-    epics.collect()
-}
-
-/// Why an initiative couldn't be saved.
-#[derive(Debug)]
-pub enum SaveInitiativeError {
-    /// It isn't open, or isn't this project's.
-    NotOpen(InitiativeId),
-    Database(DatabaseError),
-}
-
-/// Why an epic couldn't be added.
-#[derive(Debug)]
-pub enum AddEpicError {
-    /// The initiative it was going in isn't open, or isn't this project's.
-    InitiativeNotOpen(InitiativeId),
-    Database(DatabaseError),
-}
-
-/// Why an epic couldn't be changed.
-#[derive(Debug)]
-pub enum EditEpicError {
-    /// It isn't open, or isn't this project's.
-    EpicNotOpen,
-    /// Somebody changed it after the user saw it.
-    EpicChanged,
-    /// The initiative it was going to isn't open, or isn't this project's.
-    InitiativeNotOpen(InitiativeId),
-    Database(DatabaseError),
-}
-
-/// The database can fail anywhere, so every error here can be made from one of its own.
-macro_rules! from_database {
-    ($($name:ident),*) => {
-        $(
-            impl From<DatabaseError> for $name {
-                fn from(cause: DatabaseError) -> Self {
-                    Self::Database(cause)
-                }
-            }
-
-            impl From<rusqlite::Error> for $name {
-                fn from(cause: rusqlite::Error) -> Self {
-                    Self::Database(cause.into())
-                }
-            }
-        )*
-    };
-}
-
-from_database!(SaveInitiativeError, AddEpicError, EditEpicError);
-
-/// Both ways of saving an epic save its initiative too.
-macro_rules! from_initiative {
-    ($($name:ident),*) => {
-        $(
-            impl From<SaveInitiativeError> for $name {
-                fn from(error: SaveInitiativeError) -> Self {
-                    match error {
-                        SaveInitiativeError::NotOpen(id) => Self::InitiativeNotOpen(id),
-                        SaveInitiativeError::Database(cause) => Self::Database(cause),
-                    }
-                }
-            }
-        )*
-    };
-}
-
-from_initiative!(AddEpicError, EditEpicError);
-
-/// Save a new epic, along with its initiative when that's new too. Both come back with their numbers.
-pub fn add_epic(
-    transaction: &Transaction,
-    project: ProjectId,
-    epic: Epic,
-) -> Result<Epic, AddEpicError> {
-    let initiative = match epic.initiative {
-        Some(initiative) => Some(save_initiative(transaction, project, initiative)?),
-        None => None,
-    };
-    transaction.execute(
-        "INSERT INTO epic (project_id, initiative_id, state_id, title, description, catch_all, review_date, branch, last_looked_at)
-         VALUES (?1, ?2, (SELECT id FROM state WHERE name = 'open'), ?3, ?4, ?5, ?6, ?7, date('now', 'localtime'))",
-        (
-            project,
-            initiative.as_ref().and_then(|initiative| initiative.id),
-            &epic.title,
-            &epic.description,
-            epic.kind.is_catch_all(),
-            epic.kind.review_date(),
-            &epic.branch,
-        ),
-    )?;
-    Ok(Epic {
-        id: Some(EpicId::added(transaction)),
-        initiative,
-        ..epic
-    })
-}
-
-/// Save an open epic as it should be now, unless it isn't what the user saw anymore.
-pub fn edit_epic(
-    transaction: &Transaction,
-    project: ProjectId,
-    seen: &Epic,
-    changed: Epic,
-) -> Result<Epic, EditEpicError> {
-    let now = open_epics(transaction, project)?
-        .into_iter()
-        .find(|epic| epic.id == seen.id)
-        .ok_or(EditEpicError::EpicNotOpen)?;
-    if now != *seen {
-        return Err(EditEpicError::EpicChanged);
-    }
-    let initiative = match changed.initiative {
-        Some(other) if now.initiative.as_ref() != Some(&other) => {
-            Some(save_initiative(transaction, project, other)?)
-        }
-        same => same,
-    };
-    transaction.execute(
-        "UPDATE epic SET initiative_id = ?2, title = ?3, description = ?4, catch_all = ?5, review_date = ?6, branch = ?7
-         WHERE id = ?1",
-        (
-            seen.id,
-            initiative.as_ref().and_then(|initiative| initiative.id),
-            &changed.title,
-            &changed.description,
-            changed.kind.is_catch_all(),
-            changed.kind.review_date(),
-            &changed.branch,
-        ),
-    )?;
-    Ok(Epic {
-        initiative,
-        ..changed
-    })
-}
-
-/// One with a number is saved already, and has to be open. One without gets added.
-fn save_initiative(
-    transaction: &Transaction,
-    project: ProjectId,
-    initiative: Initiative,
-) -> Result<Initiative, SaveInitiativeError> {
-    if let Some(id) = initiative.id {
-        let open = open_initiatives(transaction, project)?;
-        return if open.iter().any(|one| one.id == Some(id)) {
-            Ok(initiative)
-        } else {
-            Err(SaveInitiativeError::NotOpen(id))
-        };
-    }
-    transaction.execute(
-        "INSERT INTO initiative (project_id, state_id, title, description)
-         VALUES (?1, (SELECT id FROM state WHERE name = 'open'), ?2, ?3)",
-        (project, &initiative.title, &initiative.description),
-    )?;
-    Ok(Initiative {
-        id: Some(InitiativeId::added(transaction)),
-        ..initiative
-    })
 }

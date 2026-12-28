@@ -2,10 +2,6 @@
 
 use std::fmt;
 
-use rusqlite::{
-    Error, ToSql,
-    types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
-};
 use serde::{Deserialize, Serialize};
 
 /// None is a question that hasn't been answered yet.
@@ -25,20 +21,6 @@ impl Settings {
             host: self.host.or(was.host),
             writes_tests: self.writes_tests.or(was.writes_tests),
         }
-    }
-}
-
-impl ToSql for Settings {
-    fn to_sql(&self, to: Assign) -> rusqlite::Result<()> {
-        serde_json::to_string(self)
-            .map_err(|error| Error::ToSqlConversionFailure(error.into()))?
-            .to_sql(to)
-    }
-}
-
-impl FromSql for Settings {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        serde_json::from_str(value.as_str()?).map_err(FromSqlError::other)
     }
 }
 
@@ -84,6 +66,8 @@ macro_rules! named {
         }
     };
 }
+
+pub(crate) use named;
 
 named!(
     /// The outside models that can review, in the order review-provider.mjs lists them.

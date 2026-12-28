@@ -9,8 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    database::{self, DatabaseError},
-    epic::BranchName,
+    database::{Save, SaveError},
     program::within,
     project,
     repository::{Repository, Who, WhoPart},
@@ -21,6 +20,7 @@ use crate::{
     settings::{
         ALONE, CodeHost, Model, ModelId, OutsideReviewer, Reviewer, Settings, Tier, is_word,
     },
+    text::BranchName,
 };
 
 const HOSTS: [&str; 4] = ["GitHub", "GitLab", "Forgejo", "None"];
@@ -314,7 +314,7 @@ fn save(
     saving: &mut Saving,
     answers: &Answers,
     address: &str,
-) -> Result<Settings, DatabaseError> {
+) -> Result<Settings, SaveError> {
     for name in SETUP_NAMES {
         let Some(answer) = answers.get(name) else {
             continue;
@@ -343,9 +343,10 @@ fn save(
         saving.keep("Code host", label, named);
     }
     let answered = mem::take(&mut saving.answered);
-    here.change(|transaction, places| {
-        let project = database::find_or_make_project(transaction, places)?;
-        database::save_settings(transaction, project, answered)
+    here.change(|project, db| {
+        project.settings = answered.over(project.settings.clone());
+        project.save(db)?;
+        Ok(project.settings.clone())
     })
 }
 

@@ -1,19 +1,22 @@
 //! What belongs to /cad-backlog.
 
-use serde_json::{Map, Value, json};
+use serde_json::json;
 
 use crate::{
-    branch, database,
-    edit::{Change, ITEM_TEXTS, Kind, edit, is_about_text, not_edited, read_edit},
+    agile::{EPIC_NAMES, epic_saved, is_number_of, read_epic},
+    database::{ItemId, Save, number_of},
+    edit::{Edit, Flagged, not_edited, read_edit, read_wanted},
+    epic::Epic,
+    item::{Item, ItemType, Stage},
     list::{item_line, window},
+    project::{MoveError, Project},
     round::{
-        Answers, Asked, Command, Doubts, EDIT_NAMES, EPIC_NAMES, Flags, Found, Here, Outcome,
-        Question, Refusal, Round, SETUP_NAMES, Setup, answered, as_number, choices, epic_lines,
-        epic_of, epic_questions, is_number, number, open_one, read_flags, rows, settle, still_open,
-        which_of, with_number,
+        Answers, Asked, Command, Doubts, EDIT_NAMES, FIX_IT, Flags, Found, Here, Outcome, Question,
+        Refusal, Round, SETUP_NAMES, Setup, answered, choices, is_number, number, read_flags,
+        settle, still_open, which_of,
     },
-    run,
     setup::set_up,
+    text::Title,
 };
 
 pub const COMMAND: Command = Command {
@@ -24,314 +27,6 @@ pub const COMMAND: Command = Command {
     unsaved,
     round,
 };
-
-// --- item ---
-
-const TYPES: [&str; 3] = ["Story", "Bug", "Spike"];
-
-const FLAGS: Flags = &[
-    ("--story", None),
-    ("--bug", None),
-    ("--spike", None),
-    ("--epic", Some(is_number)),
-];
-
-fn item_question() -> Question {
-    Question {
-        required: true,
-        ..Question::new("Item", "What's the item? One line is enough.")
-    }
-}
-
-fn type_question() -> Question {
-    Question {
-        choices: choices(&TYPES),
-        reasons: Some("Most items are stories.".into()),
-        downside: Some("If it's a bug or a spike, you have to change it later.".into()),
-        ..Question::new("Type", "Is it a story, a bug or a spike?")
-    }
-}
-
-/// With one open epic and nothing said about another, the item goes there and there's nothing to ask.
-fn epic_question(answers: &Answers, doubts: &Doubts, epics: &[Value]) -> Option<Question> {
-    let is_settled =
-        epics.len() == 1 && !answers.contains_key("Epic") && !doubts.contains_key("Epic");
-    let question = Question {
-        required: true,
-        ..Question::new("Epic", "Which epic? Type its number.")
-    };
-    (!is_settled).then(|| which_of(question, epics, "epic"))
-}
-
-/// What an item's flags say about its type and epic.
-fn read_item_flags(found: &Found) -> (Answers, Doubts) {
-    let is_given = |kind: &&str| found.contains_key(format!("--{}", kind.to_lowercase()).as_str());
-    let types = TYPES.into_iter().filter(is_given).collect();
-    let epics = found.get("--epic").cloned().unwrap_or_default();
-    settle(&[("Type", types), ("Epic", epics)])
-}
-
-fn epic_from<'a>(answers: &Answers, epics: &'a [Value]) -> Option<&'a Value> {
-    match answers.get("Epic") {
-        Some(number) => with_number(epics, number),
-        None => epics.first(),
-    }
-}
-
-fn type_line(answers: &Answers) -> String {
-    format!("Saved Type: {}", answered(answers, "Type"))
-}
-
-fn epic_line(answers: &Answers, epic: &Value) -> String {
-    let only = if answers.contains_key("Epic") {
-        ""
-    } else {
-        " (the only open one)"
-    };
-    let title = epic["title"].as_str().unwrap_or_default();
-    format!("Saved Epic: {}, {title}{only}", epic["id"])
-}
-
-// --- add ---
-
-fn add(here: &Here, line: &str, asked: &Asked) -> Outcome<Round> {
-    let looked = &asked.looked;
-    let given = asked.given.clone().unwrap_or_default();
-    let (found, words) = read_flags(line, FLAGS);
-    let (flagged, doubts) = read_item_flags(&found);
-    let mut answers = Answers::new();
-    if !words.trim().is_empty() {
-        answers.insert("Item".into(), words.to_owned());
-    }
-    answers.extend(flagged);
-    answers.extend(given.clone());
-    let epics = rows(looked, "epics");
-    let initiatives = rows(looked, "initiatives");
-    // answers about a new epic count even when another session has just added one
-    let is_new_epic =
-        epics.is_empty() || given.keys().any(|name| EPIC_NAMES.contains(&name.as_str()));
-    let mut no_epic = Doubts::new();
-    if let Some(numbers) = found
-        .get("--epic")
-        .filter(|numbers| is_new_epic && !numbers.is_empty())
-    {
-        let numbers = numbers.join(" and ");
-        let why = format!(
-            "{numbers} isn't an open epic of this project, and it has none yet, so this one is new."
-        );
-        no_epic.insert("Title", why);
-    }
-    let is_setup_due = looked["has_project"] != true
-        || given
-            .keys()
-            .any(|name| SETUP_NAMES.contains(&name.as_str()));
-    let setup = if is_setup_due {
-        set_up(here, looked, asked.given.as_ref())?
-    } else {
-        Setup::default()
-    };
-    let mut questions = Vec::new();
-    if is_new_epic {
-        questions = still_open(epic_questions(&answers, initiatives), &answers, &no_epic);
-    }
-    let mut of_item = vec![item_question(), type_question()];
-    if !is_new_epic {
-        of_item.extend(epic_question(&answers, &doubts, epics));
-    }
-    questions.extend(still_open(of_item, &answers, &doubts));
-    let title = if is_new_epic {
-        "Add an epic and an item"
-    } else {
-        "Add an item"
-    };
-    let mut round = Round {
-        title: title.into(),
-        is_done: false,
-        setup,
-        questions,
-        ..Round::done()
-    };
-    if !round.setup.questions.is_empty() || !round.questions.is_empty() {
-        return Ok(round);
-    }
-
-    let epic = epic_from(&answers, epics).filter(|_| !is_new_epic);
-    let item = json!({
-        "title": answered(&answers, "Item"),
-        "type": answered(&answers, "Type").to_lowercase(),
-        "epic": epic.map_or_else(|| epic_of(&answers), |epic| epic["id"].clone()),
-    });
-    let added = here.change(database::add_item, json!({"item": item}))?;
-    round.is_done = true;
-    round.saved = vec![
-        format!(
-            "Saved item {}: {}",
-            added["item"],
-            answered(&answers, "Item")
-        ),
-        type_line(&answers),
-    ];
-    match epic {
-        Some(epic) => round.saved.push(epic_line(&answers, epic)),
-        None => round
-            .saved
-            .extend(epic_lines(&answers, &added, initiatives)),
-    }
-    round.told.insert("item".into(), added["item"].clone());
-    Ok(round)
-}
-
-// --- the list ---
-
-const EMPTY: &str = "The backlog is empty. /cad-backlog add and your line adds an item.";
-
-fn show(looked: &Value) -> Round {
-    let mut list = rows(looked, "items")
-        .iter()
-        .map(item_line)
-        .collect::<Vec<_>>()
-        .join("\n");
-    if list.is_empty() {
-        list = EMPTY.to_owned();
-    }
-    let mut round = Round::done();
-    round.told.insert("text".into(), json!(list));
-    round.window = Some(window(looked));
-    round
-}
-
-// --- move ---
-
-/// Where a line puts an item: at a place, or before or after another one.
-type To<'a> = (&'static str, &'a str);
-
-fn move_to(here: &Here, id: &str, (to, other): To, looked: &Value) -> Outcome<Round> {
-    let title = &open_one(rows(looked, "items"), id, "item")?["title"];
-    let mut request = json!({"id": as_number(id)});
-    request[to] = as_number(other);
-    let place = here.change(database::move_item, request)?["place"].clone();
-    let title = title.as_str().unwrap_or_default();
-    let mut round = Round::done();
-    round.saved = vec![format!("Moved item {id} to place {place}: {title}")];
-    round.window = Some(window(&here.look()?));
-    Ok(round)
-}
-
-/// The number, and where to: "to top", "to 5", "before 9" or "after 9".
-fn read_move<'a>(words: &[&'a str]) -> Option<(&'a str, To<'a>)> {
-    let [id, how, place] = words[..] else {
-        return None;
-    };
-    let to = match how {
-        "to" if place == "top" => ("place", "1"),
-        "to" if is_number(place) => ("place", place),
-        "before" if is_number(place) => ("before", place),
-        "after" if is_number(place) => ("after", place),
-        _ => return None,
-    };
-    is_number(id).then(|| (number(id), to))
-}
-
-// --- drop ---
-
-/// Show the title, and delete only after a yes.
-fn drop_item(here: &Here, id: &str, asked: &Asked) -> Outcome<Round> {
-    let item = open_one(rows(&asked.looked, "items"), id, "item")?;
-    let title = item["title"].as_str().unwrap_or_default();
-    let name = format!("item {id}, \"{title}\"");
-    let is_started = item["is_started"] == true;
-    if let Some(why) = run::why_busy(here, asked).filter(|_| is_started) {
-        return Err(why.into());
-    }
-    let going = if is_started {
-        " It's planned or partly built, and its tasks go too."
-    } else {
-        ""
-    };
-    let question = Question {
-        choices: choices(&["Yes", "No"]),
-        reasons: Some("You asked to drop it.".into()),
-        downside: Some("It can't be brought back.".into()),
-        ..Question::new("Drop", format!("Drop {name}?{going} This deletes it."))
-    };
-    let answers = asked.given.clone().unwrap_or_default();
-    let questions = still_open(vec![question], &answers, &Doubts::new());
-    let mut round = Round::done();
-    if !questions.is_empty() {
-        round.title = format!("Drop item {id}");
-        round.questions = questions;
-        round.is_done = false;
-    } else if answered(&answers, "Drop") == "No" {
-        round.saved = vec![format!("Item {id}, \"{title}\", stays in the backlog")];
-        round.window = Some(window(&asked.looked));
-    } else {
-        let folder = here.project_folder(&asked.looked);
-        branch::leave_dropped(&asked.looked, &folder, item, &mut round)?;
-        here.change(database::drop_item, json!({"id": as_number(id)}))?;
-        round.saved.insert(0, format!("Dropped {name}"));
-        let branch = branch::item_branch(item);
-        if branch::is_taken(&folder, &branch::repositories(&folder), &branch) {
-            round.saved.push(format!("Its branch, {branch}, stays."));
-        }
-        round.window = Some(window(&here.look()?));
-    }
-    Ok(round)
-}
-
-// --- edit ---
-
-const ITEM: Kind = Kind {
-    kind: "item",
-    list: "items",
-    flags: FLAGS,
-    texts: &ITEM_TEXTS,
-    change,
-};
-
-/// What an item's flags change.
-fn change(found: &Found, row: &Value, given: &Answers, looked: &Value, _: &Here) -> Change {
-    let epics = rows(looked, "epics");
-    let (mut answers, doubts) = read_item_flags(found);
-    answers.extend(given.clone());
-    let has_type = TYPES
-        .iter()
-        .any(|kind| found.contains_key(format!("--{}", kind.to_lowercase()).as_str()));
-    let has_epic = found.contains_key("--epic");
-    let mut asked = Vec::new();
-    if has_type {
-        asked.push(type_question());
-    }
-    if has_epic {
-        asked.extend(epic_question(&answers, &doubts, epics));
-    }
-    let questions = still_open(asked, &answers, &doubts);
-    let is_open = |name: &str| questions.iter().any(|question| question.name == name);
-    let kind = if has_type && !is_open("Type") {
-        json!(answered(&answers, "Type").to_lowercase())
-    } else {
-        row["type"].clone()
-    };
-    let epic = epic_from(&answers, epics).filter(|_| has_epic && !is_open("Epic"));
-    let epic = epic.unwrap_or(&row["epic"]);
-
-    let mut fields = Map::new();
-    let mut lines = Vec::new();
-    if kind != row["type"] {
-        fields.insert("type".into(), kind);
-        lines.push(type_line(&answers));
-    }
-    if epic["id"] != row["epic"]["id"] {
-        fields.insert("epic".into(), epic["id"].clone());
-        lines.push(epic_line(&answers, epic));
-    }
-    Change {
-        questions,
-        fields,
-        lines: Box::new(move |_| lines),
-    }
-}
-
-// --- the line ---
 
 const LINES: &str = "Nothing was changed. These lines work:
 /cad-backlog
@@ -350,14 +45,12 @@ fn added(typed: &str) -> Option<&str> {
     is_whole.then_some(line)
 }
 
-fn unsaved(typed: &str, looked: Option<&Value>) -> &'static str {
+fn unsaved(typed: &str, project: Option<&Project>) -> &'static str {
     if let Some((_, line)) = read_edit(typed) {
-        return not_edited(&ITEM, line);
-    }
-    if added(typed).is_none() {
-        return "no change was saved";
-    }
-    if looked.is_some_and(|looked| rows(looked, "epics").is_empty()) {
+        not_edited(line, FLAGS)
+    } else if added(typed).is_none() {
+        "no change was saved"
+    } else if project.is_some_and(|project| project.epics.is_empty()) {
         "no epic or item was saved"
     } else {
         "no item was saved"
@@ -366,34 +59,485 @@ fn unsaved(typed: &str, looked: Option<&Value>) -> &'static str {
 
 fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     if let Some(line) = added(&asked.typed) {
-        return add(here, line, &asked);
+        return add_item(here, &asked, line);
     }
-    let typed = asked.typed.clone();
-    if let Some((id, line)) = read_edit(&typed) {
-        let is_text = asked.text.is_some() || is_about_text(&ITEM, line);
-        // flags alone still work while it's being built
-        let is_started = with_number(rows(&asked.looked, "items"), id)
-            .is_some_and(|item| item["is_started"] == true);
-        if is_text
-            && is_started
-            && let Some(why) = run::why_busy(here, &asked)
-        {
-            return Err(why.into());
-        }
-        return edit(&ITEM, here, asked, id, line);
+    if let Some((number, line)) = read_edit(&asked.typed) {
+        return edit_item(here, &asked, &asked.project, number, line);
     }
     let words: Vec<&str> = asked.typed.split_whitespace().collect();
     if words.is_empty() {
-        return Ok(show(&asked.looked));
+        return Ok(list(&asked.project));
     }
-    if let Some((id, to)) = read_move(&words) {
-        return move_to(here, id, to, &asked.looked);
+    if let Some(moving) = Move::read(&words) {
+        return moving.make(here, &asked.project);
     }
-    if let ["drop", id] = words[..]
-        && is_number(id)
+    if let ["drop", item] = words[..]
+        && is_number(item)
     {
-        return drop_item(here, number(id), &asked);
+        return drop_item(here, &asked, number(item));
     }
     let detail = format!("I can't read \"{}\"", asked.typed);
-    Err(Refusal::new("unreadable", detail, LINES).into())
+    Err(Refusal::new("unreadable", detail, LINES))
+}
+
+// --- the list ---
+
+const EMPTY: &str = "The backlog is empty. /cad-backlog add and your line adds an item.";
+
+fn list(project: &Project) -> Round {
+    let backlog = project.backlog().into_iter();
+    let lines: Vec<String> = backlog.map(|(epic, item)| item_line(epic, item)).collect();
+    let text = if lines.is_empty() {
+        EMPTY.to_owned()
+    } else {
+        lines.join("\n")
+    };
+    Round {
+        window: Some(window(project)),
+        ..Round::saying(text)
+    }
+}
+
+// --- move ---
+
+/// A line that moves an item: "12 to top", "12 to 5", "12 before 9" or "12 after 9".
+struct Move<'a> {
+    number: &'a str,
+    to: To<'a>,
+}
+
+/// The numbers are as they were typed.
+enum To<'a> {
+    Place(&'a str),
+    Before(&'a str),
+    After(&'a str),
+}
+
+impl<'a> Move<'a> {
+    fn read(words: &[&'a str]) -> Option<Self> {
+        let [item, how, place] = words[..] else {
+            return None;
+        };
+        let to = match how {
+            "to" if place == "top" => To::Place("1"),
+            "to" if is_number(place) => To::Place(number(place)),
+            "before" if is_number(place) => To::Before(number(place)),
+            "after" if is_number(place) => To::After(number(place)),
+            _ => return None,
+        };
+        is_number(item).then(|| Self {
+            number: number(item),
+            to,
+        })
+    }
+
+    fn make(&self, here: &Here, seen: &Project) -> Outcome<Round> {
+        // refused before there's a change, which would make a database where there's none
+        open_item(seen, self.number)?;
+        here.change(|project, db| {
+            let (id, item) = open_item(project, self.number)?;
+            let title = item.title.clone();
+            let place = self.place(project, id)?;
+            project
+                .move_item(id, place)
+                .map_err(|error| self.refused(&error))?;
+            project.save(db)?;
+            let moved = format!("Moved item {id} to place {place}: {title}");
+            Ok(Round {
+                saved: vec![moved],
+                window: Some(window(project)),
+                ..Round::done()
+            })
+        })
+    }
+
+    /// Before or after another item comes to a place too, counted without the item that moves.
+    fn place(&self, project: &Project, id: ItemId) -> Outcome<usize> {
+        let (other, further) = match self.to {
+            // one too big to read is past the end of any list
+            To::Place(place) => return Ok(place.parse().unwrap_or(usize::MAX)),
+            To::Before(other) => (other, 0),
+            To::After(other) => (other, 1),
+        };
+        if other == self.number {
+            let detail = "an item can't go before or after itself";
+            return Err(Refusal::new("no-such-place", detail, FIX_IT));
+        }
+        let (other, _) = open_item(project, other)?;
+        let backlog = project.backlog().into_iter();
+        let others = backlog
+            .filter_map(|(_, item)| item.id)
+            .filter(|one| *one != id);
+        let above = others.take_while(|one| *one != other).count();
+        Ok(above + 1 + further)
+    }
+
+    fn refused(&self, error: &MoveError) -> Refusal {
+        match error {
+            MoveError::NotOpen(id) => Refusal::not_open(id, "item"),
+            MoveError::NoSuchPlace { last } => {
+                let (To::Place(place) | To::Before(place) | To::After(place)) = self.to;
+                let detail = format!("the list has no place {place}, it ends at {last}");
+                Refusal::new("no-such-place", detail, FIX_IT)
+            }
+        }
+    }
+}
+
+/// The open item with this number, as somebody typed it.
+fn open_item<'a>(project: &'a Project, number: &str) -> Outcome<(ItemId, &'a Item)> {
+    let mut items = project
+        .backlog()
+        .into_iter()
+        .filter_map(|(_, item)| Some((item.id?, item)));
+    let found = items.find(|(id, _)| id.to_string() == number);
+    found.ok_or_else(|| Refusal::not_open(number, "item"))
+}
+
+// --- drop ---
+
+/// Shows the title, and deletes only after a yes.
+fn drop_item(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
+    let (id, item) = open_item(&asked.project, number)?;
+    let name = format!("{id}, \"{}\"", item.title);
+    let answers = asked.given.clone().unwrap_or_default();
+    let open = still_open(vec![drop_question(item, &name)], &answers, &Doubts::new());
+    let round = Round {
+        title: format!("Drop item {id}"),
+        ..Round::done()
+    };
+    let answered = if open.is_empty() {
+        Ok(answered(&answers, "Drop") == "Yes")
+    } else {
+        Err(open)
+    };
+    round.ask_or_save(answered, |is_dropped, round| {
+        if !is_dropped {
+            round.saved = vec![format!("Item {name}, stays in the backlog")];
+            round.window = Some(window(&asked.project));
+            return Ok(());
+        }
+        here.change(|project, db| -> Outcome<_> {
+            let (_, item) = open_item(project, number)?;
+            Ok(item.delete(db)?)
+        })?;
+        round.saved = vec![format!("Dropped item {name}")];
+        round.window = Some(window(&here.look()?));
+        Ok(())
+    })
+}
+
+fn drop_question(item: &Item, name: &str) -> Question {
+    let going = if item.stage() == Stage::Started {
+        " It's planned or partly built, and its tasks go too."
+    } else {
+        ""
+    };
+    Question {
+        choices: choices(&["Yes", "No"]),
+        reasons: Some("You asked to drop it.".into()),
+        downside: Some("It can't be brought back.".into()),
+        ..Question::new("Drop", format!("Drop item {name}?{going} This deletes it."))
+    }
+}
+
+// --- add ---
+
+const FLAGS: Flags = &[
+    ("--story", None),
+    ("--bug", None),
+    ("--spike", None),
+    ("--epic", Some(is_number)),
+];
+
+fn add_item(here: &Here, asked: &Asked, line: &str) -> Outcome<Round> {
+    let adding = Adding::new(asked, line);
+    let round = Round {
+        title: adding.title().into(),
+        setup: adding.set_up(here, asked)?,
+        ..Round::done()
+    };
+    round.ask_or_save(adding.describe(), |(epic, item), round| {
+        let (epic, item) = here.change(|project, db| -> Outcome<_> {
+            let (epic_at, item_at) = project.add_item(epic, item)?;
+            project.save(db)?;
+            let mut epic = project.epics.remove(epic_at);
+            let item = epic.items.remove(item_at);
+            Ok((epic, item))
+        })?;
+        round.saved = adding.saved(&epic, &item);
+        round.told.insert("item".into(), json!(item.id));
+        Ok(())
+    })
+}
+
+/// One item on its way into the backlog, as the line and the answers so far describe it.
+struct Adding<'a> {
+    said: Said<'a>,
+    /// Its epic is new too.
+    is_epic_new: bool,
+}
+
+impl<'a> Adding<'a> {
+    fn new(asked: &'a Asked, line: &str) -> Self {
+        let project = &asked.project;
+        // answers about a new epic count even when another session has just added one
+        let is_epic_new = project.epics.is_empty() || is_given(asked, &EPIC_NAMES);
+        let (found, words) = read_flags(line, FLAGS);
+        let mut said = Said::new(project, &found, asked.given.as_ref());
+        if !words.trim().is_empty() {
+            let answers = &mut said.answers;
+            answers.entry("Item".into()).or_insert(words.to_owned());
+        }
+        let epics = found.get("--epic").filter(|epics| !epics.is_empty());
+        if let Some(epics) = epics.filter(|_| is_epic_new) {
+            let numbers = epics.join(" and ");
+            let why = format!(
+                "{numbers} isn't an open epic of this project, and it has none yet, so this one is new."
+            );
+            said.doubts.insert("Title", why);
+        }
+        Self { said, is_epic_new }
+    }
+
+    fn title(&self) -> &'static str {
+        if self.is_epic_new {
+            "Add an epic and an item"
+        } else {
+            "Add an item"
+        }
+    }
+
+    fn set_up(&self, here: &Here, asked: &Asked) -> Outcome<Setup> {
+        if asked.project.id.is_none() || is_given(asked, &SETUP_NAMES) {
+            set_up(here, &asked.project.settings, asked.given.as_ref())
+        } else {
+            Ok(Setup::default())
+        }
+    }
+
+    /// The item and the epic it goes in, or the questions that are still open.
+    fn describe(&self) -> Result<(Epic, Item), Vec<Question>> {
+        // a new epic is asked about before its item, and which one it goes in after it
+        if self.is_epic_new {
+            let Said {
+                project,
+                answers,
+                doubts,
+            } = &self.said;
+            both(
+                read_epic(answers, doubts, &project.initiatives),
+                self.item(),
+            )
+        } else {
+            let (item, epic) = both(self.item(), self.said.epic())?;
+            Ok((epic.clone(), item))
+        }
+    }
+
+    fn item(&self) -> Result<Item, Vec<Question>> {
+        let title = Title::new(answered(&self.said.answers, "Item"));
+        let title = title.ok_or_else(|| self.said.ask(item_question()));
+        let (title, item_type) = both(title, self.said.item_type())?;
+        Ok(Item::new(item_type, title))
+    }
+
+    fn saved(&self, epic: &Epic, item: &Item) -> Vec<String> {
+        let mut lines = vec![
+            format!("Saved item {}: {}", number_of(item.id), item.title),
+            type_saved(item),
+        ];
+        if self.is_epic_new {
+            lines.extend(epic_saved(epic, &self.said.project.initiatives));
+        } else {
+            lines.push(self.said.epic_saved(epic));
+        }
+        lines
+    }
+}
+
+/// Both of them, or the questions of both.
+fn both<A, B>(
+    one: Result<A, Vec<Question>>,
+    other: Result<B, Vec<Question>>,
+) -> Result<(A, B), Vec<Question>> {
+    match (one, other) {
+        (Ok(one), Ok(other)) => Ok((one, other)),
+        (one, other) => {
+            let open = [one.err(), other.err()];
+            Err(open.into_iter().flatten().flatten().collect())
+        }
+    }
+}
+
+// --- edit ---
+
+/// Change one open item: its flags at once, and its text once the user said yes to it.
+fn edit_item(
+    here: &Here,
+    asked: &Asked,
+    project: &Project,
+    number: &str,
+    line: &str,
+) -> Outcome<Round> {
+    let (_, seen) = open_item(project, number)?;
+    let edit = Edit {
+        here,
+        asked,
+        title: format!("Edit item {number}"),
+        seen,
+        wanted: read_wanted(line, FLAGS),
+    };
+    let flags = &edit.wanted.flags;
+    let said = Said::new(project, flags, asked.given.as_ref());
+    let edited = edit.make(
+        || Ok(said.flagged(seen, flags)),
+        |saved| said.flags_saved(seen, saved),
+    )?;
+    match edited {
+        Some(round) => Ok(round),
+        // somebody got there first, so start over with what they made of it
+        None => edit_item(here, asked, &here.look()?, number, line),
+    }
+}
+
+// --- an item's flags ---
+
+/// What the flags of a line and the answers so far say about an item.
+struct Said<'a> {
+    project: &'a Project,
+    answers: Answers,
+    /// Why a flag gives no answer.
+    doubts: Doubts,
+}
+
+impl<'a> Said<'a> {
+    fn new(project: &'a Project, found: &Found, given: Option<&Answers>) -> Self {
+        let types = ItemType::ALL
+            .iter()
+            .filter(|one| found.contains_key(flag_of(**one)))
+            .map(|one| one.label());
+        let epics = found.get("--epic").cloned().unwrap_or_default();
+        let (mut answers, doubts) = settle(&[("Type", types.collect()), ("Epic", epics)]);
+        answers.extend(given.cloned().unwrap_or_default());
+        Self {
+            project,
+            answers,
+            doubts,
+        }
+    }
+
+    fn item_type(&self) -> Result<ItemType, Vec<Question>> {
+        let label = answered(&self.answers, "Type");
+        let mut types = ItemType::ALL.iter().copied();
+        let item_type = types.find(|one| one.label() == label);
+        item_type.ok_or_else(|| self.ask(type_question()))
+    }
+
+    /// The only open epic needs no answer.
+    fn epic(&self) -> Result<&'a Epic, Vec<Question>> {
+        let epics = &self.project.epics;
+        if let [only] = &epics[..]
+            && self.is_epic_unsaid()
+            && !self.doubts.contains_key("Epic")
+        {
+            return Ok(only);
+        }
+        let number = answered(&self.answers, "Epic");
+        let picked = epics.iter().find(|epic| is_number_of(epic.id, number));
+        picked.ok_or_else(|| {
+            let open = epics
+                .iter()
+                .filter_map(|epic| Some((epic.id?, &epic.title)));
+            self.ask(which_of("Epic", "epic", open))
+        })
+    }
+
+    fn is_epic_unsaid(&self) -> bool {
+        !self.answers.contains_key("Epic")
+    }
+
+    fn ask(&self, question: Question) -> Vec<Question> {
+        still_open(vec![question], &self.answers, &self.doubts)
+    }
+
+    /// The item as these flags want it, as far as they can be used.
+    fn flagged(&self, seen: &Item, flags: &Found) -> Flagged<Item> {
+        let mut changed = seen.clone();
+        let mut questions = Vec::new();
+        if ItemType::ALL
+            .iter()
+            .any(|one| flags.contains_key(flag_of(*one)))
+        {
+            match self.item_type() {
+                Ok(item_type) => changed.item_type = item_type,
+                Err(open) => questions.extend(open),
+            }
+        }
+        if flags.contains_key("--epic") {
+            match self.epic() {
+                Ok(epic) => changed.epic = epic.id,
+                Err(open) => questions.extend(open),
+            }
+        }
+        Flagged { changed, questions }
+    }
+
+    /// A line for each thing the flags changed.
+    fn flags_saved(&self, seen: &Item, saved: &Item) -> Vec<String> {
+        let mut lines = Vec::new();
+        if saved.item_type != seen.item_type {
+            lines.push(type_saved(saved));
+        }
+        let mut epics = self.project.epics.iter();
+        if saved.epic != seen.epic
+            && let Some(epic) = epics.find(|epic| epic.id == saved.epic)
+        {
+            lines.push(self.epic_saved(epic));
+        }
+        lines
+    }
+
+    fn epic_saved(&self, epic: &Epic) -> String {
+        let only = if self.is_epic_unsaid() {
+            " (the only open one)"
+        } else {
+            ""
+        };
+        format!("Saved Epic: {}, {}{only}", number_of(epic.id), epic.title)
+    }
+}
+
+fn type_saved(item: &Item) -> String {
+    format!("Saved Type: {}", item.item_type.label())
+}
+
+fn flag_of(item_type: ItemType) -> &'static str {
+    match item_type {
+        ItemType::Story => "--story",
+        ItemType::Bug => "--bug",
+        ItemType::Spike => "--spike",
+    }
+}
+
+fn is_given(asked: &Asked, names: &[&str]) -> bool {
+    let mut given = asked.given.iter().flat_map(Answers::keys);
+    given.any(|name| names.contains(&name.as_str()))
+}
+
+fn item_question() -> Question {
+    Question {
+        required: true,
+        ..Question::new("Item", "What's the item? One line is enough.")
+    }
+}
+
+fn type_question() -> Question {
+    let labels = ItemType::ALL.iter().map(|one| one.label().to_owned());
+    Question {
+        choices: Some(labels.collect()),
+        reasons: Some("Most items are stories.".into()),
+        downside: Some("If it's a bug or a spike, you have to change it later.".into()),
+        ..Question::new("Type", "Is it a story, a bug or a spike?")
+    }
 }

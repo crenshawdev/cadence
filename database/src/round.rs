@@ -8,16 +8,16 @@ use std::{
     rc::Rc,
 };
 
-use rusqlite::Transaction;
+use rusqlite::{Connection, Transaction};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    database::{self, AddEpicError, DatabaseError, Looked},
-    epic::{Epic, Initiative},
-    project::{self, Places},
+    database::{self, DatabaseError, SaveError},
+    project::{self, Places, Project},
     repository::{GitError, Repository, Who},
     settings::{ALONE, Reviewer},
+    text::{Texts, some},
 };
 
 pub type Answers = BTreeMap<String, String>;
@@ -57,7 +57,7 @@ pub struct Request {
     #[serde(deserialize_with = "some")]
     pub answers: Option<Map<String, Value>>,
     #[serde(deserialize_with = "new_text")]
-    pub text: Option<Text>,
+    pub text: Option<Texts>,
     #[serde(deserialize_with = "new_drafts")]
     pub drafts: Option<Vec<Draft>>,
     pub hash: String,
@@ -73,26 +73,10 @@ pub struct Request {
     pub result: Option<Value>,
 }
 
-/// The new text Claude wrote for an edit.
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-pub struct Text {
-    #[serde(deserialize_with = "some")]
-    pub title: Option<String>,
-    #[serde(deserialize_with = "some")]
-    pub description: Option<String>,
-    #[serde(deserialize_with = "some")]
-    pub acceptance_criteria: Option<Vec<String>>,
-}
-
 /// One story Claude drafted for /cad-next, and where it goes: `item 12`, `before 31` or `bottom`.
 pub struct Draft {
     pub place: String,
-    pub text: Text,
-}
-
-fn some<'de, D: Deserializer<'de>, T: Deserialize<'de>>(given: D) -> Result<Option<T>, D::Error> {
-    T::deserialize(given).map(Some)
+    pub text: Texts,
 }
 
 /// serde would read a struct out of a list too, so it has to be an object first.
@@ -100,7 +84,7 @@ fn from_object<T: DeserializeOwned>(object: Map<String, Value>) -> serde_json::R
     serde_json::from_value(Value::Object(object))
 }
 
-fn new_text<'de, D: Deserializer<'de>>(given: D) -> Result<Option<Text>, D::Error> {
+fn new_text<'de, D: Deserializer<'de>>(given: D) -> Result<Option<Texts>, D::Error> {
     from_object(Map::deserialize(given)?)
         .map(Some)
         .map_err(D::Error::custom)
@@ -164,33 +148,33 @@ impl<'a> Here<'a> {
         })
     }
 
-    pub fn look(&self) -> Result<Looked, DatabaseError> {
-        database::look(self.outside.cadence, &self.places)
+    /// The project this was typed in, or a new one. Looking saves nothing.
+    pub fn look(&self) -> Result<Project, DatabaseError> {
+        let found = database::read(self.outside.cadence, |db| self.project(db))?;
+        Ok(found.unwrap_or_else(|| Project::new(&self.places)))
+    }
+
+    /// Change the project whole or not at all. It's read again first, so nobody can get in between.
+    pub fn change<T, E: From<SaveError>>(
+        &self,
+        make: impl FnOnce(&mut Project, &Transaction) -> Result<T, E>,
+    ) -> Result<T, E> {
+        database::change(self.outside.cadence, |db| {
+            let mut project = self.project(db).map_err(SaveError::from)?;
+            make(&mut project, db)
+        })
+    }
+
+    fn project(&self, db: &Connection) -> rusqlite::Result<Project> {
+        let found = Project::find(db, &self.places)?;
+        Ok(found.unwrap_or_else(|| Project::new(&self.places)))
     }
 
     /// Where git runs: the folder the project was found at, not a repository inside it.
-    pub fn project_folder(&self, looked: &Looked) -> PathBuf {
-        project::above(self.outside.folder, looked.found_at.unwrap_or_default())
-    }
-
-    /// The project's open initiatives.
-    pub fn initiatives(&self) -> Result<Vec<Initiative>, DatabaseError> {
-        database::initiatives(self.outside.cadence, &self.places)
-    }
-
-    /// The project's open epics.
-    pub fn epics(&self) -> Result<Vec<Epic>, DatabaseError> {
-        database::epics(self.outside.cadence, &self.places)
-    }
-
-    /// Make one change in this project.
-    pub fn change<T, E: From<DatabaseError>>(
-        &self,
-        make: impl FnOnce(&Transaction, &Places) -> Result<T, E>,
-    ) -> Result<T, E> {
-        database::changed(self.outside.cadence, |transaction| {
-            make(transaction, &self.places)
-        })
+    pub fn project_folder(&self, project: &Project) -> PathBuf {
+        let mut places = self.places.from_here_up.iter();
+        let up = places.position(|place| project.is_at(place));
+        project::above(self.outside.folder, up.unwrap_or_default())
     }
 }
 
@@ -241,11 +225,17 @@ impl From<GitError> for Refusal {
     }
 }
 
-impl From<AddEpicError> for Refusal {
-    fn from(error: AddEpicError) -> Self {
+impl From<SaveError> for Refusal {
+    fn from(error: SaveError) -> Self {
         match error {
-            AddEpicError::InitiativeNotOpen(id) => Self::not_open(id, "initiative"),
-            AddEpicError::Database(error) => error.into(),
+            SaveError::InitiativeNotOpen(id) => Self::not_open(id, "initiative"),
+            SaveError::EpicNotOpen(id) => Self::not_open(id, "epic"),
+            SaveError::ItemNotOpen(id) => Self::not_open(id, "item"),
+            SaveError::Changed => {
+                let detail = "somebody else changed it in the meantime";
+                Self::new("changed", detail, "look at it again, then try again")
+            }
+            SaveError::Database(error) => error.into(),
         }
     }
 }
@@ -256,13 +246,13 @@ pub fn usage(what: &str, known: &[&str]) -> Value {
     json!({"ok": false, "reason": "usage", "detail": detail})
 }
 
-/// What a command brings to its round: the line, the answers so far if there are any, and what the database holds.
+/// What a command brings to its round: the line, the answers so far if there are any, and the project.
 pub struct Asked {
     pub typed: String,
     pub given: Option<Answers>,
-    pub looked: Looked,
+    pub project: Project,
     /// The new text Claude wrote for an edit, and the hash that came with the question about it.
-    pub text: Option<Text>,
+    pub text: Option<Texts>,
     /// The stories Claude drafted, with the same kind of hash.
     pub drafts: Option<Vec<Draft>>,
     pub hash: String,
@@ -359,6 +349,31 @@ pub fn still_open(questions: Vec<Question>, answers: &Answers, doubts: &Doubts) 
         why.map(|why| question.asked_again(&why))
     };
     questions.into_iter().filter_map(open).collect()
+}
+
+/// A question for the number of one of these open ones, which are listed under it.
+pub fn which_of(
+    name: &str,
+    kind: &'static str,
+    open: impl IntoIterator<Item = (impl fmt::Display, impl fmt::Display)>,
+) -> Question {
+    let (mut numbers, mut listed) = (Vec::new(), Vec::new());
+    for (number, title) in open {
+        // the bullet keeps Markdown from renumbering them
+        listed.push(format!("- {number}: {title}"));
+        numbers.push(number.to_string());
+    }
+    let why_not = move |answer: &str| {
+        let is_open = numbers.iter().any(|number| number == answer);
+        (!is_open)
+            .then(|| format!("\"{answer}\" isn't the number of an open {kind} of this project."))
+    };
+    Question {
+        required: true,
+        reasons: Some(listed.join("\n")),
+        why_not: Some(Rc::new(why_not)),
+        ..Question::new(name, format!("Which {kind}? Type its number."))
+    }
 }
 
 pub fn answered<'a>(answers: &'a Answers, name: &str) -> &'a str {
@@ -492,6 +507,22 @@ impl Round {
         }
     }
 
+    /// Ask what's still open, or save what the answers describe once nothing is.
+    pub fn ask_or_save<T>(
+        mut self,
+        described: Result<T, Vec<Question>>,
+        save: impl FnOnce(T, &mut Self) -> Outcome<()>,
+    ) -> Outcome<Self> {
+        match described {
+            Ok(described) if self.setup.questions.is_empty() => save(described, &mut self)?,
+            open => {
+                self.questions = open.err().unwrap_or_default();
+                self.is_done = false;
+            }
+        }
+        Ok(self)
+    }
+
     /// A round that only has this to say.
     pub fn saying(text: impl Into<String>) -> Self {
         let mut round = Self::done();
@@ -510,7 +541,7 @@ pub struct Command {
     /// Whether a line can just pick something to start.
     pub takes_picks: bool,
     /// What wasn't saved, when something goes wrong.
-    pub unsaved: fn(&str, Option<&Looked>) -> &'static str,
+    pub unsaved: fn(&str, Option<&Project>) -> &'static str,
     pub round: fn(&Here, Asked) -> Outcome<Round>,
 }
 
@@ -558,12 +589,12 @@ fn round(
         .map(|answers| read_answers(answers, command));
     let given = given.transpose()?;
     let here = Here::new(outside, call == "line")?;
-    let looked = here.look()?;
-    *unsaved = (command.unsaved)(&request.typed, Some(&looked));
+    let project = here.look()?;
+    *unsaved = (command.unsaved)(&request.typed, Some(&project));
     let asked = Asked {
         typed: request.typed,
         given,
-        looked,
+        project,
         text: request.text,
         drafts: request.drafts,
         hash: request.hash,

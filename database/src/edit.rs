@@ -1,8 +1,16 @@
-//! What changing something takes, whatever it is: the line that asks for it, and the yes before new text is saved.
+//! Changing something that's saved: its flags at once, and its text after a yes to the new one.
 
 use serde::Serialize;
+use serde_json::json;
 
-use crate::round::{Flags, Found, Question, choices, number, read_flags};
+use crate::{
+    database::SaveError,
+    round::{
+        Asked, Flags, Found, Here, Outcome, Question, Refusal, Round, choices, hash_of, number,
+        read_flags,
+    },
+    text::{Editable, Texts},
+};
 
 /// The number and the rest of a line that starts with edit and a number.
 pub fn read_edit(typed: &str) -> Option<(&str, &str)> {
@@ -41,16 +49,170 @@ pub fn not_edited(line: &str, flags: Flags) -> &'static str {
     }
 }
 
+/// What an edit's flags come to: the object as they want it, and what they still have to ask.
+pub struct Flagged<T> {
+    pub changed: T,
+    pub questions: Vec<Question>,
+}
+
+/// One edit of one object.
+pub struct Edit<'a, T> {
+    pub here: &'a Here<'a>,
+    pub asked: &'a Asked,
+    /// What the panel calls it, such as Edit epic 3.
+    pub title: String,
+    /// The object as the user saw it.
+    pub seen: &'a T,
+    pub wanted: Wanted<'a>,
+}
+
+impl<T: Editable> Edit<'_, T> {
+    /// `flagged` reads the flags, and `saved` says what they changed.
+    /// None when somebody else changed the object in the meantime.
+    pub fn make(
+        &self,
+        flagged: impl FnOnce() -> Outcome<Flagged<T>>,
+        saved: impl FnOnce(&T) -> Vec<String>,
+    ) -> Outcome<Option<Round>> {
+        match &self.asked.text {
+            Some(text) => self.save_text(text),
+            None => self.save_flags(flagged()?, saved),
+        }
+    }
+
+    fn save_flags(
+        &self,
+        Flagged { changed, questions }: Flagged<T>,
+        saved: impl FnOnce(&T) -> Vec<String>,
+    ) -> Outcome<Option<Round>> {
+        let needs_text = self.wanted.needs_text;
+        let mut round = self.done();
+        // a panel is open already, so a line that isn't finished by itself saves nothing
+        let is_held = self.asked.is_busy && (!questions.is_empty() || needs_text);
+        if changed != *self.seen && !is_held {
+            let Some(changed) = self.save(changed)? else {
+                return Ok(None);
+            };
+            round.saved = vec![format!("Changed {}", self.seen.name())];
+            round.saved.extend(saved(&changed));
+        }
+        round.questions = questions;
+        let words = self.answer("Change").unwrap_or(self.wanted.words);
+        if round.questions.is_empty() && needs_text && words.is_empty() {
+            round.questions.push(Question {
+                required: true,
+                ..Question::new("Change", "What should change? Say it in your own words.")
+            });
+        }
+        if !round.questions.is_empty() {
+            round.is_done = false;
+        } else if needs_text {
+            self.hand_to_claude(&mut round, words);
+        } else if round.saved.is_empty() {
+            let name = self.seen.name();
+            round.saved = vec![format!("Nothing to change: {name}, is already like that")];
+        }
+        Ok(Some(round))
+    }
+
+    /// The flags were saved before Claude wrote anything, so this is only about the text.
+    fn save_text(&self, text: &Texts) -> Outcome<Option<Round>> {
+        let mut round = self.done();
+        let name = self.seen.name();
+        let changed = self.seen.with_text(text).map_err(|why| {
+            let hint = "correct the new text, then try again";
+            Refusal::new("bad-answers", why, hint)
+        })?;
+        let rewrites = rewrites(&self.seen.texts(), &changed.texts());
+        if rewrites.is_empty() {
+            round.saved = vec![format!("Nothing to change: {name}, already has this text")];
+            return Ok(Some(round));
+        }
+        // an answer only counts for the two versions it was given for
+        let hash = hash_of(&json!([self.title, rewrites]));
+        let answer = self.answer("Save this").filter(|_| self.asked.hash == hash);
+        let Some(answer) = answer else {
+            round.questions = vec![approval(&rewrites)];
+            round.is_done = false;
+            round.told.insert("hash".into(), hash.into());
+            return Ok(Some(round));
+        };
+        match verdict(answer) {
+            Verdict::Yes => {
+                if self.save(changed)?.is_none() {
+                    return Ok(None);
+                }
+                round.saved = vec![format!("Changed {name}")];
+                let saved = rewrites.iter().map(|text| format!("Saved {}", text.name));
+                round.saved.extend(saved);
+            }
+            Verdict::No => {
+                round.saved = vec![format!("The text of {name}, stays as it was")];
+            }
+            Verdict::Words(words) => self.hand_to_claude(&mut round, words),
+        }
+        Ok(Some(round))
+    }
+
+    /// None when somebody else changed it after it was read.
+    fn save(&self, mut changed: T) -> Outcome<Option<T>> {
+        match self.here.change(|_, db| changed.save(db)) {
+            Ok(()) => Ok(Some(changed)),
+            Err(SaveError::Changed) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn done(&self) -> Round {
+        Round {
+            title: self.title.clone(),
+            needs_claude: self.wanted.needs_text,
+            ..Round::done()
+        }
+    }
+
+    fn answer(&self, name: &str) -> Option<&str> {
+        let given = self.asked.given.as_ref()?;
+        given.get(name).map(String::as_str)
+    }
+
+    /// Has Claude write the text these words ask for.
+    fn hand_to_claude(&self, round: &mut Round, words: &str) {
+        let write = json!({"words": words, "now": self.seen.texts()});
+        round.told.insert("write".into(), write);
+        round.is_done = false;
+    }
+}
+
 /// One text as it is, and as Claude wrote it.
 #[derive(Serialize)]
-pub struct Rewrite<'a> {
-    pub name: &'static str,
-    pub old: &'a str,
-    pub new: &'a str,
+struct Rewrite {
+    name: &'static str,
+    old: String,
+    new: String,
+}
+
+/// The texts that are different in the new version.
+fn rewrites(old: &Texts, new: &Texts) -> Vec<Rewrite> {
+    let shown = |texts: &Texts| {
+        let criteria = texts.acceptance_criteria.iter().flatten();
+        let criteria: Vec<String> = criteria.map(|one| format!("- {one}")).collect();
+        [
+            texts.title.clone().unwrap_or_default(),
+            texts.description.clone().unwrap_or_default(),
+            criteria.join("\n"),
+        ]
+    };
+    let names = ["Title", "Description", "Acceptance criteria"];
+    let versions = shown(old).into_iter().zip(shown(new));
+    let all = names.into_iter().zip(versions);
+    all.map(|(name, (old, new))| Rewrite { name, old, new })
+        .filter(|text| text.old != text.new)
+        .collect()
 }
 
 /// The question that shows new text. Only a yes saves it.
-pub fn approval(rewrites: &[Rewrite]) -> Question {
+fn approval(rewrites: &[Rewrite]) -> Question {
     let versions = rewrites.iter().map(|Rewrite { name, old, new }| {
         let [old, new] = [old, new].map(|text| if text.is_empty() { "empty" } else { text });
         format!("{name}, old:\n\n{old}\n\n{name}, new:\n\n{new}")
@@ -65,14 +227,14 @@ pub fn approval(rewrites: &[Rewrite]) -> Question {
 }
 
 /// What an answer to an approval says.
-pub enum Verdict<'a> {
+enum Verdict<'a> {
     Yes,
     No,
     /// What to change, in the user's own words.
     Words(&'a str),
 }
 
-pub fn verdict(answer: &str) -> Verdict<'_> {
+fn verdict(answer: &str) -> Verdict<'_> {
     if answer.eq_ignore_ascii_case("yes") {
         Verdict::Yes
     } else if answer.eq_ignore_ascii_case("no") {

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{epic::BranchName, program::within};
+use crate::{program::within, text::BranchName};
 
 /// Git couldn't do it.
 #[derive(Debug)]

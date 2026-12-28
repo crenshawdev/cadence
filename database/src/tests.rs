@@ -10,10 +10,16 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    agile,
+    agile, backlog,
+    database::{ItemId, Save, SaveError},
+    epic::{Epic, EpicKind},
+    item::{Criterion, Item, ItemType, Stage},
+    project::{MoveError, Place, Places, Project},
     repository::{self, GitError, Repository, Who, WhoPart},
-    round::{self, Lookups},
+    round::{self, Here, Lookups},
     settings::Reviewer,
+    task::Task,
+    text::{Editable, Texts, Title},
 };
 
 /// A test's own folders: a project to type in, and a database beside it.
@@ -87,6 +93,13 @@ impl Test {
             script: &self.script,
         };
         run(&outside)
+    }
+
+    /// Run something on the project itself, without a command around it.
+    fn here<T>(&self, run: impl FnOnce(&Here) -> T) -> T {
+        self.outside(&self.project(), |outside| {
+            run(&Here::new(outside, false).unwrap())
+        })
     }
 
     /// A panel call typed in the project, which has to work.
@@ -467,4 +480,385 @@ fn an_edit_saves_its_flags_at_once_and_new_text_only_after_a_yes_to_what_was_sho
     yes["answers"] = json!({"Save this": "Yes"});
     assert_eq!(ask(yes)["done"], true);
     assert_eq!(epic(), json!(["Sign in", "Everyone gets in."]));
+}
+
+#[test]
+fn an_item_is_saved_as_typed_and_only_what_is_missing_is_asked() {
+    let test = Test::new();
+    let add = |typed: &str| test.panel(&backlog::COMMAND, json!({"typed": typed}));
+    test.epic("Exports");
+    let spike = add("add --spike Look into CSV");
+    let saved = spike["saved"].as_str().unwrap();
+    assert!(saved.ends_with("Saved Epic: 1, Exports (the only open one)"));
+
+    test.epic("Logins");
+    let line = r#"Reset "links"  expire --bug \ $(too) early "#;
+    let bug = add(&format!("add --epic 2 --bug {line}"));
+    assert_eq!((asked(&bug), bug["item"].clone()), (vec![], json!(2)));
+    add("add --story --epic 1 Export to CSV");
+    assert_eq!(
+        test.rows("title, epic_id", "backlog"),
+        [
+            json!(["Look into CSV", 1]),
+            json!([line, 2]),
+            json!(["Export to CSV", 1]),
+        ]
+    );
+
+    assert_eq!(asked(&add("add --bug Slow page")), ["Epic"]);
+    assert_eq!(asked(&add("add --epic 1 Slow page")), ["Type"]);
+    let foreign = question(&add("add --bug --epic 9 Slow page"), "Epic");
+    assert_eq!(
+        foreign["reasons"],
+        "\"9\" isn't the number of an open epic of this project.\n\n- 1: Exports\n- 2: Logins"
+    );
+    assert_eq!(test.rows("title", "backlog").len(), 3);
+}
+
+#[test]
+fn with_no_epic_its_questions_come_with_the_item_and_both_are_saved_together() {
+    let test = Test::new();
+    let typed = "add --bug Reset links expire too early";
+    let ask = |answers: &Value| {
+        let request = json!({"typed": typed, "answers": answers});
+        test.panel(&backlog::COMMAND, request)
+    };
+    let first = test.panel(&backlog::COMMAND, json!({"typed": typed}));
+    assert_eq!(first["ask"]["title"], "Set up this project");
+    assert_eq!(asked(&first), ["Code host", "Tests"]);
+
+    let mut answers = json!({"Code host": "None", "Tests": "Yes"});
+    let next = ask(&answers);
+    assert_eq!(next["ask"]["title"], "Add an epic and an item");
+    assert_eq!(
+        asked(&next),
+        ["Title", "Description", "Catch-all", "Initiative"]
+    );
+
+    for (name, answer) in [
+        ("Title", "Logins"),
+        ("Description", ""),
+        ("Catch-all", "Yes"),
+        ("Initiative", "None"),
+    ] {
+        answers[name] = json!(answer);
+    }
+    assert_eq!(asked(&ask(&answers)), ["Review date"]);
+    assert!(test.rows("title", "epic").is_empty());
+    assert!(test.rows("title", "backlog").is_empty());
+
+    answers["Review date"] = json!("2027-03-01");
+    assert_eq!(ask(&answers)["done"], true);
+    assert_eq!(test.rows("title", "epic"), [json!(["Logins"])]);
+    assert_eq!(
+        test.rows("title, epic_id", "backlog"),
+        [json!(["Reset links expire too early", 1])]
+    );
+}
+
+fn title(text: &str) -> Title {
+    Title::new(text).unwrap()
+}
+
+#[test]
+fn a_new_bug_goes_on_top_of_the_whole_backlog_and_the_rest_at_the_bottom() {
+    let new = Place {
+        repository: None,
+        folder: String::new(),
+    };
+    let mut project = Project::new(&Places {
+        from_here_up: Vec::new(),
+        new,
+    });
+    for (item_type, text) in [
+        (ItemType::Story, "Export to CSV"),
+        (ItemType::Bug, "Links expire"),
+        (ItemType::Spike, "Look into PDF"),
+        (ItemType::Bug, "Slow page"),
+    ] {
+        let epic = Epic::new(
+            title("Its own epic"),
+            String::new(),
+            EpicKind::Finishes(None),
+            None,
+        );
+        let item = Item::new(item_type, title(text));
+        project.add_item(epic, item).unwrap();
+    }
+    let mut backlog: Vec<&Item> = project.epics.iter().flat_map(|epic| &epic.items).collect();
+    backlog.sort_by_key(|item| item.order);
+    let titles: Vec<String> = backlog.iter().map(|item| item.title.to_string()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Slow page",
+            "Links expire",
+            "Export to CSV",
+            "Look into PDF"
+        ]
+    );
+}
+
+#[test]
+fn saving_never_undoes_what_somebody_else_saved_in_the_meantime() {
+    let test = Test::new();
+    test.epic("Exports");
+    let saved = || test.rows("title, description", "epic");
+    test.here(|here| {
+        let [mut mine, mut theirs] = [here.look().unwrap(), here.look().unwrap()];
+        theirs.epics[0].title = title("Reports");
+        here.change(|_, db| theirs.save(db)).unwrap();
+
+        here.change(|_, db| mine.save(db)).unwrap();
+        assert_eq!(saved(), [json!(["Reports", ""])]);
+
+        mine.epics[0].description = "CSV and PDF".into();
+        let refused = here.change(|_, db| mine.save(db));
+        assert!(matches!(refused, Err(SaveError::Changed)));
+        assert_eq!(saved(), [json!(["Reports", ""])]);
+    });
+}
+
+/// Add a story for each of these titles, numbered from 1.
+fn stories(test: &Test, titles: &[&str]) {
+    test.epic("Exports");
+    for title in titles {
+        let typed = format!("add --story {title}");
+        test.panel(&backlog::COMMAND, json!({"typed": typed}));
+    }
+}
+
+fn order(project: &Project) -> Vec<String> {
+    let backlog = project.backlog().into_iter();
+    backlog.map(|(_, item)| item.title.to_string()).collect()
+}
+
+#[test]
+fn a_moved_item_gets_its_place_and_the_others_keep_their_order() {
+    let test = Test::new();
+    stories(&test, &["One", "Two", "Three", "Four"]);
+    let mut project = test.here(|here| here.look().unwrap());
+    let ids: Vec<ItemId> = project
+        .backlog()
+        .iter()
+        .filter_map(|(_, item)| item.id)
+        .collect();
+    let mut moved = |at: usize, place: usize| {
+        let done = project.move_item(ids[at], place);
+        (done, order(&project))
+    };
+    assert_eq!(
+        moved(2, 1),
+        (
+            Ok(()),
+            ["Three", "One", "Two", "Four"].map(Into::into).into()
+        )
+    );
+    assert_eq!(
+        moved(2, 4),
+        (
+            Ok(()),
+            ["One", "Two", "Four", "Three"].map(Into::into).into()
+        )
+    );
+    for place in [0, 5] {
+        let (done, after) = moved(0, place);
+        assert_eq!(done, Err(MoveError::NoSuchPlace { last: 4 }));
+        assert_eq!(after, ["One", "Two", "Four", "Three"]);
+    }
+}
+
+#[test]
+fn an_item_is_ready_with_a_criterion_or_as_a_spike_and_started_with_a_task() {
+    let mut story = Item::new(ItemType::Story, title("Export to CSV"));
+    assert_eq!(story.stage(), Stage::NotReady);
+    story.criteria.push(Criterion {
+        text: "The file opens in a spreadsheet".into(),
+        is_met: false,
+    });
+    assert_eq!(story.stage(), Stage::Ready);
+    story.tasks.push(Task {
+        description: "Write the file".into(),
+        is_done: false,
+    });
+    assert_eq!(story.stage(), Stage::Started);
+    assert_eq!(
+        Item::new(ItemType::Spike, title("Look into PDF")).stage(),
+        Stage::Ready
+    );
+}
+
+#[test]
+fn the_backlog_is_printed_top_first_and_says_when_it_is_empty() {
+    let test = Test::new();
+    let print = |typed: &str| {
+        let input = json!({"typed": typed}).to_string();
+        test.send(&test.project(), &backlog::COMMAND, "print", &input)["text"].clone()
+    };
+    assert_eq!(
+        print(""),
+        "The backlog is empty. /cad-backlog add and your line adds an item."
+    );
+    stories(&test, &["One", "Two"]);
+    print("2 to top");
+    assert_eq!(
+        print(""),
+        "2  story  Two  1 Exports\n1  story  One  1 Exports"
+    );
+}
+
+#[test]
+fn one_line_moves_an_item_or_says_why_it_changes_nothing() {
+    let test = Test::new();
+    let line = |typed: &str| {
+        let input = json!({"typed": typed}).to_string();
+        test.send(&test.project(), &backlog::COMMAND, "line", &input)
+    };
+    assert_eq!(line("1 to top")["ok"], false);
+    assert!(!test.has_database());
+    stories(&test, &["One", "Two", "Three", "Four"]);
+    for (typed, saved) in [
+        ("3 to top", "Moved item 3 to place 1: Three"),
+        ("3 to 3", "Moved item 3 to place 3: Three"),
+        ("4 before 2", "Moved item 4 to place 2: Four"),
+        ("1 after 2", "Moved item 1 to place 3: One"),
+    ] {
+        assert_eq!(line(typed)["saved"], saved, "{typed}");
+    }
+    for (typed, why) in [
+        ("5 to top", "5 isn't an open item of this project"),
+        ("1 before 5", "5 isn't an open item of this project"),
+        ("1 to 5", "the list has no place 5, it ends at 4"),
+        ("1 after 1", "an item can't go before or after itself"),
+        ("1 up a bit", "I can't read \"1 up a bit\""),
+    ] {
+        assert_eq!(line(typed)["detail"], why, "{typed}");
+    }
+    let project = test.here(|here| here.look().unwrap());
+    assert_eq!(order(&project), ["Four", "Two", "One", "Three"]);
+}
+
+#[test]
+fn a_deleted_item_takes_its_tasks_with_it_and_nothing_else() {
+    let test = Test::new();
+    stories(&test, &["One", "Two"]);
+    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let tasks = "INSERT INTO task (backlog_id, state_id, description)
+                 VALUES (1, 1, 'Measure it'), (1, 2, 'Fix it'), (2, 1, 'Not its own')";
+    database.execute_batch(tasks).unwrap();
+    test.here(|here| {
+        here.change(|project, db| {
+            let backlog = project.backlog();
+            backlog[0].1.delete(db)
+        })
+        .unwrap();
+    });
+    assert_eq!(test.rows("title", "backlog"), [json!(["Two"])]);
+    assert_eq!(test.rows("description", "task"), [json!(["Not its own"])]);
+}
+
+#[test]
+fn a_drop_shows_the_title_and_deletes_only_after_a_yes() {
+    let test = Test::new();
+    stories(&test, &["Reset links expire too early", "Slow page"]);
+    let drop = |answers: Value| {
+        let request = json!({"typed": "drop 1", "answers": answers});
+        test.panel(&backlog::COMMAND, request)
+    };
+    let left = || test.rows("id", "backlog");
+    assert_eq!(
+        question(&drop(json!({})), "Drop")["ask"],
+        "Drop item 1, \"Reset links expire too early\"? This deletes it."
+    );
+    drop(json!({"Drop": "No"}));
+    assert_eq!(left(), [json!([1]), json!([2])]);
+    drop(json!({"Drop": "Yes"}));
+    assert_eq!(left(), [json!([2])]);
+}
+
+#[test]
+fn an_item_only_moves_to_an_open_epic() {
+    let test = Test::new();
+    stories(&test, &["One"]);
+    test.epic("Logins");
+    let mut project = test.here(|here| here.look().unwrap());
+    let logins = project.epics[1].id;
+    let mut item = project.epics[0].items.remove(0);
+    item.epic = logins;
+    let mut save = || test.here(|here| here.change(|_, db| item.save(db)));
+
+    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let state = |id: i64| database.execute("UPDATE epic SET state_id = ?1 WHERE id = 2", [id]);
+    state(2).unwrap();
+    assert!(matches!(save(), Err(SaveError::EpicNotOpen(id)) if Some(id) == logins));
+    assert_eq!(test.rows("epic_id", "backlog"), [json!([1])]);
+    state(1).unwrap();
+    save().unwrap();
+    assert_eq!(test.rows("epic_id", "backlog"), [json!([2])]);
+}
+
+#[test]
+fn new_text_keeps_a_met_criterion_met_and_an_empty_or_broken_line_is_refused() {
+    let mut item = Item::new(ItemType::Story, title("Reset links"));
+    item.criteria.push(Criterion {
+        text: "It lasts a day".into(),
+        is_met: true,
+    });
+    let criteria = |texts: &[&str]| Texts {
+        acceptance_criteria: Some(texts.iter().map(|&text| text.into()).collect()),
+        ..Texts::default()
+    };
+    let changed = item.with_text(&criteria(&["The mail says so", "It lasts a day"]));
+    let met: Vec<bool> = changed
+        .unwrap()
+        .criteria
+        .iter()
+        .map(|one| one.is_met)
+        .collect();
+    assert_eq!(met, [false, true]);
+
+    for text in ["", "Two\nlines"] {
+        let titled = Texts {
+            title: Some(text.into()),
+            ..Texts::default()
+        };
+        assert!(item.with_text(&titled).is_err(), "{text}");
+        assert!(item.with_text(&criteria(&[text])).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn an_edit_of_an_item_saves_its_flags_at_once_and_new_text_only_after_a_yes() {
+    let test = Test::new();
+    stories(&test, &["Reset links expire too early"]);
+    test.epic("Logins");
+    let ask = |request: Value| test.panel(&backlog::COMMAND, request);
+    let saved = || test.rows("type_id, epic_id, title, description", "backlog")[0].clone();
+
+    let typed = "edit 1 --bug --epic 2 say how long";
+    let written = ask(json!({"typed": typed}));
+    assert_eq!(saved(), json!([2, 2, "Reset links expire too early", ""]));
+    assert_eq!(
+        written["write"],
+        json!({"words": "say how long", "now": {"title": "Reset links expire too early",
+            "description": "", "acceptance_criteria": []}})
+    );
+
+    let text =
+        json!({"description": "After ten minutes.", "acceptance_criteria": ["The mail says so"]});
+    let shown = ask(json!({"typed": typed, "text": text}));
+    let reasons = question(&shown, "Save this")["reasons"].to_string();
+    assert!(reasons.contains("After ten minutes.") && reasons.contains("- The mail says so"));
+    let yes = |text: &Value| {
+        ask(json!({"typed": typed, "text": text, "hash": shown["hash"],
+            "answers": {"Save this": "Yes"}}))
+    };
+    // a yes to one text is no yes to another
+    assert_eq!(
+        asked(&yes(&json!({"description": "Something else"}))),
+        ["Save this"]
+    );
+    assert_eq!(saved()[3], "");
+    assert_eq!(yes(&text)["done"], true);
+    assert_eq!(saved()[3], "After ten minutes.");
 }

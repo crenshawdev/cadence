@@ -1,13 +1,19 @@
 mod agile;
+mod backlog;
 mod database;
 mod edit;
 mod epic;
+mod initiative;
+mod item;
+mod list;
 mod program;
 mod project;
 mod repository;
 mod round;
 mod settings;
 mod setup;
+mod task;
+mod text;
 
 #[cfg(test)]
 mod tests;
@@ -37,7 +43,8 @@ fn main() -> ExitCode {
 fn answer(command: &str, call: &str) -> Value {
     let command = match command {
         "cad-agile" => &agile::COMMAND,
-        _ => return round::usage("commands", &["cad-agile"]),
+        "cad-backlog" => &backlog::COMMAND,
+        _ => return round::usage("commands", &["cad-agile", "cad-backlog"]),
     };
     let (Some(home), Ok(folder)) = (env::home_dir(), env::current_dir()) else {
         let detail = "can't find your home folder";
