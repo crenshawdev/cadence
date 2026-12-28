@@ -1,6 +1,6 @@
 //! One look at a piece of work: who has to look, what they find, and what of it holds up.
 
-use std::fmt;
+use std::{fmt, mem};
 
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,8 @@ named!(
         Planner = "cad-planner",
         PlanChecker = "cad-plan-checker",
         Reviewer = "cad-reviewer",
+        Builder = "cad-executor",
+        Verifier = "cad-verifier",
         Outside = "outside"
     }
 );
@@ -29,6 +31,14 @@ pub struct Problem {
     #[serde(rename = "would")]
     pub fix: String,
     pub downside: String,
+}
+
+impl Problem {
+    /// You can't rule on one that leaves any of the three out.
+    pub fn is_whole(&self) -> bool {
+        let all = [&self.what, &self.fix, &self.downside];
+        all.iter().all(|text| !text.trim().is_empty())
+    }
 }
 
 /// What a reviewer found. Empty means there's nothing wrong, and never that it couldn't look.
@@ -91,6 +101,32 @@ pub struct PlanCheck {
     pub left_out: Vec<LeftOut>,
 }
 
+/// What the check saw of one criterion.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct CriterionCheck {
+    pub saw: String,
+    /// None when it's met.
+    pub problem: Option<Problem>,
+}
+
+/// What's being looked at.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Work {
+    Plan,
+    Code {
+        /// New commits since the last look, or a finding was to be fixed.
+        has_changes: bool,
+    },
+}
+
+/// What a look comes to next.
+pub enum LookStep {
+    Look(Vec<Role>),
+    /// Somebody tries to prove the findings wrong.
+    Judge,
+    Close,
+}
+
 /// A choice the plan makes without saying so, and the number of its task.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct LeftOut {
@@ -106,23 +142,49 @@ pub struct Look {
     pub asked_for: Vec<Problem>,
     /// None until the plan checker has handed in.
     pub check: Option<PlanCheck>,
+    /// One for each criterion of the code. None until the verifier has handed in, and an item without
+    /// criteria hands in an empty list.
+    pub criteria: Option<Vec<CriterionCheck>>,
     pub reviews: Vec<Review>,
     pub unavailable: Vec<Unavailable>,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self {
-            number: 1,
-            asked_for: Vec::new(),
-            check: None,
-            reviews: Vec::new(),
-            unavailable: Vec::new(),
-        }
+        Self::numbered(1)
     }
 }
 
 impl Look {
+    /// One that nobody has looked at yet.
+    pub const fn numbered(number: u32) -> Self {
+        Self {
+            number,
+            asked_for: Vec::new(),
+            check: None,
+            criteria: None,
+            reviews: Vec::new(),
+            unavailable: Vec::new(),
+        }
+    }
+
+    /// Start the next one, and hand back this one.
+    pub fn close(&mut self) -> Self {
+        mem::replace(self, Self::numbered(self.number + 1))
+    }
+
+    /// Who still has to look, then somebody proves the findings wrong, then it gets closed.
+    pub fn next(&self, settings: &Settings, work: Work) -> LookStep {
+        let left = self.still_to_look(settings, work);
+        if !left.is_empty() {
+            LookStep::Look(left)
+        } else if self.is_unjudged() {
+            LookStep::Judge
+        } else {
+            LookStep::Close
+        }
+    }
+
     /// Whether this one has reviewed, or said that it can't.
     pub fn has_heard_from(&self, reviewer: Reviewer) -> bool {
         let mut reviewed = self.reviews.iter().map(|one| one.by);
@@ -130,17 +192,23 @@ impl Look {
         reviewed.any(|by| by == reviewer) || unavailable.any(|by| by == reviewer)
     }
 
-    /// Who hasn't handed in yet. After the first look it's the plan checker alone.
-    pub fn still_to_look(&self, settings: &Settings) -> Vec<Role> {
+    /// Who hasn't handed in yet. After the first look a plan only gets its checker, and code gets the check,
+    /// with the reviewer when there's something new for it.
+    fn still_to_look(&self, settings: &Settings, work: Work) -> Vec<Role> {
         let is_first = self.number == 1;
+        let (is_plan, is_reviewed) = match work {
+            Work::Plan => (true, is_first),
+            Work::Code { has_changes } => (false, is_first || has_changes),
+        };
         let mut outside = settings.reviewers.iter().flatten();
         let is_outside_left = outside.any(|one| !self.has_heard_from(one.name));
         let all = [
-            (Role::PlanChecker, self.check.is_none()),
+            (Role::PlanChecker, is_plan && self.check.is_none()),
             (
                 Role::Reviewer,
-                is_first && !self.has_heard_from(Reviewer::Claude),
+                is_reviewed && !self.has_heard_from(Reviewer::Claude),
             ),
+            (Role::Verifier, !is_plan && self.criteria.is_none()),
             (Role::Outside, is_first && is_outside_left),
         ];
         let left = all.into_iter().filter(|(_, is_left)| *is_left);
@@ -152,7 +220,7 @@ impl Look {
     }
 
     /// Whether somebody still has to try to prove the findings wrong.
-    pub fn is_unjudged(&self) -> bool {
+    fn is_unjudged(&self) -> bool {
         self.findings().any(|finding| finding.verdict.is_none())
     }
 
@@ -165,10 +233,14 @@ impl Look {
         }
     }
 
-    /// Everything that's wrong: the findings that held up, then what the plan checker found.
+    /// What the findings that held up come to.
+    pub fn held(&self) -> impl Iterator<Item = Problem> {
+        self.findings().filter_map(Finding::problem)
+    }
+
+    /// Everything that's wrong with a plan: the findings that held up, then what the plan checker found.
     pub fn problems(&self) -> Vec<Problem> {
-        let held = self.findings().filter_map(Finding::problem);
         let wrong = self.check.iter().flat_map(|check| check.wrong.clone());
-        held.chain(wrong).collect()
+        self.held().chain(wrong).collect()
     }
 }

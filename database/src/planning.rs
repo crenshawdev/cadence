@@ -5,7 +5,8 @@ use std::mem;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    look::{LeftOut, Look, Problem, Role},
+    building::{Building, Fix, Instead, Job, Stuck},
+    look::{LeftOut, Look, LookStep, Problem, Role, Work},
     plan::{Choice, Plan},
     settings::Settings,
 };
@@ -19,6 +20,8 @@ pub struct Unsettled {
     pub left_as_it_is: Vec<String>,
     /// None once its tasks are saved.
     pub planning: Option<Planning>,
+    /// None until the item has its branch.
+    pub building: Option<Building>,
 }
 
 /// Whose turn it is.
@@ -60,6 +63,19 @@ pub enum Step {
     Split(String),
     Ask(Vec<Open>),
     SaveTasks,
+    Build(Job),
+    /// Nothing's left to do but merge it.
+    Merge,
+}
+
+impl From<LookStep> for Step {
+    fn from(next: LookStep) -> Self {
+        match next {
+            LookStep::Look(roles) => Self::Look(roles),
+            LookStep::Judge => Self::Judge,
+            LookStep::Close => Self::CloseLook,
+        }
+    }
 }
 
 /// Something you haven't ruled on.
@@ -67,6 +83,19 @@ pub enum Step {
 pub enum Open {
     Choice(Choice),
     StillWrong(Problem),
+    /// Still wrong with what was built.
+    Left(Fix, Instead),
+    Stuck(Stuck, Instead),
+}
+
+impl Open {
+    /// What it offers beside Claude's fix, when it's about the build.
+    pub fn instead(&self) -> Option<&Instead> {
+        match self {
+            Self::Choice(_) | Self::StillWrong(_) => None,
+            Self::Left(_, instead) | Self::Stuck(_, instead) => Some(instead),
+        }
+    }
 }
 
 /// What you said to it.
@@ -87,16 +116,7 @@ impl Planning {
                 Some(why) => Step::Split(why.clone()),
                 None => Step::Plan,
             },
-            Turn::Lookers => {
-                let left = self.look.still_to_look(settings);
-                if !left.is_empty() {
-                    Step::Look(left)
-                } else if self.look.is_unjudged() {
-                    Step::Judge
-                } else {
-                    Step::CloseLook
-                }
-            }
+            Turn::Lookers => self.look.next(settings, Work::Plan).into(),
             Turn::You => {
                 let choices = self.plan.iter().flat_map(Plan::open).map(Open::Choice);
                 let wrong = self.still_wrong.iter().cloned().map(Open::StillWrong);
@@ -135,11 +155,7 @@ impl Planning {
 
     /// What the first look finds goes to the planner without asking you. What a later one finds, you get asked.
     pub fn close_look(&mut self) {
-        let next = Look {
-            number: self.look.number + 1,
-            ..Look::default()
-        };
-        let done = mem::replace(&mut self.look, next);
+        let done = self.look.close();
         let problems = done.problems();
         let left_out = done.check.map(|check| check.left_out).unwrap_or_default();
         self.turn = Turn::You;

@@ -80,7 +80,8 @@ impl ReviewDate {
 }
 
 /// Only git knows whether there is such a branch.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct BranchName(String);
 
 checked_text!(BranchName);
@@ -89,6 +90,14 @@ impl BranchName {
     /// None when it's blank.
     pub fn new(text: &str) -> Option<Self> {
         filled(text).map(Self)
+    }
+}
+
+impl TryFrom<String> for BranchName {
+    type Error = &'static str;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        Self::new(&name).ok_or("a branch name can't be blank")
     }
 }
 

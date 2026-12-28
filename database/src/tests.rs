@@ -1,6 +1,7 @@
 //! One test for each acceptance criterion.
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     process,
@@ -11,10 +12,18 @@ use serde_json::{Value, json};
 
 use crate::{
     agile, backlog,
+    branch::ItemBranch,
+    building::{
+        About, Answered, Building, Commits, Done, Fix, Instead, Job, Reply, Report, ReportError,
+        SentReport, SentStuck, Standing, Stuck, WhatFor,
+    },
     database::{ItemId, Save, SaveError},
     epic::{Epic, EpicKind},
-    item::{CantStart, Criterion, Item, ItemType, Stage},
-    look::{Finding, LeftOut, PlanCheck, Problem, Review, Role, Unavailable, Verdict},
+    item::{CantStart, Criterion, Item, ItemType, NotTaken, Stage},
+    look::{
+        CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
+        Verdict,
+    },
     next,
     outside::{NoRoute, Route, Session, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
@@ -23,7 +32,8 @@ use crate::{
     repository::{self, GitError, Repository, Who, WhoPart},
     round::{self, Here, Lookups},
     settings::{OutsideReviewer, Reviewer, Settings},
-    text::{Editable, Texts, Title},
+    task::Task,
+    text::{BranchName, Editable, Texts, Title},
 };
 
 /// A test's own folders: a project to type in, and a database beside it.
@@ -1655,8 +1665,12 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     let stale = json!({"typed": "1", "hash": "other", "answers": answers});
     assert_eq!(asked(&go_on(stale)), ["Choice 1"]);
     let saved = go_on(json!({"typed": "1", "hash": asking["hash"], "answers": answers}));
-    assert_eq!(saved["saved"], "Saved 1 task for item 1.");
-    assert_eq!(saved["done"], true);
+    assert_eq!(
+        saved["saved"],
+        "Saved 1 task for item 1.\nMade cadence/1 and switched to it\nBuilding item 1: 0 of 1 tasks are done."
+    );
+    assert_eq!(starts(&saved), ["cadence:cad-executor"]);
+    assert_eq!(saved["done"], Value::Null);
     assert_eq!(
         test.rows("description", "task"),
         [json!([
@@ -1753,4 +1767,831 @@ fn a_question_only_you_can_answer_says_why_it_is_asked() {
         (&shown["reasons"], &shown["required"]),
         (&json!(why), &json!(true))
     );
+}
+
+/// A file written and committed in a repository.
+fn commit(folder: &Path, file: &str, text: &str) {
+    fs::write(folder.join(file), text).unwrap();
+    git(folder, &["add", file]);
+    git(folder, &["commit", "-q", "-m", file]);
+}
+
+/// Cadence commits too, when it merges, and it has nobody to say it is.
+fn knows_who(folder: &Path) {
+    git(folder, &["config", "user.name", "t"]);
+    git(folder, &["config", "user.email", "t@example.com"]);
+}
+
+/// A repository inside the project that the project ignores, standing on a branch of its own.
+fn inside(project: &Path, folder: &str) -> PathBuf {
+    let inner = project.join(folder);
+    repository(&inner, None);
+    git(&inner, &["symbolic-ref", "HEAD", "refs/heads/side"]);
+    knows_who(&inner);
+    commit(&inner, "start.txt", "one");
+    commit(project, ".gitignore", &format!("{folder}/\n"));
+    inner
+}
+
+/// A git hook of this name in a repository, which says why and refuses.
+fn refusing_hook(folder: &Path, name: &str) -> PathBuf {
+    let hook = folder.join(".git/hooks").join(name);
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho 'not today' >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    hook
+}
+
+fn branch_name(name: &str) -> BranchName {
+    BranchName::new(name).unwrap()
+}
+
+/// The branch a repository is on, and whether it has item 1's.
+fn standing_of(folder: &Path) -> (String, bool) {
+    let current = git(folder, &["branch", "--show-current"]);
+    let has_it = !git(folder, &["branch", "--list", "cadence/1"]).is_empty();
+    (current, has_it)
+}
+
+#[test]
+fn an_items_branch_is_made_in_every_repository_or_in_none() {
+    let test = Test::new();
+    let project = test.project();
+    on_main(&project);
+    git(&project, &["switch", "-q", "-c", "v7"]);
+    let inner = inside(&project, "tests");
+    let branch = ItemBranch::new(&project, branch_name("cadence/1"), None).unwrap();
+    let nothing_in_it = test.here(|here| here.look().unwrap());
+    let make = || branch.make(&nothing_in_it, &branch_name("v7"));
+    let refused = || {
+        let why = make().unwrap_err().to_json();
+        let detail = why["detail"].as_str().unwrap().to_owned();
+        assert!(
+            detail.starts_with("Cadence couldn't make cadence/1. Git said:\n"),
+            "{detail}"
+        );
+        assert_eq!(standing_of(&project), ("v7".into(), false));
+        assert_eq!(standing_of(&inner), ("side".into(), false));
+    };
+
+    git(&inner, &["branch", "cadence"]);
+    refused();
+    git(&inner, &["branch", "-q", "-d", "cadence"]);
+    // this one fails after git has made the branch and switched to it
+    let hook = refusing_hook(&inner, "post-checkout");
+    refused();
+    fs::remove_file(hook).unwrap();
+
+    let came_off = make().unwrap();
+    assert_eq!(
+        came_off.into_iter().collect::<Vec<_>>(),
+        [
+            (String::new(), branch_name("v7")),
+            ("tests".to_owned(), branch_name("side"))
+        ]
+    );
+    assert_eq!(standing_of(&project), ("cadence/1".into(), true));
+    assert_eq!(standing_of(&inner), ("cadence/1".into(), true));
+}
+
+fn files(names: &[&str]) -> Vec<String> {
+    names.iter().map(|&name| name.to_owned()).collect()
+}
+
+fn read(sent: SentReport) -> Result<Report, ReportError> {
+    Report::try_from(sent)
+}
+
+#[test]
+fn a_report_is_one_thing_at_a_time_and_a_new_file_is_committed_or_named() {
+    let sent = SentReport::default;
+    let passed = || Some("passed".to_owned());
+    for two_or_none in [
+        sent(),
+        SentReport {
+            task: Some(1),
+            committed: true,
+            ..sent()
+        },
+        SentReport {
+            task: Some(1),
+            suite: passed(),
+            ..sent()
+        },
+    ] {
+        assert_eq!(read(two_or_none), Err(ReportError::NotOneThing));
+    }
+    for suite in [
+        SentReport {
+            suite: Some("failed".into()),
+            ..sent()
+        },
+        SentReport {
+            suite: passed(),
+            failing: vec![problem("It fails.")],
+            ..sent()
+        },
+    ] {
+        assert_eq!(read(suite), Err(ReportError::BadSuite));
+    }
+    let half = Problem {
+        downside: " ".into(),
+        ..problem("It fails.")
+    };
+    let failing = SentReport {
+        failing: vec![half],
+        ..sent()
+    };
+    assert_eq!(read(failing), Err(ReportError::NotWhole));
+
+    let before = BTreeSet::from(["old.log".to_owned()]);
+    let mut building = Building::new(BTreeMap::new(), before);
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    for (order, text) in [(1, "Write the file"), (2, "Add the button")] {
+        item.tasks.add(Task::new(text.into(), order)).unwrap();
+    }
+    let untracked = BTreeSet::from(["old.log".to_owned(), "stray.log".to_owned()]);
+    let commits = Commits::from([(String::new(), "abc".to_owned())]);
+    let mut take = |sent: SentReport| {
+        let report = read(sent).unwrap();
+        let is_done = take_report(&mut item, &mut building, report, &commits, &untracked);
+        let tasks = item.tasks.all().unwrap();
+        let done = tasks.iter().filter(|task| task.is_done).count();
+        (is_done, done, building.has_run_suite_on(&commits))
+    };
+    let task = |number| SentReport {
+        task: Some(number),
+        ..sent()
+    };
+    let named = |names: &[&str]| SentReport {
+        not_mine: files(names),
+        ..sent()
+    };
+    let new = ReportError::NewFile("stray.log".into());
+    assert_eq!(take(task(1)), (Err(new), 0, false));
+    let not_new = ReportError::NotNew("stray.lgo".into());
+    assert_eq!(take(named(&["stray.lgo"])), (Err(not_new), 0, false));
+    // one from before the build can be named too, and it changes nothing
+    let both = SentReport {
+        task: Some(1),
+        ..named(&["old.log", "stray.log"])
+    };
+    assert_eq!(take(both), (Ok(false), 1, false));
+    let none = ReportError::NoSuchTask(3);
+    assert_eq!(take(task(3)), (Err(none), 1, false));
+    let committed = SentReport {
+        committed: true,
+        ..sent()
+    };
+    assert_eq!(take(committed), (Ok(true), 1, false));
+    let suite = SentReport {
+        suite: passed(),
+        ..sent()
+    };
+    assert_eq!(take(suite), (Ok(true), 1, true));
+    let report = read(SentReport {
+        failing: vec![problem("It fails.")],
+        ..sent()
+    });
+    assert_eq!(
+        report.unwrap().done,
+        Some(Done::Suite(vec![problem("It fails.")]))
+    );
+}
+
+/// Have the item work on this building while it waits for its builder. Gives back what's unsettled after.
+fn with_building<T>(
+    item: &mut Item,
+    building: &mut Building,
+    run: impl FnOnce(&mut Item) -> T,
+) -> (T, Unsettled) {
+    item.unsettled = Some(Unsettled {
+        waiting_for: vec![Role::Builder],
+        building: Some(building.clone()),
+        ..Unsettled::default()
+    });
+    let made = run(item);
+    let unsettled = item.unsettled.take().unwrap();
+    *building = unsettled.building.clone().unwrap();
+    (made, unsettled)
+}
+
+/// Hand the item a report. True means it isn't waiting for its builder anymore.
+fn take_report(
+    item: &mut Item,
+    building: &mut Building,
+    report: Report,
+    commits: &Commits,
+    untracked: &BTreeSet<String>,
+) -> Result<bool, ReportError> {
+    let (taken, unsettled) =
+        with_building(item, building, |item| item.take(report, commits, untracked));
+    match taken {
+        Ok(()) => Ok(unsettled.waiting_for.is_empty()),
+        Err(NotTaken::Report(why)) => Err(why),
+        Err(why) => panic!("{why:?}"),
+    }
+}
+
+fn fix(what: &str, what_for: WhatFor) -> Fix {
+    Fix {
+        problem: problem(what),
+        what_for,
+        is_done: false,
+    }
+}
+
+/// A story with one criterion nobody has seen met, and one task that's done.
+fn built() -> Item {
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    item.criteria.push(Criterion {
+        text: "It works".into(),
+        is_met: false,
+    });
+    let task = Task::new("Write the file".into(), 1);
+    item.tasks.add(task).unwrap();
+    item.tasks.all_mut().unwrap()[0].is_done = true;
+    item
+}
+
+fn all_committed(commit: &str) -> Standing {
+    Standing {
+        uncommitted: false,
+        has_clash: false,
+        commits: Commits::from([(String::new(), commit.to_owned())]),
+    }
+}
+
+/// What happens next to an item with this building.
+fn next_of(item: &mut Item, building: &Building, standing: &Standing) -> Step {
+    item.unsettled = Some(Unsettled {
+        building: Some(building.clone()),
+        ..Unsettled::default()
+    });
+    item.next(&Settings::default(), standing).unwrap()
+}
+
+#[test]
+fn what_is_left_is_asked_one_thing_at_a_time_and_a_criterion_cannot_be_left() {
+    let mut item = built();
+    let standing = all_committed("abc");
+    let header = fix("No header.", WhatFor::Finding);
+    let unmet = fix("Not met: It works", WhatFor::Criterion("It works".into()));
+    let slow = fix("It's slow.", WhatFor::Test);
+    let mut building = Building {
+        still_wrong: vec![header.clone(), unmet.clone(), slow.clone()],
+        ..Building::default()
+    };
+    let reword = || Instead::Reword("It works".into());
+    let open = vec![
+        Open::Left(header.clone(), Instead::LeaveIt),
+        Open::Left(unmet.clone(), reword()),
+        Open::Left(slow.clone(), Instead::LeaveIt),
+    ];
+    assert_eq!(next_of(&mut item, &building, &standing), Step::Ask(open));
+    assert_eq!(reword().choice(), "Change the criterion");
+
+    let answers = vec![
+        Answered::StillWrong(header.clone(), Reply::LeaveIt),
+        Answered::StillWrong(unmet.clone(), Reply::Reword("It writes a file".into())),
+        Answered::StillWrong(slow, Reply::Do("Cache it.".into())),
+    ];
+    let ((), ruled) = with_building(&mut item, &mut building, |item| item.rule(answers));
+    assert_eq!(ruled.left_as_it_is, ["No header."]);
+    assert_eq!(item.criteria[0].text, "It writes a file");
+    assert_eq!(building.decided, ["It's slow. Do this: Cache it."]);
+    assert_eq!(building.to_fix[0].problem.fix, "Cache it.");
+    assert!(building.still_wrong.is_empty());
+    assert_eq!(
+        next_of(&mut item, &building, &standing),
+        Step::Build(Job::Fixes)
+    );
+
+    // the builder says it's stuck, which comes before anything else
+    item.criteria[0].text = "It works".into();
+    let stuck = |fix, task| {
+        Some(SentStuck {
+            what: "No key.".into(),
+            would: "Skip\nit.".into(),
+            downside: "It isn't run.".into(),
+            task,
+            fix,
+        })
+    };
+    let stuck_on = |about| Stuck {
+        problem: Problem {
+            what: "No key.".into(),
+            fix: "Skip it.".into(),
+            downside: "It isn't run.".into(),
+        },
+        about,
+    };
+    let mut building = Building {
+        to_fix: vec![unmet.clone(), header.clone()],
+        job: Job::Fixes,
+        ..Building::default()
+    };
+    let mut take = |building: &mut Building, sent: SentReport| {
+        let report = read(sent)?;
+        take_report(
+            &mut item,
+            building,
+            report,
+            &Commits::new(),
+            &BTreeSet::new(),
+        )
+    };
+    for sent in [stuck(Some(3), None), stuck(None, Some(2))] {
+        let sent = SentReport {
+            stuck: sent,
+            ..SentReport::default()
+        };
+        assert_eq!(
+            take(&mut building.clone(), sent),
+            Err(ReportError::NoSuchThing)
+        );
+    }
+    let half = SentReport {
+        stuck: Some(SentStuck::default()),
+        ..SentReport::default()
+    };
+    assert_eq!(take(&mut building, half), Err(ReportError::NotStuck));
+    let beside = SentReport {
+        committed: true,
+        stuck: stuck(None, None),
+        ..SentReport::default()
+    };
+    assert_eq!(take(&mut building, beside), Err(ReportError::NotOneThing));
+    let with_fix = SentReport {
+        fix: Some(2),
+        stuck: stuck(Some(1), None),
+        ..SentReport::default()
+    };
+    assert_eq!(take(&mut building, with_fix), Ok(true));
+    assert!(building.to_fix[1].is_done);
+    let asked = |building: &Building, item: &mut Item| next_of(item, building, &standing);
+    let only = |about, instead| Step::Ask(vec![Open::Stuck(stuck_on(about), instead)]);
+    assert_eq!(asked(&building, &mut item), only(About::Fix(1), reword()));
+    for (about, instead) in [
+        (About::Fix(2), Instead::LeaveIt),
+        (About::Task(1), Instead::LeaveIt),
+        (About::Neither, Instead::Stop),
+    ] {
+        building.stuck = Some(stuck_on(about));
+        assert_eq!(asked(&building, &mut item), only(about, instead));
+    }
+    let mut cut_off = building.clone();
+    cut_off.job = Job::Leftovers;
+    cut_off.stuck = Some(stuck_on(About::Fix(1)));
+    assert_eq!(
+        asked(&cut_off, &mut item),
+        only(About::Fix(1), Instead::Stop)
+    );
+
+    let mut settle = |about, reply| {
+        let mut building = building.clone();
+        let answer = Answered::Stuck(stuck_on(about), reply);
+        let ((), ruled) = with_building(&mut item, &mut building, |item| item.rule(vec![answer]));
+        assert_eq!(building.stuck, None);
+        (building, ruled.left_as_it_is)
+    };
+    let (stopped, left) = settle(About::Neither, Reply::Stop);
+    assert_eq!((stopped.told.len(), left.len()), (0, 0));
+    let (told, _) = settle(About::Neither, Reply::Do("Use a fake one.".into()));
+    assert_eq!(told.told, ["No key. Do this: Use a fake one."]);
+    assert_eq!(told.decided, told.told);
+    let (task, left) = settle(About::Task(1), Reply::LeaveIt);
+    assert_eq!(left, ["Task 1: No key."]);
+    assert_eq!(
+        task.told,
+        [
+            "Leave task 1 as it is: commit what works of it and take out the rest of your own work, then report the task."
+        ]
+    );
+    let (reworded, left) = settle(About::Fix(1), Reply::Reword("It writes a file".into()));
+    assert!(reworded.to_fix[0].is_done && left.is_empty());
+    assert_eq!(
+        reworded.told,
+        ["Fix 1 is off: commit what works of it and take out the rest of your own work."]
+    );
+    assert_eq!(item.criteria[0].text, "It writes a file");
+}
+
+/// The reviewer and the criteria check hand in. The check says the criterion is met or not.
+fn look_at_code(item: &mut Item, look: &mut Look, findings: &[&str], is_met: bool) {
+    let found = findings.iter().map(|&what| Finding {
+        place: "export.rs:1".into(),
+        what: what.into(),
+        fails: "The file is empty.".into(),
+        verdict: None,
+    });
+    look.reviews.push(Review {
+        by: Reviewer::Claude,
+        findings: found.collect(),
+    });
+    let check = CriterionCheck {
+        saw: "It wrote nothing.".into(),
+        problem: (!is_met).then(|| problem("Not met: It works")),
+    };
+    item.take_check(std::slice::from_ref(&check));
+    look.criteria = Some(vec![check]);
+}
+
+fn holds(look: &mut Look) {
+    look.judge(vec![Verdict::Holds {
+        fix: "Write the rows.".into(),
+        downside: "It takes longer.".into(),
+    }]);
+}
+
+#[test]
+fn the_builder_goes_first_then_the_look_one_round_of_fixes_and_then_you() {
+    let mut item = built();
+    item.tasks.all_mut().unwrap()[0].is_done = false;
+    let mut building = Building::default();
+    let both = || Step::Look(vec![Role::Reviewer, Role::Verifier]);
+    let build = |job| Step::Build(job);
+    let cut_off = Standing {
+        uncommitted: true,
+        ..all_committed("one")
+    };
+    assert_eq!(
+        next_of(&mut item, &building, &cut_off),
+        build(Job::Leftovers)
+    );
+    let one = all_committed("one");
+    assert_eq!(next_of(&mut item, &building, &one), build(Job::Tasks));
+    item.tasks.all_mut().unwrap()[0].is_done = true;
+    assert_eq!(next_of(&mut item, &building, &one), build(Job::Suite));
+    let suite = |item: &mut Item, building: &mut Building, standing: &Standing| {
+        let report = read(SentReport {
+            suite: Some("passed".into()),
+            ..SentReport::default()
+        });
+        let commits = &standing.commits;
+        let taken = take_report(item, building, report.unwrap(), commits, &BTreeSet::new());
+        assert_eq!(taken, Ok(true));
+        building.look_at(commits);
+    };
+    suite(&mut item, &mut building, &one);
+    assert_eq!(next_of(&mut item, &building, &one), both());
+    look_at_code(&mut item, &mut building.look, &["No header."], false);
+    assert_eq!(next_of(&mut item, &building, &one), Step::Judge);
+    holds(&mut building.look);
+    assert_eq!(next_of(&mut item, &building, &one), Step::CloseLook);
+
+    // the first look's findings go to the builder without asking
+    with_building(&mut item, &mut building, Item::close_look);
+    assert_eq!(building.to_fix.len(), 2);
+    assert!(building.still_wrong.is_empty());
+    assert_eq!(next_of(&mut item, &building, &one), build(Job::Fixes));
+    for fix in &mut building.to_fix {
+        fix.is_done = true;
+    }
+    let two = all_committed("two");
+    assert_eq!(next_of(&mut item, &building, &two), build(Job::Suite));
+    suite(&mut item, &mut building, &two);
+    assert_eq!(next_of(&mut item, &building, &two), both());
+    look_at_code(&mut item, &mut building.look, &[], false);
+    assert_eq!(next_of(&mut item, &building, &two), Step::CloseLook);
+    with_building(&mut item, &mut building, Item::close_look);
+    let unmet = fix("Not met: It works", WhatFor::Criterion("It works".into()));
+    assert_eq!(building.still_wrong, std::slice::from_ref(&unmet));
+    let open = vec![Open::Left(
+        unmet.clone(),
+        Instead::Reword("It works".into()),
+    )];
+    assert_eq!(next_of(&mut item, &building, &two), Step::Ask(open));
+
+    // you have it fixed, and with no new commit and no finding, only the check looks again
+    let answer = Answered::StillWrong(unmet, Reply::Do("Write the rows.".into()));
+    with_building(&mut item, &mut building, |item| item.rule(vec![answer]));
+    assert_eq!(next_of(&mut item, &building, &two), build(Job::Fixes));
+    building.to_fix[0].is_done = true;
+    let check = Step::Look(vec![Role::Verifier]);
+    assert_eq!(next_of(&mut item, &building, &two), check);
+    building.look.criteria = Some(vec![CriterionCheck {
+        saw: "It wrote the rows.".into(),
+        problem: None,
+    }]);
+    item.criteria[0].is_met = true;
+    assert_eq!(next_of(&mut item, &building, &two), Step::CloseLook);
+    with_building(&mut item, &mut building, Item::close_look);
+    assert_eq!(next_of(&mut item, &building, &two), Step::Merge);
+
+    // and new commits start a look again
+    let three = all_committed("three");
+    suite(&mut item, &mut building, &three);
+    assert_eq!(next_of(&mut item, &building, &three), both());
+}
+
+/// The outside model reads what was built, in both repositories, and finds nothing.
+fn reads_the_code(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
+    let work: Value = serde_json::from_str(ask.work).unwrap();
+    let artifact = work["artifact"].as_str().unwrap();
+    for part in [
+        "Task 1:\nWrite the file",
+        "+rows",
+        "In the repository tests/:\n",
+        "+a test",
+    ] {
+        assert!(artifact.contains(part), "{artifact}");
+    }
+    Ok(Review {
+        by: ask.by,
+        findings: Vec::new(),
+    })
+}
+
+/// What a call of /cad-next for item 1 comes to.
+fn go_on_with(test: &Test, is_first: bool) -> Value {
+    let request = json!({"typed": "1", "isFirst": is_first});
+    test.panel(&next::COMMAND, request)
+}
+
+/// Item 1 with one task saved, the way planning leaves it.
+fn with_a_task(test: &Test) {
+    test.here(|here| {
+        here.change_item("1", |item| {
+            let task = Task::new("Write the file".into(), 1);
+            item.tasks.add(task)?;
+            item.unsettled = Some(Unsettled::default());
+            Ok(())
+        })
+        .unwrap();
+    });
+}
+
+#[test]
+fn an_item_goes_from_saved_tasks_to_ready_to_merge() {
+    let mut test = Test::new();
+    test.review = reads_the_code;
+    let project = ready(&test, &["Write CSV"]);
+    knows_who(&project);
+    let inner = inside(&project, "tests");
+    with_a_task(&test);
+    test.here(|here| {
+        here.change(|project, db| {
+            project.settings = with_openai();
+            project.save(db)
+        })
+        .unwrap();
+    });
+
+    let building = go_on_with(&test, true);
+    assert_eq!(
+        building["saved"],
+        "Made cadence/1 and switched to it\nBuilding item 1: 0 of 1 tasks are done."
+    );
+    assert_eq!(starts(&building), ["cadence:cad-executor"]);
+    let item = json!({"id": 1, "type": "story", "title": "Write CSV", "description": "",
+        "acceptance_criteria": ["It works"]});
+    let epic = json!({"title": "Exports", "description": ""});
+    let hand_in_hint = "Run the same command again, with your result under \"result\" in its JSON.";
+    let order = |role| agent(&test, role, None);
+    assert_eq!(
+        order("cad-executor"),
+        json!({"ok": true, "saved": "", "item": item, "epic": epic,
+            "tasks": [{"task": 1, "text": "Write the file", "done": false}],
+            "repositories": [{"folder": ".", "branch": "cadence/1"},
+                {"folder": "tests", "branch": "cadence/1"}],
+            "write_tests": true, "settled": [], "fix": [], "told": [], "hand_in": hand_in_hint})
+    );
+
+    commit(&project, "export.txt", "rows\n");
+    commit(&inner, "export.test", "a test\n");
+    fs::write(project.join("export.txt"), "half\n").unwrap();
+    let refused = agent(&test, "cad-executor", Some(json!({"task": 1})));
+    assert_eq!(refused["detail"], "commit these first:\nexport.txt");
+    git(&project, &["checkout", "-q", "export.txt"]);
+    hand_in(&test, "cad-executor", json!({"task": 1}));
+    hand_in(&test, "cad-executor", json!({"suite": "passed"}));
+
+    let looking = go_on_with(&test, false);
+    assert_eq!(looking["saved"], "Reviewing and checking item 1.");
+    assert_eq!(
+        starts(&looking),
+        ["cadence:cad-reviewer", "cadence:cad-verifier"]
+    );
+    let diff = |folder: &Path| format!("git -C '{}' diff", folder.display());
+    assert_eq!(
+        order("cad-reviewer"),
+        json!({"ok": true, "saved": "", "item": item, "epic": epic,
+            "tasks": ["Write the file"], "settled": [],
+            "commands": [format!("{} v7...cadence/1", diff(&project.join(""))),
+                format!("{} side...cadence/1", diff(&inner))],
+            "hand_in": hand_in_hint})
+    );
+    let mut numbered = item.clone();
+    numbered["acceptance_criteria"] = json!([{"criterion": 1, "text": "It works"}]);
+    assert_eq!(
+        order("cad-verifier"),
+        json!({"ok": true, "saved": "", "item": numbered, "epic": epic,
+            "tasks": ["Write the file"], "settled": [], "hand_in": hand_in_hint})
+    );
+    hand_in(&test, "cad-reviewer", json!({"findings": []}));
+    let met = json!({"criterion": 1, "met": true, "saw": "It wrote the rows."});
+    hand_in(&test, "cad-verifier", json!({"criteria": [met]}));
+    assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");
+
+    let end = go_on_with(&test, false);
+    assert_eq!((&end["done"], &end["saved"]), (&json!(true), &json!("")));
+    assert_eq!(standing_of(&project), ("cadence/1".into(), true));
+    assert_eq!(standing_of(&inner), ("cadence/1".into(), true));
+    assert_eq!(
+        git(&project, &["log", "v7", "--oneline", "--", "export.txt"]),
+        ""
+    );
+    let saved = test.rows("state_id, json(acceptance_criteria)", "backlog");
+    assert_eq!(saved, [json!([1, [{"text": "It works", "is_met": true}]])]);
+}
+
+/// A commit on another branch, and back to the one you were on.
+fn commit_on(folder: &Path, branch: &str, file: &str, text: &str) {
+    git(folder, &["switch", "-q", branch]);
+    commit(folder, file, text);
+    git(folder, &["switch", "-q", "-"]);
+}
+
+#[test]
+fn coming_back_brings_in_the_epics_branch_and_leaves_a_clash_to_the_builder() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    knows_who(&project);
+    let branch = ItemBranch::new(&project, branch_name("cadence/1"), None).unwrap();
+    let nothing_in_it = test.here(|here| here.look().unwrap());
+    let merges_into = branch.make(&nothing_in_it, &branch_name("v7")).unwrap();
+    let text = |file: &str| fs::read_to_string(project.join(file)).unwrap();
+
+    commit_on(&project, "v7", "notes.txt", "two");
+    branch.bring_in(&merges_into).unwrap();
+    assert_eq!(text("notes.txt"), "two");
+
+    // a file of yours in the way, which git won't write over
+    commit_on(&project, "v7", "new.txt", "theirs");
+    fs::write(project.join("new.txt"), "mine").unwrap();
+    let why = branch.bring_in(&merges_into).unwrap_err().to_json();
+    let detail = why["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with("Cadence couldn't merge the epic's branch in. Git said:\n")
+            && detail.contains("untracked working tree files"),
+        "{detail}"
+    );
+    assert_eq!(text("new.txt"), "mine");
+    fs::remove_file(project.join("new.txt")).unwrap();
+
+    commit(&project, "export.txt", "mine");
+    commit_on(&project, "v7", "export.txt", "theirs");
+    branch.bring_in(&merges_into).unwrap();
+    let standing = branch.standing().unwrap();
+    assert!(standing.has_clash);
+    assert_eq!(
+        branch.clashing().unwrap(),
+        Some(vec!["export.txt".to_owned()])
+    );
+    let item = Item::new(ItemType::Story, title("Write CSV"));
+    let next = item.next(&Settings::default(), &standing).unwrap();
+    assert_eq!(next, Step::Build(Job::Clash));
+    // and it stays open for the builder, however often you come back
+    branch.bring_in(&merges_into).unwrap();
+    assert!(branch.standing().unwrap().has_clash);
+    commit(&project, "export.txt", "both");
+
+    test.here(|here| {
+        here.change_item("1", |item| {
+            item.tasks.add(Task::new("Write the file".into(), 1))?;
+            item.unsettled = Some(Unsettled {
+                building: Some(Building::new(merges_into, BTreeSet::new())),
+                ..Unsettled::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+    let goes_back_to = || {
+        let column = "json_extract(unsettled, '$.building.merges_into')";
+        test.rows(column, "backlog")[0][0].clone()
+    };
+    let current = || git(&project, &["branch", "--show-current"]);
+
+    // the epic gets another branch, and the item takes that one in and goes back into it
+    git(&project, &["branch", "v8", "v7"]);
+    commit_on(&project, "v8", "later.txt", "from v8");
+    test.panel(&agile::COMMAND, json!({"typed": "edit 1 --branch v8"}));
+    go_on_with(&test, true);
+    assert_eq!(goes_back_to(), json!({"": "v8"}));
+    assert_eq!(text("later.txt"), "from v8");
+
+    git(&project, &["branch", "-q", "-D", "v8"]);
+    assert_eq!(asked(&go_on_with(&test, true)), ["New branch"]);
+    let answers = json!({"New branch": "v9"});
+    let made = test.panel(&next::COMMAND, json!({"typed": "1", "answers": answers}));
+    let saved = made["saved"].as_str().unwrap();
+    assert!(
+        saved.starts_with("Made v9 from main\nSaved Branch: v9"),
+        "{saved}"
+    );
+    assert_eq!(
+        (current(), goes_back_to()),
+        ("cadence/1".into(), json!({"": "v9"}))
+    );
+}
+
+/// A story that's ready, in an epic of its own with no branch yet.
+fn ready_in_a_new_epic(test: &Test, epic: &str, story: &str) {
+    test.epic(epic);
+    let typed = format!("add --story --epic 2 {story}");
+    test.panel(&backlog::COMMAND, json!({"typed": typed}));
+    test.here(|here| {
+        here.change_item("4", |item| {
+            item.criteria.push(Criterion {
+                text: "It works".into(),
+                is_met: false,
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+}
+
+#[test]
+fn something_else_can_start_while_an_item_stands_on_its_branch() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV", "Pick columns", "Sign in"]);
+    knows_who(&project);
+    let inner = inside(&project, "tests");
+    with_a_task(&test);
+    go_on_with(&test, true);
+    let pick = |typed: &str| next_line(&test, typed);
+    let current = |folder: &Path| git(folder, &["branch", "--show-current"]);
+    assert_eq!(current(&project), "cadence/1");
+
+    // what's uncommitted there is the builder's, so only its own item gets past it
+    fs::write(project.join("notes.txt"), "half").unwrap();
+    assert_eq!(
+        pick("2")["detail"],
+        "There are uncommitted changes, so nothing was started:\nnotes.txt"
+    );
+    assert_eq!(pick("1")["ok"], true);
+    git(&project, &["checkout", "-q", "notes.txt"]);
+
+    commit(&project, "export.txt", "mine");
+    commit_on(&project, "v7", "export.txt", "theirs");
+    let _ = repository::git(&project, &["merge", "v7"]).output();
+    let stopped = pick("2");
+    assert_eq!(
+        stopped["detail"],
+        "Item 1 has a merge open in the project, so nothing was started."
+    );
+    assert_eq!(
+        stopped["hint"],
+        "/cad-next 1 goes on with it. git merge --abort there undoes it and throws away changes in the files that clash."
+    );
+    assert_eq!(pick("1")["ok"], true);
+    git(&project, &["merge", "--abort"]);
+
+    git(&project, &["branch", "cadence/3"]);
+    let taken = pick("3");
+    assert_eq!(
+        (&taken["reason"], &taken["detail"]),
+        (
+            &json!("branch-taken"),
+            &json!("cadence/3 exists already, and item 3 was never started")
+        )
+    );
+    git(&project, &["branch", "-q", "-d", "cadence/3"]);
+
+    // the repository inside leaves item 1's branch before anything else is read there
+    let second = test.panel(&next::COMMAND, json!({"typed": "2", "isFirst": true}));
+    assert_eq!(
+        second["saved"],
+        "Switched to v7\nSwitched tests to side\nPlanning item 2."
+    );
+    assert_eq!(current(&inner), "side");
+
+    // an epic without a branch is offered the one item 1 goes back to, and a new one doesn't come off item 1
+    ready_in_a_new_epic(&test, "Imports", "Read CSV");
+    git(&project, &["switch", "-q", "cadence/1"]);
+    git(&project, &["branch", "-q", "-D", "main"]);
+    let asking = test.panel(&next::COMMAND, json!({"typed": "4", "isFirst": true}));
+    let offered = question(&asking, "Branch");
+    assert_eq!(offered["choices"], json!(["v7", "A new one"]));
+    let reasons = offered["reasons"].as_str().unwrap();
+    assert!(
+        reasons.starts_with("You're on item 1's branch now, and that item goes back into v7."),
+        "{reasons}"
+    );
+    let answers = json!({"Branch": "A new one", "New branch": "imports"});
+    let made = test.panel(&next::COMMAND, json!({"typed": "4", "answers": answers}));
+    let saved = made["saved"].as_str().unwrap();
+    assert!(
+        saved.starts_with("Made imports from v7 and switched to it\nSaved Branch: imports"),
+        "{saved}"
+    );
+    let at = |branch: &str| git(&project, &["rev-parse", branch]);
+    assert_eq!(at("imports"), at("v7"));
 }

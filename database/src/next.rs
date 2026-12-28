@@ -16,7 +16,7 @@ use crate::{
 
 pub const COMMAND: Command = Command {
     names: &[&BRANCH_NAMES, &["Start"]],
-    numbered: &["Draft", "Choice"],
+    numbered: &["Draft", "Choice", "Left", "Criterion"],
     takes_agents: true,
     takes_picks: true,
     unsaved: |_, _| "nothing was saved",
@@ -82,7 +82,7 @@ fn nothing_typed(here: &Here, asked: &Asked) -> Outcome<Round> {
 fn start_item(here: &Here, asked: &Asked, project: &Project, number: &str) -> Outcome<Round> {
     let (epic, item) = open_item(project, number)?;
     if asked.is_pick {
-        check_pick(here, asked, project, item.can_be_planned())?;
+        check_pick(here, asked, project, item.can_be_planned(), Some(&item))?;
     }
     let refining = Refining {
         here,
@@ -124,7 +124,7 @@ fn start_item(here: &Here, asked: &Asked, project: &Project, number: &str) -> Ou
 /// An epic without stories gets broken up into them.
 fn start_epic(here: &Here, asked: &Asked, project: &Project, number: &str) -> Outcome<Round> {
     if asked.is_pick {
-        check_pick(here, asked, project, false)?;
+        check_pick(here, asked, project, false, None)?;
     }
     let epic = project.epics.one(number)?;
     let epic = epic.ok_or_else(|| refused("epic", CantStart::NotOpen(number.into()), &[]))?;

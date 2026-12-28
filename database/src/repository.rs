@@ -83,6 +83,19 @@ pub fn if_inside(said: Result<String, GitError>) -> Result<Option<String>, GitEr
     }
 }
 
+/// A local branch by its whole ref, so a tag called main can't get in the way.
+fn whole_ref(branch: &BranchName) -> String {
+    format!("refs/heads/{branch}")
+}
+
+/// How a merge git started ended up.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Merged {
+    Done,
+    /// It stopped, and it's still open.
+    Clashed,
+}
+
 /// What main is usually called.
 const USUAL_MAINS: [&str; 2] = ["main", "master"];
 
@@ -144,6 +157,22 @@ impl Repository {
         }
     }
 
+    /// The one at this place in the project's folder, where "" is the project's own.
+    pub fn placed(project: &Path, place: &str) -> Self {
+        Self {
+            folder: project.join(place),
+            place: (!place.is_empty()).then(|| place.to_owned()),
+        }
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    pub fn place(&self) -> &str {
+        self.place.as_deref().unwrap_or_default()
+    }
+
     /// The ones inside the project, which it ignores. One without a commit is left alone.
     pub fn inside(&self) -> Result<Vec<Self>, GitError> {
         let ignored = self.said(&[
@@ -155,10 +184,7 @@ impl Repository {
         ])?;
         let mut inside = Vec::new();
         for place in ignored.lines().filter_map(|line| line.strip_suffix('/')) {
-            let repository = Self {
-                folder: self.folder.join(place),
-                place: Some(place.to_owned()),
-            };
+            let repository = Self::placed(&self.folder, place);
             if repository.folder.join(".git").exists() && repository.has_commit()? {
                 inside.push(repository);
             }
@@ -202,15 +228,35 @@ impl Repository {
         self.said(&["rev-parse", "--short", "HEAD"])
     }
 
+    /// The commit you're on, in full.
+    pub fn head(&self) -> Result<String, GitError> {
+        self.said(&["rev-parse", "HEAD"])
+    }
+
     /// The files git tracks with changes nobody committed, named from the project's folder.
     pub fn uncommitted(&self) -> Result<Vec<String>, GitError> {
-        let listed = self.said(&["diff", "--name-only", "-z", "HEAD"])?;
+        self.files(&["diff", "--name-only", "-z", "HEAD"])
+    }
+
+    /// The files git neither tracks nor ignores, named the same way.
+    pub fn untracked(&self) -> Result<Vec<String>, GitError> {
+        self.files(&["ls-files", "--others", "--exclude-standard", "-z"])
+    }
+
+    /// What one git command lists with -z, named from the project's folder.
+    fn files(&self, args: &[&str]) -> Result<Vec<String>, GitError> {
+        let listed = self.said(args)?;
         let files = listed.split('\0').filter(|file| !file.is_empty());
         let named = files.map(|file| match &self.place {
             Some(place) => format!("{place}/{file}"),
             None => file.to_owned(),
         });
         Ok(named.collect())
+    }
+
+    /// What `branch` changed since it left `back`.
+    pub fn diff(&self, back: &BranchName, branch: &BranchName) -> Result<String, GitError> {
+        self.said(&["diff", &format!("{back}...{branch}")])
     }
 
     /// Gives back what git said about it.
@@ -222,10 +268,50 @@ impl Repository {
     pub fn make(&self, branch: &BranchName, from: Option<&BranchName>) -> Result<(), GitError> {
         let name = branch.to_string();
         let mut args = vec!["--no-track", "-c", &name];
-        // the whole ref, so a tag called main can't get in the way
-        let from = from.map(|from| format!("refs/heads/{from}"));
+        let from = from.map(whole_ref);
         args.extend(from.as_deref());
         self.switch(&args).map(drop)
+    }
+
+    /// The same, but you stay where you are.
+    pub fn make_beside(
+        &self,
+        branch: &BranchName,
+        from: Option<&BranchName>,
+    ) -> Result<(), GitError> {
+        let name = branch.to_string();
+        let mut args = vec!["branch", "--no-track", &name];
+        let from = from.map(whole_ref);
+        args.extend(from.as_deref());
+        self.said(&args).map(drop).map_err(GitError::without_hints)
+    }
+
+    /// Back to a commit, on no branch.
+    pub fn detach(&self, commit: &str) -> Result<(), GitError> {
+        self.switch(&["--detach", commit]).map(drop)
+    }
+
+    /// Delete a branch here, merged or not.
+    pub fn delete(&self, branch: &BranchName) -> Result<(), GitError> {
+        let name = branch.to_string();
+        self.said(&["branch", "-q", "-D", &name]).map(drop)
+    }
+
+    /// Merge `branch` into the one you're on. A merge git won't even start is an error.
+    pub fn merge(&self, branch: &BranchName) -> Result<Merged, GitError> {
+        // git puts what it's handed into the merge message, so no refs/heads/ here
+        let from = branch.to_string();
+        let args = ["merge", "--no-edit", "--no-overwrite-ignore", &from];
+        match run(&mut git(&self.folder, &args)) {
+            Ok(_) => Ok(Merged::Done),
+            Err(_) if self.has_open_merge()? => Ok(Merged::Clashed),
+            Err(error) => Err(error.without_hints()),
+        }
+    }
+
+    /// The files a stopped merge left for somebody to settle, named from the project's folder.
+    pub fn clashing(&self) -> Result<Vec<String>, GitError> {
+        self.files(&["diff", "--name-only", "--diff-filter=U", "-z"])
     }
 
     /// git switch that won't write over an ignored file.
@@ -279,7 +365,7 @@ impl Repository {
     }
 
     pub fn has_here(&self, branch: &BranchName) -> Result<bool, GitError> {
-        self.has_ref(&format!("refs/heads/{branch}"))
+        self.has_ref(&whole_ref(branch))
     }
 
     /// Here, or in what git last fetched from a remote.

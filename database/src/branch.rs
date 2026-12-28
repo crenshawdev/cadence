@@ -1,10 +1,16 @@
-//! Getting onto the branch an epic's work goes on, and what can be in the way.
+//! Getting onto the branch an epic's work or an item's goes on, and what can be in the way.
 
-use std::{path::Path, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    rc::Rc,
+};
 
 use crate::{
-    database::{Save, number_of},
+    building::{Building, Commits, Standing},
+    database::{DatabaseError, Save, number_of},
     epic::Epic,
+    item::{Item, Stage},
     project::Project,
     repository::{GitError, Repository, is_released},
     round::{
@@ -24,8 +30,11 @@ pub const BRANCH_NAMES: [&str; 2] = ["Branch", "New branch"];
 pub enum Blocked {
     /// These files have changes nobody committed.
     Uncommitted(Vec<String>),
-    /// A merge stopped in this repository and is still open.
-    OpenMerge(String),
+    /// A merge stopped in this repository and is still open, on whatever branch it's on.
+    OpenMerge {
+        repository: String,
+        on: Option<BranchName>,
+    },
     Git(GitError),
 }
 
@@ -37,7 +46,7 @@ impl From<GitError> for Blocked {
 
 impl Blocked {
     /// `so` says what didn't happen because of it.
-    fn refusal(self, so: &str) -> Refusal {
+    fn refusal(self, project: &Project, so: &str) -> Refusal {
         match self {
             Self::Uncommitted(files) => {
                 let files = files.join("\n");
@@ -46,27 +55,53 @@ impl Blocked {
                 Refusal::new("uncommitted", detail, hint)
             }
             // it can't be committed or stashed away, so it gets advice of its own
-            Self::OpenMerge(repository) => {
-                let detail = format!("There's a merge open in {repository}, so {so}.");
-                let hint = "git merge --abort there undoes it and throws away changes in the files that clash.";
-                Refusal::new("uncommitted", detail, hint)
+            Self::OpenMerge { repository, on } => {
+                let item = match standing_on(project, "", on.as_ref()) {
+                    Ok(found) => found.map(|(item, _)| item),
+                    Err(error) => return error.into(),
+                };
+                let whose = item.map_or_else(
+                    || "There's".to_owned(),
+                    |item| format!("Item {} has", number_of(item.id)),
+                );
+                let goes_on = item
+                    .filter(|item| item.can_go_on())
+                    .map_or_else(String::new, |item| {
+                        format!("/cad-next {} goes on with it. ", number_of(item.id))
+                    });
+                let detail = format!("{whose} a merge open in {repository}, so {so}.");
+                let hint = format!(
+                    "{goes_on}git merge --abort there undoes it and throws away changes in the files that clash."
+                );
+                Refusal::new("uncommitted", detail, &hint)
             }
             Self::Git(error) => error.into(),
         }
     }
 }
 
-/// An open merge comes first, because its files count as uncommitted too.
-fn check_clean(repositories: &[Repository]) -> Result<(), Blocked> {
-    for repository in repositories {
-        if repository.has_open_merge()? {
-            return Err(Blocked::OpenMerge(repository.name()));
-        }
-    }
+/// The changes nobody committed, in all of these.
+fn uncommitted<'a>(
+    repositories: impl IntoIterator<Item = &'a Repository>,
+) -> Result<Vec<String>, GitError> {
     let mut files = Vec::new();
     for repository in repositories {
         files.extend(repository.uncommitted()?);
     }
+    Ok(files)
+}
+
+/// An open merge comes first, because its files count as uncommitted too.
+fn check_clean(repositories: &[&Repository]) -> Result<(), Blocked> {
+    for repository in repositories {
+        if repository.has_open_merge()? {
+            return Err(Blocked::OpenMerge {
+                repository: repository.name(),
+                on: repository.current()?,
+            });
+        }
+    }
+    let files = uncommitted(repositories.iter().copied())?;
     if files.is_empty() {
         Ok(())
     } else {
@@ -74,26 +109,105 @@ fn check_clean(repositories: &[Repository]) -> Result<(), Blocked> {
     }
 }
 
+/// The unfinished item whose branch a repository is on, and the branch it goes back to there, which is
+/// None while it has none. `place` and `on` are the repository's.
+fn standing_on<'a>(
+    project: &'a Project,
+    place: &str,
+    on: Option<&BranchName>,
+) -> Result<Option<(&'a Item, Option<&'a BranchName>)>, DatabaseError> {
+    let Some(on) = on else {
+        return Ok(None);
+    };
+    let mut items = project.backlog()?.into_iter().map(|(_, item)| item);
+    let item = items.find(|item| item.branch() == *on);
+    Ok(item.map(|item| {
+        let unsettled = item.unsettled.as_ref();
+        let building = unsettled.and_then(|one| one.building.as_ref());
+        (item, building.and_then(|one| one.merges_into.get(place)))
+    }))
+}
+
 /// Why nothing can be built here.
 pub const NO_REPOSITORY: &str =
     "There's no git repository with a commit here, so nothing can be built";
 
-/// A pick starts nothing while something is uncommitted, in the project or in a repository inside it.
-/// One that goes to the planner needs a repository to be built in too.
-pub fn check_pick(here: &Here, project: &Project, is_planned: bool) -> Outcome<()> {
-    let mut repositories = Vec::new();
-    let mut has_own = false;
-    if let Some(own) = Repository::at(&here.project_folder(project))? {
-        repositories = own.inside()?;
-        has_own = own.has_commit()?;
-        if has_own {
-            repositories.insert(0, own);
-        }
+pub fn no_repository() -> Refusal {
+    let hint = "make one and commit what's there, then pick it again";
+    Refusal::new("no-repository", NO_REPOSITORY, hint)
+}
+
+/// Git wouldn't do something the run needs, so you get it in git's own words.
+fn git_refused(what: &str, error: GitError) -> Refusal {
+    let detail = format!("Cadence couldn't {what}. Git said:\n{error}");
+    Refusal::new("git-refused", detail, "Sort that out, then pick it again.")
+}
+
+/// The project's own repository once it has a commit, then every one inside it.
+fn repositories(folder: &Path) -> Result<Vec<Repository>, GitError> {
+    let Some(own) = Repository::at(folder)? else {
+        return Ok(Vec::new());
+    };
+    let mut all = own.inside()?;
+    if own.has_commit()? {
+        all.insert(0, own);
     }
-    check_clean(&repositories).map_err(|why| why.refusal("nothing was started"))?;
-    if is_planned && !has_own {
-        let hint = "make one and commit what's there, then pick it again";
-        return Err(Refusal::new("no-repository", NO_REPOSITORY, hint));
+    Ok(all)
+}
+
+/// The project's own goes first, when there's one to build in.
+fn has_own(repositories: &[Repository]) -> bool {
+    repositories
+        .first()
+        .is_some_and(|one| one.place().is_empty())
+}
+
+/// A pick starts nothing while something is uncommitted, in the project or in a repository inside it.
+/// One that goes to the planner needs a repository to be built in too. `picked` is None for an epic.
+pub fn check_pick(
+    here: &Here,
+    project: &Project,
+    is_planned: bool,
+    picked: Option<&Item>,
+) -> Outcome<()> {
+    let repositories = repositories(&here.project_folder(project))?;
+    let name = picked.map(Item::branch);
+    let is_on_it = |repository: &Repository| -> Result<bool, GitError> {
+        Ok(name.is_some() && repository.current()? == name)
+    };
+    let own = repositories.first().filter(|one| one.place().is_empty());
+    // on the picked item's own branch, what's uncommitted is the builder's
+    let is_going_on = match own {
+        Some(own) => is_on_it(own)?,
+        None => false,
+    };
+    if !is_going_on {
+        let mut others = Vec::new();
+        for repository in &repositories {
+            // so is a merge it stopped on in a repository that's still on its branch
+            if !(repository.has_open_merge()? && is_on_it(repository)?) {
+                others.push(repository);
+            }
+        }
+        let checked = check_clean(&others);
+        checked.map_err(|why| why.refusal(project, "nothing was started"))?;
+    }
+    if is_planned && own.is_none() {
+        return Err(no_repository());
+    }
+    // one that's never been started can't have its branch yet
+    if let Some(item) = picked.filter(|item| item.stage() != Stage::Started) {
+        let branch = item.branch();
+        for repository in &repositories {
+            if repository.has_here(&branch)? {
+                let detail = format!(
+                    "{branch} exists already, and item {} was never started",
+                    number_of(item.id)
+                );
+                let hint = "rename or delete that branch, then pick it again";
+                return Err(Refusal::new("branch-taken", detail, hint));
+            }
+        }
     }
     Ok(())
 }
@@ -142,23 +256,33 @@ const NOT_SWITCHED: &str = "nothing was switched";
 /// Getting onto the branch of one epic.
 struct EpicBranch<'a> {
     here: &'a Here<'a>,
+    project: &'a Project,
     epic: &'a Epic,
     repository: Repository,
     /// The one you're on. None when you're on none.
     current: Option<BranchName>,
+    /// The branch of the item this is settled for. With one, nothing gets switched to.
+    own: Option<&'a BranchName>,
 }
 
 impl<'a> EpicBranch<'a> {
     /// None without a repository, or before its first commit, because then there's nothing to switch.
-    fn new(here: &'a Here, project: &Project, epic: &'a Epic) -> Result<Option<Self>, GitError> {
+    fn new(
+        here: &'a Here,
+        project: &'a Project,
+        epic: &'a Epic,
+        own: Option<&'a BranchName>,
+    ) -> Result<Option<Self>, GitError> {
         let Some(repository) = Repository::with_commit(&here.project_folder(project))? else {
             return Ok(None);
         };
         Ok(Some(Self {
             here,
+            project,
             epic,
             current: repository.current()?,
             repository,
+            own,
         }))
     }
 
@@ -170,17 +294,41 @@ impl<'a> EpicBranch<'a> {
         }
     }
 
+    /// The unfinished item whose branch you're on, and the branch it goes back to.
+    fn on_item(&self) -> Result<Option<(&Item, &BranchName)>, DatabaseError> {
+        let found = standing_on(self.project, "", self.current.as_ref())?;
+        Ok(found.and_then(|(item, back)| Some((item, back?))))
+    }
+
+    /// Where that item goes back to, while it's there.
+    fn back_there(&self) -> Outcome<Option<&BranchName>> {
+        match self.on_item()? {
+            Some((_, back)) if self.repository.has_here(back)? => Ok(Some(back)),
+            _ => Ok(None),
+        }
+    }
+
     /// What there is to ask with these answers. The last one is the one that names the branch.
-    fn questions(
-        &self,
-        answers: &Answers,
-        main: Option<&BranchName>,
-    ) -> Result<Vec<Question>, GitError> {
+    fn questions(&self, answers: &Answers, main: Option<&BranchName>) -> Outcome<Vec<Question>> {
         let gone = self.epic.branch.as_ref();
         let gone = gone.map(|branch| format!("The epic's branch, {branch}, is gone."));
         let mut questions = Vec::new();
-        let current = self.current.as_ref();
-        if let Some(current) = current.filter(|current| !is_released(main, current)) {
+        let item = self.on_item()?;
+        // on an item's branch, it's where that one goes back to that's offered
+        let offered = match item {
+            // and coming back to that very item, there's nothing to offer
+            _ if self.own.is_some() && self.current.as_ref() == self.own => None,
+            Some(_) => self.back_there()?,
+            None => self.current.as_ref(),
+        };
+        if let Some(offered) = offered.filter(|offered| !is_released(main, offered)) {
+            let now = match item {
+                Some((item, back)) => format!(
+                    "You're on item {}'s branch now, and that item goes back into {back}.",
+                    number_of(item.id)
+                ),
+                None => format!("You're on {offered} now."),
+            };
             let answer = answers.get("Branch").filter(|answer| *answer != NEW_ONE);
             // git looks at it here already, because a question's own check can't say that git failed
             let why_not = match answer.and_then(|answer| BranchName::new(answer)) {
@@ -188,10 +336,10 @@ impl<'a> EpicBranch<'a> {
                 None => None,
             };
             let reasons = format!(
-                "You're on {current} now. Finished items collect there until the release, and Cadence switches to it for this epic from now on."
+                "{now} Finished items collect there until the release, and Cadence switches to it for this epic from now on."
             );
             questions.push(Question {
-                choices: choices(&[&current.to_string(), NEW_ONE]),
+                choices: choices(&[&offered.to_string(), NEW_ONE]),
                 reasons: Some(match &gone {
                     Some(gone) => format!("{gone} {reasons}"),
                     None => reasons,
@@ -234,16 +382,57 @@ impl<'a> EpicBranch<'a> {
         in_one_line(&format!("epic {id}, {}", self.epic.title))
     }
 
-    /// Switch to a branch, or make it first when there's no such branch. Gives back what happened, if anything did.
+    /// Where a new branch comes off: your main, else `back`, else where you are. With it, what to call that.
+    fn start_of<'b>(
+        &self,
+        main: Option<&'b BranchName>,
+        back: Option<&'b BranchName>,
+    ) -> Result<(Option<&'b BranchName>, String), GitError> {
+        // on no branch, it's the commit you're on that you want to go on with
+        let main = main.filter(|_| self.current.is_some());
+        let from = match main {
+            Some(main) if self.repository.has_here(main)? => Some(main),
+            _ => back,
+        };
+        let came_from = match from {
+            Some(from) => from.to_string(),
+            None => self.repository.commit()?,
+        };
+        Ok((from, came_from))
+    }
+
+    /// Have the branch there, and be on it unless it's only being settled for an item. Gives back what
+    /// happened, if anything did.
+    fn have(
+        &self,
+        branch: &BranchName,
+        main: Option<&BranchName>,
+        back: Option<&BranchName>,
+    ) -> Result<Option<String>, Blocked> {
+        if self.own.is_none() {
+            return self.get_onto(branch, main, back);
+        }
+        // no file changes here, so nothing has to be clean
+        if self.repository.has(branch)? {
+            return Ok(None);
+        }
+        let (from, came_from) = self.start_of(main, back)?;
+        self.repository.make_beside(branch, from)?;
+        Ok(Some(format!("Made {branch} from {came_from}")))
+    }
+
+    /// Switch to a branch, or make it first when there's no such branch. A new one comes off your main, or
+    /// else off `back`. Gives back what happened, if anything did.
     fn get_onto(
         &self,
         branch: &BranchName,
         main: Option<&BranchName>,
+        back: Option<&BranchName>,
     ) -> Result<Option<String>, Blocked> {
         if self.current.as_ref() == Some(branch) {
             return Ok(None);
         }
-        check_clean(std::slice::from_ref(&self.repository))?;
+        check_clean(&[&self.repository])?;
         if self.repository.has(branch)? {
             let said = self.repository.switch_to(branch)?;
             return Ok(Some(match self.current {
@@ -252,16 +441,7 @@ impl<'a> EpicBranch<'a> {
                 None => format!("Switched to {branch}\n{said}"),
             }));
         }
-        // on no branch, it's the commit you're on that you want to go on with
-        let main = main.filter(|_| self.current.is_some());
-        let from = match main {
-            Some(main) if self.repository.has_here(main)? => Some(main),
-            _ => None,
-        };
-        let came_from = match from {
-            Some(from) => from.to_string(),
-            None => self.repository.commit()?,
-        };
+        let (from, came_from) = self.start_of(main, back)?;
         self.repository.make(branch, from)?;
         Ok(Some(format!(
             "Made {branch} from {came_from} and switched to it"
@@ -270,20 +450,25 @@ impl<'a> EpicBranch<'a> {
 
     /// Get onto the branch the epic has already.
     fn go_back_to(&self, branch: &BranchName) -> Outcome<Option<String>> {
-        self.get_onto(branch, None).map_err(|why| match why {
+        self.get_onto(branch, None, None).map_err(|why| match why {
             Blocked::Git(error) => {
                 let name = self.epic_name();
-                let detail = format!(
-                    "Cadence couldn't switch to {branch}, the branch for {name}. Git said:\n{error}"
-                );
-                Refusal::new("git-refused", detail, "Sort that out, then pick it again.")
+                git_refused(&format!("switch to {branch}, the branch for {name}"), error)
             }
-            why => why.refusal(NOT_SWITCHED),
+            why => why.refusal(self.project, NOT_SWITCHED),
         })
     }
 
-    /// Ask which branch it is, get onto it and save it. False means there's a question first.
-    fn choose(&self, asked: &Asked, round: &mut Round) -> Outcome<bool> {
+    /// The epic's saved branch while it's there, else it's asked for. None means there's a question first.
+    fn settle(&self, asked: &Asked, round: &mut Round) -> Outcome<Option<BranchName>> {
+        match self.find()? {
+            Some(branch) => Ok(Some(branch.clone())),
+            None => self.choose(asked, round),
+        }
+    }
+
+    /// Ask which branch it is, have it there and save it. None means there's a question first.
+    fn choose(&self, asked: &Asked, round: &mut Round) -> Outcome<Option<BranchName>> {
         let answers = asked.given.clone().unwrap_or_default();
         let folder = self.here.project_folder(&asked.project);
         let main = main_of(self.here.outside, &folder, Some(&self.repository))?;
@@ -292,23 +477,23 @@ impl<'a> EpicBranch<'a> {
         let named = questions.last().map(|last| answered(&answers, &last.name));
         let named = named.filter(|_| round.questions.is_empty());
         let Some(branch) = named.and_then(BranchName::new) else {
-            return Ok(false);
+            return Ok(None);
         };
-        match self.get_onto(&branch, main.as_ref()) {
+        match self.have(&branch, main.as_ref(), self.back_there()?) {
             Ok(line) => round.saved.extend(line),
             // git has something against that name, so it's asked again with git's words
             Err(Blocked::Git(error)) => {
                 let last = questions.pop();
                 let again = last.map(|last| last.asked_again(&error.to_string()));
                 round.questions.extend(again);
-                return Ok(false);
+                return Ok(None);
             }
-            Err(why) => return Err(why.refusal(NOT_SWITCHED)),
+            Err(why) => return Err(why.refusal(self.project, NOT_SWITCHED)),
         }
         let line = format!("Saved Branch: {branch}");
-        self.save(branch)?;
+        self.save(branch.clone())?;
         round.saved.push(line);
-        Ok(true)
+        Ok(Some(branch))
     }
 
     /// Only the branch, so whatever somebody else just changed about the epic stays.
@@ -329,14 +514,343 @@ pub fn onto_epic(here: &Here, asked: &Asked, epic: &Epic, round: &mut Round) -> 
     if asked.is_busy {
         return Ok(true);
     }
-    let Some(own) = EpicBranch::new(here, &asked.project, epic)? else {
+    let Some(epics) = EpicBranch::new(here, &asked.project, epic, None)? else {
         return Ok(true);
     };
-    match own.find()? {
+    let branch = match epics.find()? {
         Some(branch) => {
-            round.saved.extend(own.go_back_to(branch)?);
-            Ok(true)
+            round.saved.extend(epics.go_back_to(branch)?);
+            branch.clone()
         }
-        None => own.choose(asked, round),
+        None => match epics.choose(asked, round)? {
+            Some(branch) => branch,
+            None => return Ok(false),
+        },
+    };
+    leave_item_branches(&epics.repository, &asked.project, &branch, round)?;
+    Ok(true)
+}
+
+/// What settling the epic's branch for an item with one of its own comes to.
+pub enum EpicSettled {
+    /// There's a question first.
+    Asking,
+    /// There's no repository with a commit to hold one.
+    NoRepository,
+    Branch(BranchName),
+}
+
+/// Have the epic's branch there, without leaving the item's for it. It's asked for when it's gone.
+pub fn settle_epic(
+    here: &Here,
+    asked: &Asked,
+    epic: &Epic,
+    item_branch: &BranchName,
+    round: &mut Round,
+) -> Outcome<EpicSettled> {
+    let found = EpicBranch::new(here, &asked.project, epic, Some(item_branch))?;
+    let Some(epic_branch) = found else {
+        return Ok(EpicSettled::NoRepository);
+    };
+    let settled = epic_branch.settle(asked, round)?;
+    Ok(settled.map_or(EpicSettled::Asking, EpicSettled::Branch))
+}
+
+/// A repository inside the project can still stand on an unfinished item's branch. Nothing else gets read
+/// there or comes off it: it goes to the epic's branch, or else to where that item goes back to.
+fn leave_item_branches(
+    own: &Repository,
+    project: &Project,
+    epics: &BranchName,
+    round: &mut Round,
+) -> Outcome<()> {
+    let mut moves = Vec::new();
+    for repository in own.inside()? {
+        let on = repository.current()?;
+        let found = standing_on(project, repository.place(), on.as_ref())?;
+        let Some((_, Some(back))) = found else {
+            continue;
+        };
+        let to = if repository.has(epics)? {
+            epics.clone()
+        } else {
+            back.clone()
+        };
+        moves.push((repository, to));
+    }
+    let leaving: Vec<&Repository> = moves.iter().map(|(repository, _)| repository).collect();
+    check_clean(&leaving).map_err(|why| why.refusal(project, NOT_SWITCHED))?;
+    for (repository, to) in &moves {
+        let what = format!("{} to {to}", repository.place());
+        let switched = repository.switch_to(to);
+        switched.map_err(|error| git_refused(&format!("switch {what}"), error))?;
+        round.saved.push(format!("Switched {what}"));
+    }
+    Ok(())
+}
+
+// --- an item's own branch ---
+
+/// Why the builder's work doesn't count yet.
+#[derive(Debug)]
+pub enum NotCounted {
+    OpenMerge,
+    /// This repository isn't on the item's branch.
+    Off {
+        repository: String,
+        branch: BranchName,
+    },
+    Uncommitted(Vec<String>),
+    Git(GitError),
+}
+
+impl From<GitError> for NotCounted {
+    fn from(cause: GitError) -> Self {
+        Self::Git(cause)
+    }
+}
+
+/// The item's branch, in the project and in each repository inside it.
+pub struct ItemBranch {
+    pub name: BranchName,
+    repositories: Vec<Repository>,
+}
+
+impl ItemBranch {
+    /// Before there's a building it's every repository there is. After that it's the ones it was made in.
+    pub fn new(
+        folder: &Path,
+        name: BranchName,
+        building: Option<&Building>,
+    ) -> Result<Self, GitError> {
+        let repositories = match building {
+            Some(building) => {
+                let places = building.merges_into.keys();
+                places
+                    .map(|place| Repository::placed(folder, place))
+                    .collect()
+            }
+            None => repositories(folder)?,
+        };
+        Ok(Self { name, repositories })
+    }
+
+    /// Make it in all of them or in none, and switch to it. Gives back the branch each one came off.
+    pub fn make(
+        &self,
+        project: &Project,
+        epics: &BranchName,
+    ) -> Outcome<BTreeMap<String, BranchName>> {
+        if !has_own(&self.repositories) {
+            return Err(no_repository());
+        }
+        let all: Vec<&Repository> = self.repositories.iter().collect();
+        check_clean(&all).map_err(|why| why.refusal(project, NOT_SWITCHED))?;
+        // noted for all of them before any is touched
+        let before = all
+            .iter()
+            .map(|repository| Before::of(repository, [epics, &self.name]));
+        let before: Vec<Before> = before.collect::<Result<_, _>>()?;
+        let mut came_off = BTreeMap::new();
+        for (at, repository) in all.into_iter().enumerate() {
+            match self.branch_off(repository, epics) {
+                Ok(back) => came_off.insert(repository.place().to_owned(), back),
+                Err(error) => {
+                    before[..=at].iter().rev().for_each(Before::put_back);
+                    return Err(git_refused(&format!("make {}", self.name), error));
+                }
+            };
+        }
+        Ok(came_off)
+    }
+
+    /// Make it in one repository, and give the branch it came off.
+    fn branch_off(
+        &self,
+        repository: &Repository,
+        epics: &BranchName,
+    ) -> Result<BranchName, GitError> {
+        let is_own = repository.place().is_empty();
+        let back = if is_own || repository.has(epics)? {
+            epics.clone()
+        } else {
+            // one inside without the epic's branch stays on its own, unless that one's released
+            let main = repository.main()?;
+            let current = repository.current()?;
+            match current.filter(|on| !is_released(main.as_ref(), on)) {
+                Some(on) => on,
+                None => {
+                    repository.make(epics, None)?;
+                    epics.clone()
+                }
+            }
+        };
+        if repository.current()?.as_ref() != Some(&back) {
+            repository.switch_to(&back)?;
+        }
+        repository.make(&self.name, None)?;
+        Ok(back)
+    }
+
+    /// Switch each repository that's off it, and none while one of those has something uncommitted. Gives
+    /// back what happened, if anything did.
+    pub fn get_onto(&self, project: &Project) -> Outcome<Option<String>> {
+        let off = self.off()?;
+        check_clean(&off).map_err(|why| why.refusal(project, NOT_SWITCHED))?;
+        for repository in &off {
+            let switched = repository.switch_to(&self.name);
+            switched.map_err(|error| git_refused(&format!("switch to {}", self.name), error))?;
+        }
+        Ok((!off.is_empty()).then(|| format!("Switched to {}", self.name)))
+    }
+
+    /// Where the item can go back into this branch of its epic's: in the project, and in each repository
+    /// inside it that has a branch of that name of its own.
+    pub fn places_with(&self, epic_branch: &BranchName) -> Result<Vec<&str>, GitError> {
+        let mut places = Vec::new();
+        for repository in &self.repositories {
+            if repository.place().is_empty() || repository.has_here(epic_branch)? {
+                places.push(repository.place());
+            }
+        }
+        Ok(places)
+    }
+
+    /// The repositories that aren't on the item's branch.
+    fn off(&self) -> Result<Vec<&Repository>, GitError> {
+        let mut off = Vec::new();
+        for repository in &self.repositories {
+            if repository.current()?.as_ref() != Some(&self.name) {
+                off.push(repository);
+            }
+        }
+        Ok(off)
+    }
+
+    fn has_open_merge(&self) -> Result<bool, GitError> {
+        for repository in &self.repositories {
+            if repository.has_open_merge()? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Merge in what each repository's branch to go back to has gained. A clash stays open for the builder.
+    /// With something uncommitted or a merge open, that waits.
+    pub fn bring_in(&self, merges_into: &BTreeMap<String, BranchName>) -> Outcome<()> {
+        if !uncommitted(&self.repositories)?.is_empty() || self.has_open_merge()? {
+            return Ok(());
+        }
+        for repository in &self.repositories {
+            if let Some(back) = merges_into.get(repository.place()) {
+                let merged = repository.merge(back);
+                merged.map_err(|error| git_refused("merge the epic's branch in", error))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The files waiting to be settled. None when no merge is open.
+    pub fn clashing(&self) -> Result<Option<Vec<String>>, GitError> {
+        if !self.has_open_merge()? {
+            return Ok(None);
+        }
+        let mut files = Vec::new();
+        for repository in &self.repositories {
+            files.extend(repository.clashing()?);
+        }
+        Ok(Some(files))
+    }
+
+    /// Work only counts committed, on the item's branch, with no merge half done. A builder that's stuck
+    /// can leave things uncommitted, since that may be what it's stuck on.
+    pub fn check_committed(&self, is_stuck: bool) -> Result<(), NotCounted> {
+        if self.has_open_merge()? {
+            return Err(NotCounted::OpenMerge);
+        }
+        if let Some(repository) = self.off()?.first() {
+            let place = match repository.place() {
+                "" => "the project",
+                place => place,
+            };
+            return Err(NotCounted::Off {
+                repository: place.to_owned(),
+                branch: self.name.clone(),
+            });
+        }
+        let files = uncommitted(&self.repositories)?;
+        if is_stuck || files.is_empty() {
+            Ok(())
+        } else {
+            Err(NotCounted::Uncommitted(files))
+        }
+    }
+
+    pub fn standing(&self) -> Result<Standing, GitError> {
+        let mut commits = Commits::new();
+        for repository in &self.repositories {
+            commits.insert(repository.place().to_owned(), repository.head()?);
+        }
+        Ok(Standing {
+            uncommitted: !uncommitted(&self.repositories)?.is_empty(),
+            has_clash: self.has_open_merge()?,
+            commits,
+        })
+    }
+
+    /// The files git doesn't track, in all of them.
+    pub fn untracked(&self) -> Result<BTreeSet<String>, GitError> {
+        let mut files = BTreeSet::new();
+        for repository in &self.repositories {
+            files.extend(repository.untracked()?);
+        }
+        Ok(files)
+    }
+}
+
+/// Where a repository was.
+enum WasOn {
+    Branch(BranchName),
+    /// It was on no branch.
+    Commit(String),
+}
+
+/// How a repository stood before the item's branch was made in it.
+struct Before<'a> {
+    repository: &'a Repository,
+    on: WasOn,
+    /// The branches it didn't have yet.
+    missing: Vec<&'a BranchName>,
+}
+
+impl<'a> Before<'a> {
+    fn of(repository: &'a Repository, names: [&'a BranchName; 2]) -> Result<Self, GitError> {
+        let on = match repository.current()? {
+            Some(branch) => WasOn::Branch(branch),
+            None => WasOn::Commit(repository.commit()?),
+        };
+        let mut missing = Vec::new();
+        for name in names {
+            if !repository.has_here(name)? {
+                missing.push(name);
+            }
+        }
+        Ok(Self {
+            repository,
+            on,
+            missing,
+        })
+    }
+
+    /// Git can refuse here too, say in a hook. You've already got the first refusal, which is the one that counts.
+    fn put_back(&self) {
+        let _ = match &self.on {
+            WasOn::Branch(branch) => self.repository.switch_to(branch).map(drop),
+            WasOn::Commit(commit) => self.repository.detach(commit),
+        };
+        for name in &self.missing {
+            let _ = self.repository.delete(name);
+        }
     }
 }

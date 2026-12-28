@@ -1,22 +1,27 @@
 //! An item of the backlog: a story, a bug or a spike.
 
+use std::collections::BTreeSet;
+
+use crate::{
+    building::{
+        About, Answered, Building, Commits, Done, Fix, ItemChange, Job, LastLook, Report,
+        ReportError, Standing, WhatFor, numbered,
+    },
+    database::{
+        Database, DatabaseError, EpicId, ItemId, Json, List, Listed, Row, Save, SaveError,
+        Transaction, is_number_of, is_open, number_of,
+    },
+    look::{CriterionCheck, Look, Role},
+    planning::{Open, Planning, Step, Unsettled},
+    settings::{Settings, named},
+    task::Task,
+    text::{BranchName, Editable, Texts, Title, one_line},
+};
 use rusqlite::{
     Connection,
     types::{FromSql, FromSqlError, FromSqlResult, ValueRef},
 };
 use serde::{Deserialize, Serialize};
-
-use crate::{
-    database::{
-        Database, DatabaseError, EpicId, ItemId, Json, List, Listed, Row, Save, SaveError,
-        Transaction, is_number_of, is_open, number_of,
-    },
-    look::Role,
-    planning::{Planning, Unsettled},
-    settings::named,
-    task::Task,
-    text::{Editable, Texts, Title, one_line},
-};
 
 named!(ItemType { Story = "story", Bug = "bug", Spike = "spike" });
 
@@ -70,6 +75,25 @@ pub enum CantStart {
 pub struct Criterion {
     pub text: String,
     pub is_met: bool,
+}
+
+/// Why a report of the builder's wasn't taken.
+#[derive(Debug)]
+pub enum NotTaken {
+    Report(ReportError),
+    Database(DatabaseError),
+}
+
+impl From<ReportError> for NotTaken {
+    fn from(why: ReportError) -> Self {
+        Self::Report(why)
+    }
+}
+
+impl From<DatabaseError> for NotTaken {
+    fn from(cause: DatabaseError) -> Self {
+        Self::Database(cause)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -127,6 +151,11 @@ impl Item {
         Ok(())
     }
 
+    /// Started, and nothing's stopping it from going on.
+    pub fn can_go_on(&self) -> bool {
+        self.stage() == Stage::Started && self.check_start().is_ok()
+    }
+
     /// Whether it can go to the planner as it is.
     pub fn can_be_planned(&self) -> bool {
         self.stage() != Stage::NotReady && self.check_start().is_ok()
@@ -137,11 +166,180 @@ impl Item {
         unsettled.is_some_and(|unsettled| unsettled.waiting_for.contains(&role))
     }
 
+    /// The branch it's built on.
+    pub fn branch(&self) -> BranchName {
+        let name = format!("cadence/{}", number_of(self.id));
+        BranchName::new(&name).expect("cadence/ isn't blank")
+    }
+
+    fn saved_or_new<T: Clone + Default>(&self, part: fn(&Unsettled) -> &Option<T>) -> T {
+        let unsettled = self.unsettled.as_ref();
+        let saved = unsettled.and_then(|unsettled| part(unsettled).clone());
+        saved.unwrap_or_default()
+    }
+
     /// Its planning as it stands, or a new one.
     pub fn planning(&self) -> Planning {
+        self.saved_or_new(|unsettled| &unsettled.planning)
+    }
+
+    /// Its building as it stands, or a new one.
+    pub fn building(&self) -> Building {
+        self.saved_or_new(|unsettled| &unsettled.building)
+    }
+
+    /// The look under way: at the code once there are tasks, and at the plan until then.
+    pub fn look(&self) -> &Look {
+        static NEW: Look = Look::numbered(1);
         let unsettled = self.unsettled.as_ref();
-        let planning = unsettled.and_then(|unsettled| unsettled.planning.clone());
-        planning.unwrap_or_default()
+        let saved = if self.has_tasks {
+            let building = unsettled.and_then(|one| one.building.as_ref());
+            building.map(|building| &building.look)
+        } else {
+            let planning = unsettled.and_then(|one| one.planning.as_ref());
+            planning.map(|planning| &planning.look)
+        };
+        saved.unwrap_or(&NEW)
+    }
+
+    /// The same one, to change.
+    pub fn look_mut(&mut self) -> &mut Look {
+        let unsettled = self.unsettled.get_or_insert_default();
+        if self.has_tasks {
+            &mut unsettled.building.get_or_insert_default().look
+        } else {
+            &mut unsettled.planning.get_or_insert_default().look
+        }
+    }
+
+    /// Mark each criterion met or not, the way the check saw it. It gives one for each, in order.
+    pub fn take_check(&mut self, checks: &[CriterionCheck]) {
+        for (criterion, check) in self.criteria.iter_mut().zip(checks) {
+            criterion.is_met = check.problem.is_none();
+        }
+    }
+
+    /// What happens next in building it, going by what's saved and what git says.
+    pub fn next(&self, settings: &Settings, standing: &Standing) -> Result<Step, DatabaseError> {
+        let building = self.building();
+        if let Some(stuck) = &building.stuck {
+            let instead = building.instead_of(stuck);
+            return Ok(Step::Ask(vec![Open::Stuck(stuck.clone(), instead)]));
+        }
+        if standing.has_clash {
+            return Ok(Step::Build(Job::Clash));
+        }
+        if !building.still_wrong.is_empty() {
+            let wrong = building.still_wrong.iter();
+            let open = wrong.map(|fix| Open::Left(fix.clone(), fix.instead()));
+            return Ok(Step::Ask(open.collect()));
+        }
+        let job = if standing.uncommitted {
+            Job::Leftovers
+        } else if self.tasks.all()?.iter().any(|task| !task.is_done) {
+            Job::Tasks
+        } else if building.has_left_to_fix() {
+            Job::Fixes
+        } else if !building.has_run_suite_on(&standing.commits) {
+            Job::Suite
+        } else if building
+            .standing_look(&standing.commits)
+            .is_some_and(|last| self.passed(last))
+        {
+            return Ok(Step::Merge);
+        } else {
+            let work = building.work(&standing.commits);
+            return Ok(building.look.next(settings, work).into());
+        };
+        Ok(Step::Build(job))
+    }
+
+    /// Whether that look still has it right: every criterion met, in the same words.
+    fn passed(&self, look: &LastLook) -> bool {
+        let now = self.criteria.iter().map(|one| &one.text);
+        self.criteria.iter().all(|one| one.is_met) && look.criteria.iter().eq(now)
+    }
+
+    /// Take what the builder reports, and stop waiting for it once it's done. One that's refused isn't
+    /// to be saved.
+    pub fn take(
+        &mut self,
+        report: Report,
+        commits: &Commits,
+        untracked: &BTreeSet<String>,
+    ) -> Result<(), NotTaken> {
+        let tasks = self.tasks.all_mut()?;
+        if let Some(About::Task(number)) = report.stuck.as_ref().map(|stuck| stuck.about)
+            && numbered(tasks, number).is_none()
+        {
+            return Err(ReportError::NoSuchThing.into());
+        }
+        let finished = match report.done {
+            Some(Done::Task(number)) => Some(number),
+            _ => None,
+        };
+        let are_built = tasks.iter().all(|task| task.is_done);
+        let unsettled = self.unsettled.get_or_insert_default();
+        let building = unsettled.building.get_or_insert_default();
+        let is_done = building.take(report, are_built, commits, untracked)?;
+        // only now, because a new file nobody has spoken for comes first
+        if let Some(number) = finished {
+            let task = numbered(tasks, number).ok_or(ReportError::NoSuchTask(number))?;
+            task.is_done = true;
+        }
+        if is_done {
+            unsettled.waiting_for.retain(|&role| role != Role::Builder);
+        }
+        Ok(())
+    }
+
+    /// Carry out what you said about everything you were asked about the build.
+    pub fn rule(&mut self, answers: Vec<Answered>) {
+        let unsettled = self.unsettled.get_or_insert_default();
+        let building = unsettled.building.get_or_insert_default();
+        for answer in answers {
+            match building.rule(answer) {
+                Some(ItemChange::LeaveIt(what)) => unsettled.left_as_it_is.push(what),
+                Some(ItemChange::Reword { old, new }) => {
+                    for one in self.criteria.iter_mut().filter(|one| one.text == old) {
+                        // nobody has seen it met in these words
+                        *one = Criterion {
+                            text: new.clone(),
+                            is_met: false,
+                        };
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Close the look at the code, and sort out what's wrong with it. What you left as it is doesn't count.
+    pub fn close_look(&mut self) {
+        let unsettled = self.unsettled.get_or_insert_default();
+        let building = unsettled.building.get_or_insert_default();
+        let done = building.look.close();
+        let checks = done.criteria.as_deref().unwrap_or_default();
+        let found = done.held().map(|problem| (problem, WhatFor::Finding));
+        let unmet = self.criteria.iter().zip(checks).filter_map(|(one, check)| {
+            let problem = check.problem.clone()?;
+            Some((problem, WhatFor::Criterion(one.text.clone())))
+        });
+        let wrong = found.chain(unmet).chain(building.failing());
+        let wrong = wrong.filter(|(problem, _)| !unsettled.left_as_it_is.contains(&problem.what));
+        let wrong: Vec<Fix> = wrong
+            .map(|(problem, what_for)| Fix {
+                problem,
+                what_for,
+                is_done: false,
+            })
+            .collect();
+        let last = LastLook {
+            at: building.looking_at.clone(),
+            criteria: self.criteria.iter().map(|one| one.text.clone()).collect(),
+            saw: checks.iter().map(|check| check.saw.clone()).collect(),
+        };
+        building.keep_look(done.number, last, wrong);
     }
 
     /// The plan's tasks become the item's own, each with your rulings under it. Gives back how many there are.

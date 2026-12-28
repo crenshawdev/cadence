@@ -10,7 +10,7 @@ use crate::{
     },
     epic::Epic,
     initiative::Initiative,
-    item::{Item, Stage},
+    item::Item,
     repository::{GitError, git, if_inside, said, unless},
     settings::Settings,
 };
@@ -180,8 +180,7 @@ impl Project {
     /// The started items, top first. One you've turned into a spike since keeps what it has, but it can't go on.
     pub fn to_carry_on(&self) -> Result<Vec<&Item>, DatabaseError> {
         let items = self.backlog()?.into_iter().map(|(_, item)| item);
-        let started = items.filter(|item| item.stage() == Stage::Started);
-        Ok(started.filter(|item| item.check_start().is_ok()).collect())
+        Ok(items.filter(|item| item.can_go_on()).collect())
     }
 
     /// The epics that can be broken up into stories.

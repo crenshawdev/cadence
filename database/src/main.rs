@@ -2,6 +2,7 @@ mod agents;
 mod agile;
 mod backlog;
 mod branch;
+mod building;
 mod database;
 mod edit;
 mod epic;

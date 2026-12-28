@@ -1,23 +1,29 @@
 //! The agents a run starts: the command each is given, what it works from and what it hands in.
 
-use std::env;
+use std::{env, path::Path};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    database::ItemId,
+    branch::{ItemBranch, NotCounted},
+    building::{Building, Fix, Job, Report, ReportError, SentReport},
+    database::{DatabaseError, ItemId, number_of},
     epic::Epic,
-    item::{Item, ItemType},
-    look::{Finding, LeftOut, PlanCheck, Problem, Review, Role, Unavailable, Verdict},
+    item::{Criterion, Item, ItemType, NotTaken},
+    look::{
+        CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
+        Verdict,
+    },
     outside::{NoRoute, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
     planning::Planning,
     program::at_once,
     project::Project,
+    repository::{GitError, Repository},
     round::{Asked, Here, Outcome, Refusal, Round, open_item},
     settings::{OutsideReviewer, Reviewer},
-    text::{Editable, Texts},
+    text::{Editable, Texts, in_one_line},
 };
 
 // --- starting them ---
@@ -81,12 +87,15 @@ pub fn start(
 
 /// What an agent is there for.
 #[derive(Clone, Copy)]
-enum Job {
+enum Errand {
     Plan,
     Check,
     Review,
     /// Try to prove the findings wrong.
     Judge,
+    Build,
+    /// Check the criteria.
+    Verify,
 }
 
 /// What somebody hands in, once it's read.
@@ -96,64 +105,119 @@ enum HandedIn {
     Check(PlanCheck),
     Reviews(Vec<Result<Review, Unavailable>>),
     Verdicts(Vec<Verdict>),
+    Report(Report),
+    Criteria(Vec<CriterionCheck>),
+}
+
+fn not_waiting(number: &str, role: &str) -> Refusal {
+    let detail = format!("Item {number} isn't waiting for {role}");
+    Refusal::new("not-waiting", detail, "stop here")
 }
 
 /// An agent calling: without a result it wants its order, with one it hands in.
 pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Outcome<Round> {
     let number = asked.typed.trim();
     let (epic, item) = open_item(&asked.project, number)?;
-    let not_waiting = || {
-        let detail = format!("Item {number} isn't waiting for {role}");
-        Refusal::new("not-waiting", detail, "stop here")
-    };
     let caller = Role::named(role).filter(|&role| item.waits_for(role));
-    let caller = caller.ok_or_else(not_waiting)?;
+    let caller = caller.ok_or_else(|| not_waiting(number, role))?;
     let planning = item.planning();
-    let job = match caller {
-        Role::Planner => Some(Job::Plan),
-        Role::PlanChecker => Some(Job::Check),
+    let building = item.building();
+    let look = item.look();
+    let errand = match caller {
+        Role::Planner => Some(Errand::Plan),
+        Role::PlanChecker => Some(Errand::Check),
         // one that has reviewed already is here to prove the findings wrong
-        Role::Reviewer if planning.look.has_heard_from(Reviewer::Claude) => Some(Job::Judge),
-        Role::Reviewer => Some(Job::Review),
+        Role::Reviewer if look.has_heard_from(Reviewer::Claude) => Some(Errand::Judge),
+        Role::Reviewer => Some(Errand::Review),
+        Role::Builder => Some(Errand::Build),
+        Role::Verifier => Some(Errand::Verify),
         Role::Outside => None,
     };
     let mut round = Round::done();
-    let handed_in = match (job, result) {
-        (None, _) => HandedIn::Reviews(ask_outside(here, &asked.project, &item, &planning)?),
-        (Some(job), Some(result)) => read(job, result, &planning)?,
-        (Some(job), None) => {
-            let order = Order::new(job, &asked.project, epic, &item, &planning)?;
+    let handed_in = match (errand, result) {
+        (None, _) => {
+            let (kind, work) = if item.has_tasks {
+                let folder = here.project_folder(&asked.project);
+                (CODE_REVIEW, Some(code_text(&folder, &item, &building)?))
+            } else {
+                (PLAN_REVIEW, planning.plan.as_ref().map(plan_text))
+            };
+            let reviews = ask_outside(here, &asked.project, &item, kind, work, look)?;
+            HandedIn::Reviews(reviews)
+        }
+        (Some(errand), Some(result)) => read(errand, result, &planning, look, &item.criteria)?,
+        (Some(errand), None) => {
+            let folder = here.project_folder(&asked.project);
+            let project = &asked.project;
+            let order = Order::new(errand, project, epic, &item, &planning, &building, &folder)?;
             if let Value::Object(order) = json!(order) {
                 round.told = order;
             }
             return Ok(round);
         }
     };
-    here.change_item(number, |item| {
-        // new text can have thrown the plan away while it was at work
-        if !item.waits_for(caller) {
-            return Err(not_waiting());
-        }
-        let unsettled = item.unsettled.get_or_insert_default();
-        unsettled.waiting_for.retain(|&role| role != caller);
-        take(handed_in, unsettled.planning.get_or_insert_default());
-        Ok(())
-    })?;
+    if let HandedIn::Report(report) = handed_in {
+        take_report(here, &asked.project, &item, report)?;
+    } else {
+        here.change_item(number, |item| {
+            // new text can have thrown the plan away while it was at work
+            if !item.waits_for(caller) {
+                return Err(not_waiting(number, role));
+            }
+            let unsettled = item.unsettled.get_or_insert_default();
+            unsettled.waiting_for.retain(|&role| role != caller);
+            take(handed_in, item);
+            Ok(())
+        })?;
+    }
     round.saved.push("Saved.".to_owned());
     Ok(round)
 }
 
-fn take(handed_in: HandedIn, planning: &mut Planning) {
+/// Take a report of the builder's, once its repositories are in order.
+fn take_report(here: &Here, project: &Project, item: &Item, report: Report) -> Outcome<()> {
+    let folder = here.project_folder(project);
+    let branch = ItemBranch::new(&folder, item.branch(), Some(&item.building()))?;
+    // naming files says nothing about the work, so only work has to be committed
+    if report.done.is_some() {
+        let checked = branch.check_committed(report.stuck.is_some());
+        checked.map_err(BadResult::from)?;
+    }
+    let commits = branch.standing()?.commits;
+    let untracked = branch.untracked()?;
+    let number = number_of(item.id);
+    here.change_item(&number, |item| {
+        if !item.waits_for(Role::Builder) {
+            return Err(not_waiting(&number, Role::Builder.name()));
+        }
+        Ok(item.take(report, &commits, &untracked)?)
+    })
+}
+
+/// The planning of an item that's still getting its plan.
+fn planning_of(item: &mut Item) -> &mut Planning {
+    let unsettled = item.unsettled.get_or_insert_default();
+    unsettled.planning.get_or_insert_default()
+}
+
+fn take(handed_in: HandedIn, item: &mut Item) {
     match handed_in {
-        HandedIn::Plan(plan) => planning.take_plan(plan),
-        HandedIn::TooBig(why) => planning.too_big = Some(why),
-        HandedIn::Check(check) => planning.look.check = Some(check),
-        HandedIn::Verdicts(verdicts) => planning.look.judge(verdicts),
+        // it's taken with what git says, in take_report
+        HandedIn::Report(_) => {}
+        HandedIn::Plan(plan) => planning_of(item).take_plan(plan),
+        HandedIn::TooBig(why) => planning_of(item).too_big = Some(why),
+        HandedIn::Check(check) => planning_of(item).look.check = Some(check),
+        HandedIn::Criteria(checks) => {
+            item.take_check(&checks);
+            item.look_mut().criteria = Some(checks);
+        }
+        HandedIn::Verdicts(verdicts) => item.look_mut().judge(verdicts),
         HandedIn::Reviews(reviews) => {
+            let look = item.look_mut();
             for review in reviews {
                 match review {
-                    Ok(review) => planning.look.reviews.push(review),
-                    Err(unavailable) => planning.look.unavailable.push(unavailable),
+                    Ok(review) => look.reviews.push(review),
+                    Err(unavailable) => look.unavailable.push(unavailable),
                 }
             }
         }
@@ -167,7 +231,7 @@ const HAND_IN: &str = "Run the same command again, with your result under \"resu
 /// What an agent works from, straight from the database.
 #[derive(Serialize)]
 struct Order<'a> {
-    item: ItemToRead,
+    item: ItemToRead<'a>,
     epic: Texts,
     #[serde(skip_serializing_if = "Option::is_none")]
     plan: Option<SentPlan>,
@@ -177,12 +241,18 @@ struct Order<'a> {
 }
 
 #[derive(Serialize)]
-struct ItemToRead {
+struct ItemToRead<'a> {
     id: Option<ItemId>,
     #[serde(rename = "type")]
     item_type: ItemType,
     #[serde(flatten)]
     texts: Texts,
+    /// The criteria the verifier rules on, in place of the plain ones.
+    #[serde(
+        rename = "acceptance_criteria",
+        skip_serializing_if = "Option::is_none"
+    )]
+    numbered: Option<Vec<Numbered<'a>>>,
 }
 
 /// What only one job needs.
@@ -198,17 +268,76 @@ enum JobOrder<'a> {
         plan_as_one: bool,
     },
     Check {
-        settled: &'a [String],
+        settled: Vec<&'a String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         asked_for: Option<&'a [Problem]>,
     },
     Review {
-        settled: &'a [String],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tasks: Option<Vec<&'a str>>,
+        settled: Vec<&'a String>,
+        #[serde(flatten)]
+        code: Option<CodeToReview<'a>>,
     },
     Judge {
-        settled: &'a [String],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tasks: Option<Vec<&'a str>>,
+        settled: Vec<&'a String>,
         findings: Vec<ToJudge<'a>>,
     },
+    Verify {
+        tasks: Vec<&'a str>,
+        settled: Vec<&'a String>,
+    },
+    Build {
+        tasks: Vec<ToBuild<'a>>,
+        repositories: Vec<InRepository<'a>>,
+        write_tests: bool,
+        settled: Vec<&'a String>,
+        fix: Vec<ToFix<'a>>,
+        told: &'a [String],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        clash: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        commit_what_was_left: bool,
+    },
+}
+
+/// How the reviewer gets at what was built.
+#[derive(Serialize)]
+struct CodeToReview<'a> {
+    commands: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    to_fix: Vec<ToFix<'a>>,
+}
+
+#[derive(Serialize)]
+struct Numbered<'a> {
+    criterion: usize,
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct ToBuild<'a> {
+    task: usize,
+    text: &'a str,
+    done: bool,
+}
+
+#[derive(Serialize)]
+struct ToFix<'a> {
+    /// Its number, which is how the builder reports it. The reviewer doesn't need one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fix: Option<usize>,
+    what: &'a str,
+    #[serde(rename = "do")]
+    would: &'a str,
+}
+
+#[derive(Serialize)]
+struct InRepository<'a> {
+    folder: &'a str,
+    branch: String,
 }
 
 /// What the planner has to change in the plan there is.
@@ -229,19 +358,29 @@ struct ToJudge<'a> {
 
 impl<'a> Order<'a> {
     fn new(
-        job: Job,
+        errand: Errand,
         project: &Project,
         epic: &Epic,
         item: &'a Item,
         planning: &'a Planning,
+        building: &'a Building,
+        folder: &Path,
     ) -> Outcome<Self> {
         let unsettled = item.unsettled.as_ref();
-        let settled = unsettled.map_or(&[][..], |unsettled| &unsettled.left_as_it_is);
-        let look = &planning.look;
-        let job = match job {
-            Job::Plan => JobOrder::Plan {
+        let left = unsettled.map_or(&[][..], |unsettled| &unsettled.left_as_it_is);
+        let settled: Vec<&String> = left.iter().chain(&building.decided).collect();
+        let write_tests = project.settings.writes_tests != Some(false);
+        // there are none while it's being planned
+        let tasks = item.tasks.all()?.iter();
+        let tasks: Vec<&str> = tasks.map(|task| task.description.as_str()).collect();
+        let tasks = Some(tasks).filter(|tasks| !tasks.is_empty());
+        let look = item.look();
+        let mut texts = item.texts();
+        let mut numbered = None;
+        let job = match errand {
+            Errand::Plan => JobOrder::Plan {
                 other_items: epic.titles_beside(item.id)?,
-                write_tests: project.settings.writes_tests != Some(false),
+                write_tests,
                 changes: planning.plan.as_ref().map(|_| {
                     let left_out = planning.left_out.iter();
                     let left_out = left_out.map(|one| SentChoice::of(one.task, &one.choice));
@@ -252,12 +391,40 @@ impl<'a> Order<'a> {
                 }),
                 plan_as_one: planning.as_one,
             },
-            Job::Check => JobOrder::Check {
+            Errand::Check => JobOrder::Check {
                 settled,
                 asked_for: (look.number > 1).then_some(&look.asked_for),
             },
-            Job::Review => JobOrder::Review { settled },
-            Job::Judge => {
+            Errand::Review => {
+                let code = if item.has_tasks {
+                    let to_fix = building.to_fix.iter();
+                    Some(CodeToReview {
+                        commands: commands(folder, item, building)?,
+                        to_fix: to_fix.map(|fix| ToFix::of(None, fix)).collect(),
+                    })
+                } else {
+                    None
+                };
+                JobOrder::Review {
+                    tasks,
+                    settled,
+                    code,
+                }
+            }
+            Errand::Verify => {
+                texts.acceptance_criteria = None;
+                let criteria = (1..).zip(&item.criteria);
+                let criteria = criteria.map(|(criterion, one)| Numbered {
+                    criterion,
+                    text: &one.text,
+                });
+                numbered = Some(criteria.collect());
+                JobOrder::Verify {
+                    tasks: tasks.unwrap_or_default(),
+                    settled,
+                }
+            }
+            Errand::Judge => {
                 let findings = (1..).zip(look.findings());
                 let findings = findings.map(|(number, finding)| ToJudge {
                     finding: number,
@@ -266,16 +433,28 @@ impl<'a> Order<'a> {
                     fails: &finding.fails,
                 });
                 JobOrder::Judge {
+                    tasks,
                     settled,
                     findings: findings.collect(),
                 }
             }
+            Errand::Build => JobOrder::Build {
+                tasks: to_build(item)?,
+                repositories: repositories(item, building),
+                write_tests,
+                settled,
+                fix: to_fix(building),
+                told: &building.told,
+                clash: ItemBranch::new(folder, item.branch(), Some(building))?.clashing()?,
+                commit_what_was_left: building.job == Job::Leftovers,
+            },
         };
         Ok(Self {
             item: ItemToRead {
                 id: item.id,
                 item_type: item.item_type,
-                texts: item.texts(),
+                texts,
+                numbered,
             },
             epic: epic.texts(),
             plan: planning.plan.as_ref().map(SentPlan::of),
@@ -283,6 +462,68 @@ impl<'a> Order<'a> {
             hand_in: HAND_IN,
         })
     }
+}
+
+/// Every task, done or not, under its number.
+fn to_build(item: &Item) -> Result<Vec<ToBuild<'_>>, DatabaseError> {
+    let tasks = (1..).zip(item.tasks.all()?);
+    let tasks = tasks.map(|(task, one)| ToBuild {
+        task,
+        text: &one.description,
+        done: one.is_done,
+    });
+    Ok(tasks.collect())
+}
+
+/// What's left to fix, each under its place in the list.
+fn to_fix(building: &Building) -> Vec<ToFix<'_>> {
+    let fixes = (1..).zip(&building.to_fix);
+    let left = fixes.filter(|(_, fix)| !fix.is_done);
+    left.map(|(number, fix)| ToFix::of(Some(number), fix))
+        .collect()
+}
+
+impl<'a> ToFix<'a> {
+    fn of(number: Option<usize>, fix: &'a Fix) -> Self {
+        Self {
+            fix: number,
+            what: &fix.problem.what,
+            would: &fix.problem.fix,
+        }
+    }
+}
+
+/// The git commands that show what was built, one for each repository with something to look at: all of
+/// it the first time, and what came after the last look from then on.
+fn commands(folder: &Path, item: &Item, building: &Building) -> Result<Vec<String>, GitError> {
+    let branch = item.branch();
+    let mut commands = Vec::new();
+    for (place, back) in &building.merges_into {
+        let repository = Repository::placed(folder, place);
+        let at = repository.folder().display();
+        let last = building.last_look.as_ref();
+        match last.and_then(|last| last.at.get(place)) {
+            Some(since) if repository.head()? == *since => {}
+            Some(since) => commands.push(format!(
+                "git -C '{at}' log -p --cc --first-parent {since}..{branch}"
+            )),
+            None if repository.diff(back, &branch)?.is_empty() => {}
+            None => commands.push(format!("git -C '{at}' diff {back}...{branch}")),
+        }
+    }
+    Ok(commands)
+}
+
+/// Where the builder works, each repository with the item's branch.
+fn repositories<'a>(item: &Item, building: &'a Building) -> Vec<InRepository<'a>> {
+    let branch = item.branch().to_string();
+    let places = building.merges_into.keys();
+    places
+        .map(|place| InRepository {
+            folder: if place.is_empty() { "." } else { place },
+            branch: branch.clone(),
+        })
+        .collect()
 }
 
 // --- what they hand in ---
@@ -311,12 +552,76 @@ fn is_blank(text: &str) -> bool {
     text.trim().is_empty()
 }
 
-fn read(job: Job, result: Value, planning: &Planning) -> Result<HandedIn, BadResult> {
-    match job {
-        Job::Plan => read_plan(parse(result)?, planning.as_one),
-        Job::Check => read_check(parse(result)?, planning.plan.as_ref()),
-        Job::Review => read_review(parse(result)?),
-        Job::Judge => read_verdicts(parse(result)?, planning.look.findings().count()),
+/// Something that's wrong came in without one of its three.
+fn not_whole() -> BadResult {
+    BadResult::new("each thing that's wrong needs what, would and downside")
+}
+
+impl From<ReportError> for BadResult {
+    fn from(why: ReportError) -> Self {
+        Self::new(match why {
+            ReportError::NotOneThing => "report one thing at a time".to_owned(),
+            ReportError::BadSuite => {
+                "suite is \"passed\" or \"none\", and failing tests go in failing".to_owned()
+            }
+            ReportError::NotWhole => return not_whole(),
+            ReportError::NotStuck => {
+                "say what you're stuck on, what you would do and the downside".to_owned()
+            }
+            ReportError::NoSuchTask(number) => format!("there's no task {number}"),
+            ReportError::NoSuchFix(number) => format!("there's no fix {number}"),
+            ReportError::NoSuchThing => "there's no such task or fix".to_owned(),
+            ReportError::NotNew(file) => {
+                format!("{file} under not_mine isn't a new file git sees, so take it off the list")
+            }
+            ReportError::NewFile(file) => format!(
+                "{file} is new and not committed. Commit it, delete it if a command of yours made it, or report it under not_mine."
+            ),
+        })
+    }
+}
+
+impl From<NotTaken> for Refusal {
+    fn from(why: NotTaken) -> Self {
+        match why {
+            NotTaken::Report(why) => BadResult::from(why).into(),
+            NotTaken::Database(error) => error.into(),
+        }
+    }
+}
+
+impl From<NotCounted> for BadResult {
+    fn from(why: NotCounted) -> Self {
+        Self::new(match why {
+            NotCounted::OpenMerge => {
+                "a merge is still open: settle the clash and commit it".to_owned()
+            }
+            NotCounted::Off { repository, branch } => format!("{repository} isn't on {branch}"),
+            NotCounted::Uncommitted(files) => {
+                format!("commit these first:\n{}", files.join("\n"))
+            }
+            NotCounted::Git(error) => error.to_string(),
+        })
+    }
+}
+
+fn read(
+    errand: Errand,
+    result: Value,
+    planning: &Planning,
+    look: &Look,
+    criteria: &[Criterion],
+) -> Result<HandedIn, BadResult> {
+    match errand {
+        Errand::Plan => read_plan(parse(result)?, planning.as_one),
+        Errand::Check => read_check(parse(result)?, planning.plan.as_ref()),
+        Errand::Review => read_review(parse(result)?),
+        Errand::Judge => read_verdicts(parse(result)?, look.findings().count()),
+        Errand::Verify => read_criteria(parse(result)?, criteria),
+        Errand::Build => {
+            let report = Report::try_from(parse::<SentReport>(result)?)?;
+            Ok(HandedIn::Report(report))
+        }
     }
 }
 
@@ -440,16 +745,8 @@ struct SentCheck {
 }
 
 fn read_check(sent: SentCheck, plan: Option<&Plan>) -> Result<HandedIn, BadResult> {
-    for Problem {
-        what,
-        fix,
-        downside,
-    } in &sent.wrong
-    {
-        if [what, fix, downside].into_iter().any(|text| is_blank(text)) {
-            let why = "each thing that's wrong needs what, would and downside";
-            return Err(BadResult::new(why));
-        }
+    if !sent.wrong.iter().all(Problem::is_whole) {
+        return Err(not_whole());
     }
     // tried on a copy, because the planner gets to add them first
     let mut plan = plan
@@ -511,20 +808,32 @@ struct SentVerdict {
     downside: String,
 }
 
-/// They come by the number of the finding, and go on in the order of the findings.
-fn read_verdicts(sent: SentVerdicts, findings: usize) -> Result<HandedIn, BadResult> {
-    let not_each = || BadResult::new("give one verdict for each finding, under its number");
-    let mut each: Vec<Option<SentVerdict>> = (0..findings).map(|_| None).collect();
-    for one in sent.verdicts {
-        let at = one.finding.checked_sub(1);
+/// Each comes under a number from 1 to `count`. They go back in that order, one for each, or `why` they don't.
+fn in_order<T>(
+    sent: Vec<T>,
+    count: usize,
+    number: impl Fn(&T) -> usize,
+    why: &str,
+) -> Result<Vec<T>, BadResult> {
+    let not_each = || BadResult::new(why);
+    let mut each: Vec<Option<T>> = (0..count).map(|_| None).collect();
+    for one in sent {
+        let at = number(&one).checked_sub(1);
         match at.and_then(|at| each.get_mut(at)) {
             Some(slot) if slot.is_none() => *slot = Some(one),
             _ => return Err(not_each()),
         }
     }
+    let each: Option<Vec<T>> = each.into_iter().collect();
+    each.ok_or_else(not_each)
+}
+
+/// They come by the number of the finding, and go on in the order of the findings.
+fn read_verdicts(sent: SentVerdicts, findings: usize) -> Result<HandedIn, BadResult> {
+    let why = "give one verdict for each finding, under its number";
+    let each = in_order(sent.verdicts, findings, |one| one.finding, why)?;
     let mut verdicts = Vec::new();
     for one in each {
-        let one = one.ok_or_else(not_each)?;
         verdicts.push(if one.wrong {
             Verdict::ProvedWrong
         } else if is_blank(&one.would) || is_blank(&one.downside) {
@@ -540,31 +849,76 @@ fn read_verdicts(sent: SentVerdicts, findings: usize) -> Result<HandedIn, BadRes
     Ok(HandedIn::Verdicts(verdicts))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SentCriteria {
+    criteria: Vec<SentCriterion>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SentCriterion {
+    criterion: usize,
+    met: bool,
+    saw: String,
+    #[serde(default)]
+    would: String,
+    #[serde(default)]
+    downside: String,
+}
+
+/// What the check saw of each criterion, which it gives by number.
+fn read_criteria(sent: SentCriteria, criteria: &[Criterion]) -> Result<HandedIn, BadResult> {
+    let why = "rule each criterion once, under its number";
+    let each = in_order(sent.criteria, criteria.len(), |one| one.criterion, why)?;
+    let mut checks = Vec::new();
+    for (criterion, one) in criteria.iter().zip(each) {
+        if is_blank(&one.saw) {
+            return Err(BadResult::new("say what each check saw"));
+        }
+        let problem = (!one.met).then(|| Problem {
+            what: in_one_line(&format!("Not met: {} {}", criterion.text, one.saw)),
+            fix: in_one_line(&one.would),
+            downside: one.downside,
+        });
+        if !problem.iter().all(Problem::is_whole) {
+            return Err(not_whole());
+        }
+        checks.push(CriterionCheck {
+            saw: one.saw,
+            problem,
+        });
+    }
+    Ok(HandedIn::Criteria(checks))
+}
+
 // --- the outside models ---
 
-/// The kind of review, as route.mjs knows it.
+/// The kinds of review, as route.mjs knows them.
 const PLAN_REVIEW: &str = "plan";
+const CODE_REVIEW: &str = "diff";
 
-/// Have every outside model that hasn't answered yet review the plan. They see the brief, the item and
-/// the plan, and nothing else.
+/// Have every outside model that hasn't answered yet review the plan or the code. They see the brief, the
+/// item and the work, and nothing else.
 fn ask_outside(
     here: &Here,
     project: &Project,
     item: &Item,
-    planning: &Planning,
+    kind: &str,
+    work: Option<String>,
+    look: &Look,
 ) -> Outcome<Vec<Result<Review, Unavailable>>> {
     let folder = here.project_folder(project);
     let route = (here.outside.route)(&folder, Role::Reviewer);
     let route = route.map_err(|why| no_agent(Role::Reviewer, why))?;
-    let tier = route.reviewer_tiers.get(PLAN_REVIEW).copied().flatten();
-    let effort = route.reviewer_efforts.get(PLAN_REVIEW);
+    let tier = route.reviewer_tiers.get(kind).copied().flatten();
+    let effort = route.reviewer_efforts.get(kind);
     let effort = effort.and_then(|effort| effort.as_deref());
     let brief = include_str!("../../cadence-core/references/reviewer-brief.md");
     let instruction = format!("{brief}\n## The item\n\n{}", item_text(item));
-    let plan = planning.plan.as_ref().map(plan_text);
-    let work = json!({"instruction": instruction, "artifact": plan}).to_string();
+    let work = json!({"instruction": instruction, "artifact": work}).to_string();
     let left = project.settings.reviewers.iter().flatten();
-    let left = left.filter(|one| !planning.look.has_heard_from(one.name));
+    let left = left.filter(|one| !look.has_heard_from(one.name));
     let left: Vec<&OutsideReviewer> = left.collect();
     let review = here.outside.review;
     Ok(at_once(&left, |reviewer| {
@@ -592,9 +946,33 @@ fn item_text(item: &Item) -> String {
     format!("{title}\n\n{description}\n\nAcceptance criteria:{criteria}")
 }
 
+/// Each task under its number.
+fn numbered<'a>(tasks: impl Iterator<Item = &'a str>) -> impl Iterator<Item = String> {
+    let tasks = (1..).zip(tasks);
+    tasks.map(|(number, task)| format!("Task {number}:\n{task}"))
+}
+
+/// The tasks, and the diff of each repository that has something on the item's branch.
+fn code_text(folder: &Path, item: &Item, building: &Building) -> Outcome<String> {
+    let tasks = item.tasks.all()?.iter();
+    let mut text: Vec<String> = numbered(tasks.map(|task| task.description.as_str())).collect();
+    let branch = item.branch();
+    for (place, back) in &building.merges_into {
+        let diff = Repository::placed(folder, place).diff(back, &branch)?;
+        if diff.is_empty() {
+            continue;
+        }
+        text.push(if place.is_empty() {
+            diff
+        } else {
+            format!("In the repository {place}/:\n{diff}")
+        });
+    }
+    Ok(text.join("\n\n"))
+}
+
 fn plan_text(plan: &Plan) -> String {
-    let tasks = (1..).zip(&plan.tasks);
-    let tasks = tasks.map(|(number, task)| format!("Task {number}:\n{}", task.text));
+    let tasks = numbered(plan.tasks.iter().map(|task| task.text.as_str()));
     let choices = plan.choices().map(|(task, choice)| {
         let pick = choice.pick.as_ref().map(|pick| &pick.answer);
         let answer = choice.ruling.as_ref().or(pick);
