@@ -3,11 +3,17 @@
 use std::{
     fmt, fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use eframe::egui::{
-    self, Align, CentralPanel, Color32, FontId, Frame, Margin, ScrollArea, TextFormat, Ui,
-    text::LayoutJob,
+    self, Align, CentralPanel, Color32, FontId, Frame, Image, Margin, ScrollArea, TextFormat, Ui,
+    Vec2, text::LayoutJob,
+};
+use merman::{
+    OperationControl, RenderError, Renderer, SvgRequest,
+    svg::SvgPipeline,
+    theme::{Appearance, BuiltinPreset, ThemeSelection},
 };
 
 use crate::round::{self, FIX_IT, Refusal};
@@ -45,11 +51,68 @@ impl From<DesignError> for Refusal {
     }
 }
 
+/// One Mermaid block, drawn or not.
+pub struct Diagram {
+    /// egui keeps a loaded picture under its name, so no two can share one.
+    name: String,
+    /// The picture, or why merman wouldn't make one.
+    pub drawn: Result<Arc<[u8]>, RenderError>,
+}
+
+impl Diagram {
+    fn draw(number: usize, source: &str) -> Self {
+        let theme = ThemeSelection::preset(BuiltinPreset::Studio, Some(Appearance::Dark));
+        let mut request = SvgRequest::default().with_native_theme(theme);
+        request.pipeline = Some(SvgPipeline::resvg_safe());
+        let drawn = Renderer::new().render_svg_with(source, request, OperationControl::new());
+        Self {
+            name: format!("bytes://diagram-{number}.svg"),
+            drawn: drawn.map(|svg| svg.svg().as_bytes().into()),
+        }
+    }
+
+    fn show(&self, ui: &mut Ui) {
+        let picture = match &self.drawn {
+            Ok(picture) => egui::load::Bytes::Shared(picture.clone()),
+            Err(why) => return say_why_not(ui, why),
+        };
+        ui.add_space(8.0);
+        let image = Image::from_bytes(self.name.clone(), picture).fit_to_original_size(1.0);
+        // the narrower of where it goes and the window itself
+        let room = ui
+            .max_rect()
+            .width()
+            .min(ui.ctx().content_rect().width() - 60.0);
+        match image.load_for_size(ui.ctx(), Vec2::INFINITY) {
+            Ok(loaded) => {
+                // no size yet only while it's still loading, so any stand-in will do
+                let size = loaded.size().unwrap_or(egui::vec2(600.0, 300.0));
+                ui.add(image.fit_to_exact_size(shown_size(size, room)));
+            }
+            Err(why) => say_why_not(ui, &why),
+        }
+        ui.add_space(8.0);
+    }
+}
+
+/// A picture at the size we like it, smaller when the room is, and never bigger.
+pub fn shown_size(picture: Vec2, room: f32) -> Vec2 {
+    let own = picture * 0.85;
+    own * (room / own.x).min(1.0)
+}
+
+/// What goes where a diagram would have been.
+fn say_why_not(ui: &mut Ui, why: &dyn fmt::Display) {
+    let words = format!("The diagram can't be drawn: {why}");
+    ui.colored_label(Color32::LIGHT_RED, words);
+}
+
 /// One part of a design, in the order it's written.
 pub enum Block {
     Heading { level: usize, text: String },
     Paragraph(String),
     Point { mark: String, text: String },
+    Diagram(Diagram),
 }
 
 impl Block {
@@ -96,6 +159,7 @@ impl Block {
                 });
                 ui.add_space(2.0);
             }
+            Self::Diagram(diagram) => diagram.show(ui),
         }
     }
 }
@@ -138,7 +202,17 @@ impl Design {
             file: file.to_owned(),
             error,
         })?;
-        let blocks = text.lines().filter_map(Block::read).collect();
+        let mut blocks = Vec::new();
+        let mut lines = text.lines();
+        while let Some(line) = lines.next() {
+            if line.starts_with("```mermaid") {
+                let inside = lines.by_ref().take_while(|one| !one.starts_with("```"));
+                let source = inside.collect::<Vec<_>>().join("\n");
+                blocks.push(Block::Diagram(Diagram::draw(blocks.len(), &source)));
+            } else {
+                blocks.extend(Block::read(line));
+            }
+        }
         Ok(Self { blocks })
     }
 
@@ -162,6 +236,7 @@ impl Design {
             &title,
             options,
             Box::new(move |made| {
+                egui_extras::install_image_loaders(&made.egui_ctx);
                 made.egui_ctx.set_theme(egui::Theme::Dark);
                 Ok(Box::new(self))
             }),

@@ -7,6 +7,8 @@ publish = false
 [dependencies]
 dunce = "1"
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui_extras = { version = "0.38.1", default-features = false, features = ["svg_text"] }
+merman = { version = "0.14.0", default-features = false, features = ["svg", "native-compact", "layout-shoal", "parity-svg", "diagram-class", "diagram-sequence", "diagram-er", "diagram-flowchart", "diagram-swimlane", "diagram-state"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use eframe::egui::{Color32, FontFamily, FontId};
+use eframe::egui::{Color32, FontFamily, FontId, vec2};
 use serde_json::{Value, json};
 
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
         ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun, WhatFor,
     },
     database::{ItemId, Save, SaveError},
-    design::{BRIGHT, Block, CODE, Design, DesignError, INK, styled},
+    design::{BRIGHT, Block, CODE, Design, DesignError, Diagram, INK, shown_size, styled},
     epic::{Epic, EpicKind},
     item::{CantStart, Criterion, Item, ItemType, NotTaken, Stage},
     look::{
@@ -3165,6 +3165,53 @@ fn a_line_shows_bold_in_the_bright_color_and_code_in_the_code_font() {
             (".", INK, plain),
         ]
     );
+}
+
+#[test]
+fn all_six_kinds_of_diagram_are_drawn() {
+    // a kind that's missing from Cargo.toml only shows when one is drawn
+    let sources = [
+        "classDiagram\nA --> B",
+        "sequenceDiagram\nA->>B: hello",
+        "erDiagram\nA ||--o{ B : has",
+        "flowchart TB\nA --> B",
+        "swimlane-beta LR\nsubgraph You\nA[One]\nend\nsubgraph Them\nB[Two]\nend\nA --> B",
+        "stateDiagram-v2\n[*] --> A\nA --> [*]",
+    ];
+    let words = sources.map(|source| format!("```mermaid\n{source}\n```\n"));
+    let read = design(&Test::new(), &words.concat());
+    assert_eq!(read.blocks.len(), sources.len());
+    for (block, source) in read.blocks.iter().zip(sources) {
+        let Block::Diagram(Diagram { drawn, .. }) = block else {
+            panic!("{source} isn't a diagram");
+        };
+        assert!(drawn.is_ok(), "{source}: {:?}", drawn.as_ref().err());
+    }
+}
+
+#[test]
+fn a_diagram_gets_smaller_to_fit_its_room_and_never_larger() {
+    let picture = vec2(1000.0, 400.0);
+    assert_eq!(shown_size(picture, 425.0), vec2(425.0, 170.0));
+    assert_eq!(shown_size(picture, 2000.0), vec2(850.0, 340.0));
+}
+
+#[test]
+fn a_diagram_that_cant_be_drawn_keeps_mermans_words_and_what_follows_it() {
+    let words = "Before.\n```mermaid\nnot a diagram\n```\nAfter.\n";
+    let read = design(&Test::new(), words);
+    let [
+        Block::Paragraph(before),
+        Block::Diagram(Diagram {
+            drawn: Err(why), ..
+        }),
+        Block::Paragraph(after),
+    ] = &read.blocks[..]
+    else {
+        panic!("{} blocks", read.blocks.len());
+    };
+    assert_eq!([before.as_str(), after], ["Before.", "After."]);
+    assert_eq!(why.to_string(), "no Mermaid diagram detected");
 }
 
 #[test]
