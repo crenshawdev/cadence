@@ -37,6 +37,8 @@ pub enum Job {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum WhatFor {
     Finding,
+    /// Something against the page on how to write code. Nobody checks whether it got fixed.
+    Page,
     Test,
     /// The criterion, the way it was worded.
     Criterion(String),
@@ -75,7 +77,7 @@ impl Fix {
     pub fn instead(&self) -> Instead {
         match &self.what_for {
             WhatFor::Criterion(text) => Instead::Reword(text.clone()),
-            WhatFor::Finding | WhatFor::Test => Instead::LeaveIt,
+            WhatFor::Finding | WhatFor::Page | WhatFor::Test => Instead::LeaveIt,
         }
     }
 }
@@ -406,10 +408,11 @@ impl Building {
         run.is_some_and(|run| run.at == *commits)
     }
 
-    /// What was looked at before the commits changed doesn't count for them.
+    /// What was looked at before the commits changed doesn't count for them, but what the page look found
+    /// is kept.
     pub fn look_at(&mut self, commits: &Commits) {
         if self.looking_at != *commits {
-            self.look = Look::numbered(self.look.number);
+            self.look.start_over();
             self.looking_at = commits.clone();
         }
     }

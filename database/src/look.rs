@@ -54,6 +54,8 @@ pub struct Finding {
     pub what: String,
     /// How it goes wrong.
     pub fails: String,
+    /// The line of the page on how to write code that it goes against. None for a bug.
+    pub rule: Option<String>,
     /// None until somebody has tried to prove it wrong.
     pub verdict: Option<Verdict>,
 }
@@ -71,10 +73,18 @@ impl Finding {
             return None;
         };
         let Self {
-            place, what, fails, ..
+            place,
+            what,
+            fails,
+            rule,
+            ..
         } = self;
+        let against = rule
+            .as_ref()
+            .map(|line| format!(" It goes against: {line}"));
+        let against = against.unwrap_or_default();
         Some(Problem {
-            what: in_one_line(&format!("{place}: {what} {fails}")),
+            what: in_one_line(&format!("{place}: {what} {fails}{against}")),
             fix: in_one_line(fix),
             downside: downside.clone(),
         })
@@ -114,7 +124,7 @@ pub struct CriterionCheck {
 pub enum Work {
     Plan,
     Code {
-        /// New commits since the last look, or a finding was to be fixed.
+        /// New commits since the last look, or a bug was to be fixed.
         has_changes: bool,
     },
 }
@@ -147,6 +157,8 @@ pub struct Look {
     pub criteria: Option<Vec<CriterionCheck>>,
     pub reviews: Vec<Review>,
     pub unavailable: Vec<Unavailable>,
+    /// What the page look found, or none until it hands in. Each build only gets the one.
+    pub page_review: Option<Vec<Finding>>,
 }
 
 impl Default for Look {
@@ -165,7 +177,20 @@ impl Look {
             criteria: None,
             reviews: Vec::new(),
             unavailable: Vec::new(),
+            page_review: None,
         }
+    }
+
+    /// Empty it for new commits. What the page look found stays, to be proved wrong again on those.
+    pub fn start_over(&mut self) {
+        let mut page_review = self.page_review.take();
+        for finding in page_review.iter_mut().flatten() {
+            finding.verdict = None;
+        }
+        *self = Self {
+            page_review,
+            ..Self::numbered(self.number)
+        };
     }
 
     /// Start the next one, and hand back this one.
@@ -215,8 +240,13 @@ impl Look {
         left.map(|(role, _)| role).collect()
     }
 
-    pub fn findings(&self) -> impl Iterator<Item = &Finding> {
+    fn bugs(&self) -> impl Iterator<Item = &Finding> {
         self.reviews.iter().flat_map(|review| &review.findings)
+    }
+
+    /// The bugs, then what's against the page.
+    pub fn findings(&self) -> impl Iterator<Item = &Finding> {
+        self.bugs().chain(self.page_review.iter().flatten())
     }
 
     /// Whether somebody still has to try to prove the findings wrong.
@@ -226,16 +256,23 @@ impl Look {
 
     /// The verdicts are in the order of the findings, one for each.
     pub fn judge(&mut self, verdicts: Vec<Verdict>) {
-        let findings = self.reviews.iter_mut();
-        let findings = findings.flat_map(|review| &mut review.findings);
+        let bugs = self.reviews.iter_mut();
+        let bugs = bugs.flat_map(|review| &mut review.findings);
+        let findings = bugs.chain(self.page_review.iter_mut().flatten());
         for (finding, verdict) in findings.zip(verdicts) {
             finding.verdict = Some(verdict);
         }
     }
 
-    /// What the findings that held up come to.
+    /// What the bugs that held up come to.
     pub fn held(&self) -> impl Iterator<Item = Problem> {
-        self.findings().filter_map(Finding::problem)
+        self.bugs().filter_map(Finding::problem)
+    }
+
+    /// The same for what the page look found.
+    pub fn held_against_page(&self) -> impl Iterator<Item = Problem> {
+        let found = self.page_review.iter().flatten();
+        found.filter_map(Finding::problem)
     }
 
     /// Everything that's wrong with a plan: the findings that held up, then what the plan checker found.

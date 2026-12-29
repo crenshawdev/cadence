@@ -147,6 +147,7 @@ pub fn review(folder: &Path, config: &Path, ask: &ToReview) -> Result<Review, Un
         place: format!("{}:{}", one.file, one.line),
         what: one.claim,
         fails: one.failure_scenario,
+        rule: None,
         verdict: None,
     });
     Ok(Review {

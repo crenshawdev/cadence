@@ -1417,6 +1417,7 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_a_later_one_finds_to_y
         place: "Task 1".into(),
         what: what.into(),
         fails: "The columns have no names.".into(),
+        rule: None,
         verdict: None,
     };
     planning.look.reviews.push(Review {
@@ -1600,6 +1601,7 @@ fn no_header(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
         place: "plan:1".into(),
         what: "No header.".into(),
         fails: "The columns have no names.".into(),
+        rule: None,
         verdict: None,
     };
     Ok(Review {
@@ -2114,8 +2116,9 @@ fn what_is_left_is_asked_one_thing_at_a_time_and_a_criterion_cannot_be_left() {
         },
         about,
     };
+    let long = fix("It does two jobs.", WhatFor::Page);
     let mut building = Building {
-        to_fix: vec![unmet.clone(), header.clone()],
+        to_fix: vec![unmet.clone(), long],
         job: Job::Fixes,
         ..Building::default()
     };
@@ -2211,6 +2214,7 @@ fn look_at_code(item: &mut Item, look: &mut Look, findings: &[&str], is_met: boo
         place: "export.rs:1".into(),
         what: what.into(),
         fails: "The file is empty.".into(),
+        rule: None,
         verdict: None,
     });
     look.reviews.push(Review {
@@ -2225,11 +2229,24 @@ fn look_at_code(item: &mut Item, look: &mut Look, findings: &[&str], is_met: boo
     look.criteria = Some(vec![check]);
 }
 
+/// Every finding holds up.
 fn holds(look: &mut Look) {
-    look.judge(vec![Verdict::Holds {
+    let verdict = Verdict::Holds {
         fix: "Write the rows.".into(),
         downside: "It takes longer.".into(),
-    }]);
+    };
+    look.judge(vec![verdict; look.findings().count()]);
+}
+
+/// One thing the page look found.
+fn against_page(what: &str) -> Finding {
+    Finding {
+        place: "export.rs:1".into(),
+        what: what.into(),
+        fails: "A change has to be made twice.".into(),
+        rule: Some("A function does one job.".into()),
+        verdict: None,
+    }
 }
 
 #[test]
@@ -2264,13 +2281,18 @@ fn the_builder_goes_first_then_the_look_one_round_of_fixes_and_then_you() {
     suite(&mut item, &mut building, &one);
     assert_eq!(next_of(&mut item, &building, &one), both());
     look_at_code(&mut item, &mut building.look, &["No header."], false);
+    building.look.page_review = Some(vec![against_page("It writes and sends.")]);
     assert_eq!(next_of(&mut item, &building, &one), Step::Judge);
     holds(&mut building.look);
     assert_eq!(next_of(&mut item, &building, &one), Step::CloseLook);
 
     // the first look's findings go to the builder without asking
     with_building(&mut item, &mut building, Item::close_look);
-    assert_eq!(building.to_fix.len(), 2);
+    assert_eq!(building.to_fix.len(), 3);
+    let page = &building.to_fix[1];
+    assert_eq!(page.what_for, WhatFor::Page);
+    let line = "It goes against: A function does one job.";
+    assert!(page.problem.what.ends_with(line), "{}", page.problem.what);
     assert!(building.still_wrong.is_empty());
     assert_eq!(next_of(&mut item, &building, &one), build(Job::Fixes));
     for fix in &mut building.to_fix {
@@ -2311,6 +2333,45 @@ fn the_builder_goes_first_then_the_look_one_round_of_fixes_and_then_you() {
     let three = all_committed("three");
     suite(&mut item, &mut building, &three);
     assert_eq!(next_of(&mut item, &building, &three), both());
+}
+
+#[test]
+fn a_fix_for_the_page_with_no_new_commit_does_not_bring_the_reviewer_back() {
+    let mut item = built();
+    let standing = all_committed("abc");
+    let fixed = Fix {
+        is_done: true,
+        ..fix("It does two jobs.", WhatFor::Page)
+    };
+    let building = Building {
+        to_fix: vec![fixed],
+        suite_run: Some(SuiteRun {
+            at: standing.commits.clone(),
+            failing: Vec::new(),
+        }),
+        look: Look::numbered(2),
+        looking_at: standing.commits.clone(),
+        last_look: Some(LastLook {
+            at: standing.commits.clone(),
+            criteria: vec!["It works".into()],
+            saw: vec!["It wrote the rows.".into()],
+        }),
+        ..Building::default()
+    };
+    let check = Step::Look(vec![Role::Verifier]);
+    assert_eq!(next_of(&mut item, &building, &standing), check);
+}
+
+#[test]
+fn new_commits_keep_what_is_against_the_page_without_its_verdict() {
+    let mut item = built();
+    let mut building = Building::default();
+    look_at_code(&mut item, &mut building.look, &["No header."], true);
+    building.look.page_review = Some(vec![against_page("It writes and sends.")]);
+    holds(&mut building.look);
+    building.look_at(&all_committed("two").commits);
+    let left: Vec<&Finding> = building.look.findings().collect();
+    assert_eq!(left, [&against_page("It writes and sends.")]);
 }
 
 #[test]

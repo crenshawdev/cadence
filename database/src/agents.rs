@@ -783,6 +783,7 @@ fn read_review(sent: SentReview) -> Result<HandedIn, BadResult> {
         place: one.place,
         what: one.what,
         fails: one.fails,
+        rule: None,
         verdict: None,
     });
     Ok(HandedIn::Reviews(vec![Ok(Review {

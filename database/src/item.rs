@@ -360,11 +360,13 @@ impl Item {
         let done = building.look.close();
         let checks = done.criteria.as_deref().unwrap_or_default();
         let found = done.held().map(|problem| (problem, WhatFor::Finding));
+        let against = done.held_against_page();
+        let against = against.map(|problem| (problem, WhatFor::Page));
         let unmet = self.criteria.iter().zip(checks).filter_map(|(one, check)| {
             let problem = check.problem.clone()?;
             Some((problem, WhatFor::Criterion(one.text.clone())))
         });
-        let wrong = found.chain(unmet).chain(building.failing());
+        let wrong = found.chain(against).chain(unmet).chain(building.failing());
         let wrong = wrong.filter(|(problem, _)| !unsettled.left_as_it_is.contains(&problem.what));
         let wrong: Vec<Fix> = wrong
             .map(|(problem, what_for)| Fix {
