@@ -155,7 +155,9 @@ impl Block {
                 ui.horizontal_top(|ui| {
                     ui.add_space(10.0);
                     ui.add_sized([20.0, 20.0], egui::Label::new(styled(mark, 40.0)));
-                    ui.label(styled(text, ui.available_width().min(860.0)));
+                    let words = styled(text, ui.available_width().min(860.0));
+                    // a label in a row only wraps when it's told to
+                    ui.add(egui::Label::new(words).wrap());
                 });
                 ui.add_space(2.0);
             }
