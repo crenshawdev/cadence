@@ -87,10 +87,11 @@ delimiter (`<<'EOF'`), so nothing in the text is run.
 When your whole prompt is a command, you are reviewing an item: run it. It prints
 your order, and you hand in by running the same command with your result under
 `result` in its JSON, on one line, in place of `<returns>`. There is no severity.
-A copy of existing code is a finding that names both places. What the order lists
-under `settled` the user has decided, whether to leave something or what to do about
-it, so a finding that goes against it is wrong. One that it wasn't carried out isn't.
-When the program refuses a result, correct what it names and hand it in again.
+When the order shows a plan, a copy of existing code is a finding that names both
+places. What the order lists under `settled` the user has decided, whether to leave
+something or what to do about it, so a finding that goes against it is wrong. One
+that it wasn't carried out isn't. When the program refuses a result, correct what it
+names and hand it in again.
 
 The result of a review is `findings`, a list, empty when nothing survives. Each
 finding has `where`, the place in the plan or the file and line; `what`, what is
@@ -100,12 +101,38 @@ The order shows a plan, or gives `commands` that show the code. With `to_fix`,
 the code was changed to fix those: return each one that is still open, and
 anything the fixes broke.
 
+When the order says `against_page`, your subject is how the code is written.
+Somebody else looks for bugs. The standard is one page,
+`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md`, and the
+builder had it too. Read it first. It's the one file you read outside the
+repositories that `commands` names. Read the files around the code too. The page's
+part about tests only counts when `write_tests` is true. When you can't open the
+page or the code, the `blocker` in step 1 isn't for you: hand in nothing, and say
+why in your reply.
+
+This subject replaces everything this contract says about judging correctness, and
+that includes the input or state step 3 asks for. Code that works but goes against
+the page is what you're looking for. Raise it only when it will cost whoever changes
+this code next: they'd have to change more places, or could get it wrong. Leave out
+what goes against the page without costing anybody anything. In step 3, check those
+two things instead: that the code really goes against the page, and that it will
+cost somebody. Keep a finding when both are true, and drop the rest. Put the most
+important one first. Each one also has `rule`, the line of the page it goes against,
+word for word, and its `fails` is what it costs the next change. When it's a copy,
+name both places.
+
 An order that holds `findings` is another job: prove each of them wrong, on the
 code, and raise none of your own. The result is `verdicts`, one for each finding,
 with `finding`, its number in the order, and `wrong`, which is true only when you
 found what proves it wrong. A finding you can't settle holds. For each one that
 holds, also give `would`, what you would do about it, and `downside`, what that
 costs.
+
+A finding with `rule` is about how the code is written. It goes against that line of
+the same page, so read the page first. That the code works doesn't prove it wrong.
+It's wrong when the code doesn't go against that line, when the line is from the
+page's part about tests and `write_tests` is false, or when it won't cost whoever
+changes the code next anything.
 </items>
 
 <other_jobs>

@@ -2279,7 +2279,8 @@ fn the_builder_goes_first_then_the_look_one_round_of_fixes_and_then_you() {
         building.look_at(commits);
     };
     suite(&mut item, &mut building, &one);
-    assert_eq!(next_of(&mut item, &building, &one), both());
+    let first = Step::Look(vec![Role::Reviewer, Role::PageReviewer, Role::Verifier]);
+    assert_eq!(next_of(&mut item, &building, &one), first);
     look_at_code(&mut item, &mut building.look, &["No header."], false);
     building.look.page_review = Some(vec![against_page("It writes and sends.")]);
     assert_eq!(next_of(&mut item, &building, &one), Step::Judge);
@@ -2510,16 +2511,30 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     assert_eq!(looking["saved"], "Reviewing and checking item 1.");
     assert_eq!(
         starts(&looking),
-        ["cadence:cad-reviewer", "cadence:cad-verifier"]
+        [
+            "cadence:cad-reviewer",
+            "cadence:cad-reviewer",
+            "cadence:cad-verifier"
+        ]
     );
+    let prompt = looking["agents"][1]["prompt"].as_str().unwrap();
+    assert!(prompt.contains(r#""role":"page-reviewer""#), "{prompt}");
     let diff = |folder: &Path| format!("git -C '{}' diff", folder.display());
+    let commands = [
+        format!("{} v7...cadence/1", diff(&project.join(""))),
+        format!("{} side...cadence/1", diff(&inner)),
+    ];
     assert_eq!(
         order("cad-reviewer"),
         json!({"ok": true, "saved": "", "item": item, "epic": epic,
-            "tasks": ["Write the file"], "settled": [],
-            "commands": [format!("{} v7...cadence/1", diff(&project.join(""))),
-                format!("{} side...cadence/1", diff(&inner))],
+            "tasks": ["Write the file"], "settled": [], "commands": commands,
             "hand_in": hand_in_hint})
+    );
+    assert_eq!(
+        order("page-reviewer"),
+        json!({"ok": true, "saved": "", "item": item, "epic": epic,
+            "tasks": ["Write the file"], "settled": [], "commands": commands,
+            "against_page": true, "write_tests": true, "hand_in": hand_in_hint})
     );
     let mut numbered = item.clone();
     numbered["acceptance_criteria"] = json!([{"criterion": 1, "text": "It works"}]);
@@ -2529,6 +2544,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
             "tasks": ["Write the file"], "settled": [], "hand_in": hand_in_hint})
     );
     hand_in(&test, "cad-reviewer", json!({"findings": []}));
+    hand_in(&test, "page-reviewer", json!({"findings": []}));
     let met = json!({"criterion": 1, "met": true, "saw": "It wrote the rows."});
     hand_in(&test, "cad-verifier", json!({"criteria": [met]}));
     assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");
@@ -2573,6 +2589,90 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     }
     let saved = test.rows("state_id, unsettled", "backlog");
     assert_eq!(saved, [json!([2, null])]);
+}
+
+/// Item 1 with a task and this building, waiting for one agent.
+fn waiting_on(test: &Test, role: Role, building: Building) {
+    ready(test, &["Write CSV"]);
+    with_a_task(test);
+    test.here(|here| {
+        here.change_item("1", |item| {
+            item.unsettled = Some(Unsettled {
+                waiting_for: vec![role],
+                building: Some(building),
+                ..Unsettled::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+}
+
+#[test]
+fn a_finding_against_the_page_names_its_line_and_says_what_is_wrong() {
+    let test = Test::new();
+    waiting_on(&test, Role::PageReviewer, Building::default());
+    let refused = |rule: &str, what: &str| {
+        let finding = json!({"where": "export.rs:1", "rule": rule, "what": what,
+            "fails": "A change has to be made twice."});
+        let result = json!({"findings": [finding]});
+        let answer = agent(&test, "page-reviewer", Some(result));
+        (answer["reason"].clone(), answer["detail"].clone())
+    };
+    let bad = |why: &str| (json!("bad-result"), json!(why));
+    assert_eq!(
+        refused(" ", "It writes and sends."),
+        bad("each finding names the line of the page it goes against")
+    );
+    assert_eq!(
+        refused("A function does one job.", ""),
+        bad("each finding says what is wrong")
+    );
+}
+
+#[test]
+fn whoever_proves_findings_wrong_gets_the_line_of_the_page_with_them() {
+    let test = Test::new();
+    let mut building = Building::default();
+    let bug = Finding {
+        rule: None,
+        ..against_page("No header.")
+    };
+    building.look.reviews.push(Review {
+        by: Reviewer::Claude,
+        findings: vec![bug],
+    });
+    building.look.page_review = Some(vec![against_page("It writes and sends.")]);
+    waiting_on(&test, Role::Reviewer, building);
+    let order = agent(&test, "cad-reviewer", None);
+    assert_eq!(order["write_tests"], true);
+    let fails = "A change has to be made twice.";
+    assert_eq!(
+        order["findings"],
+        json!([
+            {"finding": 1, "where": "export.rs:1", "what": "No header.", "fails": fails},
+            {"finding": 2, "where": "export.rs:1", "what": "It writes and sends.",
+                "fails": fails, "rule": "A function does one job."}
+        ])
+    );
+}
+
+#[test]
+fn the_reviewer_after_the_fixes_is_not_told_about_the_ones_against_the_page() {
+    let test = Test::new();
+    let to_fix = vec![
+        fix("No header.", WhatFor::Finding),
+        fix("It does two jobs.", WhatFor::Page),
+    ];
+    let building = Building {
+        to_fix,
+        look: Look::numbered(2),
+        ..Building::default()
+    };
+    waiting_on(&test, Role::Reviewer, building);
+    let order = agent(&test, "cad-reviewer", None);
+    let bug = problem("No header.");
+    assert_eq!(order["to_fix"], json!([{"what": bug.what, "do": bug.fix}]));
 }
 
 /// A commit on another branch, and back to the one you were on.

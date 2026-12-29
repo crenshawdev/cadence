@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     branch::{ItemBranch, NotCounted},
-    building::{Building, Fix, Job, Report, ReportError, SentReport},
+    building::{Building, Fix, Job, Report, ReportError, SentReport, WhatFor},
     database::{DatabaseError, ItemId, number_of},
     epic::Epic,
     item::{Criterion, Item, ItemType, NotTaken},
@@ -67,7 +67,8 @@ pub fn start(
             round.told.insert("run".into(), run.into());
             continue;
         }
-        let route = (here.outside.route)(&folder, role).map_err(|why| no_agent(role, why))?;
+        let route = (here.outside.route)(&folder, role.agent());
+        let route = route.map_err(|why| no_agent(role, why))?;
         agents.push(Agent {
             agent_type: route.agent_type,
             model: route.model,
@@ -91,6 +92,8 @@ enum Errand {
     Plan,
     Check,
     Review,
+    /// Read the code against the page on how to write code.
+    ReadAgainstPage,
     /// Try to prove the findings wrong.
     Judge,
     Build,
@@ -104,6 +107,7 @@ enum HandedIn {
     TooBig(String),
     Check(PlanCheck),
     Reviews(Vec<Result<Review, Unavailable>>),
+    PageReview(Vec<Finding>),
     Verdicts(Vec<Verdict>),
     Report(Report),
     Criteria(Vec<CriterionCheck>),
@@ -129,6 +133,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
         // one that has reviewed already is here to prove the findings wrong
         Role::Reviewer if look.has_heard_from(Reviewer::Claude) => Some(Errand::Judge),
         Role::Reviewer => Some(Errand::Review),
+        Role::PageReviewer => Some(Errand::ReadAgainstPage),
         Role::Builder => Some(Errand::Build),
         Role::Verifier => Some(Errand::Verify),
         Role::Outside => None,
@@ -211,6 +216,7 @@ fn take(handed_in: HandedIn, item: &mut Item) {
             item.take_check(&checks);
             item.look_mut().criteria = Some(checks);
         }
+        HandedIn::PageReview(findings) => item.look_mut().page_review = Some(findings),
         HandedIn::Verdicts(verdicts) => item.look_mut().judge(verdicts),
         HandedIn::Reviews(reviews) => {
             let look = item.look_mut();
@@ -279,11 +285,19 @@ enum JobOrder<'a> {
         #[serde(flatten)]
         code: Option<CodeToReview<'a>>,
     },
+    ReadAgainstPage {
+        tasks: Vec<&'a str>,
+        settled: Vec<&'a String>,
+        commands: Vec<String>,
+        against_page: bool,
+        write_tests: bool,
+    },
     Judge {
         #[serde(skip_serializing_if = "Option::is_none")]
         tasks: Option<Vec<&'a str>>,
         settled: Vec<&'a String>,
         findings: Vec<ToJudge<'a>>,
+        write_tests: bool,
     },
     Verify {
         tasks: Vec<&'a str>,
@@ -354,6 +368,8 @@ struct ToJudge<'a> {
     place: &'a str,
     what: &'a str,
     fails: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule: Option<&'a str>,
 }
 
 impl<'a> Order<'a> {
@@ -397,7 +413,9 @@ impl<'a> Order<'a> {
             },
             Errand::Review => {
                 let code = if item.has_tasks {
+                    // nobody checks the ones against the page
                     let to_fix = building.to_fix.iter();
+                    let to_fix = to_fix.filter(|fix| fix.what_for != WhatFor::Page);
                     Some(CodeToReview {
                         commands: commands(folder, item, building)?,
                         to_fix: to_fix.map(|fix| ToFix::of(None, fix)).collect(),
@@ -411,6 +429,13 @@ impl<'a> Order<'a> {
                     code,
                 }
             }
+            Errand::ReadAgainstPage => JobOrder::ReadAgainstPage {
+                tasks: tasks.unwrap_or_default(),
+                settled,
+                commands: commands(folder, item, building)?,
+                against_page: true,
+                write_tests,
+            },
             Errand::Verify => {
                 texts.acceptance_criteria = None;
                 let criteria = (1..).zip(&item.criteria);
@@ -431,11 +456,13 @@ impl<'a> Order<'a> {
                     place: &finding.place,
                     what: &finding.what,
                     fails: &finding.fails,
+                    rule: finding.rule.as_deref(),
                 });
                 JobOrder::Judge {
                     tasks,
                     settled,
                     findings: findings.collect(),
+                    write_tests,
                 }
             }
             Errand::Build => JobOrder::Build {
@@ -615,7 +642,15 @@ fn read(
     match errand {
         Errand::Plan => read_plan(parse(result)?, planning.as_one),
         Errand::Check => read_check(parse(result)?, planning.plan.as_ref()),
-        Errand::Review => read_review(parse(result)?),
+        Errand::Review => {
+            let findings = read_findings::<SentFinding>(parse(result)?)?;
+            let by = Reviewer::Claude;
+            Ok(HandedIn::Reviews(vec![Ok(Review { by, findings })]))
+        }
+        Errand::ReadAgainstPage => {
+            let findings = read_findings::<SentPageFinding>(parse(result)?)?;
+            Ok(HandedIn::PageReview(findings))
+        }
         Errand::Judge => read_verdicts(parse(result)?, look.findings().count()),
         Errand::Verify => read_criteria(parse(result)?, criteria),
         Errand::Build => {
@@ -762,8 +797,8 @@ fn read_check(sent: SentCheck, plan: Option<&Plan>) -> Result<HandedIn, BadResul
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SentReview {
-    findings: Vec<SentFinding>,
+struct SentReview<T> {
+    findings: Vec<T>,
 }
 
 #[derive(Deserialize)]
@@ -775,21 +810,53 @@ struct SentFinding {
     fails: String,
 }
 
-fn read_review(sent: SentReview) -> Result<HandedIn, BadResult> {
-    if sent.findings.iter().any(|one| is_blank(&one.what)) {
+/// One against the page. It's no good without its line, and a bug can't bring one.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SentPageFinding {
+    #[serde(rename = "where")]
+    place: String,
+    rule: String,
+    what: String,
+    fails: String,
+}
+
+impl From<SentFinding> for Finding {
+    fn from(sent: SentFinding) -> Self {
+        Self {
+            place: sent.place,
+            what: sent.what,
+            fails: sent.fails,
+            rule: None,
+            verdict: None,
+        }
+    }
+}
+
+impl From<SentPageFinding> for Finding {
+    fn from(sent: SentPageFinding) -> Self {
+        Self {
+            place: sent.place,
+            what: sent.what,
+            fails: sent.fails,
+            rule: Some(sent.rule),
+            verdict: None,
+        }
+    }
+}
+
+/// Either kind of finding, checked.
+fn read_findings<T: Into<Finding>>(sent: SentReview<T>) -> Result<Vec<Finding>, BadResult> {
+    let findings: Vec<Finding> = sent.findings.into_iter().map(Into::into).collect();
+    if findings.iter().any(|one| is_blank(&one.what)) {
         return Err(BadResult::new("each finding says what is wrong"));
     }
-    let findings = sent.findings.into_iter().map(|one| Finding {
-        place: one.place,
-        what: one.what,
-        fails: one.fails,
-        rule: None,
-        verdict: None,
-    });
-    Ok(HandedIn::Reviews(vec![Ok(Review {
-        by: Reviewer::Claude,
-        findings: findings.collect(),
-    })]))
+    let mut rules = findings.iter().filter_map(|one| one.rule.as_deref());
+    if rules.any(is_blank) {
+        let why = "each finding names the line of the page it goes against";
+        return Err(BadResult::new(why));
+    }
+    Ok(findings)
 }
 
 #[derive(Deserialize)]

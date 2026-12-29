@@ -11,17 +11,28 @@ use crate::{
 };
 
 named!(
-    /// Who works on an item, by the name route.mjs has for it.
+    /// Who works on an item. route.mjs has most of these by name, and `agent()` covers the rest.
     /// Outside isn't an agent but a command, which asks every outside model.
     Role {
         Planner = "cad-planner",
         PlanChecker = "cad-plan-checker",
         Reviewer = "cad-reviewer",
+        PageReviewer = "page-reviewer",
         Builder = "cad-executor",
         Verifier = "cad-verifier",
         Outside = "outside"
     }
 );
+
+impl Role {
+    /// Whose agent does the work. The page reviewer borrows the reviewer's.
+    pub fn agent(self) -> Self {
+        match self {
+            Self::PageReviewer => Self::Reviewer,
+            own => own,
+        }
+    }
+}
 
 /// Something that's wrong, what Claude would do about it, and what that costs.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -232,6 +243,10 @@ impl Look {
             (
                 Role::Reviewer,
                 is_reviewed && !self.has_heard_from(Reviewer::Claude),
+            ),
+            (
+                Role::PageReviewer,
+                !is_plan && is_first && self.page_review.is_none(),
             ),
             (Role::Verifier, !is_plan && self.criteria.is_none()),
             (Role::Outside, is_first && is_outside_left),
