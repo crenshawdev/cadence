@@ -643,8 +643,3 @@ export function readFrontmatterList(text, key) {
   const { keys, issues } = parseFrontmatter(text);
   return { items: keys.get(key) ?? [], issues };
 }
-
-/** Whether a plan marks itself `main_tree: true`: a task must work outside a worktree, so its story builds in the main tree. @param {string} text */
-export function planMainTree(text) {
-  return readFrontmatterList(text, 'main_tree').items[0] === 'true';
-}

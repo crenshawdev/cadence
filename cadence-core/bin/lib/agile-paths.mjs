@@ -23,17 +23,6 @@ export function agileDir(planningRoot) {
   return join(planningRoot, AGILE_DIR);
 }
 
-/** Where one start builds the files before a rename puts them in place; the pid keeps two starts apart. @param {string} planningRoot */
-export function buildDir(planningRoot, pid = process.pid) {
-  return join(planningRoot, `${AGILE_DIR}.new.${pid}`);
-}
-
-/** The pid a build folder's name carries, or null when the name isn't one. @param {string} name */
-export function buildPid(name) {
-  const m = new RegExp(`^${AGILE_DIR}\\.new\\.(\\d+)$`).exec(name);
-  return m ? Number(m[1]) : null;
-}
-
 /** Where each task's own folder goes. @param {string} agile */
 export function agileTasksDir(agile) {
   return join(agile, 'tasks');
@@ -300,16 +289,6 @@ const STORY_RECORDS = '.records';
 /** Where a story's review fires leave their records: a folder beside its file, named for it. @param {string} file a story's file */
 export function storyRecordsDir(file) {
   return join(dirname(file), `${basename(file)}${STORY_RECORDS}`);
-}
-
-const LEFT_BEHIND = '.left-behind';
-
-/**
- * Where a send-back puts a sprint's own held findings, beside its records folder: a name `storyRecordsDirs` doesn't walk, so no queue read lists what is in it.
- * @param {string} file the record the folder sits beside
- */
-export function leftBehindDir(file) {
-  return join(dirname(file), `${basename(file)}${LEFT_BEHIND}`);
 }
 
 /**
