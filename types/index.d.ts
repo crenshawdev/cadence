@@ -29,6 +29,14 @@ export type Epic = { id: number; title: string; description: string; type: 'epic
 export type Board = { items: Item[]; epics: Epic[]; canStart: boolean; count: number; said: string; isRefused: boolean; wheel: number }
 // `unsaved` and `drafted` come only with the program's questions.
 export type Asking = { title: string; questions: Question[]; note?: string; trouble?: string; unsaved?: string; drafted?: boolean }
+// One line of the release panel, as the program sends it.
+export type ReleaseLine = { mark: '✓' | '●' | '○' | '✗'; text: string; note?: string; started_at?: string; ended_at?: string; is_under?: boolean }
+// What the next look at a release sends along. Only the program reads the rest of it.
+export type Follow = { version: string }
+// What Claude needs for a failed check: the call that prints its log, and the branch the fix goes on.
+export type FailedCheck = { log?: string; branch: string }
+// `started_at` is when you ran the command, and `follow` is there while the release is on its way.
+export type ReleasePanel = { version: string; lines: ReleaseLine[]; follow?: Follow; started_at: number }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -42,6 +50,8 @@ declare module 'claude-code' {
       unsent: string
       board: Omit<Board, 'wheel'>
       wheel: number
+      release: ReleasePanel | null
+      ticked: number
     }
   }
 }

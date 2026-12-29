@@ -11,8 +11,10 @@ use crate::{
     epic::Epic,
     initiative::Initiative,
     item::Item,
+    release::Release,
     repository::{GitError, git, if_inside, said, unless},
     settings::Settings,
+    text::{BranchName, Version},
 };
 
 #[derive(Clone, PartialEq, Debug)]
@@ -145,12 +147,21 @@ impl Project {
 
     /// Every item with its epic, top first.
     pub fn backlog(&self) -> Result<Vec<(&Epic, &Item)>, DatabaseError> {
-        let mut backlog: Vec<(&Epic, &Item)> = Vec::new();
-        for epic in self.epics.all()? {
-            backlog.extend(epic.items.all()?.iter().map(|item| (epic, item)));
-        }
+        let mut backlog = self.with_epics(|epic| &epic.items)?;
         backlog.sort_by_key(|(_, item)| (item.order, item.id));
         Ok(backlog)
+    }
+
+    /// What's in this list of each epic, each with its epic.
+    fn with_epics(
+        &self,
+        list: fn(&Epic) -> &List<Item>,
+    ) -> Result<Vec<(&Epic, &Item)>, DatabaseError> {
+        let mut all = Vec::new();
+        for epic in self.epics.all()? {
+            all.extend(list(epic).all()?.iter().map(|item| (epic, item)));
+        }
+        Ok(all)
     }
 
     /// The backlog to change, in the same order.
@@ -187,6 +198,63 @@ impl Project {
     pub fn to_break_up(&self) -> Result<Vec<&Epic>, DatabaseError> {
         let epics = self.epics.all()?.iter();
         Ok(epics.filter(|epic| epic.check_break_up().is_ok()).collect())
+    }
+
+    /// Every finished item with its epic, by epic and then by number.
+    fn finished(&self) -> Result<Vec<(&Epic, &Item)>, DatabaseError> {
+        let mut finished = self.with_epics(|epic| &epic.finished)?;
+        finished.sort_by_key(|(epic, item)| (epic.id, item.id));
+        Ok(finished)
+    }
+
+    /// The finished items of this branch's epics that haven't shipped.
+    pub fn finished_on(&self, branch: &BranchName) -> Result<Vec<(&Epic, &Item)>, DatabaseError> {
+        let mut finished = self.finished()?;
+        finished.retain(|(epic, item)| epic.is_on(branch) && item.released_in.is_none());
+        Ok(finished)
+    }
+
+    /// Put this version on what `finished_on` gives, and give back everything that has it. Nothing is
+    /// saved until the release is.
+    pub fn release(
+        &mut self,
+        version: Version,
+        branch: BranchName,
+    ) -> Result<Release, DatabaseError> {
+        for epic in self.epics.all_mut()? {
+            if !epic.is_on(&branch) {
+                continue;
+            }
+            for item in epic.finished.all_mut()? {
+                item.released_in.get_or_insert_with(|| version.clone());
+            }
+        }
+        let items = self.shipped_in(&version)?;
+        Ok(Release {
+            version,
+            branch,
+            items,
+        })
+    }
+
+    /// The release of this version. None when nothing has it.
+    pub fn release_in(&self, version: &Version) -> Result<Option<Release>, DatabaseError> {
+        let items = self.shipped_in(version)?;
+        // nothing saves which branch an item went into, so it's the one its epic works on now
+        let branch = items.first().and_then(|(epic, _)| epic.branch.clone());
+        Ok(branch.map(|branch| Release {
+            version: version.clone(),
+            branch,
+            items,
+        }))
+    }
+
+    fn shipped_in(&self, version: &Version) -> Result<Vec<(Epic, Item)>, DatabaseError> {
+        let finished = self.finished()?.into_iter();
+        let shipped = finished.filter(|(_, item)| item.released_in.as_ref() == Some(version));
+        Ok(shipped
+            .map(|(epic, item)| (epic.clone(), item.clone()))
+            .collect())
     }
 
     /// Put an item at this place in the backlog, where 1 is the top. The others keep their order.

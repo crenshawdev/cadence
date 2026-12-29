@@ -7,7 +7,10 @@ use std::{
     time::Duration,
 };
 
-use crate::{program::within, text::BranchName};
+use crate::{
+    program::within,
+    text::{BranchName, Version},
+};
 
 /// Git couldn't do it.
 #[derive(Debug)]
@@ -52,19 +55,62 @@ pub fn said(command: &mut Command) -> Result<String, GitError> {
 }
 
 fn run(command: &mut Command) -> Result<Output, GitError> {
-    let output = command.output().map_err(|error| GitError {
-        code: None,
-        words: format!("can't run git: {error}"),
-    })?;
+    let output = ran(command)?;
     if output.status.success() {
         return Ok(output);
     }
+    Err(failure(&output))
+}
+
+/// What git ended with and printed, however it ended.
+fn ran(command: &mut Command) -> Result<Output, GitError> {
+    command.output().map_err(|error| GitError {
+        code: None,
+        words: format!("can't run git: {error}"),
+    })
+}
+
+fn failure(output: &Output) -> GitError {
     // git names a clash on its standard output, so that's kept too
     let words = [trimmed(&output.stdout), trimmed(&output.stderr)].join("\n");
-    Err(GitError {
+    GitError {
         code: output.status.code(),
         words: words.trim().to_owned(),
-    })
+    }
+}
+
+/// Why the remote couldn't be asked something.
+#[derive(Debug)]
+pub enum RemoteError {
+    /// Git didn't get an answer from it.
+    Unreachable(GitError),
+    /// It went wrong on this side.
+    Git(GitError),
+}
+
+impl From<GitError> for RemoteError {
+    fn from(cause: GitError) -> Self {
+        Self::Git(cause)
+    }
+}
+
+/// For when it doesn't matter which side it was.
+impl From<RemoteError> for GitError {
+    fn from(cause: RemoteError) -> Self {
+        match cause {
+            RemoteError::Unreachable(error) | RemoteError::Git(error) => error,
+        }
+    }
+}
+
+/// How a push ended.
+#[derive(Debug)]
+pub enum Pushed {
+    Done,
+    /// The remote has commits you don't.
+    Behind,
+    /// The host won't have it, and these are its words.
+    HostRefuses(String),
 }
 
 /// None when git ended with this code, which is how it says there isn't one.
@@ -86,8 +132,13 @@ pub fn if_inside(said: Result<String, GitError>) -> Result<Option<String>, GitEr
 }
 
 /// A local branch by its whole ref, so a tag called main can't get in the way.
-fn whole_ref(branch: &BranchName) -> String {
+pub fn whole_ref(branch: &BranchName) -> String {
     format!("refs/heads/{branch}")
+}
+
+/// The same for a release's tag.
+pub fn tag_ref(version: &Version) -> String {
+    format!("refs/tags/{version}")
 }
 
 /// How a merge git started ended up.
@@ -326,24 +377,183 @@ impl Repository {
         }
     }
 
-    /// Merge `branch` into the one you're on, always with a commit of its own. Unlike `merge`, a clash is
-    /// an error too, and it stays open for whoever asked to abort.
-    pub fn merge_as(&self, branch: &BranchName, message: &str) -> Result<(), GitError> {
-        // the whole ref, so a tag of the same name can't sneak in instead
-        let from = whole_ref(branch);
+    /// Merge a whole ref or a commit into what you're on, always with a commit of its own. Unlike `merge`,
+    /// a clash is an error too, and it stays open for whoever asked to abort.
+    pub fn merge_as(&self, what: &str, message: &str) -> Result<(), GitError> {
         let args = [
             "merge",
             "--no-ff",
             "--no-overwrite-ignore",
             "-m",
             message,
-            &from,
+            what,
         ];
         self.said(&args).map(drop).map_err(GitError::without_hints)
     }
 
+    /// The commit this name stands for, in full. None when git can't find it.
+    pub fn commit_at(&self, name: &str) -> Result<Option<String>, GitError> {
+        self.target(&format!("{name}^{{commit}}"))
+    }
+
+    /// What a ref points at, which for an annotated tag is the tag itself.
+    pub fn target(&self, name: &str) -> Result<Option<String>, GitError> {
+        unless(1, self.said(&["rev-parse", "--verify", "--quiet", name]))
+    }
+
+    /// Put a ref back the way `target` found it.
+    pub fn set_ref(&self, name: &str, target: Option<&str>) -> Result<(), GitError> {
+        let args = match target {
+            Some(target) => ["update-ref", name, target],
+            None => ["update-ref", "-d", name],
+        };
+        self.said(&args).map(drop)
+    }
+
+    /// Whether `other` is in `commit`, the way something merged is.
+    pub fn holds(&self, commit: &str, other: &str) -> Result<bool, GitError> {
+        self.finds(&["merge-base", "--is-ancestor", other, commit])
+    }
+
+    /// The commits `on` has that none of `known` do, each on a line.
+    pub fn commits_beside(&self, on: &str, known: &[&str]) -> Result<Vec<String>, GitError> {
+        let args = [&["log", "--format=%h %s", on, "--not"], known].concat();
+        Ok(self.said(&args)?.lines().map(str::to_owned).collect())
+    }
+
+    /// The newest first.
+    pub fn tags(&self) -> Result<Vec<String>, GitError> {
+        self.tags_where(&[])
+    }
+
+    /// The newest tag this commit holds.
+    pub fn last_tag(&self, commit: &str) -> Result<Option<String>, GitError> {
+        let tags = self.tags_where(&["--merged", commit])?;
+        Ok(tags.into_iter().next())
+    }
+
+    fn tags_where(&self, which: &[&str]) -> Result<Vec<String>, GitError> {
+        // the last sort wins, so tags of the same second go by their version
+        let newest = ["tag", "--sort=-version:refname", "--sort=-creatordate"];
+        let args = [&newest[..], which].concat();
+        Ok(self.said(&args)?.lines().map(str::to_owned).collect())
+    }
+
+    /// Tag the commit you're on, and move the tag when it's there already. Lines that start with # stay.
+    pub fn tag(&self, version: &Version, message: &str) -> Result<(), GitError> {
+        let name = version.to_string();
+        let args = [
+            "tag",
+            "-a",
+            "-f",
+            "--cleanup=whitespace",
+            "-m",
+            message,
+            &name,
+        ];
+        self.said(&args).map(drop).map_err(GitError::without_hints)
+    }
+
+    /// The commit the remote has this ref at. None when it hasn't got it. For a tag git gives the tag's
+    /// own number, so there it only counts whether there is one.
+    pub fn on_remote(&self, name: &str) -> Result<Option<String>, RemoteError> {
+        let listed = self.said_remote(&["ls-remote", "origin", name])?;
+        let mut found = listed.lines().filter_map(|line| line.split_once('\t'));
+        let found = found.find(|(_, found)| *found == name);
+        Ok(found.map(|(commit, _)| commit.to_owned()))
+    }
+
+    /// Bring in a branch of the remote's, and give the commit it's at there. None when it hasn't got it.
+    pub fn fetch(&self, branch: &BranchName) -> Result<Option<String>, RemoteError> {
+        let there = whole_ref(branch);
+        if self.on_remote(&there)?.is_none() {
+            return Ok(None);
+        }
+        let copy = format!("refs/remotes/origin/{branch}");
+        let both = format!("+{there}:{copy}");
+        self.said_remote(&["fetch", "--quiet", "--no-tags", "origin", &both])?;
+        Ok(self.commit_at(&copy)?)
+    }
+
+    /// Push one refspec to the remote.
+    pub fn push(&self, what: &str) -> Result<Pushed, GitError> {
+        let mut command = self.remote_git(&["push", "--porcelain", "origin", what])?;
+        let output = ran(&mut command)?;
+        if output.status.success() {
+            return Ok(Pushed::Done);
+        }
+        // the ref's line starts with ! and says which kind of no it is
+        let printed = String::from_utf8_lossy(&output.stdout);
+        let refused = |kind: &str| {
+            let mut lines = printed.lines();
+            lines.any(|line| line.starts_with('!') && line.contains(kind))
+        };
+        if refused("[remote rejected]") {
+            // the host's own words come on the other output
+            let words = GitError {
+                code: None,
+                words: trimmed(&output.stderr),
+            };
+            return Ok(Pushed::HostRefuses(words.without_hints().words));
+        }
+        if refused("[rejected]") {
+            return Ok(Pushed::Behind);
+        }
+        Err(failure(&output).without_hints())
+    }
+
+    /// Take a branch off the remote.
+    pub fn delete_there(&self, branch: &BranchName) -> Result<(), RemoteError> {
+        let name = whole_ref(branch);
+        self.said_remote(&["push", "--quiet", "origin", "--delete", &name])
+            .map(drop)
+    }
+
+    fn said_remote(&self, args: &[&str]) -> Result<String, RemoteError> {
+        said(&mut self.remote_git(args)?).map_err(RemoteError::Unreachable)
+    }
+
     pub fn abort_merge(&self) -> Result<(), GitError> {
         self.said(&["merge", "--abort"]).map(drop)
+    }
+
+    /// The files a commit has in this folder of the repository, each with its text.
+    pub fn files_at(&self, commit: &str, folder: &str) -> Result<Vec<(String, String)>, GitError> {
+        let inside = format!("{folder}/");
+        // the whole tree, since the host reads from the top wherever the project sits
+        let args = [
+            "ls-tree",
+            "--full-tree",
+            "--name-only",
+            "-z",
+            commit,
+            "--",
+            &inside,
+        ];
+        let listed = self.said(&args)?;
+        let files = listed.split('\0').filter(|file| !file.is_empty());
+        let read = files.map(|file| {
+            let blob = format!("{commit}:{file}");
+            let text = self.said(&["cat-file", "blob", &blob])?;
+            Ok((file.to_owned(), text))
+        });
+        read.collect()
+    }
+
+    /// Commit what changed in these files, on the branch you're on.
+    pub fn commit_files(&self, files: &[String], message: &str) -> Result<(), GitError> {
+        self.on_files(&["commit", "-m", message], files)
+    }
+
+    /// Put these files back the way the commit you're on has them.
+    pub fn restore(&self, files: &[String]) -> Result<(), GitError> {
+        self.on_files(&["restore", "--staged", "--worktree"], files)
+    }
+
+    fn on_files(&self, args: &[&str], files: &[String]) -> Result<(), GitError> {
+        let files = files.iter().map(String::as_str);
+        let args: Vec<&str> = args.iter().copied().chain(["--"]).chain(files).collect();
+        self.said(&args).map(drop).map_err(GitError::without_hints)
     }
 
     /// The files a stopped merge left for somebody to settle, named from the project's folder.

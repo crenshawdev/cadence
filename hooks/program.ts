@@ -1,0 +1,67 @@
+// Running Cadence's program and saying what it said, for both panels.
+// Claude Code takes `$` from another file only in a function written with `function`.
+import type { EngineInterface } from 'claude-code'
+
+import type { Epic, FailedCheck, Follow, Item, Question, ReleaseLine } from '../types'
+
+export type Asked = Omit<Question, 'choices' | 'recommended' | 'picks' | 'status' | 'answer'> & { choices?: string[]; recommended?: string[] }
+
+export type Reply = {
+  ok: boolean
+  ask?: { title: string; questions: Asked[] } | null
+  needs?: 'questions' | 'claude'
+  title?: string
+  text?: string
+  missing?: string
+  saved?: string
+  unsaved?: string
+  items?: Item[]
+  epics?: Omit<Epic, 'type'>[]
+  detail?: string
+  hint?: string
+  // A release that isn't over, and how it stands.
+  lines?: ReleaseLine[]
+  follow?: Follow
+  failed?: FailedCheck
+}
+
+// An agent in one of these is still at work.
+const WORKING = ['pending', 'running', 'waiting']
+
+// What the program has to know about this session before it changes anything.
+async function ofSession($: EngineInterface) {
+  return {
+    session: await $.session.id(),
+    agentsWorking: (await $.agent.list()).some(agent => agent.type.startsWith('cadence:') && WORKING.includes(agent.status)),
+  }
+}
+
+// Two minutes, because looking up one reviewer alone can take 30 seconds.
+export async function program($: EngineInterface, name: string, call: 'panel' | 'print' | 'line', request: object): Promise<Reply> {
+  const database = $.plugin.root + '/database'
+  let path = ''
+  try {
+    const { platform } = await $.session.info()
+    path = database + '/target/release/cadence-database' + (platform === 'windows' ? '.exe' : '')
+    // a release merges from its panel calls too, and a push or a host can take ages. Ten minutes is all we get.
+    const isRelease = name === 'cad-release'
+    const isMine = call === 'line' || (isRelease && call === 'panel')
+    const sent = isMine ? { ...request, ...(await ofSession($)) } : request
+    const ran = await $.process.run([path, name, call], { stdin: JSON.stringify(sent), timeoutMs: isRelease ? 600_000 : 120_000 })
+    if (ran.stdout.trim() === '') throw new Error(ran.stderr.trim() || 'the program gave no answer')
+    return JSON.parse(ran.stdout) as Reply
+  } catch (error) {
+    // a program nobody built can't say so itself
+    if (path && !(await $.fs.exists(path))) return { ok: false, detail: path + " isn't there", hint: 'run cargo build --release in ' + database + ', then try again' }
+    return { ok: false, detail: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+// The chat draws a line break in a log line as a broken character.
+export function tell($: EngineInterface, text: string): void {
+  text.split('\n').filter(Boolean).forEach(line => $.ui.log(line))
+}
+
+export function whyFailed({ detail, hint }: Reply): string {
+  return [detail, hint].filter(Boolean).join('\n')
+}

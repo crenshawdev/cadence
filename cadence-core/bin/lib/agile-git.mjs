@@ -11,7 +11,7 @@ import { releaseVersionOf } from './agile-setup.mjs';
 import { isBranchName } from './config-value.mjs';
 import { boundedRun } from './bounded-run.mjs';
 import { readCurrentBranch } from './git-head.mjs';
-import { appendFile, atomicWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
+import { appendFile, atomicWrite, makeDir, withPlanningFileLock } from './planning-store.mjs';
 import { suiteBounds } from './test-seam.mjs';
 import { sleep } from './text-util.mjs';
 
@@ -838,142 +838,14 @@ export function commitHolds(root, tip, sha) {
   return holdsAt(root, tip, sha, tip.slice(0, 10));
 }
 
-/** @typedef {{kind: 'none' | 'annotated' | 'lightweight' | 'under', commit: string | null}} TagState */
-
-/**
- * What the version is as a tag, local refs only: `none`, `annotated` or `lightweight` with the commit it names, or `under` when only a tag below it (`1.0.0/rc1`) is there.
- * The name is the caller's to have checked as a version git takes as a tag.
- * @param {string} root @param {string} name @returns {({ok: true} & TagState) | GitRefusal}
- */
-export function readTagState(root, name) {
-  const full = `refs/tags/${name}`;
-  const got = git(root, ['for-each-ref', '--format=%(refname)%09%(objecttype)%09%(objectname)%09%(*objectname)', full]);
-  if (!got.ok) return failed(`list the tag ${name}`);
-  let under = false;
-  for (const line of lines(got.stdout)) {
-    const [ref, type, object, peeled] = line.split('\t');
-    if (ref === full) return { ok: true, kind: type === 'tag' ? 'annotated' : 'lightweight', commit: peeled || object };
-    if (ref.startsWith(`${full}/`)) under = true;
-  }
-  return { ok: true, kind: under ? 'under' : 'none', commit: null };
-}
-
 /**
  * The newest commit reachable from `tip` that changed the file `rel` (from the project's folder), null when none did: a release's record is committed once, so this is the commit that holds it.
  * @param {string} root @param {string} tip @param {string} rel @returns {{ok: true, sha: string | null} | GitRefusal}
  */
-export function newestChange(root, tip, rel) {
+function newestChange(root, tip, rel) {
   const got = git(root, ['--literal-pathspecs', 'log', '--max-count=1', '--no-show-signature', '--format=%H', tip, '--', rel]);
   if (!got.ok) return failed(got.timedOut ? 'answer in time' : `read the history of ${rel}`);
   return { ok: true, sha: lines(got.stdout).find((l) => /^[0-9a-f]{40,64}$/.test(l)) ?? null };
-}
-
-/**
- * Where a release stands on main (D-18), asked of main's commit and the release's commit `pin` and nothing else: whether main holds the pin, the release's commit on main, the version's tag, and
- * whether that tag is the release's own. An annotated tag of the version on a commit that main holds and that holds the pin is the release's, however main took it (a merge of Cadence's, a
- * fast-forward, a host's request merge): `merge` is the tag's commit. With no such tag, `merge` is the newest commit on main's first-parent line whose second parent is the pin, or the pin itself where
- * main reached it by a fast-forward, and a tag is the release's only when it names that commit. A `pin` that is no commit here is held by nobody. Main holding the pin with neither is refused as
- * `merged-outside` for every caller, until an annotated tag of the version on a commit that main holds and that holds the pin names the release's commit.
- * @param {string} root @param {{mainTip: string, version: string, pin: string | null}} at
- * @returns {{ok: true, merged: boolean, merge: string | null, tag: TagState, own: boolean} | GitRefusal}
- */
-export function releaseStanding(root, { mainTip, version, pin }) {
-  const tag = readTagState(root, version);
-  if (tag.ok === false) return tag;
-  const real = pin !== null && merging(root, ['cat-file', '-e', `${pin}^{commit}`]).ok;
-  const held = real ? commitHolds(root, mainTip, /** @type {string} */ (pin)) : { ok: /** @type {const} */ (true), held: false };
-  if (held.ok === false) return held;
-  /** @type {string | null} */
-  let merge = null;
-  if (held.held) {
-    // the tag, when it is an annotated one that main holds and that holds the pin, says which commit is the release's, and no merge commit of Cadence's is looked for: a host's request merge leaves the tagged commit on the merge's second-parent side
-    if (tag.kind === 'annotated' && tag.commit !== null) {
-      const onMain = commitHolds(root, mainTip, tag.commit);
-      if (onMain.ok === false) return onMain;
-      if (onMain.held) {
-        const hasPin = commitHolds(root, tag.commit, /** @type {string} */ (pin));
-        if (hasPin.ok === false) return hasPin;
-        if (hasPin.held) merge = tag.commit;
-      }
-    }
-    if (merge === null) {
-      const line = merging(root, ['rev-list', '--first-parent', '--parents', mainTip]);
-      if (!line.ok) return mergeFailed('read main\'s first-parent line', line.timedOut);
-      for (const l of lines(line.stdout)) {
-        const [commit, , second] = l.split(' ');
-        if (second === pin || commit === pin) { merge = commit; break; }
-      }
-    }
-    if (merge === null) {
-      return { ok: false, reason: 'merged-outside', detail: `main holds the release's commit ${/** @type {string} */ (pin).slice(0, 10)} through a merge made outside Cadence, so there is no merge commit of Cadence's to tag`,
-        hint: `make the tag by hand on the commit of main's first-parent line that took it (git rev-list --first-parent), git tag -a '${version}' <commit>, then re-run: that commit is then the release's; nothing was changed` };
-    }
-  }
-  const { kind, commit } = tag;
-  return { ok: true, merged: held.held, merge, tag: { kind, commit }, own: kind === 'annotated' && merge !== null && commit === merge };
-}
-
-/**
- * The paths that differ between two commits and sit outside `dir` (from the project's folder), as git prints them from the repository's top. Renames are not followed.
- * @param {string} root @param {{from: string, to: string, dir: string}} what @returns {{ok: true, paths: string[]} | GitRefusal}
- */
-export function pathsOutside(root, { from, to, dir }) {
-  const at = place(root);
-  if (at.ok === false) return at;
-  const got = merging(root, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-relative', '--ignore-submodules=none', '-z', from, to, '--']);
-  if (!got.ok) return mergeFailed(`list what changed between ${from.slice(0, 10)} and ${to.slice(0, 10)}`, got.timedOut);
-  const folder = `${at.prefix}${dir}/`;
-  return { ok: true, paths: got.stdout.split('\0').filter((p) => p !== '' && !p.startsWith(folder)) };
-}
-
-/**
- * What git's merge of `from` into `into` makes, without making one: the tree it gives and, when the sides collide, the files that collide. Directory renames are off, as the merge's are.
- * @param {string} root @param {string} into @param {string} from @returns {{ok: true, tree: string, conflicts: string[]} | GitRefusal}
- */
-function mergeTreeOf(root, into, from) {
-  const got = spawnSync('git', ['-c', 'merge.directoryRenames=false', 'merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', into, from],
-    { cwd: root, encoding: 'utf8', timeout: MERGE_TIMEOUT_MS, killSignal: 'SIGKILL', maxBuffer: LIST_BYTES, stdio: ['ignore', 'pipe', 'ignore'] });
-  // 0 is a clean merge and 1 a merge with collisions; anything else is git failing
-  if (got.error || (got.status !== 0 && got.status !== 1)) return mergeFailed(`work out what merging ${from.slice(0, 10)} into ${into.slice(0, 10)} makes`, /** @type {any} */ (got.error)?.code === 'ETIMEDOUT');
-  const [tree, ...names] = got.stdout.split('\0');
-  return { ok: true, tree, conflicts: got.status === 1 ? names.filter((n) => n !== '') : [] };
-}
-
-/**
- * The paths, outside `dir`, where merging the release's commit `pin` into main's commit `mainTip` makes a tree other than merging the commit it was cut at, `cutAt`, would: what the
- * merge applies that the record's stories don't account for. It is what git's merge makes, whatever the history between (a merge base past or beside the cut, a criss-cross). A merge of
- * `pin` that collides is `collision`, naming the files; a cut that collides where the pin doesn't means the release branch settled something after the cut, and those files are the paths.
- * @param {string} root @param {{mainTip: string, cutAt: string, pin: string, dir: string, version: string}} what @returns {{ok: true, paths: string[]} | (GitRefusal & {files?: string[]})}
- */
-export function appliedOutside(root, { mainTip, cutAt, pin, dir, version }) {
-  const merged = mergeTreeOf(root, mainTip, pin);
-  if (merged.ok === false) return merged;
-  if (merged.conflicts.length) {
-    return { ok: false, reason: 'collision', files: merged.conflicts, detail: `the release ${version} and main changed the same lines: ${merged.conflicts.join(', ')}`,
-      hint: 'fix the collision on a branch of its own, or have an agent fix it and go through the diff review; nothing was merged' };
-  }
-  const cut = mergeTreeOf(root, mainTip, cutAt);
-  if (cut.ok === false) return cut;
-  if (cut.conflicts.length) return { ok: true, paths: cut.conflicts };
-  return pathsOutside(root, { from: cut.tree, to: merged.tree, dir });
-}
-
-/**
- * An annotated tag at a commit, its message the text of a file this call writes in the repository's own folder and removes: the text never rides a command line. The tag is never moved, so a name that exists fails.
- * @param {string} root @param {string} name @param {string} commit @param {string} text @returns {{ok: true} | GitRefusal}
- */
-export function makeTag(root, name, commit, text) {
-  const dir = git(root, ['rev-parse', '--absolute-git-dir']);
-  if (!dir.ok || dir.stdout.trim() === '') return failed(dir.timedOut ? 'answer in time' : 'find the repository');
-  const file = `${dir.stdout.trim()}/cadence-tag-${process.pid}.msg`;
-  try {
-    atomicWrite(file, text);
-    // verbatim: git's default would strip a line of the notes that starts with the comment character
-    const made = gitWrite(root, ['tag', '--annotate', '--cleanup=verbatim', '--file', file, name, commit]);
-    return made.ok ? { ok: true } : failed(`make the tag ${name}${made.stderr ? '\n' + made.stderr : ''}`);
-  } finally {
-    try { unlinkFile(file); } catch { /* the write never made it */ }
-  }
 }
 
 /**
@@ -999,68 +871,6 @@ export function mergeBaseOf(root, a, b) {
   const got = merging(root, ['merge-base', a, b]);
   if (got.ok) return { ok: true, sha: got.stdout.trim() };
   return got.timedOut || got.stdout.trim() !== '' ? mergeFailed('find where the release branch and the landing branch meet', got.timedOut) : { ok: true, sha: '' };
-}
-
-// a remote answers over the network, so it gets the merge's time, not a local ref read's
-const remoteGit = (/** @type {string} */ root, /** @type {string[]} */ args) => boundedRun('git', args, { cwd: root, timeout: MERGE_TIMEOUT_MS });
-
-/** @param {string} remote @param {string} what @param {boolean} timedOut @returns {GitRefusal} */
-const remoteFailed = (remote, what, timedOut) => ({ ok: false, reason: 'remote-failed', detail: `git couldn't ${what} on ${remote}${timedOut ? ' in time' : ''}`,
-  hint: `check that ${remote} can be reached and pushed to, then re-run; the local branch was kept` });
-
-/**
- * The remote a branch is deleted from: its upstream's remote, else origin, else null when neither is configured. Only a name `git remote` lists is answered, so it never reaches git as a URL or an option.
- * @param {string} root @param {string} name @returns {{ok: true, remote: string | null} | GitRefusal}
- */
-export function branchRemote(root, name) {
-  const list = git(root, ['remote']);
-  if (!list.ok) return failed('list the remotes');
-  const remotes = lines(list.stdout);
-  const up = git(root, ['config', '--get', `branch.${name}.remote`]);
-  const own = up.ok ? up.stdout.trim() : '';
-  return { ok: true, remote: remotes.includes(own) ? own : remotes.includes('origin') ? 'origin' : null };
-}
-
-/**
- * The commit a remote's branch points at, null when the remote has no such branch.
- * @param {string} root @param {string} remote a name `branchRemote` answered @param {string} name @returns {{ok: true, sha: string | null} | GitRefusal}
- */
-export function readRemoteBranch(root, remote, name) {
-  const full = `refs/heads/${name}`;
-  const got = remoteGit(root, ['ls-remote', '--heads', remote, full]);
-  if (!got.ok) return remoteFailed(remote, `read ${name}`, got.timedOut);
-  const line = lines(got.stdout).find((l) => l.endsWith(`\t${full}`));
-  return { ok: true, sha: line ? line.split('\t')[0] : null };
-}
-
-/** Whether this repository has the commit, so a question about what holds it can be asked. @param {string} root @param {string} sha */
-export function hasCommit(root, sha) {
-  return /^[0-9a-f]{40,64}$/.test(sha) && git(root, ['cat-file', '-e', `${sha}^{commit}`]).ok;
-}
-
-/**
- * Deletes a remote's branch only while it is still at `at`: the lease refuses one somebody pushed to since it was read.
- * @param {string} root @param {string} remote @param {string} name @param {string} at @returns {{ok: true} | GitRefusal}
- */
-export function deleteRemoteBranch(root, remote, name, at) {
-  const got = remoteGit(root, ['push', `--force-with-lease=refs/heads/${name}:${at}`, remote, `:refs/heads/${name}`]);
-  return got.ok ? { ok: true } : remoteFailed(remote, `delete ${name}`, got.timedOut);
-}
-
-/**
- * Deletes a local branch only while it points at `at`, and never one checked out in a worktree, whose files would stay behind it.
- * @param {string} root @param {string} name @param {string} at @returns {{ok: true} | GitRefusal}
- */
-export function deleteLocalBranch(root, name, at) {
-  const trees = git(root, ['worktree', 'list', '--porcelain']);
-  if (!trees.ok) return failed('list the worktrees');
-  if (trees.stdout.split('\n').includes(`branch refs/heads/${name}`)) {
-    return { ok: false, reason: 'branch-checked-out', detail: `${name} is checked out in a worktree of this repository`,
-      hint: `switch that worktree to another branch, then re-run; ${name} was kept` };
-  }
-  if (!git(root, ['update-ref', '-d', `refs/heads/${name}`, at]).ok) return failed(`delete the branch ${name}, which may have moved since it was read`);
-  git(root, ['config', '--remove-section', `branch.${name}`]);
-  return { ok: true };
 }
 
 /**

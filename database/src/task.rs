@@ -39,6 +39,7 @@ impl Listed for Task {
         "SELECT t.id, t.backlog_id, t.description, t.\"order\", s.name = 'closed'
          FROM task t JOIN state s ON s.id = t.state_id";
     const ORDER: &'static str = "t.\"order\", t.id";
+    const IS_OPEN: &'static str = "true";
     const PARENT: &'static str = "t.backlog_id";
     const NUMBER: &'static str = "t.id";
 

@@ -1,9 +1,11 @@
 ---
 name: cad-release
-description: "Cuts a release on the agile path: ships everything accepted since the last release under its branch's version, writes its notes from the stories, merges the release branch into main with a tag and deletes the branch here and on its remote"
-argument-hint: ""
+description: "Releases the branch you're on under a version: merges it into main with a tag and gets it to the remote"
+argument-hint: "[<version>]"
 allowed-tools:
   - Read
+  - Write
+  - Edit
   - Grep
   - Glob
   - AskUserQuestion
@@ -11,21 +13,20 @@ allowed-tools:
 ---
 
 <objective>
-Cut a release when you decide to. It ships everything accepted since the last
-release under the version its branch was named for, shows which requirements
-ship and which are still open, and leaves main merged and tagged. The release
-branch is then deleted here and on its remote, so the next release gets a branch
-of its own. That delete is the only push.
+Release the branch you're on under a version, and follow it until users can get it. When a check
+fails, say why and offer to fix it.
 </objective>
 
 <execution_context>
-@${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/release.md
+@${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/agile.md
 </execution_context>
 
 <process>
-Execute the release workflow end-to-end.
+Execute end-to-end.
 
-Before you ask the user anything, send one `PushNotification` naming the command
-and what is needed, in one line under 200 characters. Skip it when the host has
-no such tool (`references/seam-ask-user.md`).
+The program is `${CLAUDE_PLUGIN_ROOT}/database/target/release/cadence-database`, and in every call of
+it the command is `cad-release`.
+
+Don't send the one `PushNotification` that `references/seam-ask-user.md` asks for.
+The user just typed the command.
 </process>

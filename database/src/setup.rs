@@ -29,7 +29,7 @@ const HOSTS: [&str; 4] = ["GitHub", "GitLab", "Forgejo", "None"];
 pub const LOOKUP: Duration = Duration::from_secs(30);
 
 /// Longer than this and Claude's ten minutes for the whole command run out.
-const REVIEW: Duration = Duration::from_secs(570);
+pub const REVIEW: Duration = Duration::from_secs(570);
 
 /// Run one of the plugin's scripts and read the JSON it prints.
 pub fn run_script(

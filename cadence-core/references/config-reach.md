@@ -63,8 +63,8 @@ and isn't checked. Backticks and extra spaces don't count, and `Universal.` read
 | `git.protected_branches` | universal | `bin/lib/protected-branches.mjs`, for every script that guards, names or returns to a branch. The first one is the main branch when `git.base_branch` is unset |
 | `git.on_protected` | universal | `bin/git-guard.mjs` and `references/git-guard.md`: ask, refuse or allow on a protected branch |
 | `git.auto_branch` | universal | `bin/lib/branch-advice.mjs`: whether the release's branch is switched to without asking |
-| `git.base_branch` | universal | `bin/agile.mjs` (where a release starts and merges), `bin/land-cleanup.mjs`, `bin/git-publish.mjs`, `bin/issue-check.mjs` and `references/git-guard.md` |
-| `git.create_tag` | universal | `workflows/land-after.md`: the tag after a merge, outside the agile path. On it, `/cad-release` makes the tag |
+| `git.base_branch` | universal | `database/src/branch.rs` (where `/cad-release` merges, and the branch `/cad-next` keeps work off), `bin/agile.mjs` (where a release branch and a fix start and merge), `bin/land-cleanup.mjs`, `bin/git-publish.mjs`, `bin/issue-check.mjs` and `references/git-guard.md` |
+| `git.create_tag` | universal | `workflows/land-after.md`: the tag `/cad-land` makes after a merge. `/cad-release` always makes its own tag and doesn't read this |
 | `git.on_land_cleanup` | universal | `bin/land-cleanup.mjs` and `bin/git-publish.mjs`: return to the base, pull, and remove the branch after a merge |
 | `git.issue_check` | universal | `bin/issue-check.mjs`: the issues `/cad-land` lists |
 | `git.forge_provider` | universal | `bin/forge.mjs`, `bin/issue-check.mjs`, `bin/issue-filing.mjs` and `bin/planning/testing-policy.mjs`: which host, in place of reading it from the origin's address |
@@ -72,7 +72,7 @@ and isn't checked. Backticks and extra spaces don't count, and `Universal.` read
 | `git.forge_host` | universal | `bin/forge.mjs`, `bin/issue-check.mjs` and `bin/issue-filing.mjs`: the Forgejo or Gitea server |
 | `git.guard_bypass` | only when both config layers set it | `bin/git-guard.mjs`, its push and commit checks, read from the project's section and the top of the user's file by `bin/lib/config-merge.mjs`. Opening and merging a request never read it. A leftover old project file that says `false`, or that is there but can't be read, keeps it off in that checkout |
 | `git.auto_close` | only when both config layers set it | `bin/git-publish.mjs` and `bin/land-cleanup.mjs`, through `bin/lib/repo-auto-close.mjs`, and `/cad-land` step 5, which asks them. Either place alone turns nothing on, and a leftover old project file that says `false`, or that is there but can't be read, keeps it off in that checkout |
-| `git.release_files` | universal | `bin/agile.mjs`, its `release files` call, which `workflows/release.md` runs before the record is written: the version in the manifests and the date on the changelog. Only this repository's own file turns it on, and `config.mjs set --global` refuses it |
+| `git.release_files` | universal | `bin/release-files.mjs`, which `/cad-release` runs before the merge: the version in the manifests and the date on the changelog, in the files git tracks. Only this repository's own file turns it on, and `config.mjs set --global` refuses it |
 | `workflow.config_menu` | /cad-config menu opening only | `workflows/config.md` section 2: with no argument, or with a sentence |
 | `planning.commit_docs` | universal | every command that commits records (`references/git-guard.md`, rail 2), and `bin/agile.mjs`, which reads a release's record from git when they are committed |
 | `testing.scope` | universal | `bin/planning/testing-policy.mjs` and `references/test-policy.md` for every role, from `.github/cadence/coverage-policy.json`: the one file that holds the testing policy, committed so CI reads it, with no copy in any config file. `config.mjs set --global` refuses it |

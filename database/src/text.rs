@@ -8,7 +8,7 @@ use rusqlite::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::database::Save;
+use crate::{database::Save, settings::is_word};
 
 macro_rules! checked_text {
     ($name:ident) => {
@@ -101,6 +101,39 @@ impl TryFrom<String> for BranchName {
     }
 }
 
+/// A name git can use as a tag, such as v7.0.0.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Version(String);
+
+checked_text!(Version);
+
+impl Version {
+    /// None when git couldn't use it, or a path could read more into it.
+    pub fn new(text: &str) -> Option<Self> {
+        let is_usable = text.len() <= 64
+            && is_word(text, "._+-")
+            && text.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && !text.contains("..")
+            && !text.ends_with('.')
+            && !text.ends_with(".lock");
+        is_usable.then(|| Self(text.to_owned()))
+    }
+
+    /// Without the v in front, which is how the project's files want it.
+    pub fn number(&self) -> &str {
+        self.0.strip_prefix('v').unwrap_or(&self.0)
+    }
+}
+
+impl TryFrom<String> for Version {
+    type Error = &'static str;
+
+    fn try_from(version: String) -> Result<Self, Self::Error> {
+        Self::new(&version).ok_or("git can't use that version as a tag")
+    }
+}
+
 pub const OLD_TEXT_IS_GONE: &str = "The old text is gone.";
 
 /// Something an edit can change.
@@ -170,6 +203,14 @@ pub fn in_one_line(whole: &str) -> String {
         is_broken = is_break;
     }
     line
+}
+
+/// The ones that hold something, with a blank line between.
+pub fn paragraphs<S: AsRef<str>>(all: impl IntoIterator<Item = S>) -> String {
+    let all = all.into_iter().filter(|one| !one.as_ref().is_empty());
+    all.map(|one| one.as_ref().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// Leaving a name out is fine, but null isn't the same thing.

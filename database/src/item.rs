@@ -15,7 +15,7 @@ use crate::{
     planning::{Open, Planning, Step, Unsettled},
     settings::{Settings, named},
     task::Task,
-    text::{BranchName, Editable, OLD_TEXT_IS_GONE, Texts, Title, in_one_line, one_line},
+    text::{BranchName, Editable, OLD_TEXT_IS_GONE, Texts, Title, Version, in_one_line, one_line},
 };
 use rusqlite::{
     Connection,
@@ -139,8 +139,9 @@ pub struct Item {
     pub tasks: List<Task>,
     /// Known without reading them, for the backlog.
     pub has_tasks: bool,
-    /// Never true for one that was read, since only open ones are.
     pub is_finished: bool,
+    /// The version it shipped in. None until it has.
+    pub released_in: Option<Version>,
     /// Where it is in the backlog, lowest first. None until the project gives it a place.
     pub order: Option<i64>,
     /// None until it's started.
@@ -161,6 +162,7 @@ impl Item {
             tasks: List::default(),
             has_tasks: false,
             is_finished: false,
+            released_in: None,
             order: None,
             unsettled: None,
             was: None,
@@ -470,10 +472,12 @@ impl Listed for Item {
 
     const SELECT: &'static str =
         "SELECT b.id, b.epic_id, t.name, b.title, b.description, b.acceptance_criteria, b.\"order\",
-           EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id), b.unsettled
+           EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id), b.unsettled, s.name = 'closed',
+           b.released_in
          FROM backlog b JOIN type t ON t.id = b.type_id
-         JOIN state s ON s.id = b.state_id AND s.name = 'open'";
+         JOIN state s ON s.id = b.state_id";
     const ORDER: &'static str = "b.\"order\", b.id";
+    const IS_OPEN: &'static str = "s.name = 'open'";
     const PARENT: &'static str = "b.epic_id";
     const NUMBER: &'static str = "b.id";
 
@@ -488,7 +492,8 @@ impl Listed for Item {
             criteria: row.get::<_, Json<_>>(5)?.0,
             tasks: List::of(db, id),
             has_tasks: row.get(7)?,
-            is_finished: false,
+            is_finished: row.get(9)?,
+            released_in: row.get(10)?,
             order: row.get(6)?,
             unsettled: row.get::<_, Option<Json<_>>>(8)?.map(|json| json.0),
             was: None,
@@ -522,19 +527,21 @@ impl Row for Item {
     }
 
     fn read_again(db: &Database, id: ItemId) -> Result<Self, SaveError> {
-        let open = Self::read(db, "b.id = ?1", [id])?.pop();
-        open.ok_or(SaveError::ItemNotOpen(id))
+        // a finished one too, because a release still writes its version on it
+        let there = Self::read(db, "b.id = ?1", [id])?.pop();
+        there.ok_or(SaveError::ItemNotOpen(id))
     }
 
     fn write(&mut self, db: &Transaction) -> Result<(), SaveError> {
         self.check_epic(db)?;
         let state = if self.is_finished { "closed" } else { "open" };
         self.id = db.query_row(
-            "INSERT INTO backlog (id, epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, unsettled, last_looked_at)
-             VALUES (?1, ?2, (SELECT id FROM type WHERE name = ?3), (SELECT id FROM state WHERE name = ?9), ?4, ?5, ?6, ?7, ?8, date('now', 'localtime'))
+            "INSERT INTO backlog (id, epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, unsettled, released_in, last_looked_at)
+             VALUES (?1, ?2, (SELECT id FROM type WHERE name = ?3), (SELECT id FROM state WHERE name = ?9), ?4, ?5, ?6, ?7, ?8, ?10, date('now', 'localtime'))
              ON CONFLICT (id) DO UPDATE SET epic_id = excluded.epic_id, type_id = excluded.type_id,
                state_id = excluded.state_id, \"order\" = excluded.\"order\", title = excluded.title, description = excluded.description,
-               acceptance_criteria = excluded.acceptance_criteria, unsettled = excluded.unsettled
+               acceptance_criteria = excluded.acceptance_criteria, unsettled = excluded.unsettled,
+               released_in = excluded.released_in
              RETURNING id",
             (
                 self.id,
@@ -546,6 +553,7 @@ impl Row for Item {
                 Json(&self.criteria),
                 self.unsettled.as_ref().map(Json),
                 state,
+                &self.released_in,
             ),
             |row| row.get(0),
         )?;

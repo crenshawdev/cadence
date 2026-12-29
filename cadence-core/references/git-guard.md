@@ -68,10 +68,11 @@ committed apart from code, and only when `planning.commit_docs` is true.
 
 ## 3. Nothing is pushed unasked
 
-Two commands publish. `/cad-land` pushes what the user picks, or runs its chain when
-`git.auto_close` is on in both the project's settings and the top of the user's config. `/cad-release` removes its own
-merged branch from the remote. Nothing else pushes, and a push a command wants is the
-user's to make through `/cad-land`.
+Two commands publish. `/cad-release` publishes a release by itself: main and the tag, and
+where main only takes a request, a temporary branch for it. `/cad-land` publishes everything
+else: what the user picks, or its chain when `git.auto_close` is on in both the project's
+settings and the top of the user's config. Nothing else pushes, and a push another command
+wants is the user's to make through `/cad-land`.
 
 Cadence's hook also asks before a Bash `git push` that could reach a protected branch. It
 is a safety net and doesn't see every way to run git, so don't count on it, and never

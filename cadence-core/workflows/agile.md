@@ -1,14 +1,14 @@
 <purpose>
-Passes the questions of `/cad-agile`, `/cad-backlog` and `/cad-next` to the user and their answers
-back.
+Passes the questions of `/cad-agile`, `/cad-backlog`, `/cad-next` and `/cad-release` to the user
+and their answers back.
 The program decides what to ask, checks every answer and saves it.
 </purpose>
 
 <process>
 
 <step name="call">
-`<command>` in the call is the command the user ran, without the slash: `cad-agile`, `cad-backlog`
-or `cad-next`. `<call>` is the first of these that fits:
+`<command>` in the call is the command the user ran, without the slash: `cad-agile`, `cad-backlog`,
+`cad-next` or `cad-release`. `<call>` is the first of these that fits:
 
 - `panel`, for an edit and for `/cad-next`, when the session has `mcp__cadence__ask`. Load that tool
   by name when the host lists it as deferred.
@@ -22,6 +22,7 @@ CADENCE
 ```
 
 When the program isn't there, say to run `cargo build --release` in the database folder, and stop.
+Give each call of `/cad-release` ten minutes (`timeout: 600000`), since it waits for the host.
 
 - `typed` is what the user typed after the command: `$ARGUMENTS`. Leave it out when they
   typed nothing.
@@ -39,6 +40,9 @@ When `missing` or `saved` holds anything, your first move is to show it to the u
 read code, call anything or ask anything: every line word for word, each on its own line, never
 folded into a sentence of yours. Add nothing to the program's text, here or below. Then:
 
+- When `failed` came back, show `text` word for word and go on with **failed-check**.
+- When `follow` came back, the release isn't over. Show `text` word for word and make the same call
+  again at once, with `follow` as it came and without `answers`. Don't end the turn.
 - When `typed` came back, send that as `typed` from then on.
 - When `done` came back, the run is over and the lines in `saved` are its report. Show every
   one of them word for word, with no summary of yours in their place or beside them, and `text`
@@ -63,6 +67,21 @@ same `text` or `drafts`. Never make up an answer.
 
 On `ok:false`, correct the JSON and call again when `reason` is `bad-answers`. Otherwise show
 `detail` and `hint` and stop.
+</step>
+
+<step name="failed-check">
+A required check stopped the release, and `failed` says where to look. What has to come out of it:
+
+- You've read what the check printed, with the command in `failed.log`, or looked at the link when
+  there's none. Say in a sentence or two what went wrong, then ask: "Do you want me to fix it and
+  finish the release?" Wait for the answer.
+- After a yes, the fix is committed on the branch in `failed.branch`, the user is back on the branch
+  they were on, and the release runs again without another question.
+- Other uncommitted changes are the user's to commit or stash first. While a Cadence agent is working
+  in this session, say the fix waits until it's done, and make it then.
+
+To run it again, call `mcp__cadence__release`. Load it by name when the host lists it as deferred.
+Without that tool, call the program again yourself, without `follow`.
 </step>
 
 </process>

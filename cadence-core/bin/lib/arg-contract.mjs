@@ -504,6 +504,13 @@ export const CONTRACTS = {
     },
   },
   // forge.mjs decides where issue writes go and issue-check.mjs reads that back at land; --dir is spelled alike on both
+  // the version in the project's files and the date on its changelog, for /cad-release
+  'release-files.mjs': {
+    '*': {},
+    '': {
+      '--version': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+    },
+  },
   'forge.mjs': {
     '*': {
       '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -667,32 +674,6 @@ export const CONTRACTS = {
     step: {},
     // Reuse the release branch or open --version from the configured base and record its name in local Git config.
     'release-branch': {
-      '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // what a release cut now would ship (D-13) and the requirements it ships and leaves open, read-only
-    'release gather': {},
-    // a release's notes (D-11), read-only, rendered from its stored record; the version is --version
-    'release notes': {
-      '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the release's version in its manifests and its changelog's date, set on the release branch before the record; the version is --version, exactly as typed
-    'release files': {
-      '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the release's record (D-11), written on the release branch; the version is --version, exactly as typed
-    'release write': {
-      '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the release's merge into main (D-16); the version is --version, exactly as typed, and nothing is pushed
-    'release merge': {
-      '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the release's annotated tag on its merge commit (D-17); the version is --version
-    'release tag': {
-      '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the tagged release's branch deleted on its remote and here, and its name cleared from config; the version is --version
-    'release close': {
       '--version': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     // the record calls: a payload is the JSON file holding the record's content fields, an id the record named. Not required

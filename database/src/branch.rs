@@ -6,19 +6,22 @@ use std::{
     rc::Rc,
 };
 
+use serde::Deserialize;
+
 use crate::{
     building::{Building, Commits, Standing},
-    database::{DatabaseError, Save, number_of},
+    database::{DatabaseError, Save, SaveError, number_of},
     epic::Epic,
     item::{Item, Stage},
     project::Project,
-    repository::{GitError, Repository, is_released},
+    release::Release,
+    repository::{GitError, RemoteError, Repository, is_released, tag_ref, whole_ref},
     round::{
         Answers, Asked, Doubts, Here, NEW_ONE, Outcome, Outside, Question, Refusal, Round,
         answered, choices, still_open,
     },
     setup::base_branch,
-    text::{BranchName, in_one_line},
+    text::{BranchName, Version, in_one_line},
 };
 
 pub const BRANCH_NAMES: [&str; 2] = ["Branch", "New branch"];
@@ -92,7 +95,7 @@ fn uncommitted<'a>(
 }
 
 /// An open merge comes first, because its files count as uncommitted too.
-fn check_clean(repositories: &[&Repository]) -> Result<(), Blocked> {
+pub fn check_clean(repositories: &[&Repository]) -> Result<(), Blocked> {
     for repository in repositories {
         if repository.has_open_merge()? {
             return Err(Blocked::OpenMerge {
@@ -901,7 +904,8 @@ impl MergeBack<'_> {
     fn merge(&mut self, branch: &BranchName, message: &str) -> Result<(), GitError> {
         self.repository.switch_to(self.back)?;
         self.was_at = Some(self.repository.head()?);
-        self.repository.merge_as(branch, message)
+        // the whole ref, so a tag of the same name can't sneak in instead
+        self.repository.merge_as(&whole_ref(branch), message)
     }
 
     /// Get back onto the item's branch, and `back` to where it was. Whatever git says on the way, you've
@@ -914,6 +918,176 @@ impl MergeBack<'_> {
         if let Some(commit) = &self.was_at {
             let _ = self.repository.move_branch(self.back, commit);
         }
+    }
+}
+
+// --- taking a release into main ---
+
+/// Why main didn't take a release.
+#[derive(Debug)]
+pub enum NotReleased {
+    /// What git couldn't do, such as "tag v7.0.0".
+    Git { what: String, error: GitError },
+    /// The version couldn't be set in the project's files, and what would help.
+    Files { detail: String, hint: String },
+    /// The items weren't saved.
+    Save(SaveError),
+}
+
+impl NotReleased {
+    fn git(what: impl Into<String>) -> impl FnOnce(GitError) -> Self {
+        let what = what.into();
+        |error| Self::Git { what, error }
+    }
+}
+
+impl From<SaveError> for NotReleased {
+    fn from(cause: SaveError) -> Self {
+        Self::Save(cause)
+    }
+}
+
+/// Your main branch and the repository it's in.
+pub struct MainBranch {
+    pub name: BranchName,
+    pub repository: Repository,
+}
+
+impl MainBranch {
+    /// The commits on your main that the remote doesn't have, leaving out the unpublished release it's
+    /// handed. When the remote has no main yet, that's all of them. It asks the remote to tell.
+    pub fn own_commits(&self, unpublished: Option<&Release>) -> Result<Vec<String>, RemoteError> {
+        if self.repository.address()?.is_none() {
+            return Ok(Vec::new());
+        }
+        let there = self.repository.fetch(&self.name)?;
+        if !self.repository.has_here(&self.name)? {
+            return Ok(Vec::new());
+        }
+        let tagged = unpublished.map(|release| tag_ref(&release.version));
+        let known: Vec<&str> = there.iter().chain(&tagged).map(String::as_str).collect();
+        let main = whole_ref(&self.name);
+        Ok(self.repository.commits_beside(&main, &known)?)
+    }
+
+    /// Put your main where the remote has it. Your files follow when you're on it.
+    pub fn catch_up(&self) -> Result<(), GitError> {
+        let repository = &self.repository;
+        if repository.address()?.is_none() {
+            return Ok(());
+        }
+        let Some(there) = repository.fetch(&self.name)? else {
+            return Ok(());
+        };
+        if repository.commit_at(&whole_ref(&self.name))?.as_ref() == Some(&there) {
+            return Ok(());
+        }
+        if repository.current()?.as_ref() != Some(&self.name) {
+            return repository.move_branch(&self.name, &there);
+        }
+        // moving a branch leaves your files as they are, so step off it first
+        let was = repository.head()?;
+        repository.detach(&was)?;
+        let moved = repository
+            .move_branch(&self.name, &there)
+            .and_then(|()| repository.switch_to(&self.name).map(drop));
+        if moved.is_err() {
+            let _ = repository.move_branch(&self.name, &was);
+            let _ = repository.switch_to(&self.name);
+        }
+        moved
+    }
+
+    /// Merge this commit of the released branch into main, tag it and save the release, all of it or
+    /// nothing. It merges on no branch, main moves last, and you end up where you were.
+    /// A release that has no tag yet sets the version in the files first, which takes being on its branch.
+    pub fn take(
+        &self,
+        here: &Here,
+        release: &mut Release,
+        commit: &str,
+    ) -> Result<(), NotReleased> {
+        let (branch, main) = (release.branch.clone(), &self.name);
+        let merging = format!("merge {branch} into {main}");
+        self.catch_up()
+            .map_err(NotReleased::git(format!("bring {main} up to date")))?;
+        let before = Before::of(&self.repository, []).map_err(NotReleased::git(merging.clone()))?;
+        let tag = tag_ref(&release.version);
+        let was = self.repository.target(&tag);
+        let was = was.map_err(NotReleased::git(merging.clone()))?;
+        let main_was = self.repository.target(&whole_ref(main));
+        let main_was = main_was.map_err(NotReleased::git(merging.clone()))?;
+        let files = match was {
+            Some(_) => Vec::new(),
+            None => self.set_files(here, &release.version)?,
+        };
+        let taken = self.merge_and_save(here, release, commit, &files, &merging);
+        if taken.is_err() {
+            // whatever git says now, you've already got the refusal that counts
+            let _ = self.repository.abort_merge();
+            let _ = self.repository.set_ref(&tag, was.as_deref());
+            let _ = self
+                .repository
+                .set_ref(&whole_ref(main), main_was.as_deref());
+        }
+        before.put_back();
+        if taken.is_err() && !files.is_empty() {
+            let _ = self.repository.set_ref(&whole_ref(&branch), Some(commit));
+            let _ = self.repository.restore(&files);
+        }
+        taken
+    }
+
+    /// Set the version in the project's files, when the project asks for that. Gives back what changed.
+    fn set_files(&self, here: &Here, version: &Version) -> Result<Vec<String>, NotReleased> {
+        let args = ["--version", version.number()];
+        let folder = self.repository.folder();
+        let answer = (here.outside.script)(folder, "release-files.mjs", &args, None);
+        if answer["ok"] == true
+            && let Ok(changed) = Vec::<String>::deserialize(&answer["changed"])
+        {
+            return Ok(changed);
+        }
+        let words = |name: &str, or: &str| answer[name].as_str().unwrap_or(or).to_owned();
+        Err(NotReleased::Files {
+            detail: words("detail", "release-files.mjs gave no answer"),
+            hint: words("hint", "Fix that"),
+        })
+    }
+
+    fn merge_and_save(
+        &self,
+        here: &Here,
+        release: &mut Release,
+        commit: &str,
+        files: &[String],
+        merging: &str,
+    ) -> Result<(), NotReleased> {
+        let mut commit = commit.to_owned();
+        if !files.is_empty() {
+            let (version, branch) = (&release.version, &release.branch);
+            let message = format!("chore: set release {version} files");
+            commit = self
+                .repository
+                .commit_files(files, &message)
+                .and_then(|()| self.repository.head())
+                .map_err(NotReleased::git(format!(
+                    "commit the new version on {branch}"
+                )))?;
+        }
+        self.repository
+            .detach(&whole_ref(&self.name))
+            .and_then(|()| self.repository.merge_as(&commit, &release.title()))
+            .map_err(NotReleased::git(merging))?;
+        here.change(|_, db| {
+            release.save(db)?;
+            // the tag and main come last, so the items can't be saved without them
+            let tagged = self.repository.tag(&release.version, &release.notes());
+            tagged.map_err(NotReleased::git(format!("tag {}", release.version)))?;
+            let head = self.repository.head();
+            let moved = head.and_then(|head| self.repository.move_branch(&self.name, &head));
+            moved.map_err(NotReleased::git(merging))
+        })
     }
 }
 

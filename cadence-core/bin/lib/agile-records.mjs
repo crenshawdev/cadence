@@ -506,7 +506,7 @@ export function makeEpic(agile, input) {
  * valid is listed in `bad` with its detail, so a caller that needs every link can refuse by name.
  * @param {string} agile @returns {{records: Map<string, any>, bad: {id: string, detail: string}[]}}
  */
-export function allStories(agile) {
+function allStories(agile) {
   /** @type {string[]} */
   let names = [];
   try { names = readdirSync(storiesDir(agile)); } catch {  }

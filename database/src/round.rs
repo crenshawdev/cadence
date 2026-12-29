@@ -15,13 +15,15 @@ use serde_json::{Map, Value, json};
 use crate::{
     database::{Database, DatabaseError, Save, SaveError, Transaction},
     epic::Epic,
+    github::Gh,
     item::{Item, Stage},
     look::{Review, Role, Unavailable},
     outside::{NoRoute, Route, Session, ToReview},
+    progress::Follow,
     project::{self, Places, Project},
     repository::{GitError, Repository, Who},
     settings::{ALONE, Reviewer},
-    text::{Texts, some},
+    text::{Texts, paragraphs, some},
 };
 
 pub type Answers = BTreeMap<String, String>;
@@ -63,8 +65,11 @@ pub struct Request {
     pub typed: String,
     #[serde(deserialize_with = "some")]
     pub answers: Option<Map<String, Value>>,
-    #[serde(deserialize_with = "new_text")]
+    #[serde(deserialize_with = "new_object")]
     pub text: Option<Texts>,
+    /// What the last answer about a release said to send along.
+    #[serde(deserialize_with = "new_object")]
+    pub follow: Option<Follow>,
     #[serde(deserialize_with = "new_drafts")]
     pub drafts: Option<Vec<SentDraft>>,
     pub hash: String,
@@ -91,7 +96,9 @@ fn from_object<T: DeserializeOwned>(object: Map<String, Value>) -> serde_json::R
     serde_json::from_value(Value::Object(object))
 }
 
-fn new_text<'de, D: Deserializer<'de>>(given: D) -> Result<Option<Texts>, D::Error> {
+fn new_object<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    given: D,
+) -> Result<Option<T>, D::Error> {
     from_object(Map::deserialize(given)?)
         .map(Some)
         .map_err(D::Error::custom)
@@ -133,6 +140,10 @@ pub struct Outside<'a> {
     pub clear_point: Option<PathBuf>,
     /// What one of the plugin's scripts prints.
     pub script: &'a Script,
+    /// Wait a moment before looking again. False once the call has run long enough.
+    pub wait: &'a dyn Fn() -> bool,
+    /// What gh says.
+    pub gh: &'a Gh,
 }
 
 /// A script's run: the folder, its name, its arguments and its input.
@@ -259,6 +270,8 @@ pub struct Refusal {
     reason: &'static str,
     detail: String,
     hint: String,
+    /// The detail is the whole text, so nothing goes behind it.
+    is_complete: bool,
 }
 
 impl Refusal {
@@ -267,6 +280,14 @@ impl Refusal {
             reason,
             detail: detail.into(),
             hint: hint.to_owned(),
+            is_complete: false,
+        }
+    }
+
+    pub fn complete(reason: &'static str, text: impl Into<String>) -> Self {
+        Self {
+            is_complete: true,
+            ..Self::new(reason, text, "")
         }
     }
 
@@ -281,6 +302,7 @@ impl Refusal {
             reason,
             detail,
             hint,
+            ..
         } = self;
         json!({"ok": false, "reason": reason, "detail": detail, "hint": hint})
     }
@@ -339,6 +361,10 @@ pub struct Asked {
     pub is_line: bool,
     /// An agent's role and what it hands in.
     pub agent: Option<(String, Option<Value>)>,
+    /// A release that's under way, which this call only looks at.
+    pub follow: Option<Follow>,
+    /// Claude's own call, which stays while there's something to wait for.
+    pub waits: bool,
     /// The session this was typed in, and whether a Cadence agent works in it.
     pub session: String,
     pub agents_working: bool,
@@ -401,14 +427,6 @@ impl Question {
 
 pub fn choices(choices: &[&str]) -> Option<Vec<String>> {
     Some(choices.iter().map(|&choice| choice.to_owned()).collect())
-}
-
-/// The ones that hold something, with a blank line between.
-pub fn paragraphs<S: AsRef<str>>(all: impl IntoIterator<Item = S>) -> String {
-    let all = all.into_iter().filter(|one| !one.as_ref().is_empty());
-    all.map(|one| one.as_ref().to_owned())
-        .collect::<Vec<_>>()
-        .join("\n\n")
 }
 
 /// The questions without an answer that can be used.
@@ -671,7 +689,10 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
         Err(mut refusal) => {
             // a line nobody can read has nothing to save, and neither does a bare pick. A branch that
             // uncommitted changes stopped may come after things were saved.
-            if !["unreadable", "uncommitted"].contains(&refusal.reason) && !is_only_a_pick {
+            let takes_an_ending = !refusal.is_complete
+                && !["unreadable", "uncommitted"].contains(&refusal.reason)
+                && !is_only_a_pick;
+            if takes_an_ending {
                 // the ending carries the hint's sentence on, so its full stop goes
                 refusal.hint = format!("{}; {unsaved}", refusal.hint.trim_end_matches('.'));
             }
@@ -705,6 +726,8 @@ fn round(
         is_pick: call == "line" || request.is_first,
         is_line: call == "line",
         agent: (call == "agent").then_some((request.role, request.result)),
+        follow: request.follow,
+        waits: ["box", "print"].contains(&call),
         session: request.session,
         agents_working: request.agents_working,
     };
@@ -1031,7 +1054,8 @@ fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
             out.insert("text".into(), text.into());
         }
         _ => {
-            if !round.is_done {
+            // a release on its way isn't done, and nobody has anything to answer
+            if !round.is_done && !out.contains_key("follow") {
                 let needs = if round.needs_claude {
                     "claude"
                 } else {

@@ -45,6 +45,8 @@ pub struct Epic {
     /// None until it's picked.
     pub branch: Option<BranchName>,
     pub items: List<Item>,
+    /// Only read when somebody asks for them.
+    pub finished: List<Item>,
     /// Finished ones count too, and those aren't in its items.
     had_stories: bool,
     /// As it was when it was read, without its items. None for a new one.
@@ -67,6 +69,7 @@ impl Epic {
             initiative,
             branch: None,
             items: List::default(),
+            finished: List::default(),
             had_stories: false,
             was: None,
         }
@@ -81,6 +84,11 @@ impl Epic {
             return Err(CantStart::HasStories(self.id));
         }
         Ok(())
+    }
+
+    /// Whether its work goes on this branch.
+    pub fn is_on(&self, branch: &BranchName) -> bool {
+        self.branch.as_ref() == Some(branch)
     }
 
     /// In the order of the backlog.
@@ -118,9 +126,10 @@ impl Listed for Epic {
            i.id AS initiative, i.title AS initiative_title, i.description AS initiative_description,
            EXISTS (SELECT 1 FROM backlog b JOIN type t ON t.id = b.type_id
              WHERE b.epic_id = e.id AND t.name = 'story') AS had_stories
-         FROM epic e JOIN state s ON s.id = e.state_id AND s.name = 'open'
+         FROM epic e JOIN state s ON s.id = e.state_id
          LEFT JOIN initiative i ON i.id = e.initiative_id";
     const ORDER: &'static str = "e.id";
+    const IS_OPEN: &'static str = "s.name = 'open'";
     const PARENT: &'static str = "e.project_id";
     const NUMBER: &'static str = "e.id";
 
@@ -149,6 +158,7 @@ impl Listed for Epic {
             initiative,
             branch: row.get("branch")?,
             items: List::of(db, id),
+            finished: List::finished_of(db, id),
             had_stories: row.get("had_stories")?,
             was: None,
         };
@@ -174,6 +184,7 @@ impl Row for Epic {
     fn row(&self) -> Self {
         Self {
             items: List::default(),
+            finished: List::default(),
             // or the first story somebody adds would count as a change to the epic
             had_stories: false,
             was: None,
@@ -182,7 +193,8 @@ impl Row for Epic {
     }
 
     fn read_again(db: &Database, id: EpicId) -> Result<Self, SaveError> {
-        let open = Self::read(db, "e.id = ?1", [id])?.pop();
+        let condition = format!("e.id = ?1 AND {}", Self::IS_OPEN);
+        let open = Self::read(db, &condition, [id])?.pop();
         open.ok_or(SaveError::EpicNotOpen(id))
     }
 
@@ -215,7 +227,8 @@ impl Save for Epic {
     fn save(&mut self, db: &Transaction) -> Result<(), SaveError> {
         self.save_row(db)?;
         let id = self.id;
-        self.items.save(db, |item| item.epic = id)
+        let mut lists = [&mut self.items, &mut self.finished].into_iter();
+        lists.try_for_each(|list| list.save(db, |item| item.epic = id))
     }
 }
 

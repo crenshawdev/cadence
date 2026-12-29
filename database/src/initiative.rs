@@ -47,8 +47,9 @@ impl Listed for Initiative {
     type Parent = ProjectId;
 
     const SELECT: &'static str = "SELECT i.id, i.project_id, i.title, i.description
-         FROM initiative i JOIN state s ON s.id = i.state_id AND s.name = 'open'";
+         FROM initiative i JOIN state s ON s.id = i.state_id";
     const ORDER: &'static str = "i.id";
+    const IS_OPEN: &'static str = "s.name = 'open'";
     const PARENT: &'static str = "i.project_id";
     const NUMBER: &'static str = "i.id";
 

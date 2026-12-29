@@ -7,6 +7,7 @@ mod database;
 mod design;
 mod edit;
 mod epic;
+mod github;
 mod initiative;
 mod item;
 mod list;
@@ -16,8 +17,11 @@ mod outside;
 mod plan;
 mod planning;
 mod program;
+mod progress;
 mod project;
 mod refine;
+mod release;
+mod releasing;
 mod repository;
 mod round;
 mod run;
@@ -33,7 +37,8 @@ use std::{
     env, io,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -58,6 +63,7 @@ fn answer(command: &str, call: &str) -> Value {
         "cad-agile" => &agile::COMMAND,
         "cad-backlog" => &backlog::COMMAND,
         "cad-next" => &next::COMMAND,
+        "cad-release" => &releasing::COMMAND,
         // a design needs no home folder and no database, so it's answered right here
         "design" => {
             return match Design::read(Path::new(call)).and_then(Design::show) {
@@ -66,7 +72,13 @@ fn answer(command: &str, call: &str) -> Value {
             };
         }
         _ => {
-            let known = ["cad-agile", "cad-backlog", "cad-next", "design"];
+            let known = [
+                "cad-agile",
+                "cad-backlog",
+                "cad-next",
+                "cad-release",
+                "design",
+            ];
             return round::usage("commands", &known);
         }
     };
@@ -77,8 +89,18 @@ fn answer(command: &str, call: &str) -> Value {
     let settings = env::var_os("CADENCE_GLOBAL_CONFIG")
         .filter(|file| !file.is_empty())
         .map_or_else(|| home.join(".claude/cadence/config.json"), PathBuf::from);
+    let began = Instant::now();
     let outside = round::Outside {
         folder: &folder,
+        gh: &github::gh,
+        // five seconds between looks, until the call has run as long as an outside review gets
+        wait: &move || {
+            let is_on = began.elapsed() < setup::REVIEW;
+            if is_on {
+                thread::sleep(Duration::from_secs(5));
+            }
+            is_on
+        },
         cadence: &home.join(".claude/cadence"),
         who: &repository::Repository::who,
         settings: &settings,

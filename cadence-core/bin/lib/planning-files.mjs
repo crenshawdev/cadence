@@ -1,14 +1,10 @@
 // @ts-check
-// planning-files.mjs - every .planning grammar lives here (REQUIREMENTS bullets, the ledgers and
+// planning-files.mjs - every .planning grammar lives here (requirement IDs, the ledgers and
 // plan frontmatter)
 // a format change is one function here plus its tests, workflow prose never describes file mechanics
 'use strict';
 
 import { fenceScanner } from './text-util.mjs';
-
-// REQUIREMENTS.md: the Active grammar
-
-export const ACTIVE_BULLET = /^-\s+(?:\[[ xX]\]\s+)?\*\*([^*]+)\*\*/;
 
 // A requirement prefix must include a letter so a date cannot count as an ID.
 const REQ_ID_EXACT = /^(?:(?=[A-Z0-9]{2,8}-)[A-Z0-9]*[A-Z][A-Z0-9]*-\d+|#\d+)$/;

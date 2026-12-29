@@ -1,30 +1,30 @@
 // @ts-check
-// agile-release-files.mjs - `release files`: with git.release_files on, the release's version goes into the manifests that exist and the changelog's Unreleased entries move under a dated heading
-// no git child here: agile.mjs hands the git reads over, as it does for the release's record. Every check on every file comes before the first write
+// agile-release-files.mjs - a release's version goes into the manifests git tracks, and the changelog's Unreleased entries move under a dated heading
+// every file is read and judged before any is written
 'use strict';
 
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tagSafeVersion } from './agile-paths.mjs';
-import { underAgileLock } from './agile-records.mjs';
+import { boundedRun } from './bounded-run.mjs';
 import { atomicWrite } from './planning-store.mjs';
 import { fenceScanner } from './text-util.mjs';
 
-/** @typedef {{ok: false, reason: string, detail: string, hint?: string, files?: string[]}} Refused */
+/** @typedef {{ok: false, reason: string, detail: string, hint: string}} Refused */
 
 /** The files a release governs, from the project folder. */
 export const GOVERNED = ['.claude-plugin/plugin.json', 'package.json', 'CHANGELOG.md'];
 const CHANGELOG = 'CHANGELOG.md';
 
-/** @param {string} detail @param {string} hint @param {string} reason @param {string[]} [files] @returns {Refused} */
-const no = (detail, hint, reason, files) => ({ ok: false, reason, detail, hint, ...(files ? { files } : {}) });
+/** /cad-release says these as "because <detail>. <hint>, then run /cad-release again", so neither ends with a full stop. @param {string} detail @param {string} hint @param {string} reason @returns {Refused} */
+const no = (detail, hint, reason) => ({ ok: false, reason, detail, hint });
 
 /**
  * `text` with the top-level `version` string set to `number`, and no other byte changed: the value's span is found by walking the JSON, never by printing it again.
  * @param {string} file @param {string} text @param {string} number @returns {{ok: true, text: string} | Refused}
  */
 function setVersion(file, text, number) {
-  const bad = (/** @type {string} */ why) => no(`${file} ${why}, so its version can't be set without changing something else`, `fix ${file} or take it out of the release by hand, then re-run; nothing was written`, 'bad-manifest');
+  const bad = (/** @type {string} */ why) => no(`${file} ${why}`, `Fix ${file} and commit it`, 'bad-manifest');
   let parsed;
   try { parsed = JSON.parse(text); } catch { return bad("isn't valid JSON"); }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.version !== 'string') return bad('has no top-level version string');
@@ -123,13 +123,13 @@ function dateChangelog(text, number, date) {
   const loose = entries(unreleased);
   const filed = entries(own);
   if (unreleased < 0 && own < 0) {
-    return no(`${CHANGELOG} has neither an "## [Unreleased]" heading nor a section for ${number}`, `add an "## [Unreleased]" heading with the release's entries under it, commit it, then re-run; nothing was written`, 'changelog-no-heading');
+    return no(`${CHANGELOG} has neither an "## [Unreleased]" heading nor a section for ${number}`, 'Add an "## [Unreleased]" heading with the entries under it and commit it', 'changelog-no-heading');
   }
   if (loose === 0 && filed === 0) {
-    return no(`${CHANGELOG} holds no entries for ${number}: its Unreleased section is empty${own >= 0 ? ` and so is its section for ${number}` : ''}`, 'write the release\'s entries under Unreleased, commit them, then re-run; nothing was written', 'changelog-empty');
+    return no(`${CHANGELOG} has no entries for ${number}`, 'Add them under Unreleased and commit them', 'changelog-empty');
   }
   if (own >= 0 && loose > 0) {
-    return no(`${CHANGELOG} has a section for ${number} and ${loose} line${loose === 1 ? '' : 's'} of entries still under Unreleased, which would be left out of the release`, `move those entries under the ${number} section, commit the change, then re-run; nothing was written`, 'changelog-entries-left');
+    return no(`${CHANGELOG} has a section for ${number} and ${loose} line${loose === 1 ? '' : 's'} of entries still under Unreleased, which would be left out`, `Move them under the ${number} section and commit the change`, 'changelog-entries-left');
   }
   // the version's section holds the entries already: nothing to move, and its date stays
   if (loose === 0) return { ok: true, text };
@@ -142,104 +142,53 @@ function dateChangelog(text, number, date) {
   return { ok: true, text: [...lines.slice(0, at), ...put, ...lines.slice(at)].join('\n') };
 }
 
-/** The date the changelog already gives release `number`, null when it has no such dated heading. @param {string} text @param {string} number */
-function datedAs(text, number) {
-  const fence = fenceScanner();
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\r$/, '');
-    if (fence(line)) continue;
-    if (line.startsWith(`## [${number}] - `)) return /^\d{4}-\d{2}-\d{2}/.exec(line.slice(`## [${number}] - `.length))?.[0] ?? null;
-  }
-  return null;
-}
-
 /**
- * What this call leaves of a governed file, from `text` as its copy reads. A changelog is dated with the date the file on disk already gives the release, else the date handed in.
- * @param {string} path @param {string} text @param {string} number @param {string} date
- */
-function made(path, text, number, date) {
-  return path === CHANGELOG ? dateChangelog(text, number, date) : setVersion(path, text, number);
-}
-
-/**
- * Sets release `version` in the manifests and dates the changelog, whichever of the three files exist. Every file is read and judged before any is written: HEAD is on the release branch, each file is one this
- * call can make its change to, and each holds no change that no commit has, except what a stopped run of this call left. `files` is every file that exists, changed or not, and `changed` the ones this run wrote.
- * @param {string} agile the agile folder @param {string} root the project folder @param {string} version
- * @param {{branch: string, today: string, current: () => string,
- *   unsaved: (paths: string[]) => any, headText: (path: string) => any}} reads the release branch's name, the UTC date, the branch HEAD is on, the files git says differ from HEAD and a file as HEAD holds it
+ * Sets release `number` in the manifests and dates the changelog, whichever of the three git tracks. Every file is read and judged before any is written.
+ * `files` is every one of them that's there, and `changed` the ones this run wrote.
+ * @param {string} root the project folder @param {string} number the version without its v @param {string} today
  * @returns {{ok: true, files: string[], changed: string[]} | Refused}
  */
-export function releaseFiles(agile, root, version, reads) {
-  if (!tagSafeVersion(version)) {
-    return no(`${JSON.stringify(version)} is not a version git takes as a tag, a folder name and a tag at once`, 'give --version a version like 1.0.0, then re-run; nothing was written', 'bad-version');
+export function releaseFiles(root, number, today) {
+  if (!tagSafeVersion(number)) return no(`${JSON.stringify(number)} is not a version git takes as a tag`, 'Use one like 1.0.0', 'bad-version');
+  const tracked = boundedRun('git', ['ls-files', '-z', '--', ...GOVERNED], { cwd: root, timeout: 10000 });
+  if (!tracked.ok) return no("git couldn't say which of the release's files it tracks", "Check that this is the project's repository", 'git-failed');
+  const theirs = tracked.stdout.split('\0');
+  /** @type {{path: string, was: string, text: string}[]} */
+  const writes = [];
+  /** @type {string[]} */
+  const files = [];
+  for (const path of GOVERNED.filter((one) => theirs.includes(one))) {
+    const st = lstatSync(join(root, path), { throwIfNoEntry: false });
+    // one that's tracked and gone has nothing to set
+    if (st === undefined) continue;
+    /** @type {Buffer | null} */
+    let raw = null;
+    if (st.isFile()) {
+      try { raw = readFileSync(join(root, path)); } catch { raw = null; }
+    }
+    if (raw === null) return no(`${path} can't be read as a file`, 'Make it a plain file and commit it', 'file-unreadable');
+    const was = raw.toString('utf8');
+    const got = path === CHANGELOG ? dateChangelog(was, number, today) : setVersion(path, was, number);
+    if (got.ok === false) return got;
+    files.push(path);
+    if (got.text === was) continue;
+    // writing the decoded text would turn bytes that aren't UTF-8 into U+FFFD
+    if (!Buffer.from(was, 'utf8').equals(raw)) return no(`${path} isn't valid UTF-8, so changing it would change other bytes too`, 'Save it as UTF-8 and commit it', 'not-utf8');
+    writes.push({ path, was, text: got.text });
   }
-  const number = version.replace(/^v/, '');
-  return underAgileLock(agile, () => {
-    const on = reads.current();
-    if (on !== reads.branch) {
-      return no(`HEAD is on ${on || 'no branch'}, and a release's files are set on the release branch ${reads.branch}`, `run git switch ${reads.branch}, then re-run; nothing was written`, 'wrong-branch');
+  /** @type {typeof writes} */
+  const written = [];
+  try {
+    for (const one of writes) {
+      atomicWrite(join(root, one.path), one.text);
+      written.push(one);
     }
-    /** @type {{path: string, text: string, utf8: boolean}[]} */
-    const here = [];
-    /** @type {string[]} */
-    const gone = [];
-    for (const path of GOVERNED) {
-      const st = lstatSync(join(root, path), { throwIfNoEntry: false });
-      if (st === undefined) {
-        // a file HEAD still holds and the working tree lost is a change no commit has, and the commit of the others would leave it at the old version
-        const head = reads.headText(path);
-        if (head.ok === false) return head;
-        if (head.text !== null) gone.push(path);
-        continue;
-      }
-      let text = null;
-      let utf8 = true;
-      if (st.isFile()) {
-        try { const raw = readFileSync(join(root, path)); text = raw.toString('utf8'); utf8 = Buffer.from(text, 'utf8').equals(raw); } catch { text = null; }
-      }
-      if (text === null) return no(`${path} is there but can't be read as a file`, `make ${path} a plain file, or take it out of the release by hand, then re-run; nothing was written`, 'file-unreadable');
-      here.push({ path, text, utf8 });
+  } catch (e) {
+    // all or none, so what did get written goes back
+    for (const one of written) {
+      try { atomicWrite(join(root, one.path), one.was); } catch { /* the first failure is the one to tell */ }
     }
-    if (gone.length > 0) {
-      return no(`${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} missing, and HEAD still holds ${gone.length === 1 ? 'it' : 'them'}`, 'restore the file or commit its removal, then re-run; nothing was written', 'unsaved-changes', gone);
-    }
-    /** @type {Map<string, string>} */
-    const next = new Map();
-    for (const f of here) {
-      const got = made(f.path, f.text, number, datedAs(f.text, number) ?? reads.today);
-      if (got.ok === false) return got;
-      // writing the decoded text would turn bytes that aren't UTF-8 into U+FFFD
-      if (!f.utf8 && got.text !== f.text) return no(`${f.path} isn't valid UTF-8, so it can't be changed without changing other bytes`, `save ${f.path} as UTF-8 and commit it, then re-run; nothing was written`, 'not-utf8', [f.path]);
-      next.set(f.path, got.text);
-    }
-    // the workflow commits every file whole, so one holding a change no commit has stops the release, unless it is what a stopped run of this call left
-    const differ = reads.unsaved(here.map((f) => f.path));
-    if (differ.ok === false) return differ;
-    const stray = [];
-    for (const path of differ.files) {
-      const disk = here.find((f) => f.path === path)?.text ?? null;
-      const head = reads.headText(path);
-      if (head.ok === false) return head;
-      const ours = head.text === null ? [] : [head.text, head.text.replace(/\r?\n/g, '\r\n')];
-      const date = datedAs(disk ?? '', number) ?? reads.today;
-      const left = ours.some((from) => { const got = made(path, from, number, date); return got.ok && got.text === disk; });
-      if (!left) stray.push(path);
-    }
-    if (stray.length > 0) {
-      return no(`${stray.join(', ')} holds changes that no commit has`, 'commit the changes or undo them, then re-run; nothing was written', 'unsaved-changes', stray);
-    }
-    /** @type {string[]} */
-    const changed = [];
-    try {
-      for (const f of here) {
-        const text = /** @type {string} */ (next.get(f.path));
-        if (text === f.text) continue;
-        atomicWrite(join(root, f.path), text);
-        changed.push(f.path);
-      }
-    } catch (e) {
-      return no(`${changed.length ? `${changed.join(', ')} changed, and then ` : ''}a file couldn't be written: ${/** @type {any} */ (e)?.message}`, 'fix what the detail names, then re-run; a re-run finishes what is left', 'write-failed');
-    }
-    return { ok: /** @type {const} */ (true), files: here.map((f) => f.path), changed };
-  });
+    return no(`a release file couldn't be written: ${/** @type {any} */ (e)?.message}`, 'Fix that', 'write-failed');
+  }
+  return { ok: true, files, changed: written.map((one) => one.path) };
 }

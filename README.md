@@ -63,10 +63,10 @@ The first run asks the setup questions, then adds an epic from your answers. `/c
 | Pick what's next and refine it | `/cadence:cad-next` | What to start, which branch its epic's work goes on, and whether each drafted story is right. |
 | Plan and build it | `/cadence:cad-next` | Every choice the plan leaves open, before anything is built. |
 | Review, check and merge it | `/cadence:cad-next` | What's still wrong after one round of fixes. |
-| Cut a release | `/cadence:cad-release` | When. |
-| Publish it | `/cadence:cad-land` | How. |
+| Cut a release | `/cadence:cad-release` | When, and which version. |
+| Publish other work | `/cadence:cad-land` | How. |
 
-Each item is built on a branch of its own and merged into its epic's branch when it's finished. A spike can't run yet. For a release, work collects on the release's branch. `/cadence:cad-release` merges that into main and tags it with notes made from the stories, and for now needs a project that Cadence 6 set up. Nothing is pushed until `/cadence:cad-land`, apart from the release branch's delete on the remote.
+Each item is built on a branch of its own and merged into its epic's branch when it's finished. A spike can't run yet. `/cadence:cad-release` releases the branch you're on and publishes it by itself: the finished items go into main under a version, with a tag, and on to the remote. Where main only takes a request it opens and merges one, which works on GitHub only for now. `/cadence:cad-land` publishes everything else.
 
 Cadence 7 starts fresh. It doesn't bring over a project that was planned in phases or made by Cadence 4.5.0 to 4.7.0.
 

@@ -2,15 +2,18 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Asking, Epic, Item, Question } from '../types'
+import { program, tell, whyFailed, type Asked, type Reply } from './program'
+import { RELEASE, closeRelease, drawRelease, ended, followRelease, openRelease, showRelease, takeNews, toRunAgain } from './release'
 import { height, shorten } from './text'
 
 const PANE = 'ask'
 const BOARD = 'backlog'
 const TOOL = 'mcp__cadence__ask'
+const RELEASE_TOOL = 'mcp__cadence__release'
 const LETTERS = 'abcdefghij'
 
 // The commands code answers, and what the program calls each.
-const PROGRAMS = { 'cadence:cad-agile': 'cad-agile', 'cadence:cad-backlog': 'cad-backlog', 'cadence:cad-next': 'cad-next' }
+const PROGRAMS = { 'cadence:cad-agile': 'cad-agile', 'cadence:cad-backlog': 'cad-backlog', 'cadence:cad-next': 'cad-next', 'cadence:cad-release': 'cad-release' }
 
 const asking = atom({ plugin: 'cadence', key: 'asking' } as const, null)
 const current = atom({ plugin: 'cadence', key: 'current' } as const, 0)
@@ -40,7 +43,7 @@ let held = ''
 let isAway = false
 
 // The run of a typed command that has the panel, when code opened it and not the tool.
-type Run = { name: string; typed: string; answers: Record<string, string>; unsaved: string; isRunning: boolean; talk: string }
+type Run = { name: string; typed: string; answers: Record<string, string>; unsaved: string; isRunning: boolean; talk: string; startedAt: number }
 let ours: Run | null = null
 
 const inPanel = ({ name }: Run) =>
@@ -59,8 +62,6 @@ const BOX =
 const notOpened = (reason: string) => 'The panel could not open here: ' + reason + ' The user has not seen the questions. Ask them ' + BOX
 
 const details = (q: Question) => [q.reasons, q.downside && '**Downside:** ' + q.downside].filter(Boolean).join('\n\n')
-
-type Asked = Omit<Question, 'choices' | 'recommended' | 'picks' | 'status' | 'answer'> & { choices?: string[]; recommended?: string[] }
 
 // The schema can't say these, because they depend on the kind of question.
 const problem = (q: Asked) => {
@@ -171,53 +172,6 @@ async function type($: EngineInterface, index: number): Promise<void> {
   await focus($, 'text-' + index)
 }
 
-type Reply = {
-  ok: boolean
-  ask?: { title: string; questions: Asked[] } | null
-  needs?: 'questions' | 'claude'
-  title?: string
-  text?: string
-  missing?: string
-  saved?: string
-  unsaved?: string
-  items?: Item[]
-  epics?: Omit<Epic, 'type'>[]
-  detail?: string
-  hint?: string
-}
-
-// An agent in one of these is still at work.
-const WORKING = ['pending', 'running', 'waiting']
-
-// What the program has to know about this session before a typed line starts, drops or edits anything.
-const ofSession = async ($: EngineInterface) => ({
-  session: await $.session.id(),
-  agentsWorking: (await $.agent.list()).some(agent => agent.type.startsWith('cadence:') && WORKING.includes(agent.status)),
-})
-
-// Two minutes, because looking up one reviewer alone can take 30 seconds.
-async function program($: EngineInterface, name: string, call: 'panel' | 'print' | 'line', request: object): Promise<Reply> {
-  const database = $.plugin.root + '/database'
-  let path = ''
-  try {
-    const { platform } = await $.session.info()
-    path = database + '/target/release/cadence-database' + (platform === 'windows' ? '.exe' : '')
-    const sent = call === 'line' ? { ...request, ...(await ofSession($)) } : request
-    const ran = await $.process.run([path, name, call], { stdin: JSON.stringify(sent), timeoutMs: 120_000 })
-    if (ran.stdout.trim() === '') throw new Error(ran.stderr.trim() || 'the program gave no answer')
-    return JSON.parse(ran.stdout) as Reply
-  } catch (error) {
-    // a program nobody built can't say so itself
-    if (path && !(await $.fs.exists(path))) return { ok: false, detail: path + " isn't there", hint: 'run cargo build --release in ' + database + ', then try again' }
-    return { ok: false, detail: error instanceof Error ? error.message : String(error) }
-  }
-}
-
-// The chat draws a line break in a log line as a broken character.
-const tell = ($: EngineInterface, text: string) => text.split('\n').filter(Boolean).forEach(line => $.ui.log(line))
-
-const whyFailed = ({ detail, hint }: Reply) => [detail, hint].filter(Boolean).join('\n')
-
 const withFinished = (run: Run) =>
   ({ ...run.answers, ...Object.fromEntries((latest?.questions ?? []).filter(q => q.status === 'done').map(q => [q.name, q.answer])) })
 
@@ -227,10 +181,15 @@ async function round($: EngineInterface, run: Run): Promise<void> {
   run.isRunning = true
   const before = latest
   run.answers = withFinished(run)
+  const isRelease = run.name === 'cad-release'
   try {
+    // behind the question and inside the press that answers it, so it's drawn at any width
+    if (isRelease && before) await openRelease($, run.answers.Version ?? run.typed, run.startedAt)
     await update($, asking, () => null)
     const reply = await program($, run.name, 'panel', { typed: run.typed, ...(before ? { answers: run.answers } : {}) })
     tell($, reply.saved ?? '')
+    // closed again before the question is, when there's nothing to follow after all
+    if (isRelease) await (reply.follow ? followRelease($, run.typed, run.startedAt, reply) : closeRelease($))
     run.unsaved = reply.unsaved ?? run.unsaved
     const all = reply.ask
       ? { ...unanswered(reply.ask.title, reply.ask.questions), note: reply.missing }
@@ -238,7 +197,9 @@ async function round($: EngineInterface, run: Run): Promise<void> {
     if (!all) {
       ours = null
       await $.ui.close({ id: PANE })
-      if (!reply.ok) tell($, whyFailed(reply))
+      // an ending that comes after a question is in here
+      tell($, reply.ok ? reply.text ?? '' : whyFailed(reply))
+      if (isRelease && !reply.follow) await ended($, run.answers.Version ?? run.typed, reply)
       return
     }
     latest = all
@@ -253,8 +214,8 @@ async function round($: EngineInterface, run: Run): Promise<void> {
   }
 }
 
-async function start($: EngineInterface, name: string, typed: string, { title = '', unsaved = '' }: Reply): Promise<boolean> {
-  const run: Run = { name, typed, answers: {}, unsaved, isRunning: false, talk: '' }
+async function start($: EngineInterface, name: string, typed: string, { title = '', unsaved = '' }: Reply, startedAt: number): Promise<boolean> {
+  const run: Run = { name, typed, answers: {}, unsaved, isRunning: false, talk: '', startedAt }
   ours = run
   latest = null
   await update($, asking, () => null)
@@ -401,6 +362,13 @@ export const register: Register = on => {
     // A claude -p run is offered every registered tool, and nobody there could answer this one.
     if (e.isInteractive) {
       await $.tool.register({
+        name: RELEASE,
+        title: 'Run the release again',
+        description:
+          'Only after a failed check of /cad-release, once its fix is committed and the user is back on their branch: runs the release again with the same version and shows it in the panel. It refuses at any other time.',
+        inputSchema: { type: 'object', properties: {} },
+      })
+      await $.tool.register({
         name: 'ask',
         title: 'Ask in the panel',
         description:
@@ -437,6 +405,19 @@ export const register: Register = on => {
       })
     }
     return next(e)
+  })
+
+  // Before `ask`'s hook, and it does what typing the command does. You said yes to the fix already.
+  on('tool.call', { tool: RELEASE_TOOL }, async $ => {
+    const typed = toRunAgain()
+    if (typed === null) return { deny: 'There\'s no failed check to run again. /cad-release is for the user to type.' }
+    const startedAt = await $.clock.now()
+    const reply = await program($, 'cad-release', 'line', { typed })
+    tell($, reply.saved ?? '')
+    if (reply.follow) await followRelease($, typed, startedAt, reply)
+    else await ended($, typed, reply, true)
+    const failed = reply.failed && 'failed: ' + JSON.stringify(reply.failed)
+    return { result: reply.ok ? [reply.text, failed].filter(Boolean).join('\n\n') : whyFailed(reply) }
   })
 
   // Answered here and not at tool.run, so nobody is asked for permission to be asked a question.
@@ -482,8 +463,22 @@ export const register: Register = on => {
     on('command.run', { command }, async ($, e, next) => {
       const from = e.origin.kind
       await noteOrigin($, from)
+      const isRelease = name === 'cad-release'
+      // a phone and a headless run have no panel to follow a release in, so Claude makes the calls there
+      if (isRelease && from !== 'composer') return next(e)
+      const onItsWay = isRelease ? await showRelease($) : null
+      if (onItsWay !== null) return shown(onItsWay)
+      // the panel counts from when you ran it
+      const startedAt = isRelease ? await $.clock.now() : 0
       const isBusy = from === 'composer' && (await isOpen($))
       const reply = await program($, name, 'line', { typed: e.args, ...(isBusy ? { isBusy } : {}) })
+      if (isRelease && reply.follow) {
+        tell($, reply.saved ?? '')
+        await followRelease($, e.args, startedAt, reply)
+        return shown(reply.text ?? '')
+      }
+      // Claude doesn't see what's shown, so it has to be told how it ended
+      if (isRelease && !reply.needs) await ended($, e.args, reply)
       if (!reply.ok) return shown(whyFailed(reply))
       // Only the list itself comes with both a text and its items. /cad-next has a window for epics alone too.
       const canStart = name === 'cad-next'
@@ -498,7 +493,7 @@ export const register: Register = on => {
         tell($, reply.saved ?? '')
         return next(e)
       }
-      if (from === 'composer' && (await start($, name, e.args, reply))) return shown('The questions are in the panel.')
+      if (from === 'composer' && (await start($, name, e.args, reply, startedAt))) return shown('The questions are in the panel.')
       // From the phone the message goes on even without a question box, because prompt.submit closes the panel.
       if (from === 'bridge' || (await hasBox($))) return next(e)
       const printed = await program($, name, 'print', { typed: e.args })
@@ -526,7 +521,14 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     const from = e.origin.kind
     await noteOrigin($, from)
-    const noted = (note: string) => (note === '' ? e : { ...e, context: [...(e.context ?? []), note] })
+    // a command is answered in code, so the news waits for something Claude reads
+    const isYours = (from === 'composer' || from === 'bridge') && !e.command
+    const ended = isYours ? takeNews() : ''
+    const news = ended && 'This is how /cad-release ended. The user has seen it:\n' + ended
+    const noted = (note: string) => {
+      const notes = [news, note].filter(Boolean)
+      return notes.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...notes] }
+    }
     if (ours) {
       const run = ours
       let note = ''
@@ -614,6 +616,8 @@ export const register: Register = on => {
     void (start ? startFromBoard($, start) : changeFromBoard($, e.data as object))
     return {}
   })
+
+  on('ui.render', { component: 'Pane', requestId: RELEASE }, ($, e) => drawRelease($, e))
 
   // The window draws a list of its own, so the wheel reaches it as a count.
   on('ui.scroll', { requestId: BOARD }, async ($, e, next) => {

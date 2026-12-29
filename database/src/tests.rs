@@ -1,10 +1,12 @@
 //! One test for each acceptance criterion.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     process,
+    rc::Rc,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -13,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::{
     agile, answer, backlog,
-    branch::ItemBranch,
+    branch::{ItemBranch, MainBranch},
     building::{
         About, Answered, Building, Commits, Done, Fix, Instead, Job, LastLook, Reply, Report,
         ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun, WhatFor,
@@ -21,6 +23,7 @@ use crate::{
     database::{ItemId, Save, SaveError},
     design::{BRIGHT, Block, CODE, Design, DesignError, Diagram, INK, shown_size, styled},
     epic::{Epic, EpicKind},
+    github::{Gh, GitHub, GitHubError, HostJob, JobState, MainRules, PullRequest, Workflow},
     item::{CantStart, Criterion, Item, ItemType, NotTaken, Stage},
     look::{
         CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
@@ -30,12 +33,15 @@ use crate::{
     outside::{NoRoute, Route, Session, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
     planning::{Open, Planning, Ruled, Step, Unsettled},
+    progress::{Line, Progress, ReleaseJob, ReleaseStep},
     project::{MoveError, Place, Places, Project},
-    repository::{self, GitError, Repository, Who, WhoPart},
+    release::Release,
+    releasing::{self, Ending, Stop},
+    repository::{self, GitError, Pushed, Repository, Who, WhoPart},
     round::{self, Here, Lookups},
-    settings::{OutsideReviewer, Reviewer, Settings},
+    settings::{CodeHost, OutsideReviewer, Reviewer, Settings},
     task::Task,
-    text::{BranchName, Editable, Texts, Title},
+    text::{BranchName, Editable, Texts, Title, Version},
 };
 
 /// A test's own folders: a project to type in, and a database beside it.
@@ -53,10 +59,17 @@ struct Test {
     review: fn(&Path, &ToReview) -> Result<Review, Unavailable>,
     /// The Claude Code sessions there are.
     sessions: Vec<Session>,
+    /// What a look that has to wait does in place of waiting.
+    wait: Box<dyn Fn() -> bool>,
+    /// What gh says.
+    gh: Box<Gh>,
 }
 
 /// A settings file with nothing set, which is all most tests ask about.
 fn unset(_: &Path, name: &str, args: &[&str], _: Option<&str>) -> Value {
+    if name == "release-files.mjs" {
+        return json!({"ok": true, "changed": []});
+    }
     assert_eq!(name, "config.mjs", "{args:?}");
     json!({"ok": true, "values": {}})
 }
@@ -79,6 +92,8 @@ impl Test {
             clear_point: None,
             review: |_, _| panic!("no outside review was expected"),
             sessions: Vec::new(),
+            wait: Box::new(|| false),
+            gh: Box::new(|_, args| panic!("no gh call was expected: {args:?}")),
         }
     }
 
@@ -116,6 +131,8 @@ impl Test {
             session: None,
             clear_point: self.clear_point.clone(),
             script: &self.script,
+            wait: &self.wait,
+            gh: &self.gh,
         };
         run(&outside)
     }
@@ -1798,14 +1815,19 @@ fn inside(project: &Path, folder: &str) -> PathBuf {
 /// A git hook of this name in a repository, which says why and refuses.
 fn refusing_hook(folder: &Path, name: &str) -> PathBuf {
     let hook = folder.join(".git/hooks").join(name);
+    write_hook(&hook, "#!/bin/sh\necho 'not today' >&2\nexit 1\n");
+    hook
+}
+
+/// A hook that runs this.
+fn write_hook(hook: &Path, script: &str) {
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(&hook, "#!/bin/sh\necho 'not today' >&2\nexit 1\n").unwrap();
+    fs::write(hook, script).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    hook
 }
 
 fn branch_name(name: &str) -> BranchName {
@@ -3250,6 +3272,1377 @@ fn a_window_that_cant_open_is_refused_with_eframes_words() {
 fn the_usage_answer_names_design_with_the_other_commands() {
     assert_eq!(
         answer("cad-nothing", "")["detail"],
-        "the commands are cad-agile, cad-backlog, cad-next, design"
+        "the commands are cad-agile, cad-backlog, cad-next, cad-release, design"
+    );
+}
+
+/// A project on v7 with one finished item, and its work committed there.
+fn finished_project(test: &Test) -> PathBuf {
+    let project = ready(test, &["Write CSV"]);
+    knows_who(&project);
+    commit(&project, "csv.txt", "rows");
+    finish(test, &["1"]);
+    project
+}
+
+/// A bare repository that this project pushes to, with its main on it.
+fn with_remote(test: &Test, project: &Path) -> PathBuf {
+    let remote = test.base.join("remote.git");
+    fs::create_dir(&remote).unwrap();
+    git(&remote, &["init", "-q", "--bare"]);
+    git(&remote, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    let address = remote.to_str().unwrap();
+    git(project, &["remote", "add", "origin", address]);
+    git(project, &["push", "-q", "origin", "main"]);
+    remote
+}
+
+fn main_branch(project: &Path) -> MainBranch {
+    MainBranch {
+        name: branch_name("main"),
+        repository: Repository::at(project).unwrap().unwrap(),
+    }
+}
+
+/// What typing /cad-release and this comes to.
+fn release_line(test: &Test, typed: &str) -> Value {
+    let request = json!({"typed": typed}).to_string();
+    test.send(&test.project(), &releasing::COMMAND, "line", &request)
+}
+
+fn current_branch(folder: &Path) -> String {
+    git(folder, &["branch", "--show-current"])
+}
+
+#[test]
+fn main_takes_a_release_in_one_merge_commit() {
+    let test = Test::new();
+    let project = finished_project(&test);
+    with_remote(&test, &project);
+    let take = || {
+        test.here(|here| {
+            let version = Version::new("v7.0.0").unwrap();
+            let release = here.look().unwrap().release(version, branch_name("v7"));
+            let commit = git(&project, &["rev-parse", "v7"]);
+            let mut release = release.unwrap();
+            main_branch(&project)
+                .take(here, &mut release, &commit)
+                .unwrap();
+        });
+    };
+    let is_taken = |on: &str| {
+        let merges = git(&project, &["log", "--merges", "--format=%s", "main"]);
+        assert_eq!(merges, "Release v7.0.0");
+        let at = |name: &str| git(&project, &["rev-parse", name]);
+        assert_eq!(at("v7.0.0^{commit}"), at("main"));
+        assert_eq!(current_branch(&project), on);
+        assert_eq!(git(&project, &["status", "--porcelain"]), "");
+    };
+
+    take();
+    is_taken("v7");
+    let tag = git(&project, &["tag", "-l", "--format=%(contents)", "v7.0.0"]);
+    assert_eq!(tag, "Release v7.0.0\n\nExports\n- Write CSV");
+    assert_eq!(test.rows("released_in", "backlog"), [json!(["v7.0.0"])]);
+
+    // more work under the same version, and standing on main this time
+    commit(&project, "more.txt", "more");
+    git(&project, &["switch", "-q", "main"]);
+    take();
+    is_taken("main");
+    assert!(project.join("more.txt").exists());
+}
+
+/// A reference-transaction hook that refuses a change to the refs this pattern finds, and nothing else.
+fn guarding(refs: &str) -> String {
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = prepared ] && grep -q '{refs}'; then echo 'not today' >&2; exit 1; fi\n"
+    )
+}
+
+#[test]
+fn a_refused_release_leaves_everything_as_it_was() {
+    let mut test = Test::new();
+    let project = finished_project(&test);
+    commit(&project, "package.json", "0.9.0");
+    // the script changes a file, as it does with git.release_files on
+    test.script = Box::new(|folder, name, args, input| {
+        if name != "release-files.mjs" {
+            return unset(folder, name, args, input);
+        }
+        assert_eq!(args, ["--version", "7.0.0"]);
+        fs::write(folder.join("package.json"), "7.0.0").unwrap();
+        json!({"ok": true, "changed": ["package.json"]})
+    });
+    git(&project, &["switch", "-q", "main"]);
+    commit(&project, "csv.txt", "other rows");
+    git(&project, &["switch", "-q", "v7"]);
+    let as_it_is = || {
+        (
+            git(&project, &["for-each-ref"]),
+            current_branch(&project),
+            git(&project, &["status", "--porcelain"]),
+            fs::read_to_string(project.join("csv.txt")).unwrap(),
+            test.rows("released_in", "backlog"),
+        )
+    };
+    let refused = |what: &str, words: &str| {
+        let before = as_it_is();
+        let answer = release_line(&test, "v7.0.0");
+        let detail = answer["detail"].as_str().unwrap();
+        let start = format!(
+            "Nothing has been released yet. Git couldn't {what}, and this is what it said:"
+        );
+        assert!(detail.starts_with(&start), "{detail}");
+        assert!(detail.contains(words), "{detail}");
+        assert!(detail.ends_with("Once that's sorted, run /cad-release again."));
+        assert_eq!(as_it_is(), before);
+    };
+
+    refused("merge v7 into main", "CONFLICT");
+    git(&project, &["branch", "-q", "-f", "main", "main~1"]);
+    let hook = refusing_hook(&project, "pre-commit");
+    refused("commit the new version on v7", "not today");
+    fs::remove_file(hook).unwrap();
+    let hook = refusing_hook(&project, "reference-transaction");
+    fs::write(&hook, guarding(" refs/tags/")).unwrap();
+    refused("tag v7.0.0", "not today");
+    // main is the last to move, and takes the rest back with it
+    fs::write(&hook, guarding(" refs/heads/main$")).unwrap();
+    refused("merge v7 into main", "not today");
+
+    fs::remove_file(hook).unwrap();
+    let released = release_line(&test, "v7.0.0");
+    assert_eq!(released["done"], true, "{released}");
+    assert_eq!(test.rows("released_in", "backlog"), [json!(["v7.0.0"])]);
+    assert_eq!(git(&project, &["show", "v7.0.0:package.json"]), "7.0.0");
+    assert_eq!(
+        git(&project, &["log", "-1", "--format=%s", "v7"]),
+        "chore: set release v7.0.0 files"
+    );
+}
+
+#[test]
+fn main_catches_up_unless_it_has_commits_of_its_own() {
+    let test = Test::new();
+    let project = finished_project(&test);
+    let remote = with_remote(&test, &project);
+    let other = test.base.join("other");
+    git(&test.base, &["clone", "-q", "remote.git", "other"]);
+    knows_who(&other);
+    commit(&other, "theirs.txt", "theirs");
+    git(&other, &["push", "-q", "origin", "main"]);
+
+    let main = main_branch(&project);
+    assert!(main.own_commits(None).unwrap().is_empty());
+    // standing on main, your files follow
+    git(&project, &["switch", "-q", "main"]);
+    main.catch_up().unwrap();
+    assert!(project.join("theirs.txt").exists());
+    assert_eq!(current_branch(&project), "main");
+    assert_eq!(git(&project, &["status", "--porcelain"]), "");
+
+    commit(&project, "mine.txt", "mine");
+    let mine = git(&project, &["log", "-1", "--format=%h %s"]);
+    git(&project, &["switch", "-q", "v7"]);
+    let at = git(&project, &["rev-parse", "main"]);
+    let own = Stop::OwnCommits(vec![mine]);
+    assert_eq!(release_line(&test, "v7.0.0")["detail"], own.text());
+    assert_eq!(git(&project, &["rev-parse", "main"]), at);
+
+    // a remote without a main has none of yours
+    git(&remote, &["update-ref", "-d", "refs/heads/main"]);
+    let all = git(&project, &["rev-list", "--count", "main"]);
+    assert_eq!(main.own_commits(None).unwrap().len().to_string(), all);
+}
+
+#[test]
+fn every_ending_says_what_was_agreed() {
+    let epic = Epic::new(
+        title("Exports"),
+        String::new(),
+        EpicKind::Finishes(None),
+        None,
+    );
+    let item = Item::new(ItemType::Story, title("Write CSV"));
+    let release = || Release {
+        version: Version::new("v7.0.0").unwrap(),
+        branch: branch_name("v7"),
+        items: vec![(epic.clone(), item.clone())],
+    };
+    let said = [
+        (
+            Ending::NoRemote(release()),
+            "v7.0.0 has been released. This project doesn't have a remote, so it is only local.\n\nExports\n- Write CSV",
+        ),
+        (
+            Ending::Stopped(Stop::NoMain),
+            "Cadence couldn't tell which branch is your main one. Set git.base_branch with /cad-config, then run /cad-release again.",
+        ),
+        (
+            Ending::Stopped(Stop::OwnCommits(files(&[
+                "1a2b3c4 Fix it",
+                "5d6e7f8 And that",
+            ]))),
+            "Nothing has been released yet, because your main branch has commits that aren't on the remote:\n1a2b3c4 Fix it\n5d6e7f8 And that\nPush them or move them to another branch, then run /cad-release again.",
+        ),
+        (
+            Ending::Stopped(Stop::Unreachable("fatal: no route".into())),
+            "Nothing has been released yet, because Cadence couldn't reach the remote. Git said:\nfatal: no route\nRun /cad-release again once that's working.",
+        ),
+        (
+            Ending::NothingFinished,
+            "There's nothing finished on this branch to release yet. Switch to the branch you want to release, or run /cad-next to build the next item.",
+        ),
+        (
+            Ending::Stopped(Stop::OpenMerge),
+            "There's a merge open in the project, so nothing was released.",
+        ),
+        (
+            Ending::Stopped(Stop::Uncommitted(files(&["a.txt", "b.txt"]))),
+            "Nothing has been released yet, because you have uncommitted changes:\na.txt\nb.txt\nCommit or stash them, then run /cad-release again.",
+        ),
+        (
+            Ending::Stopped(Stop::GitRefused {
+                what: "merge v7 into main".into(),
+                words: "CONFLICT".into(),
+            }),
+            "Nothing has been released yet. Git couldn't merge v7 into main, and this is what it said:\nCONFLICT\nOnce that's sorted, run /cad-release again.",
+        ),
+        (
+            Ending::Stopped(Stop::Files {
+                detail: "CHANGELOG.md has no entries for 7.0.0".into(),
+                hint: "Add them under Unreleased and commit them".into(),
+            }),
+            "Nothing has been released yet, because CHANGELOG.md has no entries for 7.0.0. Add them under Unreleased and commit them, then run /cad-release again.",
+        ),
+        (
+            Ending::Released(release()),
+            "v7.0.0 has been released, and everything is up to date on the remote.\n\nExports\n- Write CSV",
+        ),
+        (
+            Ending::Stopped(Stop::OtherVersion(Version::new("v7.0.0").unwrap())),
+            "v7.0.0 has not been released yet, so let's finish that one first. Run /cad-release and it'll pick up where it left off.",
+        ),
+        (
+            Ending::NeedsRequest(Version::new("v7.0.0").unwrap()),
+            "v7.0.0 is merged and tagged on your machine. Your main branch needs a request, and for now Cadence can only handle that on GitHub. Open one yourself and merge it with a merge commit, then run /cad-release again and it'll push the tag.",
+        ),
+        (
+            Ending::PushFailed {
+                version: Version::new("v7.0.0").unwrap(),
+                words: "fatal: no access".into(),
+            },
+            "v7.0.0 has not been released. Git couldn't push it, and this is what it said:\nfatal: no access\nOnce that's sorted, run /cad-release again and it'll pick up from there.",
+        ),
+        (
+            Ending::OnItsWay(Version::new("v7.0.0").unwrap()),
+            "v7.0.0 is on its way, and you can follow it in the panel. Closing the panel doesn't stop the release.",
+        ),
+        (
+            Ending::CheckFailed {
+                version: version("v7.0.0"),
+                branch: branch_name("v7"),
+                job: HostJob {
+                    link: Some("https://github.com/team/app/actions/runs/5/job/9".into()),
+                    ..HostJob::new("self-verify", JobState::Failed)
+                },
+            },
+            "v7.0.0 has not been released because self-verify failed. You can look at the run here:\nhttps://github.com/team/app/actions/runs/5/job/9",
+        ),
+        (
+            Ending::HostRefused {
+                version: version("v7.0.0"),
+                words: "Merge commits are not allowed".into(),
+            },
+            "v7.0.0 has not been released. GitHub wouldn't merge it, and this is what it said:\nMerge commits are not allowed\nOnce that's sorted, run /cad-release again and it'll pick up from there.",
+        ),
+        (
+            Ending::JobFailed {
+                version: version("v7.0.0"),
+                job: HostJob {
+                    link: Some("https://github.com/team/app/actions/runs/7/job/3".into()),
+                    ..HostJob::new("guard", JobState::Failed)
+                },
+            },
+            "v7.0.0 is on the remote, but its release job failed at guard. You can see what happened and rerun it here:\nhttps://github.com/team/app/actions/runs/7/job/3",
+        ),
+        (
+            Ending::NoGh(version("v7.0.0")),
+            "v7.0.0 has not been released. Your main branch needs a pull request, and Cadence needs GitHub's gh command for that. Install it and sign in with gh auth login, then run /cad-release again and it'll pick up from there.",
+        ),
+    ];
+    for (ending, text) in said {
+        assert_eq!(ending.text(), text);
+    }
+
+    // and nothing gets put behind one that stops a release
+    let test = Test::new();
+    let project = finished_project(&test);
+    let stops = |stop: Stop| {
+        let answer = release_line(&test, "v7.0.0");
+        assert_eq!(
+            (&answer["detail"], &answer["hint"]),
+            (&json!(stop.text()), &json!(""))
+        );
+    };
+    git(&project, &["branch", "-q", "-m", "main", "trunk"]);
+    stops(Stop::NoMain);
+    git(&project, &["branch", "-q", "-m", "trunk", "main"]);
+    git(&project, &["switch", "-q", "main"]);
+    commit(&project, "csv.txt", "other rows");
+    git(&project, &["switch", "-q", "v7"]);
+    let _ = repository::git(&project, &["merge", "main"]).output();
+    stops(Stop::OpenMerge);
+    git(&project, &["merge", "--abort"]);
+    git(&project, &["remote", "add", "origin", "../nowhere"]);
+    let words = main_branch(&project).own_commits(None).unwrap_err();
+    stops(Stop::Unreachable(GitError::from(words).to_string()));
+}
+
+#[test]
+fn a_release_asks_only_for_its_version() {
+    let test = Test::new();
+    let ask = |typed: &str, answers: Value| {
+        let request = json!({"typed": typed, "answers": answers});
+        test.panel(&releasing::COMMAND, request)
+    };
+    assert_eq!(
+        ask("", json!({}))["text"],
+        "There's no project here yet. /cad-agile adds your first epic."
+    );
+    let project = ready(&test, &["Write CSV"]);
+    knows_who(&project);
+    assert_eq!(ask("", json!({}))["text"], Ending::NothingFinished.text());
+    commit(&project, "csv.txt", "rows");
+    finish(&test, &["1"]);
+    inside(&project, "tests");
+    git(&project, &["tag", "v6.0.2", "main"]);
+
+    let first = ask("", json!({}));
+    assert_eq!(asked(&first), ["Version"]);
+    let version = question(&first, "Version");
+    assert_eq!(
+        version["ask"],
+        "These finished items on v7 will ship:\n- 1  story  Write CSV  1 Exports\n\nThe last tag on main is v6.0.2.\n\ntests/ is its own repository, so its commits aren't part of this release.\n\nWhat version is this release?"
+    );
+    assert_eq!(
+        version["reasons"],
+        "Once it's out, Cadence can't take it back."
+    );
+
+    for (version, why) in [
+        (
+            "7 0",
+            "Git can't use \"7 0\" as a tag. Use letters, digits, dots, dashes, underscores and plus signs, such as v7.0.0.",
+        ),
+        (
+            "v6.0.2",
+            "There's already a tag called v6.0.2, so pick another version.",
+        ),
+        (
+            "v7",
+            "There's already a branch called v7, and git would mix the two up, so pick another version.",
+        ),
+    ] {
+        for answer in [
+            ask(version, json!({})),
+            ask("", json!({"Version": version})),
+        ] {
+            assert_eq!(
+                question(&answer, "Version")["reasons"],
+                format!("{why}\n\nOnce it's out, Cadence can't take it back.")
+            );
+        }
+    }
+
+    let working = json!({"typed": "v7.0.0", "agentsWorking": true}).to_string();
+    let busy = test.send(&project, &releasing::COMMAND, "panel", &working);
+    assert_eq!(
+        busy["hint"],
+        "wait for it to finish, then try again; nothing was released"
+    );
+    fs::write(project.join("csv.txt"), "more rows").unwrap();
+    let refused = test.send(&project, &releasing::COMMAND, "panel", "{}");
+    assert_eq!(
+        refused["detail"],
+        Stop::Uncommitted(files(&["csv.txt"])).text()
+    );
+    assert!(git(&project, &["tag", "-l", "v7.0.0"]).is_empty());
+}
+
+/// A remote that won't take anything on its main.
+fn guarded(remote: &Path) -> PathBuf {
+    let hook = remote.join("hooks/pre-receive");
+    let script =
+        "#!/bin/sh\nif grep -q ' refs/heads/main$'; then echo 'not today' >&2; exit 1; fi\n";
+    write_hook(&hook, script);
+    hook
+}
+
+fn version(text: &str) -> Version {
+    Version::new(text).unwrap()
+}
+
+#[test]
+fn a_push_says_how_it_ended() {
+    let test = Test::new();
+    let project = finished_project(&test);
+    let remote = with_remote(&test, &project);
+    let repository = Repository::at(&project).unwrap().unwrap();
+    let old = git(&project, &["rev-parse", "main"]);
+    let to_main = |what: &str| repository.push(&format!("{what}:refs/heads/main"));
+
+    assert!(matches!(to_main("v7"), Ok(Pushed::Done)));
+    assert!(matches!(to_main(&old), Ok(Pushed::Behind)));
+    guarded(&remote);
+    commit(&project, "more.txt", "more");
+    let Ok(Pushed::HostRefuses(words)) = to_main("v7") else {
+        panic!("the host didn't refuse it");
+    };
+    assert!(words.contains("not today"), "{words}");
+    git(&project, &["remote", "set-url", "origin", "../nowhere"]);
+    assert!(to_main("v7").is_err());
+}
+
+/// What a look saw of a release whose tag is on commit abc.
+fn seen(has_remote: bool, is_on_main: bool, has_tag: bool) -> Progress {
+    Progress {
+        has_remote,
+        commit: "abc".into(),
+        is_on_main,
+        has_tag,
+        ..Progress::default()
+    }
+}
+
+/// An open request for that commit, which GitHub has checked.
+fn open_request() -> PullRequest {
+    PullRequest {
+        number: 481,
+        commit: "abc".into(),
+        is_checked: true,
+        ..PullRequest::default()
+    }
+}
+
+/// The same, on the way to main through this request and these checks.
+fn through(request: Option<PullRequest>, checks: &[(&str, JobState)]) -> Progress {
+    let check = |&(name, state): &(&str, JobState)| HostJob::new(name, state);
+    Progress {
+        needs_request: true,
+        request,
+        checks: checks.iter().map(check).collect(),
+        ..seen(true, false, false)
+    }
+}
+
+#[test]
+fn what_comes_next_follows_from_what_was_seen() {
+    let next = |has_remote, is_on_main, has_tag| seen(has_remote, is_on_main, has_tag).next();
+    assert_eq!(next(false, false, false), ReleaseStep::End);
+    assert_eq!(next(true, false, false), ReleaseStep::Push);
+    // main goes first, even when the tag is out already
+    assert_eq!(next(true, false, true), ReleaseStep::Push);
+    assert_eq!(next(true, true, false), ReleaseStep::PushTag);
+    assert_eq!(next(true, true, true), ReleaseStep::End);
+
+    let passed = [("test", JobState::Passed)];
+    let asked =
+        |request: Option<PullRequest>, checks: &[(&str, JobState)]| through(request, checks).next();
+    assert_eq!(asked(None, &[]), ReleaseStep::OpenRequest);
+    // one for another commit, or one that's merged already, won't do
+    for stale in [
+        PullRequest {
+            commit: "old".into(),
+            ..open_request()
+        },
+        PullRequest {
+            is_merged: true,
+            ..open_request()
+        },
+    ] {
+        assert_eq!(asked(Some(stale), &passed), ReleaseStep::OpenRequest);
+    }
+    let behind = PullRequest {
+        is_behind: true,
+        ..open_request()
+    };
+    assert_eq!(asked(Some(behind), &passed), ReleaseStep::MergeAgain);
+    let failed = [("test", JobState::Running), ("lint", JobState::Failed)];
+    assert_eq!(asked(Some(open_request()), &failed), ReleaseStep::End);
+    for going in [JobState::Running, JobState::Waiting] {
+        let checks = [("lint", JobState::Passed), ("test", going)];
+        assert_eq!(asked(Some(open_request()), &checks), ReleaseStep::Wait);
+    }
+    let unchecked = PullRequest {
+        is_checked: false,
+        ..open_request()
+    };
+    assert_eq!(asked(Some(unchecked), &passed), ReleaseStep::Wait);
+    for checks in [&passed[..], &[]] {
+        let next = asked(Some(open_request()), checks);
+        assert_eq!(next, ReleaseStep::MergeRequest);
+    }
+
+    // the release job only counts once the tag is there
+    let early = Progress {
+        release_job: Some(release_job(None, None)),
+        ..seen(true, true, false)
+    };
+    assert_eq!(early.next(), ReleaseStep::PushTag);
+    let after = |jobs: Option<&[JobState]>, since| {
+        let seen = Progress {
+            release_job: Some(release_job(jobs, Some(since))),
+            ..seen(true, true, true)
+        };
+        seen.next()
+    };
+    assert_eq!(after(None, 59), ReleaseStep::Wait);
+    // the run never comes
+    assert_eq!(after(None, 60), ReleaseStep::End);
+    for going in [
+        [JobState::Passed, JobState::Running],
+        [JobState::Failed, JobState::Waiting],
+    ] {
+        assert_eq!(after(Some(&going), 600), ReleaseStep::Wait);
+    }
+    for over in [[JobState::Passed; 2], [JobState::Failed, JobState::Passed]] {
+        assert_eq!(after(Some(&over), 0), ReleaseStep::End);
+    }
+}
+
+/// A release job of guard and publish, with these states once there's a run.
+fn release_job(jobs: Option<&[JobState]>, since_push: Option<u64>) -> ReleaseJob {
+    let job = |(name, &state)| HostJob::new(name, state);
+    ReleaseJob {
+        names: files(&["guard", "publish"]),
+        jobs: jobs.map(|states| {
+            ["guard", "publish"]
+                .into_iter()
+                .zip(states)
+                .map(job)
+                .collect()
+        }),
+        since_push,
+    }
+}
+
+#[test]
+fn the_lines_say_what_is_coming_and_then_what_is_done() {
+    let lines = |has_remote, is_on_main, has_tag| seen(has_remote, is_on_main, has_tag).lines();
+    let read = |all: Vec<Line>| all.iter().map(Line::in_chat).collect::<Vec<_>>();
+    let merged = "✓ Merged into main and tagged here";
+    let (to_merge, to_tag) = ("○ Merge the pull request", "○ Push the tag");
+    assert_eq!(
+        read(through(None, &[]).lines()),
+        [merged, "○ Open a pull request", to_merge, to_tag]
+    );
+    let opened = "✓ Opened pull request #481";
+    let mut checks = vec![
+        ("typecheck", JobState::Passed),
+        ("docs", JobState::Waiting),
+        ("test (22)", JobState::Running),
+        ("test (24)", JobState::Running),
+    ];
+    checks.extend((1..=11).map(|_| ("lint", JobState::Passed)));
+    assert_eq!(
+        read(through(Some(open_request()), &checks).lines()),
+        [
+            merged,
+            opened,
+            "● Checks: 12 of 15 passed",
+            "    ● test (22)",
+            "    ● test (24)",
+            "    ○ docs  waiting to start",
+            "    ✓ typecheck",
+            "    ✓ lint",
+            "    ✓ 10 more",
+            to_merge,
+            to_tag,
+        ]
+    );
+    // every failed and running one is named, however many there are
+    let many = [("e2e", JobState::Running); 6];
+    let mut checks = vec![
+        ("self-verify", JobState::Failed),
+        ("docs", JobState::Waiting),
+    ];
+    checks.extend(many);
+    let failed = read(through(Some(open_request()), &checks).lines());
+    assert_eq!(failed[2], "✗ Checks: self-verify failed");
+    assert_eq!(failed[3], "    ✗ self-verify");
+    assert_eq!(failed[4..10], ["    ● e2e"; 6]);
+    assert_eq!(failed[10], "    ○ 1 more");
+    let all_passed = [("test", JobState::Passed), ("lint", JobState::Passed)];
+    let over = Progress {
+        is_on_main: true,
+        request: Some(PullRequest {
+            is_merged: true,
+            ..open_request()
+        }),
+        ..through(None, &all_passed)
+    };
+    assert_eq!(
+        read(over.lines()),
+        [
+            merged,
+            opened,
+            "✓ Checks: all 2 passed",
+            "✓ Merged the pull request",
+            to_tag,
+        ]
+    );
+
+    let after = |jobs: Option<&[JobState]>, since| {
+        let seen = Progress {
+            release_job: Some(release_job(jobs, since)),
+            ..seen(true, true, since.is_some())
+        };
+        read(seen.lines()).split_off(2)
+    };
+    assert_eq!(after(None, None), ["○ Release job: guard, publish"]);
+    assert_eq!(after(None, Some(1)), ["○ Release job: guard, publish"]);
+    // a run that never comes gets no line, so every line that's left is done
+    assert!(after(None, Some(60)).is_empty());
+    assert_eq!(
+        after(Some(&[JobState::Running, JobState::Waiting]), Some(1)),
+        [
+            "● Release job: guard, publish",
+            "    ● guard",
+            "    ○ publish  waiting to start",
+        ]
+    );
+    assert_eq!(
+        after(Some(&[JobState::Passed; 2]), Some(1)),
+        ["✓ Release job: guard, publish"]
+    );
+    assert_eq!(
+        after(Some(&[JobState::Failed, JobState::Passed]), Some(1)),
+        [
+            "✗ Release job: guard, publish",
+            "    ✗ guard",
+            "    ✓ publish",
+        ]
+    );
+    assert_eq!(read(lines(false, false, false)), [merged]);
+    for coming in [lines(true, false, false), lines(true, true, false)] {
+        assert_eq!(read(coming), [merged, "○ Push main and the tag"]);
+    }
+    let done = lines(true, true, true);
+    assert_eq!(
+        json!(done),
+        json!([
+            {"mark": "✓", "text": "Merged into main and tagged here"},
+            {"mark": "✓", "text": "Pushed main and the tag"},
+        ])
+    );
+}
+
+#[test]
+fn an_unpublished_release_goes_on_wherever_you_are() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV", "Pick columns"]);
+    knows_who(&project);
+    commit(&project, "csv.txt", "rows");
+    finish(&test, &["1"]);
+    let remote = with_remote(&test, &project);
+    let hook = guarded(&remote);
+    let needs_request = Ending::NeedsRequest(version("v7.0.0")).text();
+    let first = release_line(&test, "v7.0.0");
+    assert_eq!(
+        (&first["text"], &first["done"]),
+        (&json!(needs_request), &json!(true))
+    );
+    assert_eq!(
+        release_line(&test, "v8")["detail"],
+        Stop::OtherVersion(version("v7.0.0")).text()
+    );
+
+    // nothing new on v7, so nothing gets switched and what's uncommitted doesn't matter
+    git(&project, &["switch", "-q", "-c", "elsewhere"]);
+    fs::write(project.join("csv.txt"), "mine").unwrap();
+    let tag = || git(&project, &["rev-parse", "v7.0.0"]);
+    let was = tag();
+    assert_eq!(release_line(&test, "")["text"], needs_request);
+    assert_eq!(tag(), was);
+    assert_eq!(current_branch(&project), "elsewhere");
+
+    // with something new there it's taken again, with what was finished since
+    git(&project, &["checkout", "-q", "csv.txt"]);
+    git(&project, &["switch", "-q", "v7"]);
+    commit(&project, "columns.txt", "two");
+    finish(&test, &["2"]);
+    git(&project, &["switch", "-q", "elsewhere"]);
+    assert_eq!(release_line(&test, "")["text"], needs_request);
+    assert_ne!(tag(), was);
+    assert_eq!(
+        test.rows("released_in", "backlog"),
+        [json!(["v7.0.0"]), json!(["v7.0.0"])]
+    );
+    assert_eq!(current_branch(&project), "elsewhere");
+
+    fs::remove_file(hook).unwrap();
+    let out = release_line(&test, "");
+    assert_eq!(
+        out["text"],
+        "v7.0.0 has been released, and everything is up to date on the remote.\n\nExports\n- Write CSV\n- Pick columns"
+    );
+    let tagged = git(&project, &["rev-parse", "v7.0.0^{commit}"]);
+    assert_eq!(git(&remote, &["rev-parse", "main"]), tagged);
+    assert_eq!(git(&remote, &["rev-parse", "v7.0.0"]), tag());
+    assert_eq!(git(&project, &["rev-parse", "main"]), tagged);
+
+    // without a remote there's nothing to go on with, so the next one takes a new version
+    let test = Test::new();
+    let project = finished_project(&test);
+    assert_eq!(release_line(&test, "v1")["done"], true);
+    test.panel(&backlog::COMMAND, json!({"typed": "add --story Second"}));
+    commit(&project, "two.txt", "two");
+    finish(&test, &["2"]);
+    assert_eq!(
+        release_line(&test, "v2")["text"],
+        "v2 has been released. This project doesn't have a remote, so it is only local.\n\nExports\n- Second"
+    );
+    let merges = git(&project, &["log", "--merges", "--format=%s", "main"]);
+    assert_eq!(merges, "Release v2\nRelease v1");
+}
+
+const APP_LINK: &str = "https://github.test/team/app/actions/runs/5/job";
+
+/// What main asks for on GitHub, as its API answers: a ruleset, and the older protection where
+/// `is_protected`.
+fn rules_answer(path: &str, is_protected: bool) -> Result<Value, GitHubError> {
+    let context = |name: &str| json!({"context": name});
+    Ok(match path {
+        "repos/team/app/rules/branches/main" => json!([
+            {"type": "pull_request"},
+            {"type": "required_status_checks", "parameters":
+                {"required_status_checks": [context("self-verify"), context("test")]}},
+        ]),
+        "repos/team/app/branches/main" => json!({"protected": is_protected, "protection":
+            {"required_status_checks": {"contexts": ["test", "old"]}}}),
+        "repos/team/app/branches/main/protection" => {
+            return Err(GitHubError::of(Some(1), "Not Found (HTTP 404)"));
+        }
+        _ => panic!("{path}"),
+    })
+}
+
+/// A check as gh pr checks prints it.
+fn check(name: &str, bucket: &str, state: &str, job: u64) -> Value {
+    json!({"name": name, "bucket": bucket, "state": state, "link": format!("{APP_LINK}/{job}"),
+        "startedAt": "2026-12-28T10:00:00Z", "completedAt": "0001-01-01T00:00:00Z"})
+}
+
+/// A job of a run as the API lists it, which is on this step when it has one.
+fn run_job(job: u64, name: &str, status: &str, conclusion: Option<&str>, step: &str) -> Value {
+    json!({"name": name, "status": status, "conclusion": conclusion,
+    "html_url": format!("{APP_LINK}/{job}"), "steps": [
+        {"name": "Set up job", "status": "completed", "conclusion": "success"},
+        {"name": step, "status": status, "conclusion": conclusion},
+    ]})
+}
+
+#[test]
+fn github_says_what_main_needs_and_how_the_jobs_stand() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let kept = calls.clone();
+    let gh = move |_: &Path, args: &[&str]| -> Result<String, GitHubError> {
+        kept.borrow_mut().push(args.join(" "));
+        let answer = match args {
+            [
+                "run",
+                "list",
+                "--workflow",
+                "release.yml",
+                "--event",
+                "push",
+                "--branch",
+                "v7.0.0",
+                "--commit",
+                "abc",
+                ..,
+            ] => json!([{"databaseId": 7, "status": "in_progress"}]),
+            ["run", "list", ..] => json!([]),
+            ["api", "--hostname", "github.com", path] if path.contains("/runs/7/") => {
+                json!({"jobs": [
+                    run_job(3, "guard", "completed", Some("success"), "Check the tag"),
+                    run_job(4, "publish (linux)", "in_progress", None, "Publish"),
+                ]})
+            }
+            ["api", "--hostname", "github.com", path] if path.contains("/runs/") => {
+                json!({"jobs": [
+                    run_job(1, "test", "in_progress", None, "Run the tests"),
+                    run_job(2, "build", "completed", Some("cancelled"), "Build it"),
+                ]})
+            }
+            ["api", "--hostname", "github.com", path] => rules_answer(path, true)?,
+            ["pr", "list", ..] => {
+                let listed = |number: u64, state: &str| {
+                    json!({"number": number, "headRefOid": "abc", "body": "Release v7.0.0",
+                        "state": state, "mergeable": "UNKNOWN", "mergeStateStatus": "DIRTY"})
+                };
+                json!([listed(3, "CLOSED"), listed(1, "MERGED"), listed(2, "OPEN")])
+            }
+            ["pr", "checks", "2", ..] => json!([
+                check("test", "pending", "IN_PROGRESS", 1),
+                check("lint", "skipping", "SKIPPED", 3),
+                check("build", "cancel", "CANCELLED", 2),
+            ]),
+            ["pr", "checks", ..] => {
+                let words = "no required checks reported on the 'x' branch";
+                return Err(GitHubError::of(Some(1), words));
+            }
+            _ => panic!("{args:?}"),
+        };
+        Ok(answer.to_string())
+    };
+    let at = |host: Option<&CodeHost>, address: &str| {
+        GitHub::of(&gh, Path::new("."), host, address).is_some()
+    };
+    let elsewhere = "git@git.example.com:team/app.git";
+    assert!(at(None, "git@github.com:team/app.git"));
+    assert!(!at(None, elsewhere));
+    assert!(at(Some(&CodeHost::GitHub { repository: None }), elsewhere));
+    assert!(!at(Some(&CodeHost::NoHost), "git@github.com:team/app.git"));
+
+    let github = GitHub::of(&gh, Path::new("."), None, "git@github.com:team/app.git").unwrap();
+    assert_eq!(
+        github.main_rules(&branch_name("main")).unwrap(),
+        MainRules {
+            needs_request: true,
+            checks: files(&["self-verify", "test", "old"]),
+        }
+    );
+
+    let release = Release {
+        version: version("v7.0.0"),
+        branch: branch_name("v7"),
+        items: Vec::new(),
+    };
+    let request = github.find_request(&release).unwrap().unwrap();
+    assert_eq!(
+        (
+            request.number,
+            request.is_merged,
+            request.is_behind,
+            request.is_checked
+        ),
+        (2, false, true, false)
+    );
+    let jobs = github
+        .checks(&request, &files(&["test", "lint", "build", "docs"]))
+        .unwrap();
+    let stand: Vec<(&str, JobState, Option<&str>)> = jobs
+        .iter()
+        .map(|job| (job.name.as_str(), job.state, job.step.as_deref()))
+        .collect();
+    assert_eq!(
+        stand,
+        [
+            ("test", JobState::Running, Some("Run the tests")),
+            ("lint", JobState::Passed, None),
+            ("build", JobState::Failed, Some("Build it")),
+            // the rules name it, and GitHub doesn't list it yet
+            ("docs", JobState::Waiting, None),
+        ]
+    );
+    assert_eq!(jobs[0].ended_at, None);
+    assert_eq!(
+        jobs[2].log_command().as_deref(),
+        Some(
+            "gh api --hostname github.test repos/team/app/actions/jobs/2/logs --allow-escape-sequences"
+        )
+    );
+    assert_eq!(HostJob::new("docs", JobState::Waiting).log_command(), None);
+    let unlisted = PullRequest {
+        number: 9,
+        ..request
+    };
+    let none = github.checks(&unlisted, &files(&["test"])).unwrap();
+    assert_eq!(none, [HostJob::new("test", JobState::Waiting)]);
+
+    let text = "on:\n  push:\n    tags: ['v*']\njobs:\n  publish:\n    runs-on: x\n  guard:\n    runs-on: x\n  sign:\n    name: Sign it\n";
+    let workflow = Workflow::read(".github/workflows/release.yml", text).unwrap();
+    assert!(workflow.runs_on_tags);
+    let named: Vec<&str> = workflow.jobs.iter().map(String::as_str).collect();
+    assert_eq!(named, ["Sign it", "guard", "publish"]);
+    for without_tags in [
+        "on: push",
+        "on: [push, pull_request]",
+        "on:\n  push:\n  pull_request:",
+        "on:\n  push:\n    branches: [main]",
+        "name: nothing starts it",
+    ] {
+        let workflow = Workflow::read("test.yml", without_tags).unwrap();
+        assert!(!workflow.runs_on_tags, "{without_tags}");
+    }
+    assert!(Workflow::read("notes.md", text).is_none());
+    assert!(Workflow::read("broken.yml", "on: [").is_none());
+
+    let release_job = |workflow: Workflow| {
+        let jobs = github.release_job(&release.version, "abc", &[workflow]);
+        jobs.unwrap().map(|jobs| {
+            let stand = jobs.into_iter();
+            stand
+                .map(|job| (job.name, job.state, job.step))
+                .collect::<Vec<_>>()
+        })
+    };
+    let step = |step: &str| Some(step.to_owned());
+    assert_eq!(
+        release_job(workflow),
+        Some(vec![
+            // the file has it, and the run doesn't list it yet
+            ("Sign it".into(), JobState::Waiting, None),
+            ("guard".into(), JobState::Passed, None),
+            ("publish (linux)".into(), JobState::Running, step("Publish")),
+        ])
+    );
+    let other = Workflow::read("other.yml", text).unwrap();
+    assert_eq!(release_job(other), None);
+
+    let asked = calls.borrow();
+    for call in asked.iter().filter(|call| call.starts_with("pr ")) {
+        assert!(call.ends_with("--repo github.com/team/app"), "{call}");
+    }
+    // one call for the run, however many of its jobs are going or have failed
+    let runs = asked.iter().filter(|call| call.contains("/runs/5/"));
+    assert_eq!(
+        runs.collect::<Vec<_>>(),
+        ["api --hostname github.com repos/team/app/actions/runs/5/jobs?per_page=100"]
+    );
+
+    let is = |code: i32, words: &str| GitHubError::of(Some(code), words);
+    assert!(matches!(is(4, ""), GitHubError::NoGh));
+    for words in [
+        "error connecting to api.github.com",
+        "Post \"https://api.github.com\": dial tcp: i/o timeout",
+    ] {
+        assert!(matches!(is(1, words), GitHubError::Unreachable));
+    }
+    assert!(matches!(is(1, "HTTP 422"), GitHubError::Refused(words) if words == "HTTP 422"));
+
+    goes_through_a_request();
+}
+
+/// What the stand-in for GitHub knows about the one release it's asked about.
+#[derive(Default)]
+struct OnGitHub {
+    is_signed_in: bool,
+    /// Its rules name no check, the way an older protection nobody may see looks.
+    hides_rules: bool,
+    is_passing: bool,
+    is_opened: bool,
+    is_merged: bool,
+    /// The commit of the request's branch, as it was last seen.
+    head: String,
+}
+
+/// Make this project's origin an address on a GitHub that doesn't exist, whose git calls land in this bare
+/// repository.
+fn on_github(test: &Test, project: &Path, remote: &Path) {
+    let ssh = test.base.join("ssh");
+    let script = format!(
+        "#!/bin/sh\nfor last; do :; done\nexec sh -c \"$(printf %s \"$last\" | sed \"s#'team/app.git'#'{}'#\")\"\n",
+        remote.display()
+    );
+    write_hook(&ssh, &script);
+    git(
+        project,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.test:team/app.git",
+        ],
+    );
+    git(
+        project,
+        &["config", "core.sshCommand", ssh.to_str().unwrap()],
+    );
+    git(project, &["config", "ssh.variant", "simple"]);
+    let github = r#"UPDATE project SET settings = json_set(settings, '$.host', json('{"github":{"repository":null}}'))"#;
+    behind(test, github);
+}
+
+/// The whole way through a request, until the tag is out.
+fn goes_through_a_request() {
+    let mut test = Test::new();
+    let project = finished_project(&test);
+    fs::create_dir_all(project.join(".github/workflows")).unwrap();
+    let workflow = "on:\n  push:\n    tags: ['v*']\njobs:\n  guard:\n    runs-on: x\n";
+    commit(&project, ".github/workflows/release.yml", workflow);
+    let remote = with_remote(&test, &project);
+    on_github(&test, &project, &remote);
+    // main only takes a request
+    let hook = remote.join("hooks/pre-receive");
+    let only_requests = "#!/bin/sh\nif grep -q ' refs/heads/main$'; then\n  echo 'Changes must be made through a pull request.' >&2\n  exit 1\nfi\n";
+    write_hook(&hook, only_requests);
+    let merger = test.base.join("merger");
+    git(&test.base, &["clone", "-q", "remote.git", "merger"]);
+    knows_who(&merger);
+
+    let state = Rc::new(RefCell::new(OnGitHub {
+        hides_rules: true,
+        ..OnGitHub::default()
+    }));
+    let (there, kept, hook_there) = (remote.clone(), state.clone(), hook.clone());
+    test.gh = Box::new(move |_, args| {
+        let mut state = kept.borrow_mut();
+        if !state.is_signed_in {
+            return Err(GitHubError::of(Some(4), "gh auth login"));
+        }
+        let head = "refs/heads/cadence/publish-v7.0.0";
+        if let Ok(head) = repository::said(&mut repository::git(&there, &["rev-parse", head])) {
+            state.head = head;
+        }
+        let answer = match args {
+            ["run", "list", ..] => json!([{"databaseId": 8, "status": "completed"}]),
+            ["api", _, _, path] if path.contains("/runs/8/") => json!({"jobs": [
+                run_job(3, "guard", "completed", Some("failure"), "Check the tag"),
+            ]}),
+            ["api", _, _, path] if path.contains("/runs/") => json!({"jobs": [
+                run_job(9, "self-verify", "completed", Some("failure"), "Run it"),
+            ]}),
+            ["api", ..] if state.hides_rules => match args[3] {
+                "repos/team/app/rules/branches/main" => json!([]),
+                _ => json!({"protected": false}),
+            },
+            ["api", _, _, path] => rules_answer(path, false)?,
+            ["pr", "list", ..] if !state.is_opened => json!([]),
+            ["pr", "list", ..] => json!([{"number": 481, "headRefOid": state.head,
+                "body": "", "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+                "state": if state.is_merged { "MERGED" } else { "OPEN" }}]),
+            ["pr", "create", ..] => {
+                state.is_opened = true;
+                json!(null)
+            }
+            ["pr", "edit", ..] => json!(null),
+            ["pr", "checks", ..] => json!([if state.is_passing {
+                check("self-verify", "pass", "SUCCESS", 9)
+            } else {
+                check("self-verify", "fail", "FAILURE", 9)
+            }]),
+            [
+                "pr",
+                "merge",
+                "481",
+                "--merge",
+                "--match-head-commit",
+                commit,
+                ..,
+            ] => {
+                assert_eq!(*commit, state.head);
+                let _ = fs::remove_file(&hook_there);
+                git(&merger, &["fetch", "-q", "origin"]);
+                git(
+                    &merger,
+                    &["merge", "-q", "--no-ff", "-m", "Merge pull request", commit],
+                );
+                git(&merger, &["push", "-q", "origin", "HEAD:main"]);
+                state.is_merged = true;
+                json!(null)
+            }
+            _ => panic!("{args:?}"),
+        };
+        Ok(answer.to_string())
+    });
+
+    // without gh, the refusal is how you hear of it
+    let needs_gh = Ending::NoGh(version("v7.0.0")).text();
+    assert_eq!(release_line(&test, "v7.0.0")["text"], needs_gh);
+
+    state.borrow_mut().is_signed_in = true;
+    let failed = release_line(&test, "");
+    assert_eq!(
+        failed["text"],
+        format!(
+            "v7.0.0 has not been released because self-verify failed. You can look at the run here:\n{APP_LINK}/9"
+        )
+    );
+    assert_eq!(
+        failed["failed"],
+        json!({"branch": "v7", "log":
+            "gh api --hostname github.test repos/team/app/actions/jobs/9/logs --allow-escape-sequences"})
+    );
+    let said = |answer: &Value| {
+        let lines = answer["lines"].as_array().unwrap().iter();
+        let one = |line: &Value| format!("{} {}", line["mark"], line["text"]).replace('"', "");
+        lines.map(one).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        said(&failed)[1..],
+        [
+            "✓ Opened pull request #481",
+            "✗ Checks: self-verify failed",
+            "✗ self-verify",
+            "○ Merge the pull request",
+            "○ Push the tag",
+            "○ Release job: guard",
+        ]
+    );
+    assert_eq!(failed["lines"][3]["note"], "Run it");
+
+    // the fix moves the tag, and the same request takes it
+    commit(&project, "fix.txt", "fixed");
+    state.borrow_mut().is_passing = true;
+    state.borrow_mut().hides_rules = false;
+    state.borrow_mut().is_opened = true;
+    let out = release_line(&test, "");
+    // one of the required checks never turns up, so it waits
+    assert_eq!(said(&out)[2], "● Checks: 1 of 2 passed", "{out}");
+    state.borrow_mut().hides_rules = true;
+    let out = release_line(&test, "");
+    assert_eq!(
+        out["text"],
+        format!(
+            "v7.0.0 is on the remote, but its release job failed at guard. You can see what happened and rerun it here:\n{APP_LINK}/3"
+        ),
+        "{out}"
+    );
+    let tagged = git(&project, &["rev-parse", "v7.0.0^{commit}"]);
+    git(&remote, &["merge-base", "--is-ancestor", &tagged, "main"]);
+    assert_eq!(git(&remote, &["rev-parse", "v7.0.0^{commit}"]), tagged);
+    assert_eq!(git(&remote, &["branch", "--list", "cadence/*"]), "");
+    assert_eq!(
+        git(&project, &["rev-parse", "main"]),
+        git(&remote, &["rev-parse", "main"])
+    );
+}
+
+/// A remote that takes main and puts it straight back, so there's always something to wait for.
+const PUTS_MAIN_BACK: &str = "#!/bin/sh
+while read old new ref; do
+  if [ \"$ref\" = refs/heads/main ]; then git update-ref $ref $old; fi
+done
+";
+
+#[test]
+fn a_call_with_follow_only_looks() {
+    let mut test = Test::new();
+    let project = finished_project(&test);
+    let remote = with_remote(&test, &project);
+    let undo = remote.join("hooks/post-receive");
+    write_hook(&undo, PUTS_MAIN_BACK);
+    let follow = json!({"follow": {"version": "v7.0.0"}});
+    let look = |test: &Test, call: &str| {
+        let input = follow.to_string();
+        test.send(&test.project(), &releasing::COMMAND, call, &input)
+    };
+    let in_chat = "✓ Merged into main and tagged here\n○ Push main and the tag";
+
+    let first = release_line(&test, "v7.0.0");
+    assert_eq!(
+        first["text"],
+        Ending::OnItsWay(version("v7.0.0")).text(),
+        "{first}"
+    );
+    assert_eq!(
+        (&first["done"], &first["needs"]),
+        (&json!(null), &json!(null))
+    );
+    assert_eq!(first["follow"], follow["follow"]);
+    assert_eq!(first["lines"].as_array().unwrap().len(), 2);
+    // Claude gets the lines in the text, and no word of a panel
+    assert_eq!(look(&test, "box")["text"], in_chat);
+
+    // a look that couldn't ask the remote has nothing new to show
+    let address = git(&project, &["remote", "get-url", "origin"]);
+    git(&project, &["remote", "set-url", "origin", "../nowhere"]);
+    let blind = look(&test, "line");
+    assert_eq!(
+        (&blind["lines"], &blind["text"], &blind["follow"]),
+        (&json!(null), &json!(null), &follow["follow"])
+    );
+    // and Claude's call stays, and tries again
+    let folder = project.clone();
+    test.wait = Box::new(move || {
+        git(&folder, &["remote", "set-url", "origin", &address]);
+        let _ = fs::remove_file(&undo);
+        true
+    });
+    let out = look(&test, "box");
+    assert_eq!(out["done"], true, "{out}");
+    assert!(
+        out["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("v7.0.0 has been released")
+    );
+
+    // somebody else gets to main first, so it has to be merged again
+    let test = Test::new();
+    let project = finished_project(&test);
+    let remote = with_remote(&test, &project);
+    let hook = guarded(&remote);
+    release_line(&test, "v7.0.0");
+    fs::remove_file(hook).unwrap();
+    let other = test.base.join("other");
+    git(&test.base, &["clone", "-q", "remote.git", "other"]);
+    knows_who(&other);
+    commit(&other, "theirs.txt", "theirs");
+    git(&other, &["push", "-q", "origin", "main"]);
+    let looked = || look(&test, "panel")["text"].as_str().unwrap().to_owned();
+
+    fs::write(project.join("csv.txt"), "mine").unwrap();
+    assert_eq!(looked(), Stop::Uncommitted(files(&["csv.txt"])).text());
+    git(&project, &["checkout", "-q", "csv.txt"]);
+    git(&project, &["switch", "-q", "main"]);
+    commit(&project, "mine.txt", "mine");
+    let mine = git(&project, &["log", "-1", "--format=%h %s"]);
+    git(&project, &["switch", "-q", "v7"]);
+    assert_eq!(looked(), Stop::OwnCommits(vec![mine]).text());
+    git(&project, &["branch", "-q", "-f", "main", "main~1"]);
+
+    // what came on the branch since waits for the next run
+    commit(&project, "later.txt", "later");
+    assert!(looked().starts_with("v7.0.0 has been released"));
+    let there = git(&remote, &["ls-tree", "--name-only", "main"]);
+    assert!(
+        there.contains("theirs.txt") && !there.contains("later.txt"),
+        "{there}"
+    );
+    assert_eq!(
+        git(&remote, &["rev-parse", "main"]),
+        git(&project, &["rev-parse", "v7.0.0^{commit}"])
+    );
+}
+
+#[test]
+fn a_version_is_a_name_git_can_use_as_a_tag() {
+    let long = "a".repeat(64);
+    for good in ["v7.0.0", "7", "1.0.0-rc.1+build_5", &long] {
+        assert!(Version::new(good).is_some(), "{good}");
+        let name = format!("refs/tags/{good}");
+        git(Path::new("."), &["check-ref-format", &name]);
+    }
+    let too_long = "a".repeat(65);
+    let bad = [
+        "", " ", "7 0", "-7", ".7", "7..0", "7.", "7.lock", "v7/1", "v7~1", "é", &too_long,
+    ];
+    for bad in bad {
+        assert!(Version::new(bad).is_none(), "{bad}");
+    }
+    let number = |version: &str| Version::new(version).unwrap().number().to_owned();
+    assert_eq!(
+        [number("v7.0.0"), number("7.0.0"), number("vv7")],
+        ["7.0.0", "7.0.0", "v7"]
+    );
+    assert!(serde_json::from_str::<Version>("\"7 0\"").is_err());
+}
+
+/// Finish the items with these numbers, the way the last step of a build does.
+fn finish(test: &Test, numbers: &[&str]) {
+    test.here(|here| {
+        for number in numbers {
+            let finished = here.change_item(number, |item| {
+                item.finish();
+                Ok(())
+            });
+            finished.unwrap();
+        }
+    });
+}
+
+/// Put a version on what's finished on a branch, save it, and give back the release.
+fn release(test: &Test, version: &str, branch: &str) -> Release {
+    test.here(|here| {
+        let mut project = here.look().unwrap();
+        let version = Version::new(version).unwrap();
+        let release = project.release(version, branch_name(branch));
+        let mut release = release.unwrap();
+        here.change(|_, db| release.save(db)).unwrap();
+        release
+    })
+}
+
+/// The titles of a release's items.
+fn shipped(release: &Release) -> Vec<String> {
+    let items = release.items.iter();
+    items.map(|(_, item)| item.title.to_string()).collect()
+}
+
+/// Change the database behind Cadence's back.
+fn behind(test: &Test, change: &str) {
+    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    database.execute(change, []).unwrap();
+}
+
+#[test]
+fn a_release_takes_what_is_finished_on_its_branch_and_never_twice() {
+    let test = Test::new();
+    ready(&test, &["One", "Two", "Three"]);
+    test.epic("Logins");
+    test.panel(
+        &backlog::COMMAND,
+        json!({"typed": "add --story --epic 2 Elsewhere"}),
+    );
+    behind(&test, "UPDATE epic SET branch = 'side' WHERE id = 2");
+    finish(&test, &["2", "1", "4"]);
+
+    let waiting = || {
+        test.here(|here| {
+            let project = here.look().unwrap();
+            let finished = project.finished_on(&branch_name("v7")).unwrap();
+            let titles = finished.iter().map(|(_, item)| item.title.to_string());
+            titles.collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(waiting(), ["One", "Two"]);
+    assert_eq!(shipped(&release(&test, "v7.0.0", "v7")), ["One", "Two"]);
+    assert!(waiting().is_empty());
+    // saving it didn't open them again
+    let states = test.rows("state_id, released_in", "backlog");
+    assert_eq!(states[0], json!([2, "v7.0.0"]));
+    assert_eq!(states[2], json!([1, null]));
+    assert_eq!(states[3], json!([2, null]));
+
+    finish(&test, &["3"]);
+    let again = release(&test, "v7.0.0", "v7");
+    assert_eq!(shipped(&again), ["One", "Two", "Three"]);
+    assert!(shipped(&release(&test, "v7.1.0", "v7")).is_empty());
+    let read = |version: &str| {
+        test.here(|here| {
+            let project = here.look().unwrap();
+            let release = project.release_in(&Version::new(version).unwrap());
+            release
+                .unwrap()
+                .map(|release| (release.branch.to_string(), shipped(&release)))
+        })
+    };
+    assert_eq!(
+        read("v7.0.0"),
+        Some((
+            "v7".into(),
+            vec!["One".into(), "Two".into(), "Three".into()]
+        ))
+    );
+    assert_eq!(read("v7.1.0"), None);
+}
+
+#[test]
+fn the_notes_list_the_items_under_their_epics() {
+    let test = Test::new();
+    ready(&test, &["Write CSV"]);
+    test.epic("Logins");
+    for typed in [
+        "add --story --epic 2 # Sign in",
+        "add --story --epic 1 Pick columns",
+    ] {
+        test.panel(&backlog::COMMAND, json!({"typed": typed}));
+    }
+    behind(&test, "UPDATE epic SET branch = 'v7'");
+    finish(&test, &["3", "2", "1"]);
+    let release = release(&test, "v7.0.0+hotfix", "v7");
+    assert_eq!(release.title(), "Release v7.0.0+hotfix");
+    assert_eq!(
+        release.notes(),
+        "Release v7.0.0+hotfix\n\nExports\n- Write CSV\n- Pick columns\n\nLogins\n- # Sign in"
+    );
+    assert_eq!(
+        release.request_branch(),
+        branch_name("cadence/publish-v7.0.0-hotfix")
     );
 }

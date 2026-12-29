@@ -157,9 +157,12 @@ pub trait Listed: Clone {
     /// The number of what it's in.
     type Parent: Copy + ToSql;
 
-    /// The query for the open ones, up to its WHERE, and the order they're in.
+    /// The query for them, up to its WHERE, and the order they're in.
     const SELECT: &'static str;
     const ORDER: &'static str;
+
+    /// What's true of the open ones, as that query says it.
+    const IS_OPEN: &'static str;
 
     /// What the query calls the number of what it's in, and its own.
     const PARENT: &'static str;
@@ -179,11 +182,13 @@ pub trait Listed: Clone {
     fn is_number(&self, number: &str) -> bool;
 }
 
-/// The open ones in something, read the first time somebody asks for them.
+/// The open ones in something, or the finished ones, read the first time somebody asks for them.
 #[derive(Clone, Debug)]
 pub struct List<T: Listed> {
     /// None when what they're in is new, so there's nothing to read.
     from: Option<(Database, T::Parent)>,
+    /// It holds the finished ones, in place of the open ones.
+    holds_finished: bool,
     rows: OnceCell<Vec<T>>,
     /// Cleared, and not saved since.
     is_cleared: bool,
@@ -193,6 +198,7 @@ impl<T: Listed> Default for List<T> {
     fn default() -> Self {
         Self {
             from: None,
+            holds_finished: false,
             rows: OnceCell::new(),
             is_cleared: false,
         }
@@ -214,12 +220,26 @@ impl<T: Listed> List<T> {
         }
     }
 
+    pub fn finished_of(db: &Database, parent: T::Parent) -> Self {
+        Self {
+            holds_finished: true,
+            ..Self::of(db, parent)
+        }
+    }
+
+    /// The condition for the ones this list holds.
+    fn condition(&self) -> String {
+        let (parent, is_open) = (T::PARENT, T::IS_OPEN);
+        let not = if self.holds_finished { "NOT " } else { "" };
+        format!("{parent} = ?1 AND {not}({is_open})")
+    }
+
     pub fn all(&self) -> Result<&[T], DatabaseError> {
         if let Some(rows) = self.rows.get() {
             return Ok(rows);
         }
         let rows = match &self.from {
-            Some((db, parent)) => T::read(db, &format!("{} = ?1", T::PARENT), [parent])?,
+            Some((db, parent)) => T::read(db, &self.condition(), [parent])?,
             None => Vec::new(),
         };
         Ok(self.rows.get_or_init(|| rows))
@@ -237,7 +257,7 @@ impl<T: Listed> List<T> {
             let Ok(number) = number.parse::<i64>() else {
                 return Ok(None);
             };
-            let condition = format!("{} = ?1 AND {} = ?2", T::PARENT, T::NUMBER);
+            let condition = format!("{} AND {} = ?2", self.condition(), T::NUMBER);
             return Ok(T::read(db, &condition, (parent, number))?.pop());
         }
         let mut rows = self.all()?.iter();
