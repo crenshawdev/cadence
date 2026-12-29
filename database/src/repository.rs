@@ -365,15 +365,20 @@ impl Repository {
             .map(drop)
     }
 
-    /// Merge `branch` into the one you're on. A merge git won't even start is an error.
+    /// Merge `branch` into the one you're on. One that git won't start, or a hook won't let through, is an
+    /// error and leaves nothing open.
     pub fn merge(&self, branch: &BranchName) -> Result<Merged, GitError> {
         // git puts what it's handed into the merge message, so no refs/heads/ here
         let from = branch.to_string();
         let args = ["merge", "--no-edit", "--no-overwrite-ignore", &from];
         match run(&mut git(&self.folder, &args)) {
             Ok(_) => Ok(Merged::Done),
-            Err(_) if self.has_open_merge()? => Ok(Merged::Clashed),
-            Err(error) => Err(error.without_hints()),
+            Err(_) if !self.clashing()?.is_empty() => Ok(Merged::Clashed),
+            Err(error) => {
+                // why it was refused matters more than an abort that fails, or has nothing to undo
+                let _ = self.abort_merge();
+                Err(error.without_hints())
+            }
         }
     }
 

@@ -2712,6 +2712,14 @@ fn coming_back_brings_in_the_epics_branch_and_leaves_a_clash_to_the_builder() {
     fs::remove_file(project.join("new.txt")).unwrap();
 
     commit(&project, "export.txt", "mine");
+    // a hook that says no isn't a clash, so nothing stays open for the builder
+    let hook = refusing_hook(&project, "pre-merge-commit");
+    let why = branch.bring_in().unwrap_err().to_json();
+    let detail = why["detail"].as_str().unwrap();
+    assert!(detail.contains("not today"), "{detail}");
+    assert!(!branch.standing().unwrap().has_clash);
+    fs::remove_file(hook).unwrap();
+
     commit_on(&project, "v7", "export.txt", "theirs");
     branch.bring_in().unwrap();
     let standing = branch.standing().unwrap();
