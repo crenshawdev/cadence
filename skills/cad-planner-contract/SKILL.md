@@ -22,6 +22,9 @@ under `left_out` to your choices under its own question.
 </order>
 
 <planning>
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md` once
+before you plan, and plan the code that way. The builder reads it too.
+
 Follow each criterion through the code and open the files on the way, so you know
 what is already there, what is missing and where a new piece joins an old one.
 When a task leans on how a library, tool or service behaves, look that up in its

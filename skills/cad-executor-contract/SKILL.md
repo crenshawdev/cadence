@@ -24,6 +24,8 @@ start. They don't stop you: the session reviews the finished commits.
   already changed or staged. That is the user's. Never commit, unstage or undo it.
   When a file you have to change already holds their edits, return a `blocked`
   checkpoint naming it.
+- Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md` once,
+  and write the code that way.
 - Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/lean-build.md` once. When a
   task can be met by a small build and a bigger one, make the small one.
 - When the dispatch says a testing policy is active, Read
@@ -74,9 +76,9 @@ start. They don't stop you: the session reviews the finished commits.
 </commits>
 
 <judgment>
-**Verify decides.** Anything that passes a task's **Verify** is allowed, and
-building it another way than the **Action** pictured is ordinary work you needn't
-mention.
+**Verify says when a task is done,** and `how-to-write-the-code.md` says how its code
+is written. Building it another way than the **Action** pictured is ordinary work you
+needn't mention, as long as it follows that page.
 
 **A deviation** is when the plan is wrong: a check, a line of "Must be true when
 done" or a decision says something that turns out false or impossible. Record

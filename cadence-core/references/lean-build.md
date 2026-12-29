@@ -1,7 +1,7 @@
 # Building small
 
-The executor reads this once, before its first task. A task's **Verify** decides
-what is allowed; this decides which of two allowed builds to make.
+The executor reads this once, before its first task. `how-to-write-the-code.md` says
+how the code is written; this decides which of two builds that follow it to make.
 
 When a small build and a bigger one both pass **Verify**, make the small one and
 note the other. Everything extra has to be read, maintained and reviewed from then

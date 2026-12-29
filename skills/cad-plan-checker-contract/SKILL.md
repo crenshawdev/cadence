@@ -16,6 +16,9 @@ Your dispatch names your rung, which sets how deeply you read and nothing else.
 Run the command you were given. It prints your order: the item with its
 acceptance criteria, its epic, and the plan. Open the code the plan relies on.
 
+Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md` once.
+The planner and the builder work by it.
+
 When the order holds `asked_for`, the plan was changed to fix those and to follow
 the user's rulings, and whether it does is part of your answer. What the order
 lists under `settled` the user has decided to leave as it is.
@@ -26,7 +29,9 @@ A plan holds when someone who has never seen this code can build from it, gets
 every criterion and gets nothing more. Something is wrong when the builder would
 build something else than that, or couldn't tell whether a task is done, and you
 can say how. A name for code that doesn't exist is wrong unless the plan marks it
-as new, because the builder reads it as an order. Preferences aren't.
+as new, because the builder reads it as an order. A task is wrong too when building
+it as written gives code that goes against that page, because the builder follows
+the plan. Name the line it goes against. Preferences aren't.
 
 A choice is anything the story and the code don't settle. One the plan makes or
 leaves open without listing it among its choices is left out.
