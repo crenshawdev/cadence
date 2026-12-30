@@ -3412,7 +3412,7 @@ fn a_design_that_cant_be_read_is_refused_with_the_systems_words() {
     for file in [missing.to_str().unwrap(), ""] {
         let words = fs::read_to_string(file).unwrap_err();
         assert_eq!(
-            answer("design", file),
+            answer("design", file).unwrap(),
             json!({
                 "ok": false,
                 "reason": "design",
@@ -3440,7 +3440,7 @@ fn a_window_that_cant_open_is_refused_with_eframes_words() {
 #[test]
 fn the_usage_answer_names_design_with_the_other_commands() {
     assert_eq!(
-        answer("cad-nothing", "")["detail"],
+        answer("cad-nothing", "").unwrap()["detail"],
         "the commands are cad-agile, cad-backlog, cad-next, cad-release, design"
     );
 }

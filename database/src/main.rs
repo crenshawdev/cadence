@@ -41,14 +41,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::design::Design;
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let command = args.next().unwrap_or_default();
-    let answer = answer(&command, &args.next().unwrap_or_default());
+    let Some(answer) = answer(&command, &args.next().unwrap_or_default()) else {
+        return ExitCode::SUCCESS;
+    };
     println!("{answer}");
     if answer["ok"] == true {
         ExitCode::SUCCESS
@@ -58,7 +60,8 @@ fn main() -> ExitCode {
 }
 
 /// One call of one command, such as cad-backlog panel, or design with its file.
-fn answer(command: &str, call: &str) -> Value {
+/// None means a design's window already said its piece.
+fn answer(command: &str, call: &str) -> Option<Value> {
     let command = match command {
         "cad-agile" => &agile::COMMAND,
         "cad-backlog" => &backlog::COMMAND,
@@ -66,10 +69,8 @@ fn answer(command: &str, call: &str) -> Value {
         "cad-release" => &releasing::COMMAND,
         // a design needs no home folder and no database, so it's answered right here
         "design" => {
-            return match Design::read(Path::new(call)).and_then(Design::show) {
-                Ok(()) => json!({"ok": true}),
-                Err(error) => round::Refusal::from(error).to_json(),
-            };
+            let shown = Design::read(Path::new(call)).and_then(Design::show);
+            return shown.err().map(|why| round::Refusal::from(why).to_json());
         }
         _ => {
             let known = [
@@ -79,12 +80,12 @@ fn answer(command: &str, call: &str) -> Value {
                 "cad-release",
                 "design",
             ];
-            return round::usage("commands", &known);
+            return Some(round::usage("commands", &known));
         }
     };
     let (Some(home), Ok(folder)) = (env::home_dir(), env::current_dir()) else {
         let detail = "can't find your home folder";
-        return round::Refusal::new("database", detail, round::FIX_IT).to_json();
+        return Some(round::Refusal::new("database", detail, round::FIX_IT).to_json());
     };
     let settings = env::var_os("CADENCE_GLOBAL_CONFIG")
         .filter(|file| !file.is_empty())
@@ -125,5 +126,5 @@ fn answer(command: &str, call: &str) -> Value {
             outside::Route::read(answer)
         },
     };
-    round::answer(&outside, command, call, io::stdin())
+    Some(round::answer(&outside, command, call, io::stdin()))
 }

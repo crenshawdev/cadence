@@ -15,6 +15,7 @@ use merman::{
     svg::SvgPipeline,
     theme::{Appearance, BuiltinPreset, ThemeSelection},
 };
+use serde_json::json;
 
 use crate::round::{self, FIX_IT, Refusal};
 
@@ -227,7 +228,7 @@ impl Design {
         heading.unwrap_or("Design")
     }
 
-    /// Opens the window, and comes back once it's closed.
+    /// Opens the window, prints that it's open, and only comes back once you've closed it.
     pub fn show(self) -> Result<(), DesignError> {
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default().with_inner_size([1180.0, 900.0]),
@@ -238,6 +239,8 @@ impl Design {
             &title,
             options,
             Box::new(move |made| {
+                // eframe only gets here once it has something to draw on, so now it's true
+                println!("{}", json!({"ok": true}));
                 egui_extras::install_image_loaders(&made.egui_ctx);
                 made.egui_ctx.set_theme(egui::Theme::Dark);
                 Ok(Box::new(self))
