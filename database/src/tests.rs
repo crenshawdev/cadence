@@ -40,7 +40,7 @@ use crate::{
     project::{MoveError, Place, Places, Project},
     release::Release,
     releasing::{self, Ending, Stop},
-    repository::{self, GitError, Pushed, Repository, Who, WhoPart},
+    repository::{self, GitError, Lines, Pushed, Repository, Who, WhoPart},
     round::{self, Here, Lookups},
     settings::{CodeHost, OutsideReviewer, Reviewer, Settings},
     task::Task,
@@ -5445,4 +5445,84 @@ fn the_notes_list_the_items_under_their_epics() {
         release.request_branch(),
         branch_name("cadence/publish-v7.0.0-hotfix")
     );
+}
+
+#[test]
+fn a_branch_says_which_lines_it_changed_and_a_renamed_file_has_none() {
+    let test = Test::new();
+    let project = test.project();
+    on_main(&project);
+    let docs = inside(&project, "docs");
+    for (file, text) in [
+        (".gitattributes", "app.js -diff\n"),
+        ("app.js", "one();\ntwo();\n"),
+        ("dé jà.txt", "x\ny\n"),
+        ("grows.txt", "1\n2\n"),
+        ("old.txt", "same\nas\nbefore\n"),
+        ("shrinks.txt", "1\n2\n3\n4\n5\n6\n"),
+    ] {
+        commit(&project, file, text);
+    }
+    // a setting of yours that would pass a copied file off as one without changes
+    git(&project, &["config", "diff.renames", "copies"]);
+    git(&project, &["switch", "-q", "-c", "cadence/1"]);
+    git(&project, &["mv", "old.txt", "renamed.txt"]);
+    commit(&project, "app.js", "uno();\ntwo();\n");
+    commit(&project, "copy.txt", "1\n2\n");
+    commit(&project, "dé jà.txt", "x\nz\n");
+    commit(&project, "grows.txt", "1\n2\n3\n4\n");
+    commit(&project, "shrinks.txt", "1\n2\n5\n6\n");
+    git(&docs, &["switch", "-q", "-c", "cadence/1"]);
+    commit(&docs, "start.txt", "two");
+
+    let lines = |file: &str, first, last| Lines {
+        file: file.to_owned(),
+        first,
+        last,
+    };
+    let own = Repository::at(&project).unwrap().unwrap();
+    let changed = own.changed_lines(&branch_name("main"), &branch_name("cadence/1"));
+    let gone = lines("shrinks.txt", 3, 2);
+    assert_eq!(
+        changed.unwrap(),
+        [
+            lines("app.js", 1, 1),
+            lines("copy.txt", 1, 2),
+            lines("dé jà.txt", 2, 2),
+            lines("grows.txt", 3, 4),
+            gone.clone(),
+        ]
+    );
+    let docs = Repository::placed(&project, "docs");
+    let changed = docs.changed_lines(&branch_name("side"), &branch_name("cadence/1"));
+    assert_eq!(changed.unwrap(), [lines("docs/start.txt", 1, 1)]);
+
+    assert!(gone.meets(&lines("shrinks.txt", 1, 4)));
+    assert!(!gone.meets(&lines("shrinks.txt", 1, 2)));
+    assert!(!gone.meets(&lines("shrinks.txt", 3, 4)));
+}
+
+#[test]
+fn the_files_git_has_leave_out_links_and_what_cant_be_opened() {
+    let test = Test::new();
+    let project = test.project();
+    on_main(&project);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("notes.txt", project.join("link.txt")).unwrap();
+    // macOS refuses a name like this one
+    #[cfg(target_os = "linux")]
+    {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        fs::write(project.join(OsStr::from_bytes(b"odd\xff.txt")), "one").unwrap();
+    }
+    fs::write(project.join("sparse.txt"), "one").unwrap();
+    git(&project, &["add", "."]);
+    git(&project, &["commit", "-q", "-m", "more"]);
+    // the way a sparse checkout marks what it keeps off the disk
+    git(&project, &["update-index", "--skip-worktree", "sparse.txt"]);
+    fs::remove_file(project.join("sparse.txt")).unwrap();
+    fs::write(project.join("new.txt"), "one").unwrap();
+
+    let repository = Repository::at(&project).unwrap().unwrap();
+    assert_eq!(repository.tracked().unwrap(), ["notes.txt"]);
 }

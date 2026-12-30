@@ -131,6 +131,65 @@ pub fn if_inside(said: Result<String, GitError>) -> Result<Option<String>, GitEr
     }
 }
 
+/// A stretch of one file.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Lines {
+    /// Named from the project's folder.
+    pub file: String,
+    /// One more than `last` where lines were only taken out, between the two.
+    pub first: u32,
+    pub last: u32,
+}
+
+impl Lines {
+    pub fn meets(&self, other: &Lines) -> bool {
+        self.file == other.file && self.first <= other.last && other.first <= self.last
+    }
+
+    /// What a line such as `@@ -4,2 +3,0 @@` says the file has now. None when it can't be read.
+    fn of_hunk(file: &str, hunk: &str) -> Option<Self> {
+        let now = hunk.strip_prefix("@@ -")?.split_once(" +")?.1;
+        let now = now.split_once(" @@")?.0;
+        let (start, count) = now.split_once(',').unwrap_or((now, "1"));
+        let (start, count): (u32, u32) = (start.parse().ok()?, count.parse().ok()?);
+        let (first, last) = match count {
+            // with nothing left, git names the line before the gap
+            0 => (start.checked_add(1)?, start),
+            _ => (start, start.checked_add(count - 1)?),
+        };
+        Some(Self {
+            file: file.to_owned(),
+            first,
+            last,
+        })
+    }
+}
+
+/// The stretches in a patch with no context lines. `files` are the ones it's about, in its order.
+fn stretches(files: &[String], patch: &str) -> Result<Vec<Lines>, GitError> {
+    let unreadable = |words: String| GitError { code: None, words };
+    // what comes from the files starts with +, - or \, so a line that starts any other way is git's own
+    let patch = format!("\n{patch}");
+    let parts = patch.split("\ndiff --git ").skip(1);
+    // a link that turned into a file comes as gone and then there
+    let parts = parts.filter(|part| !part.contains("\ndeleted file mode"));
+    let parts: Vec<&str> = parts.collect();
+    if parts.len() != files.len() {
+        let (listed, shown) = (files.len(), parts.len());
+        let words = format!("git lists {listed} changed files and shows {shown}");
+        return Err(unreadable(words));
+    }
+    let mut stretches = Vec::new();
+    for (file, part) in files.iter().zip(parts) {
+        for hunk in part.lines().filter(|line| line.starts_with("@@ ")) {
+            let stretch = Lines::of_hunk(file, hunk);
+            let words = || format!("can't read git's line for {file}: {hunk}");
+            stretches.push(stretch.ok_or_else(|| unreadable(words()))?);
+        }
+    }
+    Ok(stretches)
+}
+
 /// A local branch by its whole ref, so a tag called main can't get in the way.
 pub fn whole_ref(branch: &BranchName) -> String {
     format!("refs/heads/{branch}")
@@ -296,20 +355,67 @@ impl Repository {
         self.files(&["ls-files", "--others", "--exclude-standard", "-z"])
     }
 
+    /// The files git has, named from the project's folder. Left out are symbolic links, submodules, what a
+    /// sparse checkout keeps off the disk and names that aren't UTF-8.
+    pub fn tracked(&self) -> Result<Vec<String>, GitError> {
+        let args = ["ls-files", "-t", "--stage", "-z"];
+        let output = run(&mut git(&self.folder, &args))?;
+        let entries = output.stdout.split(|&byte| byte == 0);
+        let tracked = entries.filter_map(|entry| {
+            // git's bytes, since a stand-in in a name would make it a file that isn't there
+            let (about, name) = str::from_utf8(entry).ok()?.split_once('\t')?;
+            let mut about = about.split(' ');
+            let (tag, mode) = (about.next()?, about.next()?);
+            // S is kept off the disk, and only a plain file's mode starts with 100
+            (tag != "S" && mode.starts_with("100")).then(|| self.named(name))
+        });
+        Ok(tracked.collect())
+    }
+
     /// What one git command lists with -z, named from the project's folder.
     fn files(&self, args: &[&str]) -> Result<Vec<String>, GitError> {
         let listed = self.said(args)?;
         let files = listed.split('\0').filter(|file| !file.is_empty());
-        let named = files.map(|file| match &self.place {
+        Ok(files.map(|file| self.named(file)).collect())
+    }
+
+    /// A file of this repository's, named from the project's folder.
+    fn named(&self, file: &str) -> String {
+        match &self.place {
             Some(place) => format!("{place}/{file}"),
             None => file.to_owned(),
-        });
-        Ok(named.collect())
+        }
     }
 
     /// What `branch` changed since it left `back`.
     pub fn diff(&self, back: &BranchName, branch: &BranchName) -> Result<String, GitError> {
         self.said(&["diff", &format!("{back}...{branch}")])
+    }
+
+    /// The lines that diff adds or changes. A file that was only renamed has none.
+    pub fn changed_lines(
+        &self,
+        back: &BranchName,
+        branch: &BranchName,
+    ) -> Result<Vec<Lines>, GitError> {
+        let range = format!("{back}...{branch}");
+        // --find-renames also overrules a diff.renames that asks for copies, and a copy has no lines
+        let diff = ["diff", "--diff-filter=d", "--find-renames", "--relative"];
+        let names = [&diff[..], &["--name-only", "-z", &range]].concat();
+        let files = self.files(&names)?;
+        // nothing in your git settings or .gitattributes changes what these give
+        let plain = [
+            "--unified=0",
+            "--inter-hunk-context=0",
+            "--submodule=short",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--text",
+            &range,
+        ];
+        let patch = self.said(&[&diff[..], &plain].concat())?;
+        stretches(&files, &patch)
     }
 
     /// Gives back what git said about it.
