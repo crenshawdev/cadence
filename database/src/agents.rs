@@ -767,36 +767,16 @@ struct SentPlan {
 #[serde(default, deny_unknown_fields)]
 struct SentDesign {
     text: String,
-    questions: Vec<SentDesignQuestion>,
+    questions: Vec<SentChoice>,
     wrong: String,
-}
-
-/// A choice about a design, which has the sentence with its pick in place of a task.
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct SentDesignQuestion {
-    question: String,
-    pick: Option<String>,
-    others: Vec<String>,
-    why: String,
-    downside: String,
-    sentence: Option<String>,
 }
 
 impl SentDesign {
     fn read(self) -> Result<NewDesign, BadResult> {
-        let questions = self.questions.into_iter().map(|one| {
-            let choice = SentChoice {
-                question: one.question,
-                pick: one.pick,
-                others: one.others,
-                why: one.why,
-                downside: one.downside,
-                ..SentChoice::default()
-            };
+        let questions = self.questions.into_iter().map(|mut one| {
             Ok(DesignQuestion {
-                choice: choice.choice()?,
-                sentence: one.sentence,
+                sentence: one.sentence.take(),
+                choice: one.choice()?,
             })
         });
         let questions = questions.collect::<Result<_, BadResult>>()?;
@@ -846,7 +826,7 @@ fn read_plan(sent: SentPlan, as_one: bool) -> Result<HandedIn, BadResult> {
     Ok(HandedIn::Plan(plan))
 }
 
-/// A choice as the agents write and read it, with the number of its task.
+/// A choice as the agents write and read it. A plan's has a task, and a design's has a sentence instead.
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct SentChoice {
@@ -858,6 +838,9 @@ struct SentChoice {
     task: usize,
     /// They see yours, and one that comes back with it doesn't count.
     ruling: Option<String>,
+    /// The sentence of the design's text that has the pick in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sentence: Option<String>,
 }
 
 impl SentChoice {
