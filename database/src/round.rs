@@ -14,9 +14,11 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     database::{Database, DatabaseError, Save, SaveError, Transaction},
+    design::DesignError,
     epic::Epic,
     github::Gh,
     item::{Item, Stage},
+    item_design::ItemDesign,
     look::{Review, Role, Unavailable},
     outside::{NoRoute, Route, Session, ToReview},
     progress::Follow,
@@ -144,10 +146,15 @@ pub struct Outside<'a> {
     pub wait: &'a dyn Fn() -> bool,
     /// What gh says.
     pub gh: &'a Gh,
+    /// Open a design's file in a window.
+    pub window: &'a Window,
 }
 
 /// A script's run: the folder, its name, its arguments and its input.
 pub type Script = dyn Fn(&Path, &str, &[&str], Option<&str>) -> Value;
+
+/// Comes back as soon as the window is open.
+pub type Window = dyn Fn(&Path) -> Result<(), DesignError>;
 
 /// The database, as this project sees it.
 pub struct Here<'a> {
@@ -231,6 +238,32 @@ impl<'a> Here<'a> {
         fs::write(file, json!({"next": next}).to_string())
             .map_err(|error| Refusal::new("database", error.to_string(), FIX_IT))?;
         Ok(true)
+    }
+
+    /// Where the window reads an item's design from. The database has the design, so it's only a copy.
+    pub fn design_file(&self, number: &str) -> PathBuf {
+        let designs = self.outside.cadence.join("designs");
+        designs.join(format!("item-{number}.md"))
+    }
+
+    pub fn write_design(&self, number: &str, design: &ItemDesign) -> Result<PathBuf, DesignError> {
+        let file = self.design_file(number);
+        let written = fs::create_dir_all(file.parent().expect("it's in designs/"))
+            .and_then(|()| fs::write(&file, &design.text));
+        match written {
+            Ok(()) => Ok(file),
+            Err(error) => Err(DesignError::NotWritten { file, error }),
+        }
+    }
+
+    pub fn show_design(&self, number: &str, design: &ItemDesign) -> Result<(), DesignError> {
+        let file = self.write_design(number, design)?;
+        (self.outside.window)(&file)
+    }
+
+    pub fn forget_design(&self, number: &str) {
+        // the item is finished by now, so a file that stays behind changes nothing
+        let _ = fs::remove_file(self.design_file(number));
     }
 }
 
@@ -688,10 +721,11 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
         Ok(round) => shaped(call, round, unsaved),
         Err(mut refusal) => {
             // a line nobody can read has nothing to save, and neither does a bare pick. A branch that
-            // uncommitted changes stopped may come after things were saved.
-            let takes_an_ending = !refusal.is_complete
-                && !["unreadable", "uncommitted"].contains(&refusal.reason)
-                && !is_only_a_pick;
+            // uncommitted changes stopped may come after things were saved, and a design that couldn't
+            // be shown is saved already.
+            let saved_or_not = ["unreadable", "uncommitted", "design", "window"];
+            let takes_an_ending =
+                !refusal.is_complete && !saved_or_not.contains(&refusal.reason) && !is_only_a_pick;
             if takes_an_ending {
                 // the ending carries the hint's sentence on, so its full stop goes
                 refusal.hint = format!("{}; {unsaved}", refusal.hint.trim_end_matches('.'));

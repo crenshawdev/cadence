@@ -11,6 +11,7 @@ pub struct Settings {
     pub reviewers: Option<Vec<OutsideReviewer>>,
     pub host: Option<CodeHost>,
     pub writes_tests: Option<bool>,
+    pub shows_designs: Option<bool>,
 }
 
 impl Settings {
@@ -20,7 +21,13 @@ impl Settings {
             reviewers: self.reviewers.or(was.reviewers),
             host: self.host.or(was.host),
             writes_tests: self.writes_tests.or(was.writes_tests),
+            shows_designs: self.shows_designs.or(was.shows_designs),
         }
+    }
+
+    /// You see designs unless you've said no.
+    pub fn shows_designs(&self) -> bool {
+        self.shows_designs != Some(false)
     }
 }
 

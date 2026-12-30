@@ -10,6 +10,7 @@ mod epic;
 mod github;
 mod initiative;
 mod item;
+mod item_design;
 mod list;
 mod look;
 mod next;
@@ -94,6 +95,7 @@ fn answer(command: &str, call: &str) -> Option<Value> {
     let outside = round::Outside {
         folder: &folder,
         gh: &github::gh,
+        window: &design::open,
         // five seconds between looks, until the call has run as long as an outside review gets
         wait: &move || {
             let is_on = began.elapsed() < setup::REVIEW;

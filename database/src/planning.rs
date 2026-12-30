@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     building::{Building, Fix, Instead, Job, Stuck},
+    item_design::ItemDesign,
     look::{LeftOut, Look, LookStep, Problem, Role, Work},
     plan::{Choice, Plan},
     settings::Settings,
@@ -22,6 +23,24 @@ pub struct Unsettled {
     pub planning: Option<Planning>,
     /// None until the item has its branch.
     pub building: Option<Building>,
+    /// Read it through `design`, so it doesn't count while designs are turned off.
+    pub design: Option<ItemDesign>,
+}
+
+impl Unsettled {
+    pub fn design(&self, settings: &Settings) -> Option<&ItemDesign> {
+        self.design.as_ref().filter(|_| settings.shows_designs())
+    }
+
+    /// What has to happen next while it has no tasks. A design that waits for you comes first.
+    pub fn next(&self, settings: &Settings) -> Step {
+        let design = self.design(settings);
+        if design.is_some_and(|design| design.waiting().is_some()) {
+            return Step::AskDesign;
+        }
+        let planning = self.planning.clone().unwrap_or_default();
+        planning.next(settings)
+    }
 }
 
 /// Whose turn it is.
@@ -62,6 +81,8 @@ pub enum Step {
     /// The story is too big for one plan, and why.
     Split(String),
     Ask(Vec<Open>),
+    /// Show you the design and ask whether it's how you'd do it.
+    AskDesign,
     SaveTasks,
     Build(Job),
     /// Nothing's left to do but merge it.

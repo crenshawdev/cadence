@@ -11,6 +11,7 @@ use crate::{
         Database, DatabaseError, EpicId, ItemId, Json, List, Listed, Row, Save, SaveError,
         Transaction, is_number_of, is_open, number_of,
     },
+    item_design::ItemDesign,
     look::{CriterionCheck, Look, Role},
     planning::{Open, Planning, Step, Unsettled},
     settings::{Settings, named},
@@ -216,6 +217,17 @@ impl Item {
     /// Its planning as it stands, or a new one.
     pub fn planning(&self) -> Planning {
         self.saved_or_new(|unsettled| &unsettled.planning)
+    }
+
+    /// Its design, unless it has none or designs are turned off.
+    pub fn design(&self, settings: &Settings) -> Option<&ItemDesign> {
+        self.unsettled.as_ref()?.design(settings)
+    }
+
+    /// What happens next while it has no tasks.
+    pub fn next_to_plan(&self, settings: &Settings) -> Step {
+        let unsettled = self.unsettled.clone().unwrap_or_default();
+        unsettled.next(settings)
     }
 
     /// Its building, once it has a branch of its own.
@@ -616,8 +628,17 @@ impl Editable for Item {
             return OLD_TEXT_IS_GONE.to_owned();
         }
         let number = number_of(self.id);
+        let has_design = self
+            .unsettled
+            .as_ref()
+            .is_some_and(|one| one.design.is_some());
+        let gone = if has_design {
+            "its design, its tasks"
+        } else {
+            "its tasks"
+        };
         format!(
-            "The old text is gone, and so are its tasks and the rulings you've given on its plan. The next /cad-next {number} plans it again from the code on its branch."
+            "The old text is gone, and so are {gone} and the rulings you've given on its plan. The next /cad-next {number} plans it again from the code on its branch."
         )
     }
 }

@@ -1,7 +1,7 @@
 //! Running another program.
 
 use std::{
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     process::{Command, Output, Stdio},
     sync::mpsc,
     thread::{self, JoinHandle},
@@ -61,6 +61,36 @@ pub fn within(
         stdout: printed?,
         stderr: complaints?,
     }))
+}
+
+/// Start a program, give back the first line it prints and leave it running. None means that nothing
+/// came in time and it was stopped, and an empty line that it ended without printing one.
+pub fn first_line(command: &mut Command, limit: Duration) -> io::Result<Option<String>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // its own group, so whatever stops us leaves it alone
+        command.process_group(0);
+    }
+    // only its output is a pipe. One that kept ours would keep Claude waiting until it's gone.
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let pipe = child.stdout.take().expect("stdout is piped");
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        let read = BufReader::new(pipe).read_line(&mut line);
+        let _ = send.send(read.map(|_| line));
+    });
+    let Ok(line) = receive.recv_timeout(limit) else {
+        child.kill()?;
+        child.wait()?;
+        return Ok(None);
+    };
+    Ok(Some(line?.trim_end().to_owned()))
 }
 
 /// Each pipe has its own thread, so a program that fills one while the other is read can't hang us both.

@@ -1,9 +1,11 @@
 //! A design in a window of its own: what's read from its file, and how each part draws itself.
 
 use std::{
-    fmt, fs, io,
+    env, fmt, fs, io, iter,
     path::{Path, PathBuf},
+    process::Command,
     sync::Arc,
+    time::Duration,
 };
 
 use eframe::egui::{
@@ -15,9 +17,13 @@ use merman::{
     svg::SvgPipeline,
     theme::{Appearance, BuiltinPreset, ThemeSelection},
 };
+use serde::Deserialize;
 use serde_json::json;
 
-use crate::round::{self, FIX_IT, Refusal};
+use crate::{
+    program::first_line,
+    round::{self, FIX_IT, Refusal},
+};
 
 const PAPER: Color32 = Color32::from_rgb(0x16, 0x18, 0x1d);
 pub const INK: Color32 = Color32::from_rgb(0xd8, 0xdc, 0xe4);
@@ -27,8 +33,17 @@ pub const CODE: Color32 = Color32::from_rgb(0x8b, 0xd5, 0xca);
 /// Why there was no window to look at.
 #[derive(Debug)]
 pub enum DesignError {
-    Unreadable { file: PathBuf, error: io::Error },
+    Unreadable {
+        file: PathBuf,
+        error: io::Error,
+    },
     NoWindow(eframe::Error),
+    NotWritten {
+        file: PathBuf,
+        error: io::Error,
+    },
+    /// The window we started didn't open, and this is what's known about why.
+    NotOpened(String),
 }
 
 impl fmt::Display for DesignError {
@@ -38,6 +53,10 @@ impl fmt::Display for DesignError {
                 write!(f, "can't read {}: {error}", file.display())
             }
             Self::NoWindow(error) => error.fmt(f),
+            Self::NotWritten { file, error } => {
+                write!(f, "can't write {}: {error}", file.display())
+            }
+            Self::NotOpened(why) => why.fmt(f),
         }
     }
 }
@@ -45,11 +64,58 @@ impl fmt::Display for DesignError {
 impl From<DesignError> for Refusal {
     fn from(error: DesignError) -> Self {
         let reason = match error {
-            DesignError::Unreadable { .. } => "design",
-            DesignError::NoWindow(_) => "window",
+            DesignError::Unreadable { .. } | DesignError::NotWritten { .. } => "design",
+            DesignError::NoWindow(_) | DesignError::NotOpened(_) => "window",
         };
         Self::new(reason, error.to_string(), FIX_IT)
     }
+}
+
+/// What the window's program says once it's open, or in place of opening.
+#[derive(Deserialize)]
+struct Said {
+    ok: bool,
+    detail: Option<String>,
+}
+
+/// Longer than this and the window isn't coming.
+const OPENING: Duration = Duration::from_secs(30);
+
+/// Have this same program open the file in a window, which stays up by itself from there.
+pub fn open(file: &Path) -> Result<(), DesignError> {
+    let not_started = |error: io::Error| DesignError::NotOpened(error.to_string());
+    let mut command = Command::new(env::current_exe().map_err(not_started)?);
+    command.arg("design").arg(file);
+    let Some(line) = first_line(&mut command, OPENING).map_err(not_started)? else {
+        let why = "the window didn't open within 30 seconds";
+        return Err(DesignError::NotOpened(why.to_owned()));
+    };
+    let said = serde_json::from_str::<Said>(&line).ok();
+    if said.as_ref().is_some_and(|said| said.ok) {
+        return Ok(());
+    }
+    let why = said.and_then(|said| said.detail);
+    let why = why.unwrap_or_else(|| "the window closed without saying why".to_owned());
+    Err(DesignError::NotOpened(why))
+}
+
+/// A stretch of a design's text.
+enum Part<'a> {
+    Line(&'a str),
+    /// What's inside a Mermaid block.
+    Mermaid(String),
+}
+
+fn parts(text: &str) -> impl Iterator<Item = Part<'_>> {
+    let mut lines = text.lines();
+    iter::from_fn(move || {
+        let line = lines.next()?;
+        if !line.starts_with("```mermaid") {
+            return Some(Part::Line(line));
+        }
+        let inside = lines.by_ref().take_while(|one| !one.starts_with("```"));
+        Some(Part::Mermaid(inside.collect::<Vec<_>>().join("\n")))
+    })
 }
 
 /// One Mermaid block, drawn or not.
@@ -206,17 +272,26 @@ impl Design {
             error,
         })?;
         let mut blocks = Vec::new();
-        let mut lines = text.lines();
-        while let Some(line) = lines.next() {
-            if line.starts_with("```mermaid") {
-                let inside = lines.by_ref().take_while(|one| !one.starts_with("```"));
-                let source = inside.collect::<Vec<_>>().join("\n");
-                blocks.push(Block::Diagram(Diagram::draw(blocks.len(), &source)));
-            } else {
-                blocks.extend(Block::read(line));
+        for part in parts(&text) {
+            match part {
+                Part::Line(line) => blocks.extend(Block::read(line)),
+                Part::Mermaid(source) => {
+                    blocks.push(Block::Diagram(Diagram::draw(blocks.len(), &source)));
+                }
             }
         }
         Ok(Self { blocks })
+    }
+
+    /// The text for where no diagram can be drawn, with a line that says where to see it.
+    pub fn without_diagrams(text: &str, file: &Path) -> String {
+        let file = file.display();
+        let instead = format!("The diagram isn't shown here. It's in {file} on your computer.");
+        let lines = parts(text).map(|part| match part {
+            Part::Line(line) => line,
+            Part::Mermaid(_) => &instead,
+        });
+        lines.collect::<Vec<_>>().join("\n")
     }
 
     /// The first heading there is, of any level.

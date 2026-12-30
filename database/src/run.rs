@@ -6,16 +6,21 @@ use crate::{
     agents,
     branch::{self, EpicSettled, ItemBranch},
     building::{Answered, Building, Instead, Job, Reply},
+    design::Design,
+    edit::{Verdict, verdict},
     epic::Epic,
     item::Item,
+    item_design::DesignState,
     look::{Look, Problem, Role},
-    planning::{Open, Planning, Ruled, Step},
+    planning::{Open, Ruled, Step},
     project::Project,
     repository::GitError,
     round::{
         Answers, Asked, Here, Outcome, Question, Round, check_nobody_works, choices, hash_of,
         open_item,
     },
+    settings::Settings,
+    text::{Editable, paragraphs},
 };
 
 /// Whether a pick may start anything. `is_planned` says that it goes to the planner, and not to be refined.
@@ -79,10 +84,11 @@ impl Run<'_> {
                 Step::Split(why) => return Ok(Some(why)),
                 Step::Ask(open) if item.has_tasks => self.ask_about_build(&item, open, round)?,
                 Step::Ask(open) => self.ask_about_plan(open, round)?,
+                Step::AskDesign => self.ask_about_design(&item, round)?,
                 Step::CloseLook => self.close_look(&item, look, round)?,
                 Step::SaveTasks => self.save_tasks(round)?,
                 Step::Plan => {
-                    let line = self.plan_line(&item.planning());
+                    let line = self.plan_line(&item, &project.settings);
                     self.start(&project, reads, &[Role::Planner], line, round)?
                 }
                 Step::Look(roles) => {
@@ -127,7 +133,7 @@ impl Run<'_> {
     ) -> Outcome<Next> {
         let Some(building) = item.own_building() else {
             if !item.has_tasks {
-                return Ok(Next::Step(item.planning().next(&project.settings)));
+                return Ok(Next::Step(item.next_to_plan(&project.settings)));
             }
             if !branch::onto_epic(self.here, self.asked, epic, round)? {
                 return Ok(Next::Asking);
@@ -143,7 +149,7 @@ impl Run<'_> {
             self.what_to_build(project, item, building, &branch)
         } else {
             // nothing gets merged in under the planner's feet
-            Ok(Next::Step(item.planning().next(&project.settings)))
+            Ok(Next::Step(item.next_to_plan(&project.settings)))
         }
     }
 
@@ -205,6 +211,7 @@ impl Run<'_> {
             .here
             .change_item(self.number, |item| Ok(item.finish()))?;
         branch.delete();
+        self.here.forget_design(self.number);
         round.saved.extend(finished.lines());
         self.mark_next()
     }
@@ -285,10 +292,16 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn plan_line(&self, planning: &Planning) -> String {
-        let what = match planning.plan {
-            Some(_) => "Changing the plan of",
-            None => "Planning",
+    fn plan_line(&self, item: &Item, settings: &Settings) -> String {
+        let design = item.design(settings);
+        let is_different =
+            design.is_some_and(|design| matches!(design.state, DesignState::Different { .. }));
+        let what = if is_different {
+            "Changing the design of"
+        } else if item.planning().plan.is_some() {
+            "Changing the plan of"
+        } else {
+            "Planning"
         };
         format!("{what} item {}.", self.number)
     }
@@ -359,6 +372,65 @@ impl Run<'_> {
             let unsettled = item.unsettled.get_or_insert_default();
             let planning = unsettled.planning.get_or_insert_default();
             planning.rule(ruled, &mut unsettled.left_as_it_is);
+            Ok(())
+        })?;
+        Ok(true)
+    }
+
+    /// Show you the design that waits, ask what's open about it and whether it's how you'd do it.
+    /// False means the run ends here, on a question.
+    fn ask_about_design(&self, item: &Item, round: &mut Round) -> Outcome<bool> {
+        let number = self.number;
+        let design = item.unsettled.as_ref().and_then(|one| one.design.as_ref());
+        let design = design.expect("it's only asked about when there is one");
+        let (open, was_wrong) = design.waiting().expect("and only while it waits");
+
+        let choices_left = open.iter().map(|one| Open::Choice(one.choice.clone()));
+        let mut questions = questions(&choices_left.collect::<Vec<_>>());
+        // the program can't tell whether the sentence says what the pick does, but you can
+        for (question, one) in questions.iter_mut().zip(open) {
+            if let Some(sentence) = &one.sentence {
+                let reasons = question.reasons.take().unwrap_or_default();
+                let says = format!("The design says: {sentence}");
+                question.reasons = Some(paragraphs([reasons, says]));
+            }
+        }
+        questions.push(design_question(design.number, was_wrong));
+        // new text starts the versions at 1 again, so the item's own goes in too
+        let shown = json!([number, item.texts(), design.number, design.text, questions]);
+        let hash = hash_of(&shown);
+        let answered = self.asked.given_for(&hash);
+        let answered = answered.and_then(|given| given.get(DESIGN));
+
+        if !self.asked.waits && self.asked.hash != hash {
+            self.here.show_design(number, design)?;
+            let line = format!("The design of item {number} is open in its own window.");
+            round.saved.push(line);
+        } else if self.asked.waits && answered.is_none() {
+            let file = self.here.write_design(number, design)?;
+            round
+                .saved
+                .push(Design::without_diagrams(&design.text, &file));
+        }
+
+        // your words are only asked for after a no
+        if answered.is_some_and(|answer| matches!(verdict(answer), Verdict::No)) {
+            questions.push(different_question(design.number));
+        }
+        let Some(mut answers) = self.answers(hash, questions, "answer", round) else {
+            return Ok(false);
+        };
+        let rest = answers.split_off(open.len());
+        let words = match verdict(&rest[0]) {
+            Verdict::Yes => None,
+            Verdict::No => rest.get(1).cloned(),
+            Verdict::Words(words) => Some(words.to_owned()),
+        };
+        self.here.change_item(number, |item| {
+            let design = item.unsettled.as_mut().and_then(|one| one.design.as_mut());
+            if let Some(design) = design {
+                design.answer(answers, words);
+            }
             Ok(())
         })?;
         Ok(true)
@@ -559,6 +631,34 @@ fn offering(question: Question, problem: &Problem, instead: &Instead, why: &str)
         reasons: Some(why.into()),
         downside: Some(problem.downside.clone()),
         ..question
+    }
+}
+
+const DESIGN: &str = "Design";
+
+fn design_question(version: u32, was_wrong: Option<&str>) -> Question {
+    let why = match was_wrong {
+        Some(wrong) => {
+            format!("You had said yes to it, and then this turned out to be wrong: {wrong}")
+        }
+        None if version == 1 => "It's made from the story and the code.".to_owned(),
+        None => "It's changed to what you said.".to_owned(),
+    };
+    Question {
+        choices: choices(&["Yes", "No"]),
+        reasons: Some(why),
+        downside: Some("The tasks are written from it, and the builder keeps to it.".into()),
+        ..Question::new(DESIGN, "Is this how you'd do it?")
+    }
+}
+
+/// Numbered by the version, or your words about one would answer it for the next.
+fn different_question(version: u32) -> Question {
+    let ask = "What would you do differently?";
+    Question {
+        title: Some(ask.to_owned()),
+        required: true,
+        ..Question::new(format!("Different {version}"), ask)
     }
 }
 

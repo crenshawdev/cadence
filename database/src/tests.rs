@@ -25,6 +25,7 @@ use crate::{
     epic::{Epic, EpicKind},
     github::{Gh, GitHub, GitHubError, HostJob, JobState, MainRules, PullRequest, Workflow},
     item::{CantStart, Criterion, Item, ItemType, NotTaken, Stage},
+    item_design::{DesignAnswer, DesignQuestion, DesignState, ItemDesign},
     look::{
         CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
         Verdict,
@@ -63,6 +64,8 @@ struct Test {
     wait: Box<dyn Fn() -> bool>,
     /// What gh says.
     gh: Box<Gh>,
+    /// What opening a design's window comes to.
+    window: Box<round::Window>,
 }
 
 /// A settings file with nothing set, which is all most tests ask about.
@@ -94,6 +97,7 @@ impl Test {
             sessions: Vec::new(),
             wait: Box::new(|| false),
             gh: Box::new(|_, args| panic!("no gh call was expected: {args:?}")),
+            window: Box::new(|file| panic!("no window was expected: {}", file.display())),
         }
     }
 
@@ -133,6 +137,7 @@ impl Test {
             script: &self.script,
             wait: &self.wait,
             gh: &self.gh,
+            window: &self.window,
         };
         run(&outside)
     }
@@ -2558,6 +2563,13 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
         .unwrap();
     });
 
+    let agreed = ItemDesign {
+        state: DesignState::Agreed,
+        ..shown_design(1, Vec::new())
+    };
+    put_design(&test, agreed.clone());
+    let design_file = test.here(|here| here.write_design("1", &agreed).unwrap());
+
     let hook = refusing_hook(&project, "pre-merge-commit");
     let refused = go_on_with(&test, false);
     assert_eq!(refused["done"], true, "{refused}");
@@ -2571,9 +2583,11 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     assert_eq!(standing_of(&inner), ("cadence/1".into(), true));
     let saved = test.rows("state_id, unsettled IS NOT NULL", "backlog");
     assert_eq!(saved, [json!([1, 1])]);
+    assert!(design_file.exists());
     fs::remove_file(hook).unwrap();
 
     let end = go_on_with(&test, true);
+    assert!(!design_file.exists());
     let came_to = "Item 1 is finished and merged into v7.\n\
         Met: It works - It wrote the rows.\n\
         Left as it is: No header.\n\
@@ -3079,6 +3093,7 @@ fn new_text_starts_a_started_item_over_and_keeps_where_its_branch_goes() {
         left_as_it_is: vec!["No check.".into()],
         planning: None,
         building: Some(built),
+        design: Some(shown_design(1, Vec::new())),
     });
     let described = || Texts {
         description: Some("With a header".into()),
@@ -3148,6 +3163,221 @@ fn the_question_about_new_text_says_when_the_plan_goes_with_it() {
     let plan_too = "The old text is gone, and so are its tasks and the rulings you've given on its plan. The next /cad-next 1 plans it again from the code on its branch.";
     assert_eq!(costs(&item, &described), plan_too);
     assert_eq!(costs(&item, &criteria), plan_too);
+
+    item.unsettled.get_or_insert_default().design = Some(shown_design(1, Vec::new()));
+    let design_too = "The old text is gone, and so are its design, its tasks and the rulings you've given on its plan. The next /cad-next 1 plans it again from the code on its branch.";
+    assert_eq!(costs(&item, &described), design_too);
+}
+
+/// What the designs in these tests say.
+const DESIGNED: &str = "# Exports\n\nIt writes a header row.\n\n```mermaid\nclassDiagram\n  class Export\n```\n\nThat is all.";
+
+/// A design that waits for you, with these questions.
+fn shown_design(number: u32, questions: Vec<DesignQuestion>) -> ItemDesign {
+    ItemDesign {
+        number,
+        text: DESIGNED.into(),
+        state: DesignState::Waiting {
+            questions,
+            was_wrong: None,
+        },
+    }
+}
+
+fn about_the_header() -> DesignQuestion {
+    DesignQuestion {
+        choice: choice("A header row?", "Yes", "No"),
+        sentence: Some("It writes a header row.".into()),
+    }
+}
+
+/// Put a design on item 1, as the planner will.
+fn put_design(test: &Test, design: ItemDesign) {
+    test.here(|here| {
+        here.change_item("1", |item| {
+            item.unsettled.get_or_insert_default().design = Some(design);
+            Ok(())
+        })
+        .unwrap();
+    });
+}
+
+fn design_of(test: &Test) -> Option<ItemDesign> {
+    test.here(|here| here.look().unwrap().item("1").unwrap().unwrap())
+        .unsettled
+        .and_then(|unsettled| unsettled.design)
+}
+
+/// Note down what each window that gets opened has in its file.
+fn open_windows(test: &mut Test) -> Rc<RefCell<Vec<(PathBuf, String)>>> {
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let noted = opened.clone();
+    test.window = Box::new(move |file| {
+        let text = fs::read_to_string(file).unwrap();
+        noted.borrow_mut().push((file.to_owned(), text));
+        Ok(())
+    });
+    opened
+}
+
+#[test]
+fn a_yes_with_every_pick_agrees_a_design_and_anything_else_is_kept_for_the_planner() {
+    let answered = |question: DesignQuestion, answer: &str, words: Option<&str>| {
+        let mut design = shown_design(1, vec![question]);
+        design.answer(vec![answer.into()], words.map(str::to_owned));
+        design
+    };
+    let taken = answered(about_the_header(), "Yes", None);
+    assert_eq!(
+        (taken.state, taken.text.as_str()),
+        (DesignState::Agreed, DESIGNED)
+    );
+
+    let only_you = || DesignQuestion {
+        choice: Choice::new("Who gets the file?".into(), String::new(), None).unwrap(),
+        sentence: None,
+    };
+    for (question, answer, words) in [
+        (about_the_header(), "No", None),
+        (only_you(), "Finance", None),
+        (about_the_header(), "Yes", Some("Use tabs.")),
+    ] {
+        let asked = question.choice.question.clone();
+        let kept = DesignState::Different {
+            answers: vec![DesignAnswer {
+                question: asked,
+                answer: answer.into(),
+            }],
+            words: words.map(str::to_owned),
+        };
+        assert_eq!(answered(question, answer, words).state, kept);
+    }
+}
+
+#[test]
+fn a_waiting_design_opens_in_the_window_and_only_answers_to_this_version_count() {
+    let mut test = Test::new();
+    ready(&test, &["Write CSV"]);
+    let opened = open_windows(&mut test);
+    put_design(&test, shown_design(1, vec![about_the_header()]));
+    let pick = || test.panel(&next::COMMAND, json!({"typed": "1", "isFirst": true}));
+    let answer = |hash: &Value| {
+        let answers = json!({"Choice 1": "Yes", "Design": "Yes"});
+        let request = json!({"typed": "1", "hash": hash, "answers": answers});
+        test.panel(&next::COMMAND, request)
+    };
+
+    let first = pick();
+    assert_eq!(
+        first["saved"],
+        "The design of item 1 is open in its own window."
+    );
+    assert_eq!(asked(&first), ["Choice 1", "Design"]);
+    assert_eq!(
+        question(&first, "Choice 1")["reasons"],
+        "It's less code.\n\nThe design says: It writes a header row."
+    );
+    let whether = question(&first, "Design");
+    assert_eq!(whether["reasons"], "It's made from the story and the code.");
+    let file = test.cadence().join("designs/item-1.md");
+    assert_eq!(*opened.borrow(), [(file, DESIGNED.to_owned())]);
+    // you closed the panel, and pick it again
+    assert_eq!(asked(&pick()), ["Choice 1", "Design"]);
+    assert_eq!(opened.borrow().len(), 2);
+
+    // nothing but the number tells these two apart
+    put_design(&test, shown_design(2, vec![about_the_header()]));
+    let second = pick();
+    put_design(&test, shown_design(3, vec![about_the_header()]));
+    let stale = answer(&second["hash"]);
+    assert_eq!(asked(&stale), ["Choice 1", "Design"]);
+    assert_eq!(
+        question(&stale, "Design")["reasons"],
+        "It's changed to what you said."
+    );
+
+    let third = pick();
+    test.here(|here| {
+        here.change_item("1", |item| {
+            item.description = "With a header".into();
+            Ok(())
+        })
+        .unwrap();
+    });
+    assert_eq!(asked(&answer(&third["hash"])), ["Choice 1", "Design"]);
+    assert_eq!(design_of(&test).unwrap().number, 3);
+    assert!(design_of(&test).unwrap().waiting().is_some());
+
+    let count = opened.borrow().len();
+    let agreed = answer(&pick()["hash"]);
+    assert_eq!(agreed["saved"], "Planning item 1.");
+    assert_eq!(starts(&agreed), ["cadence:cad-planner"]);
+    assert_eq!(design_of(&test).unwrap().state, DesignState::Agreed);
+    // the pick opened one, and answering didn't open another
+    assert_eq!(opened.borrow().len(), count + 1);
+}
+
+#[test]
+fn a_window_that_cant_open_stops_the_run_and_the_design_is_shown_the_next_time() {
+    let mut test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    test.window = Box::new(|_| Err(DesignError::NotOpened("no screen".into())));
+    put_design(&test, shown_design(1, Vec::new()));
+    let request = json!({"typed": "1", "isFirst": true, "answers": {"Design": "Yes"}});
+    let refused = test.send(&project, &next::COMMAND, "panel", &request.to_string());
+    assert_eq!(
+        refused,
+        json!({"ok": false, "reason": "window", "detail": "no screen", "hint": round::FIX_IT})
+    );
+    assert_eq!(design_of(&test), Some(shown_design(1, Vec::new())));
+
+    let opened = open_windows(&mut test);
+    let request = json!({"typed": "1", "isFirst": true});
+    let shown = test.panel(&next::COMMAND, request);
+    assert_eq!(asked(&shown), ["Design"]);
+    assert_eq!(opened.borrow().len(), 1);
+}
+
+#[test]
+fn without_the_panel_the_designs_text_comes_with_the_question_and_no_window_opens() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    put_design(&test, shown_design(1, vec![about_the_header()]));
+    let file = test.cadence().join("designs/item-1.md");
+    let without = format!(
+        "# Exports\n\nIt writes a header row.\n\nThe diagram isn't shown here. It's in {} on your computer.\n\nThat is all.",
+        file.display()
+    );
+    let call = |call: &str, request: Value| {
+        let answer = test.send(&project, &next::COMMAND, call, &request.to_string());
+        assert_eq!(answer["ok"], true, "{answer}");
+        answer
+    };
+    let pick = || json!({"typed": "1", "isFirst": true});
+
+    let boxed = call("box", pick());
+    assert_eq!(boxed["saved"], without);
+    assert_eq!(fs::read_to_string(&file).unwrap(), DESIGNED);
+    fs::remove_file(&file).unwrap();
+    assert_eq!(call("print", pick())["saved"], without);
+    assert_eq!(fs::read_to_string(&file).unwrap(), DESIGNED);
+
+    let second = ItemDesign {
+        text: "It writes no header row.".into(),
+        ..shown_design(2, vec![about_the_header()])
+    };
+    put_design(&test, second.clone());
+    for said in ["Yes", "No"] {
+        let answers = json!({"Choice 1": "Yes", "Design": said});
+        let request = json!({"typed": "1", "hash": boxed["hash"], "answers": answers});
+        let again = call("box", request);
+        assert_eq!(again["saved"], "It writes no header row.");
+        let asked = again["calls"][0]["questions"].as_array().unwrap();
+        let asked: Vec<&Value> = asked.iter().map(|one| &one["header"]).collect();
+        assert_eq!(asked, ["Choice 1", "Design"]);
+        assert_eq!(again["text"], "", "{again}");
+    }
+    assert_eq!(design_of(&test), Some(second));
 }
 
 #[test]

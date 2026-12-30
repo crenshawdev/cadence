@@ -15,8 +15,8 @@ use crate::{
 };
 
 pub const COMMAND: Command = Command {
-    names: &[&BRANCH_NAMES, &["Start"]],
-    numbered: &["Draft", "Choice", "Left", "Criterion"],
+    names: &[&BRANCH_NAMES, &["Start", "Design"]],
+    numbered: &["Draft", "Choice", "Left", "Criterion", "Different"],
     takes_agents: true,
     takes_picks: true,
     unsaved: |_, _| "nothing was saved",
