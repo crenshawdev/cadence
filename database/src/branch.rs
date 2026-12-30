@@ -12,7 +12,7 @@ use crate::{
     building::{Building, Commits, Standing},
     database::{DatabaseError, Save, SaveError, number_of},
     epic::Epic,
-    item::{Item, Stage},
+    item::{GoesIn, Item, Stage},
     project::Project,
     project_code::{LookAlikes, ProjectCode, SearchError},
     release::Release,
@@ -256,11 +256,13 @@ pub fn why_not_branch(
 
 const NOT_SWITCHED: &str = "nothing was switched";
 
-/// Getting onto the branch of one epic.
+/// Getting onto the branch of one epic, or of the patch that one of its items goes in.
 struct EpicBranch<'a> {
     here: &'a Here<'a>,
     project: &'a Project,
     epic: &'a Epic,
+    /// None when the epic itself was picked.
+    item: Option<&'a Item>,
     repository: Repository,
     /// The one you're on. None when you're on none.
     current: Option<BranchName>,
@@ -274,6 +276,7 @@ impl<'a> EpicBranch<'a> {
         here: &'a Here,
         project: &'a Project,
         epic: &'a Epic,
+        item: Option<&'a Item>,
         own: Option<&'a BranchName>,
     ) -> Result<Option<Self>, GitError> {
         let Some(repository) = Repository::with_commit(&here.project_folder(project))? else {
@@ -283,15 +286,20 @@ impl<'a> EpicBranch<'a> {
             here,
             project,
             epic,
+            item,
             current: repository.current()?,
             repository,
             own,
         }))
     }
 
-    /// The epic's own branch, while it's still there.
-    fn find(&self) -> Result<Option<&BranchName>, GitError> {
-        match &self.epic.branch {
+    /// The branch the work goes on, while it's still there.
+    fn find(&self) -> Result<Option<&'a BranchName>, GitError> {
+        let branch = match self.item {
+            Some(item) => self.epic.branch_of(item),
+            None => self.epic.branch.as_ref(),
+        };
+        match branch {
             Some(branch) if self.repository.has(branch)? => Ok(Some(branch)),
             _ => Ok(None),
         }
@@ -323,6 +331,11 @@ impl<'a> EpicBranch<'a> {
             _ if self.own.is_some() && self.current.as_ref() == self.own => None,
             Some(_) => self.back_there()?,
             None => self.current.as_ref(),
+        };
+        // a patch branch is never an epic's
+        let offered = match offered {
+            Some(offered) if self.project.patch_called(offered)?.is_none() => Some(offered),
+            _ => None,
         };
         if let Some(offered) = offered.filter(|offered| !is_released(main, offered)) {
             let now = match item {
@@ -432,18 +445,10 @@ impl<'a> EpicBranch<'a> {
         main: Option<&BranchName>,
         back: Option<&BranchName>,
     ) -> Result<Option<String>, Blocked> {
-        if self.current.as_ref() == Some(branch) {
-            return Ok(None);
+        if self.repository.has(branch)? {
+            return self.switch_onto(branch);
         }
         check_clean(&[&self.repository])?;
-        if self.repository.has(branch)? {
-            let said = self.repository.switch_to(branch)?;
-            return Ok(Some(match self.current {
-                Some(_) => format!("Switched to {branch}"),
-                // leaving no branch, git warns about the commits that stay behind
-                None => format!("Switched to {branch}\n{said}"),
-            }));
-        }
         let (from, came_from) = self.start_of(main, back)?;
         self.repository.make(branch, from)?;
         Ok(Some(format!(
@@ -451,15 +456,38 @@ impl<'a> EpicBranch<'a> {
         )))
     }
 
-    /// Get onto the branch the epic has already.
+    /// Switch to a branch that's there, unless you're on it. Gives back what happened, if anything did.
+    fn switch_onto(&self, branch: &BranchName) -> Result<Option<String>, Blocked> {
+        if self.current.as_ref() == Some(branch) {
+            return Ok(None);
+        }
+        check_clean(&[&self.repository])?;
+        let said = self.repository.switch_to(branch)?;
+        Ok(Some(match self.current {
+            Some(_) => format!("Switched to {branch}"),
+            // leaving no branch, git warns about the commits that stay behind
+            None => format!("Switched to {branch}\n{said}"),
+        }))
+    }
+
+    /// Get onto the branch that's saved, which is never made here.
     fn go_back_to(&self, branch: &BranchName) -> Outcome<Option<String>> {
-        self.get_onto(branch, None, None).map_err(|why| match why {
-            Blocked::Git(error) => {
-                let name = self.epic_name();
-                git_refused(&format!("switch to {branch}, the branch for {name}"), error)
-            }
+        self.switch_onto(branch).map_err(|why| match why {
+            Blocked::Git(error) => self.not_switched_to(branch, error),
             why => why.refusal(self.project, NOT_SWITCHED),
         })
+    }
+
+    /// Git wouldn't switch to the branch the work goes on.
+    fn not_switched_to(&self, branch: &BranchName, error: GitError) -> Refusal {
+        if self.item.and_then(Item::patch).is_some() {
+            let text = format!(
+                "Cadence couldn't switch to {branch}, the patch branch. Git said:\n{error}\nSort that out, then pick it again."
+            );
+            return Refusal::complete("git-refused", text);
+        }
+        let name = self.epic_name();
+        git_refused(&format!("switch to {branch}, the branch for {name}"), error)
     }
 
     /// The epic's saved branch while it's there, else it's asked for. None means there's a question first.
@@ -511,16 +539,29 @@ impl<'a> EpicBranch<'a> {
     }
 }
 
-/// Get onto the epic's branch before anyone reads its code. False means there's a question first.
-pub fn onto_epic(here: &Here, asked: &Asked, epic: &Epic, round: &mut Round) -> Outcome<bool> {
+/// Get onto the branch the work goes on before anyone reads its code: the epic's, or the patch's for an
+/// item that goes in one. False means there's a question first.
+pub fn onto_epic(
+    here: &Here,
+    asked: &Asked,
+    epic: &Epic,
+    item: Option<&Item>,
+    round: &mut Round,
+) -> Outcome<bool> {
     // a panel is open already, so nothing switches under it
     if asked.is_busy {
         return Ok(true);
     }
-    let Some(epics) = EpicBranch::new(here, &asked.project, epic, None)? else {
+    let Some(epics) = EpicBranch::new(here, &asked.project, epic, item, None)? else {
         return Ok(true);
     };
-    let branch = match epics.find()? {
+    let patch = item.and_then(Item::patch);
+    // a patch branch that's gone is never made again or asked for
+    let saved = match patch {
+        Some(patch) => Some(&patch.name),
+        None => epics.find()?,
+    };
+    let branch = match saved {
         Some(branch) => {
             round.saved.extend(epics.go_back_to(branch)?);
             branch.clone()
@@ -530,7 +571,8 @@ pub fn onto_epic(here: &Here, asked: &Asked, epic: &Epic, round: &mut Round) -> 
             None => return Ok(false),
         },
     };
-    leave_item_branches(&epics.repository, &asked.project, &branch, round)?;
+    let is_patch = patch.is_some();
+    take_inside_along(&epics.repository, &asked.project, &branch, is_patch, round)?;
     Ok(true)
 }
 
@@ -543,44 +585,80 @@ pub enum EpicSettled {
     Branch(BranchName),
 }
 
-/// Have the epic's branch there, without leaving the item's for it. It's asked for when it's gone.
+/// Have the branch the item goes back into there, without leaving the item's for it: the epic's, which is
+/// asked for when it's gone, or the patch's.
 pub fn settle_epic(
     here: &Here,
     asked: &Asked,
     epic: &Epic,
+    item: &Item,
     item_branch: &BranchName,
     round: &mut Round,
 ) -> Outcome<EpicSettled> {
-    let found = EpicBranch::new(here, &asked.project, epic, Some(item_branch))?;
+    let project = &asked.project;
+    let found = EpicBranch::new(here, project, epic, Some(item), Some(item_branch))?;
     let Some(epic_branch) = found else {
         return Ok(EpicSettled::NoRepository);
     };
+    if let Some(patch) = item.patch() {
+        let repository = &epic_branch.repository;
+        if !repository.has(&patch.name)? {
+            // it fails, and that's for git's words. What's uncommitted here can be the builder's, so
+            // nothing has to be clean.
+            let switched = repository.switch_to(&patch.name);
+            switched.map_err(|error| epic_branch.not_switched_to(&patch.name, error))?;
+        }
+        return Ok(EpicSettled::Branch(patch.name.clone()));
+    }
     let settled = epic_branch.settle(asked, round)?;
     Ok(settled.map_or(EpicSettled::Asking, EpicSettled::Branch))
 }
 
-/// A repository inside the project can still stand on an unfinished item's branch. Nothing else gets read
-/// there or comes off it: it goes to the epic's branch, or else to where that item goes back to.
-fn leave_item_branches(
+/// Where a repository inside the project goes back to when it stands on an unfinished item's branch or on a
+/// patch's. None when it's on neither.
+fn way_back(project: &Project, repository: &Repository) -> Outcome<Option<BranchName>> {
+    let place = repository.place();
+    let on = repository.current()?;
+    let back = standing_on(project, place, on.as_ref())?.and_then(|(_, back)| back);
+    let mut patch = None;
+    for branch in back.into_iter().chain(&on) {
+        patch = patch.or(project.patch_called(branch)?);
+    }
+    let Some(patch) = patch else {
+        return Ok(back.cloned());
+    };
+    match patch.came_from.get(place) {
+        Some(branch) if repository.has_here(branch)? => Ok(Some(branch.clone())),
+        _ => Ok(repository.main()?),
+    }
+}
+
+/// The repositories inside the project go along. Onto a patch branch, each one that has it goes to it.
+/// Otherwise only one with a way back moves, so nothing gets read on an item's branch or a patch's, or comes
+/// off it: to `branch` when it has that, or else back.
+fn take_inside_along(
     own: &Repository,
     project: &Project,
-    epics: &BranchName,
+    branch: &BranchName,
+    is_patch: bool,
     round: &mut Round,
 ) -> Outcome<()> {
     let inside = own.inside()?;
     let mut moves = Vec::new();
     for repository in &inside {
-        let on = repository.current()?;
-        let found = standing_on(project, repository.place(), on.as_ref())?;
-        let Some((_, Some(back))) = found else {
-            continue;
-        };
-        let to = if repository.has(epics)? {
-            epics.clone()
+        let has_it = repository.has(branch)?;
+        let to = if is_patch && has_it {
+            branch.clone()
         } else {
-            back.clone()
+            match way_back(project, repository)? {
+                Some(_) if has_it => branch.clone(),
+                Some(back) => back,
+                None => continue,
+            }
         };
-        moves.push((repository, to));
+        if repository.current()?.as_ref() != Some(&to) {
+            moves.push((repository, to));
+        }
     }
     round
         .saved
@@ -752,19 +830,40 @@ impl ItemBranch {
         Ok(places)
     }
 
-    /// Step off it wherever a repository's on it, back to where the item came off there. The branch itself
-    /// isn't going anywhere. Gives back what you get to read.
-    pub fn leave(&self, project: &Project) -> Outcome<Vec<String>> {
-        let mut moves = Vec::new();
+    /// Step off it wherever a repository's on it, back to where the item came off there. With the last bug
+    /// of a patch, the repositories inside the project go back off the patch branch too. No branch is going
+    /// anywhere. Gives back what you get to read.
+    pub fn leave(&self, project: &Project, item: &Item) -> Outcome<Vec<String>> {
+        // by place, so the project's own comes first
+        let mut moves = BTreeMap::new();
         let mut is_here = false;
         for repository in &self.repositories {
             if repository.current()?.as_ref() == Some(&self.name)
                 && let Some(back) = self.merges_into.get(repository.place())
             {
-                moves.push((repository, back.clone()));
+                moves.insert(repository.place(), (repository, back.clone()));
             }
             is_here |= repository.has_here(&self.name)?;
         }
+        let patch = item.goes_in.as_ref().and_then(GoesIn::patch);
+        let patch = match patch {
+            Some(patch) if project.is_last_in_patch(item)? => Some(patch),
+            _ => None,
+        };
+        let all = match patch {
+            Some(_) => repositories(&self.folder)?,
+            None => Vec::new(),
+        };
+        if let Some(patch) = patch {
+            for repository in all.iter().filter(|one| !one.place().is_empty()) {
+                let on = repository.current()?;
+                let is_on_it = [&patch.name, &self.name].map(Some).contains(&on.as_ref());
+                if is_on_it && let Some(back) = way_back(project, repository)? {
+                    moves.insert(repository.place(), (repository, back));
+                }
+            }
+        }
+        let moves: Vec<_> = moves.into_values().collect();
         let mut lines = switch_all(&moves, project, "nothing was dropped")?;
         if is_here {
             lines.push(format!("Its branch, {}, stays.", self.name));
@@ -808,7 +907,7 @@ impl ItemBranch {
         }
         for (repository, back) in self.going_back() {
             let merged = repository.merge(back);
-            merged.map_err(|error| git_refused("merge the epic's branch in", error))?;
+            merged.map_err(|error| git_refused(&format!("merge {back} in"), error))?;
         }
         Ok(())
     }

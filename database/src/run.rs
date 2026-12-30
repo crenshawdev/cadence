@@ -77,9 +77,9 @@ impl Run<'_> {
                 Next::LookAgain => continue,
                 Next::Asking => return Ok(None),
             };
-            // what's being looked at, and the epic whose branch they have to be on to read it
+            // what's being looked at, and whose branch they have to be on to read it
             let look = item.look();
-            let reads = item.own_building().is_none().then_some(epic);
+            let reads = item.own_building().is_none().then_some((epic, &item));
             let goes_on = match step {
                 Step::Split(why) => return Ok(Some(why)),
                 Step::Ask(open) if item.has_tasks => self.ask_about_build(&item, open, round)?,
@@ -123,7 +123,7 @@ impl Run<'_> {
     }
 
     /// Get onto the branch the item is worked on, and see what comes next there. Without one of its own it's
-    /// planned on the epic's, and gets its own once it has tasks.
+    /// planned on the one its work goes on, and gets its own once it has tasks.
     fn what_next(
         &self,
         project: &Project,
@@ -135,14 +135,14 @@ impl Run<'_> {
             if !item.has_tasks {
                 return Ok(Next::Step(item.next_to_plan(&project.settings)));
             }
-            if !branch::onto_epic(self.here, self.asked, epic, round)? {
+            if !branch::onto_epic(self.here, self.asked, epic, Some(item), round)? {
                 return Ok(Next::Asking);
             }
             self.make_branch(project, item, round)?;
             return Ok(Next::LookAgain);
         };
         let branch = self.item_branch(project, item, building)?;
-        if let Some(first) = self.onto_its_branch(epic, &branch, building, round)? {
+        if let Some(first) = self.onto_its_branch(epic, item, &branch, building, round)? {
             return Ok(first);
         }
         if item.has_tasks {
@@ -153,18 +153,19 @@ impl Run<'_> {
         }
     }
 
-    /// Get onto the item's own branch, with the epic's settled first. None means you're on it.
+    /// Get onto the item's own branch, with the one it goes back into settled first. None means you're on it.
     fn onto_its_branch(
         &self,
         epic: &Epic,
+        item: &Item,
         branch: &ItemBranch,
         building: &Building,
         round: &mut Round,
     ) -> Outcome<Option<Next>> {
-        match branch::settle_epic(self.here, self.asked, epic, &branch.name, round)? {
+        match branch::settle_epic(self.here, self.asked, epic, item, &branch.name, round)? {
             EpicSettled::Asking => return Ok(Some(Next::Asking)),
             EpicSettled::NoRepository => {}
-            // the item goes back into the branch of the epic it's in now
+            // the item goes back into its patch's branch, or that of the epic it's in now
             EpicSettled::Branch(epic_branch) => {
                 let places = branch.places_with(&epic_branch)?;
                 if building.goes_back_elsewhere(&epic_branch, &places) {
@@ -275,16 +276,16 @@ impl Run<'_> {
         })
     }
 
-    /// Make the item's branch off its epic's, and save what it came off.
+    /// Make the item's branch off the one its work goes on, and save what it came off.
     fn make_branch(&self, project: &Project, item: &Item, round: &mut Round) -> Outcome<()> {
         let folder = self.here.project_folder(project);
         let branch = ItemBranch::new(&folder, item.branch(), None)?;
         // the epic's branch may have been asked for just now, so read it again
         let project = self.here.look()?;
-        let (epic, _) = open_item(&project, self.number)?;
+        let (epic, item) = open_item(&project, self.number)?;
         // an epic only goes without one when there's no repository to put it in
-        let epics = epic.branch.as_ref().ok_or_else(branch::no_repository)?;
-        let merges_into = branch.make(&project, epics)?;
+        let onto = epic.branch_of(&item).ok_or_else(branch::no_repository)?;
+        let merges_into = branch.make(&project, onto)?;
         let new = Building::new(merges_into, branch.untracked()?);
         self.change_building(|building| *building = new)?;
         let line = format!("Made {} and switched to it", branch.name);
@@ -322,18 +323,18 @@ impl Run<'_> {
         Ok(true)
     }
 
-    /// Have Claude start them, and the run waits for them from there. `reads` is the epic whose branch they
-    /// read the code on, and you're put on it first. With a building there's none, you're on the item's already.
+    /// Have Claude start them, and the run waits for them from there. `reads` says whose branch they read the
+    /// code on, and you're put on it first. With a building there's none, you're on the item's already.
     fn start(
         &self,
         project: &Project,
-        reads: Option<&Epic>,
+        reads: Option<(&Epic, &Item)>,
         roles: &[Role],
         line: String,
         round: &mut Round,
     ) -> Outcome<bool> {
-        if let Some(epic) = reads
-            && !branch::onto_epic(self.here, self.asked, epic, round)?
+        if let Some((epic, item)) = reads
+            && !branch::onto_epic(self.here, self.asked, epic, Some(item), round)?
         {
             return Ok(false);
         }

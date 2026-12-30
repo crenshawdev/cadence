@@ -2727,7 +2727,7 @@ fn coming_back_brings_in_the_epics_branch_and_leaves_a_clash_to_the_builder() {
     let why = branch.bring_in().unwrap_err().to_json();
     let detail = why["detail"].as_str().unwrap();
     assert!(
-        detail.starts_with("Cadence couldn't merge the epic's branch in. Git said:\n")
+        detail.starts_with("Cadence couldn't merge v7 in. Git said:\n")
             && detail.contains("untracked working tree files"),
         "{detail}"
     );
@@ -3792,7 +3792,8 @@ fn an_items_branch_is_left_in_every_repository_on_it_or_in_none() {
     let merges_into = new.make(&nothing_in_it, &branch_name("v7")).unwrap();
     let building = Building::new(merges_into, BTreeSet::new());
     let branch = ItemBranch::new(&project, branch_name("cadence/1"), Some(&building)).unwrap();
-    let leave = || branch.leave(&nothing_in_it);
+    let item = Item::new(ItemType::Story, title("Write CSV"));
+    let leave = || branch.leave(&nothing_in_it, &item);
     let refused = || {
         let why = leave().unwrap_err().to_json();
         assert_eq!(standing_of(&project), ("cadence/1".into(), true));
@@ -5423,11 +5424,15 @@ fn a_release_takes_what_is_finished_on_its_branch_and_never_twice() {
     assert_eq!(read("v7.1.0"), None);
 }
 
-/// Turn an item into a bug that goes in a patch on this branch.
-fn in_patch(test: &Test, number: &str, name: &str) {
+/// Turn an item into a bug that goes in a patch on this branch. `came_from` has a place and the branch it
+/// was on before.
+fn in_patch(test: &Test, number: &str, name: &str, came_from: &[(&str, &str)]) {
+    let came_from = came_from.iter();
     let patch = PatchBranch {
         name: branch_name(name),
-        came_from: BTreeMap::new(),
+        came_from: came_from
+            .map(|&(place, branch)| (place.to_owned(), branch_name(branch)))
+            .collect(),
     };
     test.here(|here| {
         let changed = here.change_item(number, |item| {
@@ -5443,16 +5448,10 @@ fn in_patch(test: &Test, number: &str, name: &str) {
 fn a_patch_bug_ships_with_its_patch_branch_and_never_with_its_epic() {
     let test = Test::new();
     ready(&test, &["Broken", "Wanted", "Turned"]);
-    in_patch(&test, "1", "patch-6.0.3");
+    in_patch(&test, "1", "patch-6.0.3", &[]);
     // one that's turned into a story is its epic's again
-    in_patch(&test, "3", "patch-6.0.3");
-    test.here(|here| {
-        let turned = here.change_item("3", |item| {
-            item.item_type = ItemType::Story;
-            Ok(())
-        });
-        turned.unwrap();
-    });
+    in_patch(&test, "3", "patch-6.0.3", &[]);
+    into_story(&test, "3");
     finish(&test, &["1", "2", "3"]);
 
     let waiting = |branch: &str| {
@@ -5484,6 +5483,242 @@ fn a_patch_bug_ships_with_its_patch_branch_and_never_with_its_epic() {
     };
     assert_eq!(branch_in("v6.0.3"), Some(branch_name("patch-6.0.3")));
     assert_eq!(branch_in("v7.0.0"), Some(branch_name("v7")));
+}
+
+fn into_story(test: &Test, number: &str) {
+    test.here(|here| {
+        let turned = here.change_item(number, |item| {
+            item.item_type = ItemType::Story;
+            Ok(())
+        });
+        turned.unwrap();
+    });
+}
+
+/// Item 1 as a bug on patch-6.0.3, which the project and `tests` both have. Before it, `tests` was on side.
+fn patched(test: &Test, titles: &[&str]) -> (PathBuf, PathBuf) {
+    let project = ready(test, titles);
+    knows_who(&project);
+    let inner = inside(&project, "tests");
+    // main ignores tests/ too
+    git(&project, &["branch", "-f", "main", "v7"]);
+    git(&project, &["branch", "patch-6.0.3", "main"]);
+    commit(&project, "seven.txt", "only on v7");
+    git(&inner, &["branch", "patch-6.0.3"]);
+    in_patch(test, "1", "patch-6.0.3", &[("tests", "side")]);
+    (project, inner)
+}
+
+/// What picking this item comes to.
+fn pick_item(test: &Test, number: &str) -> Value {
+    let request = json!({"typed": number, "isFirst": true}).to_string();
+    test.send(&test.project(), &next::COMMAND, "panel", &request)
+}
+
+/// What a yes to dropping this item comes to.
+fn drop_yes(test: &Test, number: &str) -> Value {
+    let typed = format!("drop {number}");
+    let request = json!({"typed": typed, "answers": {"Drop": "Yes"}}).to_string();
+    test.send(&test.project(), &backlog::COMMAND, "panel", &request)
+}
+
+/// The branch each of the two is on.
+fn both_on(project: &Path, inner: &Path) -> (String, String) {
+    (current_branch(project), current_branch(inner))
+}
+
+fn pair(project: &str, inner: &str) -> (String, String) {
+    (project.into(), inner.into())
+}
+
+#[test]
+fn a_patch_bug_is_planned_and_built_on_its_patch_branch_and_merged_back_there() {
+    let test = Test::new();
+    let (project, inner) = patched(&test, &["Broken", "Wanted"]);
+    let v7_was_at = git(&project, &["rev-parse", "v7"]);
+
+    assert_eq!(
+        pick_item(&test, "1")["saved"],
+        "Switched to patch-6.0.3\nSwitched tests to patch-6.0.3\nPlanning item 1."
+    );
+    with_a_task(&test);
+    assert_eq!(
+        pick_item(&test, "1")["saved"],
+        "Made cadence/1 and switched to it\nBuilding item 1: 0 of 1 tasks are done."
+    );
+    let item = test.here(|here| here.look().unwrap().item("1").unwrap().unwrap());
+    let building = item.building();
+    let back = branch_name("patch-6.0.3");
+    assert_eq!(
+        building.merges_into,
+        BTreeMap::from([(String::new(), back.clone()), ("tests".to_owned(), back)])
+    );
+    commit(&project, "fix.txt", "fixed");
+    commit(&inner, "fix.test", "a test");
+    let branch = ItemBranch::new(&project, branch_name("cadence/1"), Some(&building)).unwrap();
+    branch.merge_back("Merge item 1: Broken").unwrap();
+    finish(&test, &["1"]);
+    assert_eq!(git(&project, &["show", "patch-6.0.3:fix.txt"]), "fixed");
+    assert_eq!(git(&project, &["rev-parse", "v7"]), v7_was_at);
+
+    assert_eq!(
+        pick_item(&test, "2")["saved"],
+        "Switched to v7\nSwitched tests to side\nPlanning item 2."
+    );
+    git(&inner, &["branch", "v7"]);
+    git(&inner, &["switch", "-q", "patch-6.0.3"]);
+    assert_eq!(
+        pick_item(&test, "2")["saved"],
+        "Switched tests to v7\nPlanning item 2."
+    );
+}
+
+#[test]
+fn a_patch_branch_is_never_offered_as_an_epics() {
+    let test = Test::new();
+    let (project, _) = patched(&test, &["Broken", "Two", "Three"]);
+    ready_in_a_new_epic(&test, "Imports", "Read CSV");
+    git(&project, &["switch", "-q", "patch-6.0.3"]);
+    assert_eq!(asked(&pick_item(&test, "4")), ["New branch"]);
+
+    with_a_task(&test);
+    pick_item(&test, "1");
+    assert_eq!(current_branch(&project), "cadence/1");
+    assert_eq!(asked(&pick_item(&test, "4")), ["New branch"]);
+}
+
+#[test]
+fn a_patch_branch_that_is_gone_is_never_made_again_or_asked_for() {
+    let test = Test::new();
+    let (project, inner) = patched(&test, &["Broken", "Also broken"]);
+    in_patch(&test, "2", "patch-6.0.3", &[("tests", "side")]);
+    save_a_task(&test, "2");
+    pick_item(&test, "2");
+    assert_eq!(current_branch(&project), "cadence/2");
+    for folder in [&project, &inner] {
+        git(folder, &["switch", "-q", "--detach"]);
+        git(folder, &["branch", "-q", "-D", "patch-6.0.3"]);
+    }
+    git(&project, &["switch", "-q", "v7"]);
+
+    for number in ["1", "2"] {
+        let refused = pick_item(&test, number);
+        let detail = refused["detail"].as_str().unwrap();
+        assert!(
+            detail.starts_with(
+                "Cadence couldn't switch to patch-6.0.3, the patch branch. Git said:\n"
+            ) && detail.ends_with("\nSort that out, then pick it again."),
+            "{refused}"
+        );
+        assert_eq!(current_branch(&project), "v7");
+        for folder in [&project, &inner] {
+            assert!(git(folder, &["branch", "--list", "patch-6.0.3"]).is_empty());
+        }
+    }
+}
+
+#[test]
+fn dropping_the_only_bug_of_a_patch_before_it_starts_takes_tests_off_the_patch_branch() {
+    let test = Test::new();
+    let (project, inner) = patched(&test, &["Broken", "Wanted"]);
+    git(&inner, &["switch", "-q", "patch-6.0.3"]);
+    let request = json!({"typed": "drop 1", "answers": {"Drop": "Yes"}, "agentsWorking": true});
+    let busy = test.send(&project, &backlog::COMMAND, "panel", &request.to_string());
+    assert_eq!(
+        busy["detail"],
+        "A Cadence agent is still working in this session"
+    );
+    assert_eq!(both_on(&project, &inner), pair("v7", "patch-6.0.3"));
+
+    assert_eq!(
+        drop_yes(&test, "1")["saved"],
+        "Dropped item 1, \"Broken\"\nSwitched tests to side"
+    );
+    assert_eq!(both_on(&project, &inner), pair("v7", "side"));
+    save_a_task(&test, "2");
+    pick_item(&test, "2");
+    let item = test.here(|here| here.look().unwrap().item("2").unwrap().unwrap());
+    assert_eq!(item.building().merges_into["tests"], branch_name("side"));
+}
+
+#[test]
+fn dropping_the_only_bug_of_a_patch_once_started_happens_whole_or_not_at_all() {
+    let test = Test::new();
+    let (project, inner) = patched(&test, &["Broken"]);
+    with_a_task(&test);
+    pick_item(&test, "1");
+    let on_it = pair("cadence/1", "cadence/1");
+    assert_eq!(both_on(&project, &inner), on_it);
+    let refused = || {
+        let refused = drop_yes(&test, "1");
+        assert_eq!(test.rows("id", "backlog"), [json!([1])], "{refused}");
+        assert_eq!(both_on(&project, &inner), on_it, "{refused}");
+        refused["detail"].as_str().unwrap().to_owned()
+    };
+    for (folder, file, named) in [
+        (&project, "notes.txt", "notes.txt"),
+        (&inner, "start.txt", "tests/start.txt"),
+    ] {
+        fs::write(folder.join(file), "half").unwrap();
+        assert_eq!(
+            refused(),
+            format!("There are uncommitted changes, so nothing was dropped:\n{named}")
+        );
+        git(folder, &["checkout", "-q", file]);
+        let hook = refusing_hook(folder, "post-checkout");
+        let why = refused();
+        assert!(why.ends_with("\nnot today"), "{why}");
+        fs::remove_file(hook).unwrap();
+    }
+
+    assert_eq!(
+        drop_yes(&test, "1")["saved"],
+        "Dropped item 1, \"Broken\"\nSwitched to patch-6.0.3\nSwitched tests to side\nIts branch, cadence/1, stays."
+    );
+    assert_eq!(both_on(&project, &inner), pair("patch-6.0.3", "side"));
+    assert!(!git(&inner, &["branch", "--list", "patch-6.0.3"]).is_empty());
+}
+
+#[test]
+fn a_patch_with_other_bugs_left_keeps_tests_on_its_branch() {
+    let test = Test::new();
+    let (project, inner) = patched(&test, &["Broken", "Also broken", "Broken too"]);
+    for number in ["2", "3"] {
+        in_patch(&test, number, "patch-6.0.3", &[("tests", "side")]);
+    }
+    with_a_task(&test);
+    pick_item(&test, "1");
+
+    assert_eq!(
+        drop_yes(&test, "3")["saved"],
+        "Dropped item 3, \"Broken too\""
+    );
+    assert_eq!(both_on(&project, &inner), pair("cadence/1", "cadence/1"));
+    assert_eq!(
+        drop_yes(&test, "1")["saved"],
+        "Dropped item 1, \"Broken\"\nSwitched to patch-6.0.3\nSwitched tests to patch-6.0.3\nIts branch, cadence/1, stays."
+    );
+    assert_eq!(
+        both_on(&project, &inner),
+        pair("patch-6.0.3", "patch-6.0.3")
+    );
+}
+
+#[test]
+fn a_patch_is_still_known_once_its_only_bug_is_a_story() {
+    let test = Test::new();
+    let (_, inner) = patched(&test, &["Broken"]);
+    git(&inner, &["switch", "-q", "patch-6.0.3"]);
+    into_story(&test, "1");
+    test.here(|here| {
+        let project = here.look().unwrap();
+        let patch = project.patch_called(&branch_name("patch-6.0.3")).unwrap();
+        assert!(patch.is_some());
+    });
+    assert_eq!(
+        pick_item(&test, "1")["saved"],
+        "Switched tests to side\nPlanning item 1."
+    );
 }
 
 #[test]

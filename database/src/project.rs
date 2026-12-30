@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use rusqlite::OptionalExtension;
 
 use crate::{
+    branch::PatchBranch,
     database::{
         Database, DatabaseError, ItemId, Json, List, ProjectId, Row, Save, SaveError, Transaction,
     },
     epic::Epic,
     initiative::Initiative,
-    item::Item,
+    item::{GoesIn, Item},
     release::Release,
     repository::{GitError, git, if_inside, said, unless},
     settings::Settings,
@@ -260,6 +261,33 @@ impl Project {
         Ok(shipped
             .map(|(epic, item)| (epic.clone(), item.clone()))
             .collect())
+    }
+
+    /// Every item that goes in a patch, open or finished, with that patch. One that's been turned into
+    /// something else since counts too, so a patch is still known then.
+    fn in_patches(&self) -> Result<Vec<(&Item, &PatchBranch)>, DatabaseError> {
+        let mut items = self.with_epics(|epic| &epic.items)?;
+        items.extend(self.with_epics(|epic| &epic.finished)?);
+        let patched = items.into_iter().filter_map(|(_, item)| {
+            let patch = item.goes_in.as_ref().and_then(GoesIn::patch)?;
+            Some((item, patch))
+        });
+        Ok(patched.collect())
+    }
+
+    /// The patch on a branch of this name.
+    pub fn patch_called(&self, branch: &BranchName) -> Result<Option<&PatchBranch>, DatabaseError> {
+        let mut patches = self.in_patches()?.into_iter().map(|(_, patch)| patch);
+        Ok(patches.find(|patch| patch.name == *branch))
+    }
+
+    /// Whether it goes in a patch that no other item goes in.
+    pub fn is_last_in_patch(&self, item: &Item) -> Result<bool, DatabaseError> {
+        let Some(patch) = item.goes_in.as_ref().and_then(GoesIn::patch) else {
+            return Ok(false);
+        };
+        let mut others = self.in_patches()?.into_iter();
+        Ok(!others.any(|(other, theirs)| other.id != item.id && theirs.name == patch.name))
     }
 
     /// Put an item at this place in the backlog, where 1 is the top. The others keep their order.

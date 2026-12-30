@@ -70,13 +70,13 @@ impl Refining<'_> {
         Round::started(self.title())
     }
 
-    /// Get onto the epic's branch, unless the item has one of its own, where what's built of it is.
+    /// Get onto the branch the work goes on, unless the item has one of its own, where what's built of it is.
     /// False means there's a question first.
     fn onto_branch(&self, round: &mut Round) -> Outcome<bool> {
         if self.item.and_then(Item::own_building).is_some() {
             return Ok(true);
         }
-        onto_epic(self.here, self.asked, self.epic, round)
+        onto_epic(self.here, self.asked, self.epic, self.item, round)
     }
 
     /// Have Claude draft it, once you're on the right branch. `words` say how, when there's something to say.

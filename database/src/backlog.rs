@@ -199,7 +199,8 @@ fn open_item(project: &Project, number: &str) -> Outcome<(ItemId, Item)> {
 /// Shows the title, and deletes only after a yes.
 fn drop_item(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
     let (id, item) = open_item(&asked.project, number)?;
-    if item.stage() == Stage::Started {
+    // those two can switch repositories
+    if item.stage() == Stage::Started || asked.project.is_last_in_patch(&item)? {
         check_nobody_works(here, asked, &asked.project)?;
     }
     let name = format!("{id}, \"{}\"", item.title);
@@ -220,13 +221,11 @@ fn drop_item(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
             round.window = Some(window(&asked.project)?);
             return Ok(());
         }
-        // off its branch first, because when git says no, the item has to still be there
-        let mut left = Vec::new();
-        if item.stage() == Stage::Started {
-            let folder = here.project_folder(&asked.project);
-            let branch = ItemBranch::new(&folder, item.branch(), Some(&item.building()))?;
-            left = branch.leave(&asked.project)?;
-        }
+        // off its branch first, because when git says no, the item has to still be there, and once it's
+        // gone nothing knows its patch
+        let folder = here.project_folder(&asked.project);
+        let branch = ItemBranch::new(&folder, item.branch(), Some(&item.building()))?;
+        let left = branch.leave(&asked.project, &item)?;
         here.change(|project, db| -> Outcome<_> {
             let (_, item) = open_item(project, number)?;
             Ok(item.delete(db)?)
