@@ -5448,6 +5448,14 @@ fn the_notes_list_the_items_under_their_epics() {
     );
 }
 
+fn stretch(file: &str, first: u32, last: u32) -> Lines {
+    Lines {
+        file: file.to_owned(),
+        first,
+        last,
+    }
+}
+
 #[test]
 fn a_branch_says_which_lines_it_changed_and_a_renamed_file_has_none() {
     let test = Test::new();
@@ -5476,31 +5484,26 @@ fn a_branch_says_which_lines_it_changed_and_a_renamed_file_has_none() {
     git(&docs, &["switch", "-q", "-c", "cadence/1"]);
     commit(&docs, "start.txt", "two");
 
-    let lines = |file: &str, first, last| Lines {
-        file: file.to_owned(),
-        first,
-        last,
-    };
     let own = Repository::at(&project).unwrap().unwrap();
     let changed = own.changed_lines(&branch_name("main"), &branch_name("cadence/1"));
-    let gone = lines("shrinks.txt", 3, 2);
+    let gone = stretch("shrinks.txt", 3, 2);
     assert_eq!(
         changed.unwrap(),
         [
-            lines("app.js", 1, 1),
-            lines("copy.txt", 1, 2),
-            lines("dé jà.txt", 2, 2),
-            lines("grows.txt", 3, 4),
+            stretch("app.js", 1, 1),
+            stretch("copy.txt", 1, 2),
+            stretch("dé jà.txt", 2, 2),
+            stretch("grows.txt", 3, 4),
             gone.clone(),
         ]
     );
     let docs = Repository::placed(&project, "docs");
     let changed = docs.changed_lines(&branch_name("side"), &branch_name("cadence/1"));
-    assert_eq!(changed.unwrap(), [lines("docs/start.txt", 1, 1)]);
+    assert_eq!(changed.unwrap(), [stretch("docs/start.txt", 1, 1)]);
 
-    assert!(gone.meets(&lines("shrinks.txt", 1, 4)));
-    assert!(!gone.meets(&lines("shrinks.txt", 1, 2)));
-    assert!(!gone.meets(&lines("shrinks.txt", 3, 4)));
+    assert!(gone.meets(&stretch("shrinks.txt", 1, 4)));
+    assert!(!gone.meets(&stretch("shrinks.txt", 1, 2)));
+    assert!(!gone.meets(&stretch("shrinks.txt", 3, 4)));
 }
 
 #[test]
@@ -5538,14 +5541,6 @@ fn project_code(test: &Test, files: &[(&str, &str)]) -> ProjectCode {
     }
     let names: Vec<String> = files.iter().map(|(file, _)| (*file).to_owned()).collect();
     ProjectCode::read(&project, &names).unwrap()
-}
-
-fn stretch(file: &str, first: u32, last: u32) -> Lines {
-    Lines {
-        file: file.to_owned(),
-        first,
-        last,
-    }
 }
 
 /// The two places of each pair, the changed one first.
