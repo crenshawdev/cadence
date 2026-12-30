@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     building::{Building, Fix, Instead, Job, Stuck},
-    item_design::{DesignNotTaken, DesignState, ItemDesign},
+    item_design::{DesignNotTaken, ItemDesign},
     look::{LeftOut, Look, LookStep, Problem, Role, Work},
     plan::{Choice, Plan},
     settings::Settings,
@@ -45,7 +45,7 @@ impl Unsettled {
     /// Take the planner's plan, which there's none to write while a design still needs your yes.
     pub fn take_plan(&mut self, plan: Plan, settings: &Settings) -> Result<(), DesignNotTaken> {
         let design = self.design(settings);
-        if design.is_some_and(|design| design.state != DesignState::Agreed) {
+        if design.is_some_and(|design| !design.is_agreed()) {
             return Err(DesignNotTaken::NoYesYet);
         }
         self.planning.get_or_insert_default().take_plan(plan);

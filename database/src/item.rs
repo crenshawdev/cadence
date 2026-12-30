@@ -11,7 +11,7 @@ use crate::{
         Database, DatabaseError, EpicId, ItemId, Json, List, Listed, Row, Save, SaveError,
         Transaction, is_number_of, is_open, number_of,
     },
-    item_design::{DesignNotTaken, DesignState, ItemDesign, NewDesign},
+    item_design::{DesignNotTaken, ItemDesign, NewDesign},
     look::{CriterionCheck, Look, Role},
     planning::{Open, Planning, Step, Unsettled},
     settings::{Settings, named},
@@ -482,7 +482,7 @@ impl Item {
             unsettled.design = Some(ItemDesign::first(new));
             return Ok(());
         };
-        let was_agreed = design.state == DesignState::Agreed;
+        let was_agreed = design.is_agreed();
         design.change(new)?;
         if was_agreed {
             self.start_over(Some(design));

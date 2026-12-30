@@ -134,6 +134,18 @@ impl ItemDesign {
         Ok(())
     }
 
+    pub fn is_agreed(&self) -> bool {
+        self.state == DesignState::Agreed
+    }
+
+    /// Whether it's back on the planner's desk.
+    pub fn has_to_change(&self) -> bool {
+        match self.state {
+            DesignState::Different { .. } | DesignState::Wrong(_) => true,
+            DesignState::Waiting { .. } | DesignState::Agreed => false,
+        }
+    }
+
     /// Its open questions and what was wrong before, while it waits for you.
     pub fn waiting(&self) -> Option<(&[DesignQuestion], Option<&str>)> {
         match &self.state {

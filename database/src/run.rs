@@ -10,7 +10,7 @@ use crate::{
     edit::{Verdict, verdict},
     epic::Epic,
     item::Item,
-    item_design::DesignState,
+    item_design::ItemDesign,
     look::{Look, Problem, Role},
     planning::{Open, Ruled, Step},
     project::Project,
@@ -294,13 +294,7 @@ impl Run<'_> {
 
     fn plan_line(&self, item: &Item, settings: &Settings) -> String {
         let design = item.design(settings);
-        let is_changing = design.is_some_and(|design| {
-            matches!(
-                design.state,
-                DesignState::Different { .. } | DesignState::Wrong(_)
-            )
-        });
-        let what = if is_changing {
+        let what = if design.is_some_and(ItemDesign::has_to_change) {
             "Changing the design of"
         } else if item.planning().plan.is_some() {
             "Changing the plan of"

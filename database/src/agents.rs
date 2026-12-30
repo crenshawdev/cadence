@@ -554,7 +554,7 @@ impl<'a> Order<'a> {
 /// The item's design, once you've said yes to it.
 fn agreed_design<'a>(item: &'a Item, settings: &Settings) -> Option<&'a ItemDesign> {
     let design = item.design(settings);
-    design.filter(|design| design.state == DesignState::Agreed)
+    design.filter(|design| design.is_agreed())
 }
 
 /// Every task, done or not, under its number.
