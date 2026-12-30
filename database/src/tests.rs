@@ -2021,8 +2021,9 @@ fn take_report(
     commits: &Commits,
     untracked: &BTreeSet<String>,
 ) -> Result<bool, ReportError> {
-    let (taken, unsettled) =
-        with_building(item, building, |item| item.take(report, commits, untracked));
+    let (taken, unsettled) = with_building(item, building, |item| {
+        item.take(report, commits, untracked, &Settings::default())
+    });
     match taken {
         Ok(()) => Ok(unsettled.waiting_for.is_empty()),
         Err(NotTaken::Report(why)) => Err(why),
@@ -2113,6 +2114,7 @@ fn what_is_left_is_asked_one_thing_at_a_time_and_a_criterion_cannot_be_left() {
             downside: "It isn't run.".into(),
             task,
             fix,
+            design: false,
         })
     };
     let stuck_on = |about| Stuck {
@@ -3495,6 +3497,154 @@ fn whoever_checks_or_reviews_gets_the_agreed_design_and_the_verifier_doesnt() {
     assert_eq!(
         (&judging["findings"], &judging["design"]),
         (&json!([]), &json!(DESIGNED))
+    );
+}
+
+/// The builder can't get past the design.
+fn stuck_on_the_design() -> Problem {
+    Problem {
+        what: "The host can't say that.".into(),
+        fix: "Ask it another way.".into(),
+        downside: "It takes two calls.".into(),
+    }
+}
+
+#[test]
+fn a_builder_stuck_on_the_design_sends_the_item_back_for_a_new_one() {
+    let merges_into = BTreeMap::from([(String::new(), branch_name("v7"))]);
+    let building = Building::new(merges_into, BTreeSet::new());
+    let on = Settings::default();
+    let off = Settings {
+        shows_designs: Some(false),
+        ..Settings::default()
+    };
+    let agreed = ItemDesign {
+        state: DesignState::Agreed,
+        ..shown_design(1, Vec::new())
+    };
+    let item_with = |design: Option<ItemDesign>| {
+        let mut item = Item::new(ItemType::Story, title("Write CSV"));
+        item.tasks
+            .add(Task::new("Write the file".into(), 1))
+            .unwrap();
+        item.has_tasks = true;
+        item.unsettled = Some(Unsettled {
+            waiting_for: vec![Role::Builder],
+            building: Some(building.clone()),
+            design,
+            ..Unsettled::default()
+        });
+        item
+    };
+    let report = |item: &mut Item, settings: &Settings| {
+        let stuck = Stuck {
+            problem: stuck_on_the_design(),
+            about: About::Design,
+        };
+        let report = Report {
+            done: None,
+            stuck: Some(stuck),
+            not_the_items: Vec::new(),
+        };
+        item.take(report, &Commits::new(), &BTreeSet::new(), settings)
+    };
+    for (design, settings) in [(None, &on), (Some(agreed.clone()), &off)] {
+        let why = report(&mut item_with(design), settings).unwrap_err();
+        assert!(matches!(why, NotTaken::Report(ReportError::NoDesign)));
+    }
+
+    let mut item = item_with(Some(agreed.clone()));
+    report(&mut item, &on).unwrap();
+    assert!(!item.has_tasks && item.tasks.is_cleared());
+    let left = Unsettled {
+        building: Some(building.clone().start_over()),
+        design: Some(ItemDesign {
+            state: DesignState::Wrong(stuck_on_the_design()),
+            ..agreed
+        }),
+        ..Unsettled::default()
+    };
+    assert_eq!(item.unsettled, Some(left));
+    assert_eq!(item.next_to_plan(&on), Step::Plan);
+
+    let tasks = || plan(&["Write the file"]);
+    let unsettled = item.unsettled.as_mut().unwrap();
+    let refused = Err(DesignNotTaken::NoYesYet);
+    assert_eq!(unsettled.take_plan(tasks(), &on), refused);
+    // the same text, and the builder's words are reason enough
+    item.take_design(new_design(DESIGNED, ""), &on).unwrap();
+    let unsettled = item.unsettled.as_mut().unwrap();
+    let next = ItemDesign {
+        number: 2,
+        text: DESIGNED.into(),
+        state: DesignState::Waiting {
+            questions: Vec::new(),
+            was_wrong: Some("The host can't say that.".into()),
+        },
+    };
+    assert_eq!(unsettled.design, Some(next));
+    assert_eq!(unsettled.take_plan(tasks(), &on), refused);
+    unsettled.design.as_mut().unwrap().answer(Vec::new(), None);
+    assert_eq!(unsettled.take_plan(tasks(), &on), Ok(()));
+}
+
+#[test]
+fn a_builder_stuck_on_the_design_settles_an_open_merge_first() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    knows_who(&project);
+    let new = ItemBranch::new(&project, branch_name("cadence/1"), None).unwrap();
+    let nothing_in_it = test.here(|here| here.look().unwrap());
+    let merges_into = new.make(&nothing_in_it, &branch_name("v7")).unwrap();
+    let building = Building::new(merges_into, BTreeSet::new());
+    let branch = ItemBranch::new(&project, branch_name("cadence/1"), Some(&building)).unwrap();
+    commit(&project, "export.txt", "mine");
+    commit_on(&project, "v7", "export.txt", "theirs");
+    branch.bring_in().unwrap();
+    test.here(|here| {
+        here.change_item("1", |item| {
+            item.tasks.add(Task::new("Write the file".into(), 1))?;
+            item.unsettled = Some(Unsettled {
+                waiting_for: vec![Role::Builder],
+                building: Some(building.clone()),
+                design: Some(ItemDesign {
+                    state: DesignState::Agreed,
+                    ..shown_design(1, Vec::new())
+                }),
+                ..Unsettled::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+    assert_eq!(agent(&test, "cad-executor", None)["design"], DESIGNED);
+    let problem = stuck_on_the_design();
+    let report = json!({"stuck": {"what": problem.what, "would": problem.fix,
+        "downside": problem.downside, "design": true, "task": 1}});
+    let saved = || {
+        (
+            test.rows("unsettled", "backlog"),
+            test.rows("id", "task").len(),
+        )
+    };
+    let before = saved();
+
+    let refused = agent(&test, "cad-executor", Some(report.clone()));
+    assert_eq!(
+        refused["detail"],
+        "a merge is still open: settle the clash and commit it"
+    );
+    assert_eq!(saved(), before);
+
+    commit(&project, "export.txt", "both");
+    hand_in(&test, "cad-executor", report);
+    assert_eq!(test.rows("id", "task").len(), 0);
+    let back = test.panel(&next::COMMAND, json!({"typed": "1"}));
+    assert_eq!(back["saved"], "Changing the design of item 1.");
+    assert_eq!(
+        agent(&test, "cad-planner", None)["change_design"],
+        json!({"wrong": {"what": "The host can't say that.", "would": "Ask it another way.",
+            "downside": "It takes two calls."}})
     );
 }
 

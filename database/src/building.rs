@@ -88,6 +88,8 @@ pub enum About {
     /// By its number, the same for a fix.
     Task(usize),
     Fix(usize),
+    /// The design itself, which the planner has to change.
+    Design,
     Neither,
 }
 
@@ -237,6 +239,8 @@ pub struct SentStuck {
     pub downside: String,
     pub task: Option<usize>,
     pub fix: Option<usize>,
+    /// It's about the design, whatever task or fix says.
+    pub design: bool,
 }
 
 /// The one thing the builder got done.
@@ -274,6 +278,8 @@ pub enum ReportError {
     NoSuchFix(usize),
     /// Stuck on a task or a fix there isn't.
     NoSuchThing,
+    /// Stuck on the design, and there's none that counts.
+    NoDesign,
     /// Named as not the item's, and git doesn't see it as new.
     NotNew(String),
     /// New, not committed and not named.
@@ -331,10 +337,11 @@ impl TryFrom<SentStuck> for Stuck {
         if !problem.is_whole() {
             return Err(ReportError::NotStuck);
         }
-        let about = match (sent.fix, sent.task) {
-            (Some(number), _) => About::Fix(number),
-            (None, Some(number)) => About::Task(number),
-            (None, None) => About::Neither,
+        let about = match (sent.design, sent.fix, sent.task) {
+            (true, _, _) => About::Design,
+            (false, Some(number), _) => About::Fix(number),
+            (false, None, Some(number)) => About::Task(number),
+            (false, None, None) => About::Neither,
         };
         Ok(Self { problem, about })
     }
@@ -526,7 +533,8 @@ impl Building {
                 let fix = number.checked_sub(1).and_then(|at| self.to_fix.get(at));
                 fix.map_or(Instead::LeaveIt, Fix::instead)
             }
-            About::Neither => Instead::Stop,
+            // a design one never gets asked, because the building starts over
+            About::Design | About::Neither => Instead::Stop,
         }
     }
 

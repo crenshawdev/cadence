@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     branch::{ItemBranch, NotCounted},
-    building::{Building, Fix, Job, Report, ReportError, SentReport, WhatFor},
+    building::{About, Building, Fix, Job, Report, ReportError, SentReport, WhatFor},
     database::{DatabaseError, ItemId, number_of},
     epic::Epic,
     item::{Criterion, Item, ItemType, NotTaken},
@@ -187,8 +187,11 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
 fn take_report(here: &Here, project: &Project, item: &Item, report: Report) -> Outcome<()> {
     let folder = here.project_folder(project);
     let branch = ItemBranch::new(&folder, item.branch(), Some(&item.building()))?;
-    // naming files says nothing about the work, so only work has to be committed
-    if report.done.is_some() {
+    let stuck = report.stuck.as_ref();
+    let is_about_design = stuck.is_some_and(|stuck| stuck.about == About::Design);
+    // naming files says nothing about the work, so only work has to be committed. A design report
+    // sends the item to the planner, so it can't leave a merge half done either.
+    if report.done.is_some() || is_about_design {
         let checked = branch.check_committed(report.stuck.is_some());
         checked.map_err(BadResult::from)?;
     }
@@ -199,7 +202,7 @@ fn take_report(here: &Here, project: &Project, item: &Item, report: Report) -> O
         if !item.waits_for(Role::Builder) {
             return Err(not_waiting(&number, Role::Builder.name()));
         }
-        Ok(item.take(report, &commits, &untracked)?)
+        Ok(item.take(report, &commits, &untracked, &project.settings)?)
     })
 }
 
@@ -379,6 +382,8 @@ enum ChangeDesign<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         words: Option<&'a str>,
     },
+    /// The builder found it can't work.
+    Wrong { wrong: &'a Problem },
 }
 
 impl<'a> ChangeDesign<'a> {
@@ -388,6 +393,7 @@ impl<'a> ChangeDesign<'a> {
                 answers,
                 words: words.as_deref(),
             }),
+            DesignState::Wrong(problem) => Some(Self::Wrong { wrong: problem }),
             DesignState::Waiting { .. } | DesignState::Agreed => None,
         }
     }
@@ -437,8 +443,12 @@ impl<'a> Order<'a> {
         let shown = match errand {
             // the planner works on it before you've said yes
             Errand::Plan => design,
-            Errand::Check | Errand::Review | Errand::ReadAgainstPage | Errand::Judge => agreed,
-            Errand::Build | Errand::Verify => None,
+            Errand::Check
+            | Errand::Review
+            | Errand::ReadAgainstPage
+            | Errand::Judge
+            | Errand::Build => agreed,
+            Errand::Verify => None,
         };
         let job = match errand {
             Errand::Plan => JobOrder::Plan {
@@ -654,6 +664,7 @@ impl From<ReportError> for BadResult {
             ReportError::NoSuchTask(number) => format!("there's no task {number}"),
             ReportError::NoSuchFix(number) => format!("there's no fix {number}"),
             ReportError::NoSuchThing => "there's no such task or fix".to_owned(),
+            ReportError::NoDesign => "this item has no design to be stuck on".to_owned(),
             ReportError::NotNew(file) => {
                 format!("{file} under not_mine isn't a new file git sees, so take it off the list")
             }

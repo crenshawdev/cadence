@@ -318,7 +318,14 @@ impl Item {
         report: Report,
         commits: &Commits,
         untracked: &BTreeSet<String>,
+        settings: &Settings,
     ) -> Result<(), NotTaken> {
+        let stuck = report.stuck.as_ref();
+        let design_stuck = stuck.filter(|stuck| stuck.about == About::Design);
+        let design_stuck = design_stuck.map(|stuck| stuck.problem.clone());
+        if design_stuck.is_some() && self.design(settings).is_none() {
+            return Err(ReportError::NoDesign.into());
+        }
         let tasks = self.tasks.all_mut()?;
         if let Some(About::Task(number)) = report.stuck.as_ref().map(|stuck| stuck.about)
             && numbered(tasks, number).is_none()
@@ -340,6 +347,13 @@ impl Item {
         }
         if is_done {
             unsettled.waiting_for.retain(|&role| role != Role::Builder);
+        }
+        // the whole report has been taken by now, so the item can go back to the planner
+        if let Some(problem) = design_stuck
+            && let Some(mut design) = unsettled.design.take()
+        {
+            design.turn_out_wrong(problem);
+            self.start_over(Some(design));
         }
         Ok(())
     }

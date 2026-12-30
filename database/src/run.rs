@@ -294,9 +294,13 @@ impl Run<'_> {
 
     fn plan_line(&self, item: &Item, settings: &Settings) -> String {
         let design = item.design(settings);
-        let is_different =
-            design.is_some_and(|design| matches!(design.state, DesignState::Different { .. }));
-        let what = if is_different {
+        let is_changing = design.is_some_and(|design| {
+            matches!(
+                design.state,
+                DesignState::Different { .. } | DesignState::Wrong(_)
+            )
+        });
+        let what = if is_changing {
             "Changing the design of"
         } else if item.planning().plan.is_some() {
             "Changing the plan of"

@@ -235,6 +235,12 @@ changes that aren't yours are about no task and no fix: `would` is always to com
 are, in their own commit on the item's branch, and `downside` that they get merged with the item. A
 task or fix you've committed and not yet reported goes in the same report, as `task` or `fix` beside
 `stuck`, and counts as done even while what you're stuck on isn't committed. Then stop.
+
+`design` in the order is what the user agreed to, so build it that way. When the
+design itself can't work, also while you're fixing something, report `stuck` with
+`design` true. Settle and commit an open merge first, commit what works and take
+the rest of your own work out. Without a `design` in the order there's nothing to
+report that way.
 </items>
 
 <limits>

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::plan::Choice;
+use crate::{look::Problem, plan::Choice};
 
 /// Saved with a started item. The text is all there is to one you've said yes to.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -29,6 +29,8 @@ pub enum DesignState {
         words: Option<String>,
     },
     Agreed,
+    /// The builder found that it can't work, and this is what it said.
+    Wrong(Problem),
 }
 
 /// Something about the design that's yours to decide.
@@ -111,10 +113,16 @@ impl ItemDesign {
         }
     }
 
+    pub fn turn_out_wrong(&mut self, problem: Problem) {
+        self.state = DesignState::Wrong(problem);
+    }
+
     /// Put a new version in place of this one, and wait for you again. The same text counts as new too.
     pub fn change(&mut self, new: NewDesign) -> Result<(), DesignNotTaken> {
-        let was_wrong = match self.state {
+        let was_wrong = match &self.state {
             DesignState::Agreed => Some(new.wrong.ok_or(DesignNotTaken::NoReason)?),
+            // the builder has said why already
+            DesignState::Wrong(problem) => Some(problem.what.clone()),
             DesignState::Waiting { .. } | DesignState::Different { .. } => None,
         };
         self.number += 1;
@@ -133,7 +141,7 @@ impl ItemDesign {
                 questions,
                 was_wrong,
             } => Some((questions, was_wrong.as_deref())),
-            DesignState::Different { .. } | DesignState::Agreed => None,
+            DesignState::Different { .. } | DesignState::Agreed | DesignState::Wrong(_) => None,
         }
     }
 

@@ -21,9 +21,10 @@ choices under the same question. Fix everything under `fix`, and add each choice
 under `left_out` to your choices under its own question. When a fix has a `downside`
 you aren't certain the user would accept, make that a choice too.
 
-With `change_design`, the user wants `design` some other way. Hand in the design
-again with those `answers` and `words` worked into its text. What was answered
-isn't a question again.
+With `change_design`, hand in the design again, changed. Its `answers` and `words`
+are what the user wants different: work them into its text, and what was answered
+isn't a question again. Its `wrong` is what the builder found: the changed design
+has to fix that, and what's already committed is on the branch you read.
 
 A `design` without `change_design` is agreed, and you write the tasks from it.
 When it turns out wrong while you write them, or something under `fix` shows how
