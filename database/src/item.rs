@@ -11,7 +11,7 @@ use crate::{
         Database, DatabaseError, EpicId, ItemId, Json, List, Listed, Row, Save, SaveError,
         Transaction, is_number_of, is_open, number_of,
     },
-    item_design::ItemDesign,
+    item_design::{DesignNotTaken, DesignState, ItemDesign, NewDesign},
     look::{CriterionCheck, Look, Role},
     planning::{Open, Planning, Step, Unsettled},
     settings::{Settings, named},
@@ -438,14 +438,44 @@ impl Item {
     }
 
     /// Its tasks and its plan go. Its branch doesn't, so git still has to know where that goes back to.
-    fn start_over(&mut self) {
+    /// The design goes too, unless it's handed back in here.
+    fn start_over(&mut self, design: Option<ItemDesign>) {
         self.tasks.clear();
         self.has_tasks = false;
         let building = self.unsettled.take().and_then(|one| one.building);
-        self.unsettled = building.map(|building| Unsettled {
-            building: Some(building.start_over()),
+        let building = building.map(Building::start_over);
+        let is_left = building.is_some() || design.is_some();
+        self.unsettled = is_left.then(|| Unsettled {
+            building,
+            design,
             ..Unsettled::default()
         });
+    }
+
+    /// Take the planner's design, the first one or a new version. A change to one you had agreed to
+    /// starts the item over.
+    pub fn take_design(
+        &mut self,
+        new: NewDesign,
+        settings: &Settings,
+    ) -> Result<(), DesignNotTaken> {
+        if !settings.shows_designs() {
+            return Err(DesignNotTaken::TurnedOff);
+        }
+        let old = self.unsettled.as_ref().and_then(|one| one.design.clone());
+        let Some(mut design) = old else {
+            let unsettled = self.unsettled.get_or_insert_default();
+            unsettled.design = Some(ItemDesign::first(new));
+            return Ok(());
+        };
+        let was_agreed = design.state == DesignState::Agreed;
+        design.change(new)?;
+        if was_agreed {
+            self.start_over(Some(design));
+        } else {
+            self.unsettled.get_or_insert_default().design = Some(design);
+        }
+        Ok(())
     }
 
     /// Another epic has to be open.
@@ -618,7 +648,7 @@ impl Editable for Item {
             ..self.clone()
         };
         if self.needs_new_plan(&changed) {
-            changed.start_over();
+            changed.start_over(None);
         }
         Ok(changed)
     }

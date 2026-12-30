@@ -46,7 +46,86 @@ pub struct DesignAnswer {
     pub answer: String,
 }
 
+/// A version the planner handed in, once it's been checked.
+#[derive(Clone, PartialEq, Debug)]
+pub struct NewDesign {
+    text: String,
+    questions: Vec<DesignQuestion>,
+    /// What turned out wrong with the one you had agreed to.
+    wrong: Option<String>,
+}
+
+/// Why the program won't take what the planner handed in.
+#[derive(Clone, PartialEq, Debug)]
+pub enum DesignNotTaken {
+    TurnedOff,
+    NoText,
+    /// The question whose sentence the text doesn't have.
+    PickNotInText(String),
+    /// It replaces one you had agreed to and doesn't say what was wrong.
+    NoReason,
+    /// Tasks, while there's a design you haven't said yes to.
+    NoYesYet,
+}
+
+impl NewDesign {
+    pub fn new(
+        text: String,
+        mut questions: Vec<DesignQuestion>,
+        wrong: String,
+    ) -> Result<Self, DesignNotTaken> {
+        if text.trim().is_empty() {
+            return Err(DesignNotTaken::NoText);
+        }
+        for one in &mut questions {
+            if one.choice.pick.is_none() {
+                one.sentence = None;
+                continue;
+            }
+            let sentence = one.sentence.as_deref();
+            let sentence = sentence.filter(|sentence| !sentence.trim().is_empty());
+            // whether it says what the pick does is for you to see
+            if !sentence.is_some_and(|sentence| text.contains(sentence)) {
+                let question = one.choice.question.clone();
+                return Err(DesignNotTaken::PickNotInText(question));
+            }
+        }
+        Ok(Self {
+            text,
+            questions,
+            wrong: Some(wrong).filter(|wrong| !wrong.trim().is_empty()),
+        })
+    }
+}
+
 impl ItemDesign {
+    /// An item's first one, which waits for you.
+    pub fn first(new: NewDesign) -> Self {
+        Self {
+            number: 1,
+            text: new.text,
+            state: DesignState::Waiting {
+                questions: new.questions,
+                was_wrong: None,
+            },
+        }
+    }
+
+    /// Put a new version in place of this one, and wait for you again. The same text counts as new too.
+    pub fn change(&mut self, new: NewDesign) -> Result<(), DesignNotTaken> {
+        let was_wrong = match self.state {
+            DesignState::Agreed => Some(new.wrong.ok_or(DesignNotTaken::NoReason)?),
+            DesignState::Waiting { .. } | DesignState::Different { .. } => None,
+        };
+        self.number += 1;
+        self.text = new.text;
+        self.state = DesignState::Waiting {
+            questions: new.questions,
+            was_wrong,
+        };
+        Ok(())
+    }
+
     /// Its open questions and what was wrong before, while it waits for you.
     pub fn waiting(&self) -> Option<(&[DesignQuestion], Option<&str>)> {
         match &self.state {

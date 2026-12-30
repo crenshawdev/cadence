@@ -11,6 +11,9 @@ use crate::{
     database::{DatabaseError, ItemId, number_of},
     epic::Epic,
     item::{Criterion, Item, ItemType, NotTaken},
+    item_design::{
+        DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
+    },
     look::{
         CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
         Verdict,
@@ -22,7 +25,7 @@ use crate::{
     project::Project,
     repository::{GitError, Repository},
     round::{Asked, Here, Outcome, Refusal, Round, open_item},
-    settings::{OutsideReviewer, Reviewer},
+    settings::{OutsideReviewer, Reviewer, Settings},
     text::{Editable, Texts, in_one_line},
 };
 
@@ -104,6 +107,7 @@ enum Errand {
 /// What somebody hands in, once it's read.
 enum HandedIn {
     Plan(Plan),
+    Design(NewDesign),
     TooBig(String),
     Check(PlanCheck),
     Reviews(Vec<Result<Review, Unavailable>>),
@@ -171,7 +175,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
             }
             let unsettled = item.unsettled.get_or_insert_default();
             unsettled.waiting_for.retain(|&role| role != caller);
-            take(handed_in, item);
+            take(handed_in, item, &asked.project.settings).map_err(BadResult::from)?;
             Ok(())
         })?;
     }
@@ -205,11 +209,15 @@ fn planning_of(item: &mut Item) -> &mut Planning {
     unsettled.planning.get_or_insert_default()
 }
 
-fn take(handed_in: HandedIn, item: &mut Item) {
+fn take(handed_in: HandedIn, item: &mut Item, settings: &Settings) -> Result<(), DesignNotTaken> {
     match handed_in {
         // it's taken with what git says, in take_report
         HandedIn::Report(_) => {}
-        HandedIn::Plan(plan) => planning_of(item).take_plan(plan),
+        HandedIn::Plan(plan) => {
+            let unsettled = item.unsettled.get_or_insert_default();
+            unsettled.take_plan(plan, settings)?;
+        }
+        HandedIn::Design(design) => item.take_design(design, settings)?,
         HandedIn::TooBig(why) => planning_of(item).too_big = Some(why),
         HandedIn::Check(check) => planning_of(item).look.check = Some(check),
         HandedIn::Criteria(checks) => {
@@ -228,6 +236,7 @@ fn take(handed_in: HandedIn, item: &mut Item) {
             }
         }
     }
+    Ok(())
 }
 
 // --- what they work from ---
@@ -241,6 +250,9 @@ struct Order<'a> {
     epic: Texts,
     #[serde(skip_serializing_if = "Option::is_none")]
     plan: Option<SentPlan>,
+    /// The design's text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    design: Option<&'a str>,
     #[serde(flatten)]
     job: JobOrder<'a>,
     hand_in: &'static str,
@@ -268,10 +280,13 @@ enum JobOrder<'a> {
     Plan {
         other_items: Vec<String>,
         write_tests: bool,
+        show_designs: bool,
         #[serde(flatten)]
         changes: Option<Changes<'a>>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         plan_as_one: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        change_design: Option<ChangeDesign<'a>>,
     },
     Check {
         settled: Vec<&'a String>,
@@ -354,6 +369,30 @@ struct InRepository<'a> {
     branch: String,
 }
 
+/// Why the planner has to change the design.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ChangeDesign<'a> {
+    /// You want it some other way.
+    Different {
+        answers: &'a [DesignAnswer],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        words: Option<&'a str>,
+    },
+}
+
+impl<'a> ChangeDesign<'a> {
+    fn of(design: &'a ItemDesign) -> Option<Self> {
+        match &design.state {
+            DesignState::Different { answers, words } => Some(Self::Different {
+                answers,
+                words: words.as_deref(),
+            }),
+            DesignState::Waiting { .. } | DesignState::Agreed => None,
+        }
+    }
+}
+
 /// What the planner has to change in the plan there is.
 #[derive(Serialize)]
 struct Changes<'a> {
@@ -393,10 +432,14 @@ impl<'a> Order<'a> {
         let look = item.look();
         let mut texts = item.texts();
         let mut numbered = None;
+        let design = item.design(&project.settings);
+        let gets_design = matches!(errand, Errand::Plan);
         let job = match errand {
             Errand::Plan => JobOrder::Plan {
                 other_items: epic.titles_beside(item.id)?,
                 write_tests,
+                show_designs: project.settings.shows_designs(),
+                change_design: design.and_then(ChangeDesign::of),
                 changes: planning.plan.as_ref().map(|_| {
                     let left_out = planning.left_out.iter();
                     let left_out = left_out.map(|one| SentChoice::of(one.task, &one.choice));
@@ -485,6 +528,9 @@ impl<'a> Order<'a> {
             },
             epic: epic.texts(),
             plan: planning.plan.as_ref().map(SentPlan::of),
+            design: design
+                .filter(|_| gets_design)
+                .map(|design| design.text.as_str()),
             job,
             hand_in: HAND_IN,
         })
@@ -608,6 +654,28 @@ impl From<ReportError> for BadResult {
     }
 }
 
+/// In words the planner can go by.
+impl From<DesignNotTaken> for BadResult {
+    fn from(why: DesignNotTaken) -> Self {
+        Self::new(match why {
+            DesignNotTaken::TurnedOff => {
+                "designs are turned off here, so hand in tasks".to_owned()
+            }
+            DesignNotTaken::NoText => {
+                "the design is blank, so hand it in again with its text".to_owned()
+            }
+            DesignNotTaken::PickNotInText(question) => format!(
+                "\"{question}\" has a pick, so hand in the design with a sentence for it that's in the text word for word"
+            ),
+            DesignNotTaken::NoReason => "the user had agreed to that design, so hand in the changed one with wrong, which says what turned out wrong".to_owned(),
+            DesignNotTaken::NoYesYet => {
+                "the user hasn't said yes to the design, so hand in the design, not tasks"
+                    .to_owned()
+            }
+        })
+    }
+}
+
 impl From<NotTaken> for Refusal {
     fn from(why: NotTaken) -> Self {
         match why {
@@ -668,6 +736,51 @@ struct SentPlan {
     choices: Vec<SentChoice>,
     #[serde(skip_serializing)]
     too_big: Option<String>,
+    /// In place of tasks.
+    #[serde(skip_serializing)]
+    design: Option<SentDesign>,
+}
+
+/// A design as the planner writes it.
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct SentDesign {
+    text: String,
+    questions: Vec<SentDesignQuestion>,
+    wrong: String,
+}
+
+/// A choice about a design, which has the sentence with its pick in place of a task.
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct SentDesignQuestion {
+    question: String,
+    pick: Option<String>,
+    others: Vec<String>,
+    why: String,
+    downside: String,
+    sentence: Option<String>,
+}
+
+impl SentDesign {
+    fn read(self) -> Result<NewDesign, BadResult> {
+        let questions = self.questions.into_iter().map(|one| {
+            let choice = SentChoice {
+                question: one.question,
+                pick: one.pick,
+                others: one.others,
+                why: one.why,
+                downside: one.downside,
+                ..SentChoice::default()
+            };
+            Ok(DesignQuestion {
+                choice: choice.choice()?,
+                sentence: one.sentence,
+            })
+        });
+        let questions = questions.collect::<Result<_, BadResult>>()?;
+        Ok(NewDesign::new(self.text, questions, self.wrong)?)
+    }
 }
 
 impl SentPlan {
@@ -680,11 +793,19 @@ impl SentPlan {
                 .map(|(task, choice)| SentChoice::of(task, choice))
                 .collect(),
             too_big: None,
+            design: None,
         }
     }
 }
 
 fn read_plan(sent: SentPlan, as_one: bool) -> Result<HandedIn, BadResult> {
+    if let Some(design) = sent.design {
+        if !sent.tasks.is_empty() || !sent.choices.is_empty() || sent.too_big.is_some() {
+            let why = "a design comes without tasks, choices or too_big";
+            return Err(BadResult::new(why));
+        }
+        return Ok(HandedIn::Design(design.read()?));
+    }
     if let Some(why) = sent.too_big {
         if as_one {
             let why = "this story is planned as one, so it takes a plan";
@@ -738,10 +859,10 @@ impl SentChoice {
         }
     }
 
-    /// Gives back what was added.
-    fn add_to(self, plan: &mut Plan) -> Result<LeftOut, BadResult> {
-        let Self { question, task, .. } = self;
-        let bad = |what: &str| BadResult::new(format!("\"{question}\" {what}"));
+    /// The choice it makes, once it's checked.
+    fn choice(self) -> Result<Choice, BadResult> {
+        let question = self.question;
+        let bad = |what: &str| bad_choice(&question, what);
         if is_blank(&question) {
             return Err(bad("is a choice without its question"));
         }
@@ -758,18 +879,29 @@ impl SentChoice {
             None => return Err(bad("has no pick, so it has no other answers either")),
         };
         let choice = Choice::new(question.clone(), self.why, pick);
-        let choice = choice.ok_or_else(|| bad(no_reasons))?;
+        choice.ok_or_else(|| bad(no_reasons))
+    }
+
+    /// Gives back what was added.
+    fn add_to(self, plan: &mut Plan) -> Result<LeftOut, BadResult> {
+        let task = self.task;
+        let choice = self.choice()?;
         let added = plan.add(task, choice.clone());
         added.map_err(|why| {
-            bad(match why {
+            let what = match why {
                 AddChoiceError::NoSuchTask => "belongs to no task of the plan",
                 AddChoiceError::SameQuestion => {
                     "is already the question of a choice, so each one takes its own"
                 }
-            })
+            };
+            bad_choice(&choice.question, what)
         })?;
         Ok(LeftOut { task, choice })
     }
+}
+
+fn bad_choice(question: &str, what: &str) -> BadResult {
+    BadResult::new(format!("\"{question}\" {what}"))
 }
 
 #[derive(Deserialize)]

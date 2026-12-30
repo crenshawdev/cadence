@@ -25,7 +25,9 @@ use crate::{
     epic::{Epic, EpicKind},
     github::{Gh, GitHub, GitHubError, HostJob, JobState, MainRules, PullRequest, Workflow},
     item::{CantStart, Criterion, Item, ItemType, NotTaken, Stage},
-    item_design::{DesignAnswer, DesignQuestion, DesignState, ItemDesign},
+    item_design::{
+        DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
+    },
     look::{
         CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
         Verdict,
@@ -3252,6 +3254,176 @@ fn a_yes_with_every_pick_agrees_a_design_and_anything_else_is_kept_for_the_plann
         };
         assert_eq!(answered(question, answer, words).state, kept);
     }
+}
+
+fn new_design(text: &str, wrong: &str) -> NewDesign {
+    NewDesign::new(text.into(), Vec::new(), wrong.into()).unwrap()
+}
+
+#[test]
+fn a_design_or_tasks_that_cant_be_taken_are_refused_with_why() {
+    let make = |text: &str, sentence: Option<&str>| {
+        let question = DesignQuestion {
+            sentence: sentence.map(str::to_owned),
+            ..about_the_header()
+        };
+        NewDesign::new(text.into(), vec![question], String::new())
+    };
+    assert_eq!(make(" ", None), Err(DesignNotTaken::NoText));
+    for sentence in [None, Some(" "), Some("It writes a Header row.")] {
+        let why = DesignNotTaken::PickNotInText("A header row?".into());
+        assert_eq!(make(DESIGNED, sentence), Err(why));
+    }
+    let taken = make(DESIGNED, Some("It writes a header row.")).unwrap();
+
+    let on = Settings::default();
+    let off = Settings {
+        shows_designs: Some(false),
+        ..Settings::default()
+    };
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    assert_eq!(
+        item.take_design(taken.clone(), &off),
+        Err(DesignNotTaken::TurnedOff)
+    );
+    assert_eq!(item.unsettled, None);
+    item.take_design(taken.clone(), &on).unwrap();
+    let unsettled = item.unsettled.get_or_insert_default();
+    let tasks = || plan(&["Write the file"]);
+    assert_eq!(
+        unsettled.take_plan(tasks(), &on),
+        Err(DesignNotTaken::NoYesYet)
+    );
+    // with designs turned off, one nobody said yes to is in nobody's way
+    assert_eq!(unsettled.take_plan(tasks(), &off), Ok(()));
+
+    let design = unsettled.design.as_mut().unwrap();
+    design.answer(vec!["Yes".into()], None);
+    assert_eq!(design.change(taken), Err(DesignNotTaken::NoReason));
+    assert_eq!(design.number, 1);
+}
+
+#[test]
+fn a_changed_design_in_place_of_an_agreed_one_takes_the_plan_and_keeps_the_branch() {
+    let merges_into = BTreeMap::from([(String::new(), branch_name("v7"))]);
+    let building = Building::new(merges_into, BTreeSet::new());
+    // the same text again counts too, and an item can be without a branch
+    for (text, building) in [
+        ("It writes no header row.", Some(building)),
+        (DESIGNED, None),
+    ] {
+        let mut item = Item::new(ItemType::Story, title("Write CSV"));
+        item.tasks
+            .add(Task::new("Write the file".into(), 1))
+            .unwrap();
+        item.has_tasks = true;
+        item.unsettled = Some(Unsettled {
+            planning: Some(Planning::default()),
+            building: building.clone(),
+            design: Some(ItemDesign {
+                state: DesignState::Agreed,
+                ..shown_design(1, Vec::new())
+            }),
+            ..Unsettled::default()
+        });
+
+        item.take_design(new_design(text, "No rows."), &Settings::default())
+            .unwrap();
+
+        assert!(!item.has_tasks && item.tasks.is_cleared());
+        let left = Unsettled {
+            building: building.map(Building::start_over),
+            design: Some(ItemDesign {
+                number: 2,
+                text: text.into(),
+                state: DesignState::Waiting {
+                    questions: Vec::new(),
+                    was_wrong: Some("No rows.".into()),
+                },
+            }),
+            ..Unsettled::default()
+        };
+        assert_eq!(item.unsettled, Some(left));
+    }
+}
+
+#[test]
+fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() {
+    let mut test = Test::new();
+    ready(&test, &["Write CSV"]);
+    let opened = open_windows(&mut test);
+    let go_on = |request: Value| test.panel(&next::COMMAND, request);
+    let typed = || json!({"typed": "1"});
+    let answer = |shown: &Value, answers: Value| {
+        go_on(json!({"typed": "1", "hash": shown["hash"], "answers": answers}))
+    };
+    let header = json!({"question": "A header row?", "pick": "Yes", "others": ["No"],
+        "why": "It's less code.", "downside": "It's harder to change.",
+        "sentence": "It writes a header row."});
+    let designed = |text: &str| json!({"design": {"text": text, "questions": [header]}});
+
+    go_on(json!({"typed": "1", "isFirst": true}));
+    let order = agent(&test, "cad-planner", None);
+    assert_eq!(
+        (&order["show_designs"], &order["design"]),
+        (&json!(true), &Value::Null)
+    );
+    // a design comes on its own
+    let mut both = designed(DESIGNED);
+    both["tasks"] = json!(["Write the file"]);
+    let refused = agent(&test, "cad-planner", Some(both));
+    assert_eq!(refused["reason"], "bad-result", "{refused}");
+    hand_in(&test, "cad-planner", designed(DESIGNED));
+
+    let first = go_on(typed());
+    let no = json!({"Choice 1": "Yes", "Design": "No"});
+    let why_not = answer(&first, no.clone());
+    assert_eq!(asked(&why_not), ["Different 1"]);
+    let mut said = no.clone();
+    said["Different 1"] = "Use tabs.".into();
+    let changing = answer(&first, said.clone());
+    assert_eq!(changing["saved"], "Changing the design of item 1.");
+
+    let order = agent(&test, "cad-planner", None);
+    assert_eq!(order["design"], DESIGNED);
+    assert_eq!(
+        order["change_design"],
+        json!({"answers": [{"question": "A header row?", "answer": "Yes"}], "words": "Use tabs."})
+    );
+    let tasks = json!({"tasks": ["Write the file"]});
+    let early = agent(&test, "cad-planner", Some(tasks));
+    assert_eq!(
+        early["detail"],
+        "the user hasn't said yes to the design, so hand in the design, not tasks"
+    );
+    let tabs = format!("{DESIGNED}\nIt uses tabs.");
+    hand_in(&test, "cad-planner", designed(&tabs));
+
+    let second = go_on(typed());
+    assert_eq!(
+        question(&second, "Design")["reasons"],
+        "It's changed to what you said."
+    );
+    // everything said about version 1 comes along, as agile.md has Claude do
+    said["Design"] = "No".into();
+    let why_not = answer(&second, said.clone());
+    assert_eq!(asked(&why_not), ["Different 2"]);
+    said["Different 2"] = "Name the columns.".into();
+    answer(&second, said);
+    let order = agent(&test, "cad-planner", None);
+    assert_eq!(order["change_design"]["words"], "Name the columns.");
+    hand_in(&test, "cad-planner", designed(&tabs));
+
+    let third = go_on(typed());
+    let writing = answer(&third, json!({"Choice 1": "Yes", "Design": "Yes"}));
+    assert_eq!(writing["saved"], "Planning item 1.");
+    assert_eq!(starts(&writing), ["cadence:cad-planner"]);
+    let order = agent(&test, "cad-planner", None);
+    assert_eq!(
+        (&order["design"], &order["change_design"]),
+        (&json!(tabs), &Value::Null)
+    );
+    assert_eq!(opened.borrow().len(), 3);
 }
 
 #[test]
