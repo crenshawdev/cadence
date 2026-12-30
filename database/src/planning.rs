@@ -221,8 +221,7 @@ impl Planning {
                     let Some(choice) = plan.and_then(|plan| plan.choice_mut(&question)) else {
                         continue;
                     };
-                    let pick = choice.pick.as_ref().map(|pick| &pick.answer);
-                    if pick != Some(&ruling) {
+                    if !choice.is_pick(&ruling) {
                         self.turn = Turn::Planner;
                     }
                     choice.ruling = Some(ruling);

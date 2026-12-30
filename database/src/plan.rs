@@ -61,6 +61,11 @@ impl Choice {
             ruling: None,
         })
     }
+
+    /// Never true without a pick, so what only you can answer can't be "taken".
+    pub fn is_pick(&self, answer: &str) -> bool {
+        self.pick.as_ref().is_some_and(|pick| pick.answer == answer)
+    }
 }
 
 impl Pick {

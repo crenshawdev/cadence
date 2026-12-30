@@ -177,11 +177,9 @@ impl ItemDesign {
         let Some(WaitingDesign { questions, .. }) = self.waiting() else {
             return;
         };
-        let is_picked = |(one, answer): (&DesignQuestion, &String)| {
-            let pick = one.choice.pick.as_ref();
-            pick.is_some_and(|pick| pick.answer == *answer)
-        };
-        self.state = if words.is_none() && questions.iter().zip(&answers).all(is_picked) {
+        let mut answered = questions.iter().zip(&answers);
+        let is_all_picks = answered.all(|(one, answer)| one.choice.is_pick(answer));
+        self.state = if words.is_none() && is_all_picks {
             DesignState::Agreed
         } else {
             let answers = questions.iter().zip(answers);
