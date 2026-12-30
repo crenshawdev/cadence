@@ -35,6 +35,7 @@ building.save(transaction)
 - What belongs together happens in one function, so no caller can do half of it. If it takes a transaction, that's a parameter, and it can't be called without one.
 - The object that goes in is the one that comes back, filled in with what was saved.
 - Make it a function when you keep needing the same check.
+- When a second place needs part of what a function does, move that part to the object that owns it and have both call it.
 - Share code when both places would have to change for the same reason. Looking alike isn't enough.
 - Leave it out when nothing needs it today.
 - Comment only what the code can't say itself, usually in one line.
@@ -43,9 +44,24 @@ building.save(transaction)
 
 - Make it a type when several parts of the code have to know the same things about it.
 - Values that belong together are one object, going in and coming out.
+- When a new type needs what an existing one holds, use that one. When it needs only part of it, make that part a type both use.
 - The number of a row has a type of its own for each table, so a room's number can't be passed where a booking's belongs.
 - Check a value once, where it comes in from outside. After that its type guarantees it, and nothing checks it again.
 - Anything that tells you something has a type, going in and coming out. No loose JSON, and no comparing text with "cancelled".
+
+## When a second requirement comes along
+
+`book` looks the room up, refuses one that doesn't exist and adds the booking. Nothing else needs that, so it's all in `book`. Then `move` has to look a room up too. A copy of those lines passes every test, until a closed room has to be refused as well and only one of the two gets changed. So the lookup goes to the building, which has the rooms, and both call it:
+
+```
+building.find(room)            looks it up, refuses one that doesn't exist
+building.book(room, booking)   find(room), adds the booking
+building.move(booking, room)   find(room), takes the booking out of its old room, adds it
+```
+
+`book` changes along with it, or its old lines are still a copy. What only one of them does stays there.
+
+It's the same with a type. When a visit has a start and an end like a booking, both hold a `Period`. An invoice for a whole booking holds the booking, and doesn't list its fields again.
 
 ## Errors
 

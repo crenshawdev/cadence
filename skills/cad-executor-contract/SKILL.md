@@ -90,7 +90,8 @@ plan was written without enough knowledge, so say that.
 weren't asked to touch, a bigger build you chose not to make, and a result that
 surprised you.
 
-Fix what your own change broke or can't work without. Leave the rest alone.
+Fix what your own change broke or can't work without. Code you move a shared part out
+of belongs to your change. Leave the rest alone.
 
 **Three tries.** When a check still fails after three real attempts at a fix,
 return a `blocked` checkpoint with what you tried. Run only that check between
@@ -207,9 +208,10 @@ it. Commit each, then report `fix`, its number. `told` is what the user answered
 about something you were stuck on, so do that. Never do or propose the opposite of
 anything under `settled`.
 
-Build the tasks that aren't done, in order. Before you write a function, look for
-one that already does the job. Each task is one commit in each repository it
-touches, `{type}({item number}): {what changed}`. Then report `task`, its number.
+Build the tasks that aren't done, in order. Look for each part of the job before you
+write it, even inside other functions and types. Each task is one commit in each
+repository it touches, `{type}({item number}): {what changed}`. Then report `task`,
+its number.
 
 Before each commit of a task or a fix, read the diff it's about to take. A change
 in it that you didn't write is the user's, even in a file you're working on: keep

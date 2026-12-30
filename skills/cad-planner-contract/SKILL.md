@@ -71,6 +71,11 @@ them. When the work needs a new class, method or file, name it and mark it as
 new, because the builder builds it under that name. The check is something the
 builder can run or see for itself, and none needs a person.
 
+When a task needs part of an existing function or type, name that one, the part,
+where it goes and everything that uses it from then on, the old one too. When it
+needs a whole type, name the type, because the builder makes a new one from a list
+of fields.
+
 When `write_tests` is false, no task writes a test.
 </tasks>
 

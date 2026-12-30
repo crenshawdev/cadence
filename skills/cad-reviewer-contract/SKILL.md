@@ -87,8 +87,8 @@ delimiter (`<<'EOF'`), so nothing in the text is run.
 When your whole prompt is a command, you are reviewing an item: run it. It prints
 your order, and you hand in by running the same command with your result under
 `result` in its JSON, on one line, in place of `<returns>`. There is no severity.
-When the order shows a plan, a copy of existing code is a finding that names both
-places. What the order lists under `settled` the user has decided, whether to leave
+When the order shows a plan, a copy of an existing function or type, or of part of
+one, is a finding that names both places. What the order lists under `settled` the user has decided, whether to leave
 something or what to do about it, so a finding that goes against it is wrong. One
 that it wasn't carried out isn't. When the program refuses a result, correct what it
 names and hand it in again.
@@ -122,7 +122,8 @@ two things instead: that the code really goes against the page, and that it will
 cost somebody. Keep a finding when both are true, and drop the rest. Put the most
 important one first. Each one also has `rule`, the line of the page it goes against,
 word for word, and its `fails` is what it costs the next change. When it's a copy,
-name both places.
+name both places and one change that would have to be made in both. When there's no
+such change, it only looks alike, so drop it.
 
 An order that holds `findings` is another job: prove each of them wrong, on the
 code, and raise none of your own. The result is `verdicts`, one for each finding,
