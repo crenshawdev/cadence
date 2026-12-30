@@ -10,7 +10,7 @@ use crate::{
     edit::{Verdict, verdict},
     epic::Epic,
     item::Item,
-    item_design::ItemDesign,
+    item_design::{ItemDesign, WaitingDesign},
     look::{Look, Problem, Role},
     planning::{Open, Ruled, Step},
     project::Project,
@@ -84,7 +84,7 @@ impl Run<'_> {
                 Step::Split(why) => return Ok(Some(why)),
                 Step::Ask(open) if item.has_tasks => self.ask_about_build(&item, open, round)?,
                 Step::Ask(open) => self.ask_about_plan(open, round)?,
-                Step::AskDesign => self.ask_about_design(&item, round)?,
+                Step::AskDesign(design) => self.ask_about_design(&item, design, round)?,
                 Step::CloseLook => self.close_look(&item, look, round)?,
                 Step::SaveTasks => self.save_tasks(round)?,
                 Step::Plan => {
@@ -377,12 +377,14 @@ impl Run<'_> {
 
     /// Show you the design that waits, ask what's open about it and whether it's how you'd do it.
     /// False means the run ends here, on a question.
-    fn ask_about_design(&self, item: &Item, round: &mut Round) -> Outcome<bool> {
+    fn ask_about_design(
+        &self,
+        item: &Item,
+        design: WaitingDesign,
+        round: &mut Round,
+    ) -> Outcome<bool> {
         let number = self.number;
-        let design = item.unsettled.as_ref().and_then(|one| one.design.as_ref());
-        let design = design.expect("it's only asked about when there is one");
-        let (open, was_wrong) = design.waiting().expect("and only while it waits");
-
+        let open = &design.questions;
         let choices_left = open.iter().map(|one| Open::Choice(one.choice.clone()));
         let mut questions = questions(&choices_left.collect::<Vec<_>>());
         // the program can't tell whether the sentence says what the pick does, but you can
@@ -393,7 +395,7 @@ impl Run<'_> {
                 question.reasons = Some(paragraphs([reasons, says]));
             }
         }
-        questions.push(design_question(design.number, was_wrong));
+        questions.push(design_question(design.number, design.was_wrong.as_deref()));
         // new text starts the versions at 1 again, so the item's own goes in too
         let shown = json!([number, item.texts(), design.number, design.text, questions]);
         let hash = hash_of(&shown);
@@ -401,11 +403,11 @@ impl Run<'_> {
         let answered = answered.and_then(|given| given.get(DESIGN));
 
         if !self.asked.waits && self.asked.hash != hash {
-            self.here.show_design(number, design)?;
+            self.here.show_design(number, &design.text)?;
             let line = format!("The design of item {number} is open in its own window.");
             round.saved.push(line);
         } else if self.asked.waits && answered.is_none() {
-            let file = self.here.write_design(number, design)?;
+            let file = self.here.write_design(number, &design.text)?;
             round
                 .saved
                 .push(Design::without_diagrams(&design.text, &file));

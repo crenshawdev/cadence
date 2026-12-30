@@ -2576,7 +2576,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
         ..shown_design(1, Vec::new())
     };
     put_design(&test, agreed.clone());
-    let design_file = test.here(|here| here.write_design("1", &agreed).unwrap());
+    let design_file = test.here(|here| here.write_design("1", &agreed.text).unwrap());
 
     let hook = refusing_hook(&project, "pre-merge-commit");
     let refused = go_on_with(&test, false);

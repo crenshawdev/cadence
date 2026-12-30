@@ -48,6 +48,16 @@ pub struct DesignAnswer {
     pub answer: String,
 }
 
+/// Everything there is to ask about one that waits for you.
+#[derive(PartialEq, Debug)]
+pub struct WaitingDesign {
+    pub number: u32,
+    pub text: String,
+    pub questions: Vec<DesignQuestion>,
+    /// What was wrong with the version before this one, when you had said yes to that.
+    pub was_wrong: Option<String>,
+}
+
 /// A version the planner handed in, once it's been checked.
 #[derive(Clone, PartialEq, Debug)]
 pub struct NewDesign {
@@ -146,20 +156,25 @@ impl ItemDesign {
         }
     }
 
-    /// Its open questions and what was wrong before, while it waits for you.
-    pub fn waiting(&self) -> Option<(&[DesignQuestion], Option<&str>)> {
+    /// What to ask you about it, or None when it isn't your move.
+    pub fn waiting(&self) -> Option<WaitingDesign> {
         match &self.state {
             DesignState::Waiting {
                 questions,
                 was_wrong,
-            } => Some((questions, was_wrong.as_deref())),
+            } => Some(WaitingDesign {
+                number: self.number,
+                text: self.text.clone(),
+                questions: questions.clone(),
+                was_wrong: was_wrong.clone(),
+            }),
             DesignState::Different { .. } | DesignState::Agreed | DesignState::Wrong(_) => None,
         }
     }
 
     /// Take one answer for each open question, in order. No words means you said yes to it.
     pub fn answer(&mut self, answers: Vec<String>, words: Option<String>) {
-        let Some((questions, _)) = self.waiting() else {
+        let Some(WaitingDesign { questions, .. }) = self.waiting() else {
             return;
         };
         let is_picked = |(one, answer): (&DesignQuestion, &String)| {

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     building::{Building, Fix, Instead, Job, Stuck},
-    item_design::{DesignNotTaken, ItemDesign},
+    item_design::{DesignNotTaken, ItemDesign, WaitingDesign},
     look::{LeftOut, Look, LookStep, Problem, Role, Work},
     plan::{Choice, Plan},
     settings::Settings,
@@ -35,8 +35,8 @@ impl Unsettled {
     /// What has to happen next while it has no tasks. A design that waits for you comes first.
     pub fn next(&self, settings: &Settings) -> Step {
         let design = self.design(settings);
-        if design.is_some_and(|design| design.waiting().is_some()) {
-            return Step::AskDesign;
+        if let Some(waiting) = design.and_then(ItemDesign::waiting) {
+            return Step::AskDesign(waiting);
         }
         let planning = self.planning.clone().unwrap_or_default();
         planning.next(settings)
@@ -92,7 +92,7 @@ pub enum Step {
     Split(String),
     Ask(Vec<Open>),
     /// Show you the design and ask whether it's how you'd do it.
-    AskDesign,
+    AskDesign(WaitingDesign),
     SaveTasks,
     Build(Job),
     /// Nothing's left to do but merge it.

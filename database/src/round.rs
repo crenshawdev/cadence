@@ -18,7 +18,6 @@ use crate::{
     epic::Epic,
     github::Gh,
     item::{Item, Stage},
-    item_design::ItemDesign,
     look::{Review, Role, Unavailable},
     outside::{NoRoute, Route, Session, ToReview},
     progress::Follow,
@@ -247,18 +246,18 @@ impl<'a> Here<'a> {
         designs.join(format!("item-{number}.md"))
     }
 
-    pub fn write_design(&self, number: &str, design: &ItemDesign) -> Result<PathBuf, DesignError> {
+    pub fn write_design(&self, number: &str, text: &str) -> Result<PathBuf, DesignError> {
         let file = self.design_file(number);
         let written = fs::create_dir_all(file.parent().expect("it's in designs/"))
-            .and_then(|()| fs::write(&file, &design.text));
+            .and_then(|()| fs::write(&file, text));
         match written {
             Ok(()) => Ok(file),
             Err(error) => Err(DesignError::NotWritten { file, error }),
         }
     }
 
-    pub fn show_design(&self, number: &str, design: &ItemDesign) -> Result<(), DesignError> {
-        let file = self.write_design(number, design)?;
+    pub fn show_design(&self, number: &str, text: &str) -> Result<(), DesignError> {
+        let file = self.write_design(number, text)?;
         (self.outside.window)(&file)
     }
 
