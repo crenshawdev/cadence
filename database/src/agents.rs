@@ -23,6 +23,7 @@ use crate::{
     planning::Planning,
     program::at_once,
     project::Project,
+    project_code::LookAlikes,
     repository::{GitError, Repository},
     round::{Asked, Here, Outcome, Refusal, Round, open_item},
     settings::{OutsideReviewer, Reviewer, Settings},
@@ -309,6 +310,8 @@ enum JobOrder<'a> {
         commands: Vec<String>,
         against_page: bool,
         write_tests: bool,
+        #[serde(flatten)]
+        look_alikes: Option<LookAlikes>,
     },
     Judge {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -494,6 +497,9 @@ impl<'a> Order<'a> {
                 commands: commands(folder, item, building)?,
                 against_page: true,
                 write_tests,
+                // only this order searches, and its reviewer doesn't come back after the fixes
+                look_alikes: ItemBranch::new(folder, item.branch(), Some(building))?
+                    .look_alikes()?,
             },
             Errand::Verify => {
                 texts.acceptance_criteria = None;

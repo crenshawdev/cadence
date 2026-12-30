@@ -13,14 +13,20 @@ use cpd_tokenizer::{
     formats::{get_format_by_extension, get_format_by_file_name},
     tokenizer::Mode,
 };
+use serde::{Serialize, Serializer};
 use tree_sitter::{Node, Parser};
 
-use crate::repository::{GitError, Lines};
+use crate::{
+    repository::{GitError, Lines},
+    round::{FIX_IT, Refusal},
+};
 
 /// Shorter than this many tokens and two places don't count as alike.
 const MIN_TOKENS: usize = 20;
 /// They can be on one line.
 const MIN_LINES: usize = 1;
+/// The most pairs a reviewer gets.
+const MOST_PAIRS: usize = 100;
 
 /// Why Cadence couldn't look.
 #[derive(Debug)]
@@ -40,6 +46,15 @@ impl fmt::Display for SearchError {
         match self {
             Self::Git(error) => error.fmt(f),
             Self::File { file, error } => write!(f, "can't read {file}: {error}"),
+        }
+    }
+}
+
+impl From<SearchError> for Refusal {
+    fn from(error: SearchError) -> Self {
+        match error {
+            SearchError::Git(error) => error.into(),
+            SearchError::File { .. } => Self::new("file", error.to_string(), FIX_IT),
         }
     }
 }
@@ -79,6 +94,44 @@ impl Pair {
             other,
             tokens: (end - start) as usize + 1,
         })
+    }
+}
+
+/// An order gets the two places, the changed one first.
+impl Serialize for Pair {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        [self.changed.to_string(), self.other.to_string()].serialize(serializer)
+    }
+}
+
+/// What a reviewer gets of the pairs that look alike.
+#[derive(Serialize)]
+pub struct LookAlikes {
+    #[serde(rename = "look_alike")]
+    pub pairs: Vec<Pair>,
+    /// How many more there were than fit.
+    #[serde(rename = "more_look_alike", skip_serializing_if = "is_zero")]
+    pub left_out: usize,
+}
+
+fn is_zero(number: &usize) -> bool {
+    *number == 0
+}
+
+impl LookAlikes {
+    /// None when there are no pairs. The longest come first.
+    pub fn of(mut pairs: Vec<Pair>) -> Option<Self> {
+        if pairs.is_empty() {
+            return None;
+        }
+        // by place after length, so the same code always comes in the same order
+        pairs.sort_by(|one, two| {
+            let by_place = || (&one.changed, &one.other).cmp(&(&two.changed, &two.other));
+            two.tokens.cmp(&one.tokens).then_with(by_place)
+        });
+        let left_out = pairs.len().saturating_sub(MOST_PAIRS);
+        pairs.truncate(MOST_PAIRS);
+        Some(Self { pairs, left_out })
     }
 }
 

@@ -38,7 +38,7 @@ use crate::{
     planning::{Open, Planning, Ruled, Step, Unsettled},
     progress::{Line, Progress, ReleaseJob, ReleaseStep},
     project::{MoveError, Place, Places, Project},
-    project_code::{Pair, ProjectCode},
+    project_code::{LookAlikes, Pair, ProjectCode},
     release::Release,
     releasing::{self, Ending, Stop},
     repository::{self, GitError, Lines, Pushed, Repository, Who, WhoPart},
@@ -5702,4 +5702,65 @@ fn starts_empty() {{
         places(&code.alike(&changed)),
         [(stretch("carts.rs", 4, 10), stretch("sums.rs", 2, 8))]
     );
+}
+
+#[test]
+fn the_page_reviewers_order_lists_what_looks_alike_or_says_why_it_cant() {
+    let test = Test::new();
+    let merges_into = BTreeMap::from([(String::new(), branch_name("v7"))]);
+    let building = Building::new(merges_into, BTreeSet::new());
+    waiting_on(&test, Role::PageReviewer, building);
+    let project = test.project();
+    let load = "
+def load_settings(path):
+    with open(path) as handle:
+        values = json.load(handle)
+    return {key: value for key, value in values.items() if value is not None}
+";
+    commit(&project, "load.py", load);
+    commit(&project, "reload.py", load);
+    let lines = "    let mut sum = 0;
+    for row in rows {
+        sum += row.price * row.count;
+    }
+";
+    let totals =
+        format!("fn totals(rows: &[Row]) -> u32 {{\n    check(rows);\n{lines}    log(sum)\n}}\n");
+    commit(&project, "totals.rs", &totals);
+    git(&project, &["switch", "-q", "-c", "cadence/1"]);
+    let cart = format!(
+        "fn cart(rows: &[Row]) {{\n    if rows.is_empty() {{\n        return;\n    }}\n{lines}    show(sum)\n}}\n"
+    );
+    commit(&project, "cart.rs", &cart);
+
+    let order = agent(&test, "page-reviewer", None);
+    assert_eq!(
+        order["look_alike"],
+        json!([["cart.rs:5-8", "totals.rs:3-6"]]),
+        "{order}"
+    );
+    assert_eq!(order.get("more_look_alike"), None);
+
+    fs::remove_file(project.join("load.py")).unwrap();
+    let refused = agent(&test, "page-reviewer", None);
+    assert_eq!(
+        (&refused["ok"], &refused["reason"]),
+        (&json!(false), &json!("file"))
+    );
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(detail.starts_with("can't read load.py: "), "{detail}");
+    assert_eq!(refused.get("look_alike"), None);
+}
+
+#[test]
+fn a_reviewer_gets_the_longest_100_pairs_and_how_many_more_there_were() {
+    let pairs = (20..=120).map(|tokens| Pair {
+        changed: stretch("new.rs", tokens, tokens),
+        other: stretch("old.rs", tokens, tokens),
+        tokens: tokens as usize,
+    });
+    let alike = LookAlikes::of(pairs.collect()).unwrap();
+    let tokens: Vec<usize> = alike.pairs.iter().map(|pair| pair.tokens).collect();
+    assert_eq!(tokens, (21..=120).rev().collect::<Vec<_>>());
+    assert_eq!(alike.left_out, 1);
 }

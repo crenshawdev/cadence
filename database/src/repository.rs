@@ -165,6 +165,13 @@ impl Lines {
     }
 }
 
+/// The way an order names a place, such as src/export.rs:41-46.
+impl fmt::Display for Lines {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}:{}-{}", self.file, self.first, self.last)
+    }
+}
+
 /// The stretches in a patch with no context lines. `files` are the ones it's about, in its order.
 fn stretches(files: &[String], patch: &str) -> Result<Vec<Lines>, GitError> {
     let unreadable = |words: String| GitError { code: None, words };

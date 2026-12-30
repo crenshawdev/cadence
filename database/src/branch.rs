@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
 };
 
@@ -14,6 +14,7 @@ use crate::{
     epic::Epic,
     item::{Item, Stage},
     project::Project,
+    project_code::{LookAlikes, ProjectCode, SearchError},
     release::Release,
     repository::{GitError, RemoteError, Repository, is_released, tag_ref, whole_ref},
     round::{
@@ -640,6 +641,8 @@ impl From<GitError> for NotCounted {
 /// The item's branch, in the project and in each repository inside it.
 pub struct ItemBranch {
     pub name: BranchName,
+    /// The project's.
+    folder: PathBuf,
     repositories: Vec<Repository>,
     /// Where each one goes back to, by its place. Empty until there's a building to say.
     merges_into: BTreeMap<String, BranchName>,
@@ -662,6 +665,7 @@ impl ItemBranch {
         };
         Ok(Self {
             name,
+            folder: folder.to_path_buf(),
             repositories,
             merges_into,
         })
@@ -880,6 +884,26 @@ impl ItemBranch {
             has_clash: self.has_open_merge()?,
             commits,
         })
+    }
+
+    /// The places in the project's code that look alike, where the item changed at least one of the two.
+    pub fn look_alikes(&self) -> Result<Option<LookAlikes>, SearchError> {
+        let mut changed = Vec::new();
+        for repository in &self.repositories {
+            if let Some(back) = self.merges_into.get(repository.place()) {
+                changed.extend(repository.changed_lines(back, &self.name)?);
+            }
+        }
+        changed.retain(|lines| ProjectCode::searches(&lines.file));
+        if changed.is_empty() {
+            return Ok(None);
+        }
+        let mut files = Vec::new();
+        for repository in &self.repositories {
+            files.extend(repository.tracked()?);
+        }
+        let code = ProjectCode::read(&self.folder, &files)?;
+        Ok(LookAlikes::of(code.alike(&changed)))
     }
 
     /// The files git doesn't track, in all of them.
