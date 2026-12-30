@@ -5663,3 +5663,43 @@ fn languages_that_are_compared_with_each_other_leave_tests_out() {
         ]
     );
 }
+
+#[test]
+fn tests_in_the_same_rust_file_as_the_code_are_left_out() {
+    let test = Test::new();
+    let body = "    let mut sum = 0;
+    for row in rows {
+        sum += row.price * row.count;
+    }
+    sum
+";
+    let function = format!("fn total(rows: &[Row]) -> u32 {{\n{body}}}\n");
+    // a cfg that only mentions test is code
+    let sums = format!(
+        "#[cfg(any(test, unix))]
+{function}
+#[cfg( test )]
+mod tests {{
+    // one of the helpers
+    {function}}}
+
+#[tokio::test]
+// with a comment in between
+async fn adds_up() {{
+{body}}}
+"
+    );
+    let carts = format!(
+        "#[test]
+fn starts_empty() {{
+    assert_eq!(total(&[]), 0);
+}} {function}"
+    );
+    let code = project_code(&test, &[("sums.rs", &sums), ("carts.rs", &carts)]);
+
+    let changed = ["sums.rs", "carts.rs"].map(|file| stretch(file, 1, 100));
+    assert_eq!(
+        places(&code.alike(&changed)),
+        [(stretch("carts.rs", 4, 10), stretch("sums.rs", 2, 8))]
+    );
+}

@@ -9,9 +9,11 @@ use cpd_core::{
 use cpd_finder::orchestrate::{FilePreparer, RunConfig, build_thread_pool};
 use cpd_similarity::test_files::is_test_path;
 use cpd_tokenizer::{
+    embedded::blank_ranges_preserve_newlines,
     formats::{get_format_by_extension, get_format_by_file_name},
     tokenizer::Mode,
 };
+use tree_sitter::{Node, Parser};
 
 use crate::repository::{GitError, Lines};
 
@@ -93,6 +95,62 @@ fn format_of(file: &str) -> Option<&'static str> {
     cpd_similarity::supports(format).then_some(format)
 }
 
+/// The bytes of each test in a Rust file, from its first attribute to its end.
+fn rust_tests(text: &str) -> Vec<[usize; 2]> {
+    let mut parser = Parser::new();
+    let grammar = tree_sitter_rust::LANGUAGE.into();
+    let set = parser.set_language(&grammar);
+    set.expect("the Rust grammar comes with its parser");
+    let tree = parser.parse(text, None).expect("no time limit is set");
+    let mut tests = Vec::new();
+    // a list and not a function that calls itself, so deeply nested code can't run the stack out
+    let mut nodes = vec![tree.root_node()];
+    while let Some(node) = nodes.pop() {
+        // attributes come before their item, side by side with it
+        let mut starts_at = None;
+        let mut is_test = false;
+        for child in node.children(&mut node.walk()) {
+            match child.kind() {
+                "attribute_item" => {
+                    starts_at.get_or_insert(child.start_byte());
+                    is_test |= marks_a_test(child, text);
+                }
+                "line_comment" | "block_comment" => {}
+                _ => {
+                    match starts_at.take() {
+                        Some(start) if is_test => tests.push([start, child.end_byte()]),
+                        _ => nodes.push(child),
+                    }
+                    is_test = false;
+                }
+            }
+        }
+    }
+    tests
+}
+
+/// Whether it's `#[cfg(test)]` or a test attribute, such as `#[test]` or `#[tokio::test]`.
+fn marks_a_test(attribute_item: Node, text: &str) -> bool {
+    let mut walk = attribute_item.walk();
+    let mut parts = attribute_item.named_children(&mut walk);
+    let Some(attribute) = parts.find(|part| part.kind() == "attribute") else {
+        return false;
+    };
+    let Some(path) = attribute.named_child(0) else {
+        return false;
+    };
+    let path = &text[path.byte_range()];
+    if path.rsplit("::").next().map(str::trim) == Some("test") {
+        return true;
+    }
+    let arguments = attribute.child_by_field_name("arguments");
+    path == "cfg"
+        && arguments.is_some_and(|arguments| {
+            let words = text[arguments.byte_range()].split_whitespace();
+            words.collect::<String>() == "(test)"
+        })
+}
+
 /// One file that's searched.
 struct CodeFile {
     /// From the project's folder.
@@ -132,11 +190,16 @@ impl ProjectCode {
                 file: name.clone(),
                 error,
             })?;
+            // one that isn't all UTF-8 is searched too
+            let mut text = String::from_utf8_lossy(&bytes).into_owned();
+            // spaces where the tests were, so every line keeps its number
+            if format == "rust" {
+                text = blank_ranges_preserve_newlines(&text, &rust_tests(&text));
+            }
             Ok(CodeFile {
                 name: name.clone(),
                 format,
-                // one that isn't all UTF-8 is searched too
-                text: String::from_utf8_lossy(&bytes).into_owned(),
+                text,
             })
         });
         let files: Result<_, SearchError> = read.collect();
