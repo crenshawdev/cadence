@@ -783,6 +783,14 @@ impl ItemBranch {
         Ok(off)
     }
 
+    /// Each repository with the branch it goes back to. One without such a branch is left out.
+    fn going_back(&self) -> impl DoubleEndedIterator<Item = (&Repository, &BranchName)> {
+        self.repositories.iter().filter_map(|repository| {
+            let back = self.merges_into.get(repository.place())?;
+            Some((repository, back))
+        })
+    }
+
     fn has_open_merge(&self) -> Result<bool, GitError> {
         for repository in &self.repositories {
             if repository.has_open_merge()? {
@@ -798,11 +806,9 @@ impl ItemBranch {
         if !uncommitted(&self.repositories)?.is_empty() || self.has_open_merge()? {
             return Ok(());
         }
-        for repository in &self.repositories {
-            if let Some(back) = self.merges_into.get(repository.place()) {
-                let merged = repository.merge(back);
-                merged.map_err(|error| git_refused("merge the epic's branch in", error))?;
-            }
+        for (repository, back) in self.going_back() {
+            let merged = repository.merge(back);
+            merged.map_err(|error| git_refused("merge the epic's branch in", error))?;
         }
         Ok(())
     }
@@ -811,10 +817,7 @@ impl ItemBranch {
     pub fn merge_back(&self, message: &str) -> Result<(), GitError> {
         let mut begun = Vec::new();
         // the project's own is first in the list, so going backwards leaves it for last
-        for repository in self.repositories.iter().rev() {
-            let Some(back) = self.merges_into.get(repository.place()) else {
-                continue;
-            };
+        for (repository, back) in self.going_back().rev() {
             let mut one = MergeBack {
                 repository,
                 back,
@@ -889,10 +892,8 @@ impl ItemBranch {
     /// The places in the project's code that look alike, where the item changed at least one of the two.
     pub fn look_alikes(&self) -> Result<Option<LookAlikes>, SearchError> {
         let mut changed = Vec::new();
-        for repository in &self.repositories {
-            if let Some(back) = self.merges_into.get(repository.place()) {
-                changed.extend(repository.changed_lines(back, &self.name)?);
-            }
+        for (repository, back) in self.going_back() {
+            changed.extend(repository.changed_lines(back, &self.name)?);
         }
         changed.retain(|lines| ProjectCode::searches(&lines.file));
         if changed.is_empty() {
