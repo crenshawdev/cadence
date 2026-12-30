@@ -262,7 +262,7 @@ impl<'a> Here<'a> {
     }
 
     pub fn forget_design(&self, number: &str) {
-        // the item is finished by now, so a file that stays behind changes nothing
+        // the item is finished or dropped by now, so a leftover file isn't worth a fuss
         let _ = fs::remove_file(self.design_file(number));
     }
 }

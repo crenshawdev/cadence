@@ -3899,6 +3899,7 @@ fn dropping_a_started_item_leaves_its_branch_and_then_deletes_it() {
         test.send(&project, &backlog::COMMAND, "panel", &request)
     };
     let left = || (test.rows("id", "backlog"), test.rows("backlog_id", "task"));
+    let design_file = test.here(|here| here.write_design("2", "# Slow page").unwrap());
 
     fs::write(project.join("notes.txt"), "half").unwrap();
     assert_eq!(
@@ -3906,6 +3907,7 @@ fn dropping_a_started_item_leaves_its_branch_and_then_deletes_it() {
         "There are uncommitted changes, so nothing was dropped:\nnotes.txt"
     );
     assert_eq!(left(), (vec![json!([1]), json!([2])], vec![json!([2])]));
+    assert!(design_file.exists());
     git(&project, &["checkout", "-q", "notes.txt"]);
 
     assert_eq!(
@@ -3913,6 +3915,7 @@ fn dropping_a_started_item_leaves_its_branch_and_then_deletes_it() {
         "Dropped item 2, \"Slow page\"\nSwitched to v7\nSwitched tests to side\nIts branch, cadence/2, stays."
     );
     assert_eq!(left(), (vec![json!([1])], Vec::new()));
+    assert!(!design_file.exists());
     for (folder, back) in [(&project, "v7"), (&inner, "side")] {
         assert_eq!(git(folder, &["branch", "--show-current"]), back);
         assert!(!git(folder, &["branch", "--list", "cadence/2"]).is_empty());
