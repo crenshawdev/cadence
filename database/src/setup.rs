@@ -433,17 +433,20 @@ fn read(
                 });
             }
         }
-        "Tests" => {
-            answered.writes_tests = Some(match answer {
-                "Yes" => true,
-                "No" => false,
-                _ => return Err(format!("\"{answer}\" isn't Yes or No")),
-            });
-        }
+        "Tests" => answered.writes_tests = Some(yes_or_no(answer)?),
+        "Designs" => answered.shows_designs = Some(yes_or_no(answer)?),
         // save_who has the other two
         _ => {}
     }
     Ok(answered)
+}
+
+fn yes_or_no(answer: &str) -> Result<bool, String> {
+    match answer {
+        "Yes" => Ok(true),
+        "No" => Ok(false),
+        _ => Err(format!("\"{answer}\" isn't Yes or No")),
+    }
 }
 
 /// The host with this label, with what the repository's address says about it.
@@ -550,13 +553,32 @@ fn who_questions(who: &Who) -> impl Iterator<Item = Question> + '_ {
     })
 }
 
-fn tests_question() -> Question {
+/// A setup question that takes Yes or No, with Yes the one recommended.
+fn yes_or_no_question(name: &str, ask: &str, reasons: &str, downside: &str) -> Question {
     Question {
         choices: choices(&["Yes", "No"]),
-        reasons: Some("Yes means one test for each acceptance criterion and one for each bug that reached a user. They tell you when a later change breaks something.".into()),
-        downside: Some("Writing and running them takes time and tokens.".into()),
-        ..Question::new("Tests", "Should Cadence write tests?")
+        reasons: Some(reasons.into()),
+        downside: Some(downside.into()),
+        ..Question::new(name, ask)
     }
+}
+
+fn tests_question() -> Question {
+    yes_or_no_question(
+        "Tests",
+        "Should Cadence write tests?",
+        "Yes means one test for each acceptance criterion and one for each bug that reached a user. They tell you when a later change breaks something.",
+        "Writing and running them takes time and tokens.",
+    )
+}
+
+fn designs_question() -> Question {
+    yes_or_no_question(
+        "Designs",
+        "Do you want to see the design before anything is built?",
+        "You see which classes are new or change and how they work together, while it's still easy to change them.",
+        "An item with a design waits for your yes before its tasks are written.",
+    )
 }
 
 /// The setup questions still open, and what's missing.
@@ -598,6 +620,9 @@ fn open(
     }
     if can_ask("Tests", settings.writes_tests.is_none()) {
         questions.push(tests_question());
+    }
+    if can_ask("Designs", settings.shows_designs.is_none()) {
+        questions.push(designs_question());
     }
     let questions = questions
         .into_iter()

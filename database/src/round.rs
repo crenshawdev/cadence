@@ -43,11 +43,12 @@ pub type WhyNot = Rc<dyn Fn(&str) -> Option<String>>;
 const CALLS: [&str; 5] = ["panel", "box", "print", "line", "agent"];
 
 /// The setup questions, in the order their answers are saved.
-pub const SETUP_NAMES: [&str; 6] = [
+pub const SETUP_NAMES: [&str; 7] = [
     "Reviewers",
     "Code host",
     "Forgejo address",
     "Tests",
+    "Designs",
     "Git name",
     "Git email",
 ];

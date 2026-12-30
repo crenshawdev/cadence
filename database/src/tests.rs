@@ -384,13 +384,17 @@ fn the_first_look_asks_the_setup_questions_and_no_folder_or_clone_asks_them_agai
     repository(&test.project(), Some(APP));
     let first = test.panel(&agile::COMMAND, json!({}));
     assert_eq!(first["ask"]["title"], "Set up this project");
-    assert_eq!(asked(&first), ["Reviewers", "Code host", "Tests"]);
+    assert_eq!(
+        asked(&first),
+        ["Reviewers", "Code host", "Tests", "Designs"]
+    );
+    assert!(Settings::default().shows_designs());
 
-    let answers = json!({"Reviewers": "Claude alone", "Code host": "Forgejo", "Forgejo address": "git.example.com", "Tests": "Yes"});
+    let answers = json!({"Reviewers": "Claude alone", "Code host": "Forgejo", "Forgejo address": "git.example.com", "Tests": "Yes", "Designs": "Yes"});
     let answered = test.panel(&agile::COMMAND, json!({"answers": answers}));
     assert_eq!(
         answered["saved"],
-        "Saved Reviewers: Claude alone\nSaved Code host: Forgejo\nSaved Forgejo address: git.example.com\nSaved Tests: Yes"
+        "Saved Reviewers: Claude alone\nSaved Code host: Forgejo\nSaved Forgejo address: git.example.com\nSaved Tests: Yes\nSaved Designs: Yes"
     );
 
     let below = test.project().join("src/deep");
@@ -582,9 +586,9 @@ fn with_no_epic_its_questions_come_with_the_item_and_both_are_saved_together() {
     };
     let first = test.panel(&backlog::COMMAND, json!({"typed": typed}));
     assert_eq!(first["ask"]["title"], "Set up this project");
-    assert_eq!(asked(&first), ["Code host", "Tests"]);
+    assert_eq!(asked(&first), ["Code host", "Tests", "Designs"]);
 
-    let mut answers = json!({"Code host": "None", "Tests": "Yes"});
+    let mut answers = json!({"Code host": "None", "Tests": "Yes", "Designs": "Yes"});
     let next = ask(&answers);
     assert_eq!(next["ask"]["title"], "Add an epic and an item");
     assert_eq!(
