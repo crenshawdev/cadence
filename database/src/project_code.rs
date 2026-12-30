@@ -1,0 +1,179 @@
+//! The code of a project, and the places in it that look alike. jscpd does the comparing.
+
+use std::{collections::BTreeMap, fmt, fs, io, path::Path};
+
+use cpd_core::{
+    detect::{PathFilters, detect_prepared},
+    models::{CpdClone, Fragment},
+};
+use cpd_finder::orchestrate::{FilePreparer, RunConfig, build_thread_pool};
+use cpd_similarity::test_files::is_test_path;
+use cpd_tokenizer::{
+    formats::{get_format_by_extension, get_format_by_file_name},
+    tokenizer::Mode,
+};
+
+use crate::repository::{GitError, Lines};
+
+/// Shorter than this many tokens and two places don't count as alike.
+const MIN_TOKENS: usize = 20;
+/// They can be on one line.
+const MIN_LINES: usize = 1;
+
+/// Why Cadence couldn't look.
+#[derive(Debug)]
+pub enum SearchError {
+    Git(GitError),
+    File { file: String, error: io::Error },
+}
+
+impl From<GitError> for SearchError {
+    fn from(cause: GitError) -> Self {
+        Self::Git(cause)
+    }
+}
+
+impl fmt::Display for SearchError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Git(error) => error.fmt(f),
+            Self::File { file, error } => write!(f, "can't read {file}: {error}"),
+        }
+    }
+}
+
+/// Two places that look alike.
+#[derive(Debug)]
+pub struct Pair {
+    /// The place somebody changed.
+    pub changed: Lines,
+    pub other: Lines,
+    pub tokens: usize,
+}
+
+impl Pair {
+    /// None unless one of its places meets a stretch in `changed`. When both do, the first by file and
+    /// line counts as the changed one.
+    fn of(clone: &CpdClone, changed: &[Lines]) -> Option<Self> {
+        let place = |fragment: &Fragment| Lines {
+            file: fragment.source_id.clone(),
+            first: fragment.start.line,
+            last: fragment.end.line,
+        };
+        let mut places = [place(&clone.fragment_a), place(&clone.fragment_b)];
+        places.sort();
+        let is_changed = |place: &Lines| changed.iter().any(|stretch| place.meets(stretch));
+        let [first, second] = places;
+        let (changed, other) = if is_changed(&first) {
+            (first, second)
+        } else if is_changed(&second) {
+            (second, first)
+        } else {
+            return None;
+        };
+        let [start, end] = clone.fragment_a.range;
+        Some(Self {
+            changed,
+            other,
+            tokens: (end - start) as usize + 1,
+        })
+    }
+}
+
+/// How jscpd names a file's format, by its path from the project's folder. None when the file isn't
+/// searched, because it's a test or in a language that isn't compared.
+fn format_of(file: &str) -> Option<&'static str> {
+    let path = Path::new(file);
+    if is_test_path(path) {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?;
+    let format = get_format_by_file_name(name)
+        .or_else(|| get_format_by_extension(path.extension()?.to_str()?))?;
+    cpd_similarity::supports(format).then_some(format)
+}
+
+/// One file that's searched.
+struct CodeFile {
+    /// From the project's folder.
+    name: String,
+    format: &'static str,
+    text: String,
+}
+
+impl CodeFile {
+    /// Which files it's compared with: the ones of the same language.
+    fn language(&self) -> &'static str {
+        match self.format {
+            "javascript" | "jsx" | "typescript" | "tsx" => "javascript",
+            "c" | "c-header" | "cpp" | "cpp-header" => "c",
+            format => format,
+        }
+    }
+}
+
+/// The code of all of an item's repositories together.
+pub struct ProjectCode {
+    files: Vec<CodeFile>,
+}
+
+impl ProjectCode {
+    pub fn searches(file: &str) -> bool {
+        format_of(file).is_some()
+    }
+
+    /// Read the ones of these files that are searched. They're named from `folder`.
+    pub fn read(folder: &Path, files: &[String]) -> Result<Self, SearchError> {
+        let searched = files
+            .iter()
+            .filter_map(|name| Some((name, format_of(name)?)));
+        let read = searched.map(|(name, format)| {
+            let bytes = fs::read(folder.join(name)).map_err(|error| SearchError::File {
+                file: name.clone(),
+                error,
+            })?;
+            Ok(CodeFile {
+                name: name.clone(),
+                format,
+                // one that isn't all UTF-8 is searched too
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+            })
+        });
+        let files: Result<_, SearchError> = read.collect();
+        Ok(Self { files: files? })
+    }
+
+    /// The pairs that look alike where at least one place meets a stretch in `changed`.
+    pub fn alike(&self, changed: &[Lines]) -> Vec<Pair> {
+        // Weak leaves comments out. No cross_formats, or jscpd would leave the types out of TypeScript.
+        let config = RunConfig {
+            min_tokens: MIN_TOKENS,
+            min_lines: MIN_LINES,
+            mode: Mode::Weak,
+            ..RunConfig::default()
+        };
+        let preparer = FilePreparer::new(&config);
+        let mut languages: BTreeMap<&str, Vec<&CodeFile>> = BTreeMap::new();
+        for file in &self.files {
+            languages.entry(file.language()).or_default().push(file);
+        }
+        // its threads have the stack jscpd's parser needs for a deeply nested file, which would end the
+        // program on one of ours
+        let clones: Vec<CpdClone> = build_thread_pool(None).install(|| {
+            let found = languages.into_values().flat_map(|mut files| {
+                // the same order every time, so the same code gives the same pairs
+                files.sort_by(|one, other| one.name.cmp(&other.name));
+                let prepared = files.iter().filter_map(|file| {
+                    let (name, text) = (file.name.clone(), &file.text);
+                    preparer.prepare(name, String::new(), file.format, text)
+                });
+                let prepared = prepared.flat_map(|text| text.prepared).collect();
+                let filters = PathFilters::default();
+                detect_prepared(vec![prepared], MIN_TOKENS, MIN_LINES, &filters)
+            });
+            found.collect()
+        });
+        let pairs = clones.iter().filter_map(|clone| Pair::of(clone, changed));
+        pairs.collect()
+    }
+}

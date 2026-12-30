@@ -5,6 +5,11 @@ edition = "2024"
 publish = false
 
 [dependencies]
+# jscpd's engine. project_code.rs is the only file that names these, and they go up together
+cpd-core = "=0.2.0"
+cpd-finder = "=0.2.0"
+cpd-similarity = "=0.2.0"
+cpd-tokenizer = "=0.2.0"
 dunce = "1"
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui_extras = { version = "0.38.1", default-features = false, features = ["svg_text"] }

@@ -38,6 +38,7 @@ use crate::{
     planning::{Open, Planning, Ruled, Step, Unsettled},
     progress::{Line, Progress, ReleaseJob, ReleaseStep},
     project::{MoveError, Place, Places, Project},
+    project_code::{Pair, ProjectCode},
     release::Release,
     releasing::{self, Ending, Stop},
     repository::{self, GitError, Lines, Pushed, Repository, Who, WhoPart},
@@ -5525,4 +5526,140 @@ fn the_files_git_has_leave_out_links_and_what_cant_be_opened() {
 
     let repository = Repository::at(&project).unwrap().unwrap();
     assert_eq!(repository.tracked().unwrap(), ["notes.txt"]);
+}
+
+/// The code of a project with these files in it.
+fn project_code(test: &Test, files: &[(&str, &str)]) -> ProjectCode {
+    let project = test.project();
+    for (file, text) in files {
+        let path = project.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let names: Vec<String> = files.iter().map(|(file, _)| (*file).to_owned()).collect();
+    ProjectCode::read(&project, &names).unwrap()
+}
+
+fn stretch(file: &str, first: u32, last: u32) -> Lines {
+    Lines {
+        file: file.to_owned(),
+        first,
+        last,
+    }
+}
+
+/// The two places of each pair, the changed one first.
+fn places(pairs: &[Pair]) -> Vec<(Lines, Lines)> {
+    let both = pairs
+        .iter()
+        .map(|pair| (pair.changed.clone(), pair.other.clone()));
+    let mut places: Vec<_> = both.collect();
+    places.sort();
+    places
+}
+
+#[test]
+fn a_few_lines_copied_out_of_a_longer_function_are_found() {
+    let test = Test::new();
+    let export = r#"fn export(rows: &[Row]) -> Result<String, Error> {
+    let mut out = String::new();
+    out.push_str("header");
+    open_file(&out)?;
+    for row in rows {
+        let name = row.name.trim();
+        let total = row.price * row.count;
+        out.push_str(&format!("{name},{total}"));
+    }
+    export_done(out.len());
+    Ok(out)
+}
+"#;
+    let report = r#"fn report(limit: usize, rows: &[Row], out: &mut String) {
+    trim(out);
+    while out.len() > limit {
+        out.pop();
+    }
+    for row in rows {
+        let name = row.name.trim();
+        let total = row.price * row.count;
+        out.push_str(&format!("{name},{total}"));
+    }
+    flush(out);
+}
+"#;
+    // something else that's copied, and nobody touched
+    let settings = "
+def load_settings(path):
+    with open(path) as handle:
+        values = json.load(handle)
+    return {key: value for key, value in values.items() if value is not None}
+";
+    let code = project_code(
+        &test,
+        &[
+            ("src/export.rs", export),
+            ("src/report.rs", report),
+            ("tools/settings.py", settings),
+            ("tools/defaults.py", settings),
+        ],
+    );
+
+    let pairs = code.alike(&[stretch("src/report.rs", 7, 8)]);
+    assert_eq!(
+        places(&pairs),
+        [(
+            stretch("src/report.rs", 6, 10),
+            stretch("src/export.rs", 5, 9)
+        )]
+    );
+}
+
+#[test]
+fn a_copy_on_one_line_is_found() {
+    let test = Test::new();
+    let line = "const total = items.reduce((sum, item) => sum + item.price * item.count, 0);";
+    let cart = format!("open(cart);\n{line}\nshow(total);\n");
+    let order = format!("if (order) {{\n{line}\nsend(order);\n}}\n");
+    let code = project_code(&test, &[("cart.js", &cart), ("order.js", &order)]);
+
+    let pairs = code.alike(&[stretch("order.js", 2, 2)]);
+    assert_eq!(
+        places(&pairs),
+        [(stretch("order.js", 2, 2), stretch("cart.js", 2, 2))]
+    );
+    assert_eq!(pairs[0].tokens, 26);
+}
+
+#[test]
+fn languages_that_are_compared_with_each_other_leave_tests_out() {
+    let test = Test::new();
+    let script = "const total = items.reduce((sum, item) => sum + item.price * item.count, 0);\n";
+    let c =
+        "int area(int width, int height) { if (width < 0) { return 0; } return width * height; }\n";
+    let code = project_code(
+        &test,
+        &[
+            ("cart.js", script),
+            ("order.ts", script),
+            ("tests/cart.js", script),
+            ("area.h", c),
+            ("shape.cpp", c),
+        ],
+    );
+
+    let changed = [
+        "cart.js",
+        "order.ts",
+        "tests/cart.js",
+        "area.h",
+        "shape.cpp",
+    ];
+    let changed = changed.map(|file| stretch(file, 1, 1));
+    assert_eq!(
+        places(&code.alike(&changed)),
+        [
+            (stretch("area.h", 1, 1), stretch("shape.cpp", 1, 1)),
+            (stretch("cart.js", 1, 1), stretch("order.ts", 1, 1)),
+        ]
+    );
 }

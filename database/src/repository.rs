@@ -132,7 +132,7 @@ pub fn if_inside(said: Result<String, GitError>) -> Result<Option<String>, GitEr
 }
 
 /// A stretch of one file.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Lines {
     /// Named from the project's folder.
     pub file: String,
