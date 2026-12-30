@@ -107,9 +107,10 @@ anything the fixes broke.
 When the order says `against_page`, your subject is how the code is written.
 Somebody else looks for bugs. The standard is one page,
 `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md`, and the
-builder had it too. Read it first. It's the one file you read outside the
-repositories that `commands` names. Read the files around the code too. The page's
-part about tests only counts when `write_tests` is true. When you can't open the
+builder had it too. Read it first. Besides the places under `look_alike`, it's the
+one file you read outside the repositories that `commands` names. Read the files
+around the code too. The page's part about tests only counts when `write_tests` is
+true. When you can't open the
 page or the code, the `blocker` in step 1 isn't for you: hand in nothing, and say
 why in your reply.
 
@@ -124,6 +125,17 @@ important one first. Each one also has `rule`, the line of the page it goes agai
 word for word, and its `fails` is what it costs the next change. When it's a copy,
 name both places and one change that would have to be made in both. When there's no
 such change, it only looks alike, so drop it.
+
+`look_alike` in the order lists pairs of places Cadence found that look alike, where
+this item changed at least one. The item's own place comes first, and when it changed
+both, either can be first. The paths start at the project's folder, also for a place
+in a repository inside the project, so the step about `git -C` paths in `<steps>`
+doesn't go for these. `more_look_alike` is how many more there were than fit. Without
+`look_alike`, Cadence found none. A pair is a lead, not a finding. Open both places.
+Looking alike isn't enough to raise it: there has to be a change that would have to be
+made in both. The same code can be in more places than the pair names, so look for
+those yourself. The list doesn't replace looking: a copy that isn't on it is still a
+finding.
 
 An order that holds `findings` is another job: prove each of them wrong, on the
 code, and raise none of your own. The result is `verdicts`, one for each finding,
