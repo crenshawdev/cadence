@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::{
+    branch::PatchBranch,
     building::{
         About, Answered, Building, Commits, Done, Fix, ItemChange, Job, LastLook, Report,
         ReportError, Standing, WhatFor, numbered,
@@ -78,6 +79,22 @@ pub struct Criterion {
     pub is_met: bool,
 }
 
+/// Which release a bug goes in, once you've said so.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum GoesIn {
+    ThisRelease,
+    Patch(PatchBranch),
+}
+
+impl GoesIn {
+    pub fn patch(&self) -> Option<&PatchBranch> {
+        match self {
+            Self::ThisRelease => None,
+            Self::Patch(patch) => Some(patch),
+        }
+    }
+}
+
 /// Why a report of the builder's wasn't taken.
 #[derive(Debug)]
 pub enum NotTaken {
@@ -147,6 +164,8 @@ pub struct Item {
     pub order: Option<i64>,
     /// None until it's started.
     pub unsettled: Option<Unsettled>,
+    /// None until you've said so.
+    pub goes_in: Option<GoesIn>,
     /// As it was when it was read, without its tasks. None for a new one.
     was: Option<Box<Self>>,
 }
@@ -166,8 +185,16 @@ impl Item {
             released_in: None,
             order: None,
             unsettled: None,
+            goes_in: None,
             was: None,
         }
+    }
+
+    /// The patch it goes in. Only a bug goes in one.
+    pub fn patch(&self) -> Option<&PatchBranch> {
+        let goes_in = self.goes_in.as_ref();
+        let goes_in = goes_in.filter(|_| self.item_type == ItemType::Bug);
+        goes_in.and_then(GoesIn::patch)
     }
 
     pub fn stage(&self) -> Stage {
@@ -531,7 +558,7 @@ impl Listed for Item {
     const SELECT: &'static str =
         "SELECT b.id, b.epic_id, t.name, b.title, b.description, b.acceptance_criteria, b.\"order\",
            EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id), b.unsettled, s.name = 'closed',
-           b.released_in
+           b.released_in, b.goes_in
          FROM backlog b JOIN type t ON t.id = b.type_id
          JOIN state s ON s.id = b.state_id";
     const ORDER: &'static str = "b.\"order\", b.id";
@@ -554,6 +581,7 @@ impl Listed for Item {
             released_in: row.get(10)?,
             order: row.get(6)?,
             unsettled: row.get::<_, Option<Json<_>>>(8)?.map(|json| json.0),
+            goes_in: row.get::<_, Option<Json<_>>>(11)?.map(|json| json.0),
             was: None,
         };
         Ok(item.remembered())
@@ -594,12 +622,12 @@ impl Row for Item {
         self.check_epic(db)?;
         let state = if self.is_finished { "closed" } else { "open" };
         self.id = db.query_row(
-            "INSERT INTO backlog (id, epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, unsettled, released_in, last_looked_at)
-             VALUES (?1, ?2, (SELECT id FROM type WHERE name = ?3), (SELECT id FROM state WHERE name = ?9), ?4, ?5, ?6, ?7, ?8, ?10, date('now', 'localtime'))
+            "INSERT INTO backlog (id, epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, unsettled, released_in, goes_in, last_looked_at)
+             VALUES (?1, ?2, (SELECT id FROM type WHERE name = ?3), (SELECT id FROM state WHERE name = ?9), ?4, ?5, ?6, ?7, ?8, ?10, ?11, date('now', 'localtime'))
              ON CONFLICT (id) DO UPDATE SET epic_id = excluded.epic_id, type_id = excluded.type_id,
                state_id = excluded.state_id, \"order\" = excluded.\"order\", title = excluded.title, description = excluded.description,
                acceptance_criteria = excluded.acceptance_criteria, unsettled = excluded.unsettled,
-               released_in = excluded.released_in
+               released_in = excluded.released_in, goes_in = excluded.goes_in
              RETURNING id",
             (
                 self.id,
@@ -612,6 +640,7 @@ impl Row for Item {
                 self.unsettled.as_ref().map(Json),
                 state,
                 &self.released_in,
+                self.goes_in.as_ref().map(Json),
             ),
             |row| row.get(0),
         )?;

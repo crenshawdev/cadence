@@ -86,9 +86,10 @@ impl Epic {
         Ok(())
     }
 
-    /// Whether its work goes on this branch.
-    pub fn is_on(&self, branch: &BranchName) -> bool {
-        self.branch.as_ref() == Some(branch)
+    /// The branch this item's work goes on: its patch's, or else the epic's own.
+    pub fn branch_of<'a>(&'a self, item: &'a Item) -> Option<&'a BranchName> {
+        let patch = item.patch().map(|patch| &patch.name);
+        patch.or(self.branch.as_ref())
     }
 
     /// In the order of the backlog.

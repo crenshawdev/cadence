@@ -207,10 +207,12 @@ impl Project {
         Ok(finished)
     }
 
-    /// The finished items of this branch's epics that haven't shipped.
+    /// The finished items that go on this branch and haven't shipped.
     pub fn finished_on(&self, branch: &BranchName) -> Result<Vec<(&Epic, &Item)>, DatabaseError> {
         let mut finished = self.finished()?;
-        finished.retain(|(epic, item)| epic.is_on(branch) && item.released_in.is_none());
+        finished.retain(|(epic, item)| {
+            epic.branch_of(item) == Some(branch) && item.released_in.is_none()
+        });
         Ok(finished)
     }
 
@@ -221,12 +223,13 @@ impl Project {
         version: Version,
         branch: BranchName,
     ) -> Result<Release, DatabaseError> {
+        let waiting = self.finished_on(&branch)?.into_iter();
+        let waiting: Vec<Option<ItemId>> = waiting.map(|(_, item)| item.id).collect();
         for epic in self.epics.all_mut()? {
-            if !epic.is_on(&branch) {
-                continue;
-            }
             for item in epic.finished.all_mut()? {
-                item.released_in.get_or_insert_with(|| version.clone());
+                if waiting.contains(&item.id) {
+                    item.released_in = Some(version.clone());
+                }
             }
         }
         let items = self.shipped_in(&version)?;
@@ -240,8 +243,10 @@ impl Project {
     /// The release of this version. None when nothing has it.
     pub fn release_in(&self, version: &Version) -> Result<Option<Release>, DatabaseError> {
         let items = self.shipped_in(version)?;
-        // nothing saves which branch an item went into, so it's the one its epic works on now
-        let branch = items.first().and_then(|(epic, _)| epic.branch.clone());
+        // nothing saves which branch an item went into, so it's the one it goes on now
+        let branch = items
+            .first()
+            .and_then(|(epic, item)| epic.branch_of(item).cloned());
         Ok(branch.map(|branch| Release {
             version: version.clone(),
             branch,

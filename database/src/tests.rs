@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::{
     agile, answer, backlog,
-    branch::{ItemBranch, MainBranch},
+    branch::{ItemBranch, MainBranch, PatchBranch},
     building::{
         About, Answered, Building, Commits, Done, Fix, Instead, Job, LastLook, Reply, Report,
         ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun, WhatFor,
@@ -24,7 +24,7 @@ use crate::{
     design::{BRIGHT, Block, CODE, Design, DesignError, Diagram, INK, shown_size, styled},
     epic::{Epic, EpicKind},
     github::{Gh, GitHub, GitHubError, HostJob, JobState, MainRules, PullRequest, Workflow},
-    item::{CantStart, Criterion, Item, ItemType, NotTaken, Stage},
+    item::{CantStart, Criterion, GoesIn, Item, ItemType, NotTaken, Stage},
     item_design::{
         DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
     },
@@ -5421,6 +5421,69 @@ fn a_release_takes_what_is_finished_on_its_branch_and_never_twice() {
         ))
     );
     assert_eq!(read("v7.1.0"), None);
+}
+
+/// Turn an item into a bug that goes in a patch on this branch.
+fn in_patch(test: &Test, number: &str, name: &str) {
+    let patch = PatchBranch {
+        name: branch_name(name),
+        came_from: BTreeMap::new(),
+    };
+    test.here(|here| {
+        let changed = here.change_item(number, |item| {
+            item.item_type = ItemType::Bug;
+            item.goes_in = Some(GoesIn::Patch(patch));
+            Ok(())
+        });
+        changed.unwrap();
+    });
+}
+
+#[test]
+fn a_patch_bug_ships_with_its_patch_branch_and_never_with_its_epic() {
+    let test = Test::new();
+    ready(&test, &["Broken", "Wanted", "Turned"]);
+    in_patch(&test, "1", "patch-6.0.3");
+    // one that's turned into a story is its epic's again
+    in_patch(&test, "3", "patch-6.0.3");
+    test.here(|here| {
+        let turned = here.change_item("3", |item| {
+            item.item_type = ItemType::Story;
+            Ok(())
+        });
+        turned.unwrap();
+    });
+    finish(&test, &["1", "2", "3"]);
+
+    let waiting = |branch: &str| {
+        test.here(|here| {
+            let project = here.look().unwrap();
+            let finished = project.finished_on(&branch_name(branch)).unwrap();
+            let titles = finished.iter().map(|(_, item)| item.title.to_string());
+            titles.collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(waiting("patch-6.0.3"), ["Broken"]);
+    assert_eq!(waiting("v7"), ["Wanted", "Turned"]);
+    assert_eq!(
+        shipped(&release(&test, "v7.0.0", "v7")),
+        ["Wanted", "Turned"]
+    );
+    assert_eq!(waiting("patch-6.0.3"), ["Broken"]);
+    assert_eq!(
+        shipped(&release(&test, "v6.0.3", "patch-6.0.3")),
+        ["Broken"]
+    );
+    assert!(waiting("patch-6.0.3").is_empty());
+    let branch_in = |version: &str| {
+        test.here(|here| {
+            let project = here.look().unwrap();
+            let release = project.release_in(&Version::new(version).unwrap());
+            release.unwrap().map(|release| release.branch)
+        })
+    };
+    assert_eq!(branch_in("v6.0.3"), Some(branch_name("patch-6.0.3")));
+    assert_eq!(branch_in("v7.0.0"), Some(branch_name("v7")));
 }
 
 #[test]

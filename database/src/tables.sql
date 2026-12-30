@@ -49,7 +49,9 @@ CREATE TABLE backlog (
   last_looked_at TEXT,
   released_in TEXT,
   -- what a started item still has to settle, as JSON
-  unsettled TEXT
+  unsettled TEXT,
+  -- which release a bug goes in, as JSON
+  goes_in TEXT
 );
 
 CREATE TABLE task (

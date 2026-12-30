@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     building::{Building, Commits, Standing},
@@ -944,6 +944,16 @@ impl MergeBack<'_> {
             let _ = self.repository.move_branch(self.back, commit);
         }
     }
+}
+
+// --- a patch ---
+
+/// The branch where fixes collect until they're released.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct PatchBranch {
+    pub name: BranchName,
+    /// The branch each repository inside the project was on before, by its place.
+    pub came_from: BTreeMap<String, BranchName>,
 }
 
 // --- taking a release into main ---
