@@ -257,6 +257,12 @@ impl Item {
         unsettled.next(settings)
     }
 
+    /// A bug you still have to be asked about, which release it goes in. One that's being planned or built
+    /// already belongs to its epic's branch.
+    pub fn is_unanswered(&self) -> bool {
+        self.item_type == ItemType::Bug && self.goes_in.is_none() && self.stage() != Stage::Started
+    }
+
     /// Its building, once it has a branch of its own.
     pub fn own_building(&self) -> Option<&Building> {
         self.unsettled.as_ref()?.building.as_ref()

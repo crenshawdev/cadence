@@ -31,5 +31,7 @@ The program is `${CLAUDE_PLUGIN_ROOT}/database/target/release/cadence-database`,
 it the command is `cad-next`.
 
 Each time you ask the user something, send the one `PushNotification` that
-`references/seam-ask-user.md` asks for, but not for the question about the branch.
+`references/seam-ask-user.md` asks for, but not for the question about the
+epic's branch, the one about which release a bug goes in, or the one about the
+patch branch's name.
 </process>

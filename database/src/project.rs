@@ -290,6 +290,30 @@ impl Project {
         Ok(!others.any(|(other, theirs)| other.id != item.id && theirs.name == patch.name))
     }
 
+    /// The versions that the finished items on this branch shipped in, each once.
+    pub fn shipped_from(&self, branch: &BranchName) -> Result<Vec<&Version>, DatabaseError> {
+        let mut versions = Vec::new();
+        for (epic, item) in self.finished()? {
+            if epic.branch_of(item) == Some(branch)
+                && let Some(version) = &item.released_in
+                && !versions.contains(&version)
+            {
+                versions.push(version);
+            }
+        }
+        Ok(versions)
+    }
+
+    /// The patch that the next bug can still go on: nothing has shipped from its branch.
+    pub fn patch_to_release(&self) -> Result<Option<&PatchBranch>, DatabaseError> {
+        for (_, patch) in self.in_patches()? {
+            if self.shipped_from(&patch.name)?.is_empty() {
+                return Ok(Some(patch));
+            }
+        }
+        Ok(None)
+    }
+
     /// Put an item at this place in the backlog, where 1 is the top. The others keep their order.
     pub fn move_item(&mut self, id: ItemId, place: usize) -> Result<(), MoveError> {
         let mut items = self.items_mut()?;

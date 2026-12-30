@@ -305,6 +305,8 @@ pub struct Refusal {
     hint: String,
     /// The detail is the whole text, so nothing goes behind it.
     is_complete: bool,
+    /// What goes behind the hint in place of the command's own ending.
+    ending: Option<String>,
 }
 
 impl Refusal {
@@ -314,7 +316,20 @@ impl Refusal {
             detail: detail.into(),
             hint: hint.to_owned(),
             is_complete: false,
+            ending: None,
         }
+    }
+
+    pub fn ending_with(mut self, ending: impl Into<String>) -> Self {
+        self.ending = Some(ending.into());
+        self
+    }
+
+    /// Put these lines, which say what was saved before it, above the detail.
+    pub fn after(mut self, saved: &[String]) -> Self {
+        let lines = saved.iter().chain([&self.detail]);
+        self.detail = lines.map(String::as_str).collect::<Vec<_>>().join("\n");
+        self
     }
 
     pub fn complete(reason: &'static str, text: impl Into<String>) -> Self {
@@ -724,11 +739,13 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
             // uncommitted changes stopped may come after things were saved, and a design that couldn't
             // be shown is saved already.
             let saved_or_not = ["unreadable", "uncommitted", "design", "window"];
-            let takes_an_ending =
-                !refusal.is_complete && !saved_or_not.contains(&refusal.reason) && !is_only_a_pick;
+            let takes_an_ending = !refusal.is_complete
+                && (refusal.ending.is_some()
+                    || !saved_or_not.contains(&refusal.reason) && !is_only_a_pick);
             if takes_an_ending {
+                let ending = refusal.ending.as_deref().unwrap_or(unsaved);
                 // the ending carries the hint's sentence on, so its full stop goes
-                refusal.hint = format!("{}; {unsaved}", refusal.hint.trim_end_matches('.'));
+                refusal.hint = format!("{}; {ending}", refusal.hint.trim_end_matches('.'));
             }
             refusal.to_json()
         }

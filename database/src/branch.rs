@@ -675,24 +675,42 @@ fn switch_all(
 ) -> Outcome<Vec<String>> {
     let leaving: Vec<&Repository> = moves.iter().map(|&(repository, _)| repository).collect();
     check_clean(&leaving).map_err(|why| why.refusal(project, so))?;
-    // noted for all of them before any is touched
-    let before = moves
-        .iter()
-        .map(|(repository, to)| Before::of(repository, [to]));
-    let before: Vec<Before> = before.collect::<Result<_, _>>()?;
-    let mut lines = Vec::new();
-    for (at, (repository, to)) in moves.iter().enumerate() {
+    let names: Vec<&BranchName> = moves.iter().map(|(_, to)| to).collect();
+    in_all_or_none(&leaving, &names, |at, repository| {
+        let to = &moves[at].1;
         let what = match repository.place() {
             "" => format!("to {to}"),
             place => format!("{place} to {to}"),
         };
-        if let Err(error) = repository.switch_to(to) {
-            before[..=at].iter().rev().for_each(Before::put_back);
-            return Err(git_refused(&format!("switch {what}"), error));
+        let switched = repository.switch_to(to);
+        switched.map_err(|error| git_refused(&format!("switch {what}"), error))?;
+        Ok(format!("Switched {what}"))
+    })
+}
+
+/// Do something in each of these repositories, and when it fails in one, put back every one it was tried
+/// in. `names` are the branches that might turn up as new ones. What to do gets the place in the list.
+fn in_all_or_none<T, E: From<GitError>>(
+    repositories: &[&Repository],
+    names: &[&BranchName],
+    mut what: impl FnMut(usize, &Repository) -> Result<T, E>,
+) -> Result<Vec<T>, E> {
+    // noted for all of them before any is touched
+    let before = repositories
+        .iter()
+        .map(|repository| Before::of(repository, names.iter().copied()));
+    let before: Vec<Before> = before.collect::<Result<_, _>>()?;
+    let mut done = Vec::new();
+    for (at, repository) in repositories.iter().enumerate() {
+        match what(at, repository) {
+            Ok(one) => done.push(one),
+            Err(error) => {
+                before[..=at].iter().rev().for_each(Before::put_back);
+                return Err(error);
+            }
         }
-        lines.push(format!("Switched {what}"));
     }
-    Ok(lines)
+    Ok(done)
 }
 
 // --- an item's own branch ---
@@ -760,22 +778,13 @@ impl ItemBranch {
         }
         let all: Vec<&Repository> = self.repositories.iter().collect();
         check_clean(&all).map_err(|why| why.refusal(project, NOT_SWITCHED))?;
-        // noted for all of them before any is touched
-        let before = all
-            .iter()
-            .map(|repository| Before::of(repository, [epics, &self.name]));
-        let before: Vec<Before> = before.collect::<Result<_, _>>()?;
-        let mut came_off = BTreeMap::new();
-        for (at, repository) in all.into_iter().enumerate() {
-            match self.branch_off(repository, epics) {
-                Ok(back) => came_off.insert(repository.place().to_owned(), back),
-                Err(error) => {
-                    before[..=at].iter().rev().for_each(Before::put_back);
-                    return Err(git_refused(&format!("make {}", self.name), error));
-                }
-            };
-        }
-        Ok(came_off)
+        let came_off = in_all_or_none(&all, &[epics, &self.name], |_, repository| {
+            let back = self.branch_off(repository, epics)?;
+            Ok::<_, GitError>((repository.place().to_owned(), back))
+        });
+        let came_off =
+            came_off.map_err(|error| git_refused(&format!("make {}", self.name), error))?;
+        Ok(came_off.into_iter().collect())
     }
 
     /// Make it in one repository, and give the branch it came off.
@@ -1047,12 +1056,96 @@ impl MergeBack<'_> {
 
 // --- a patch ---
 
+/// The main of the project and of each repository inside it, the project's own first, each one fit to make
+/// a patch branch from. No branch moves here.
+pub fn every_main(here: &Here, project: &Project) -> Outcome<Vec<MainBranch>> {
+    let folder = here.project_folder(project);
+    let repositories = repositories(&folder)?;
+    if !has_own(&repositories) {
+        return Err(no_repository());
+    }
+    let mut mains = Vec::new();
+    // every one has a name before any remote is asked
+    for repository in repositories {
+        let is_own = repository.place().is_empty();
+        let name = if is_own {
+            main_of(here.outside, &folder, Some(&repository))?
+        } else {
+            repository.main()?
+        };
+        let Some(name) = name else {
+            let text = if is_own {
+                "Cadence couldn't tell which branch is your main one, so it can't make a patch branch. Set git.base_branch with /cad-config, then pick it again.".to_owned()
+            } else {
+                let at = repository.name();
+                format!(
+                    "Cadence couldn't tell which branch is the main one in {at}, so it can't make a patch branch. Give it a branch called main or master, then pick it again."
+                )
+            };
+            return Err(Refusal::complete("no-main", text));
+        };
+        mains.push(MainBranch { name, repository });
+    }
+    for main in &mains {
+        main.check_patchable()?;
+    }
+    Ok(mains)
+}
+
+/// Why a patch branch wasn't made.
+pub enum NotMade {
+    /// Git wouldn't make the branch.
+    Git(GitError),
+    Refused(Refusal),
+}
+
+impl From<GitError> for NotMade {
+    fn from(cause: GitError) -> Self {
+        Self::Refused(cause.into())
+    }
+}
+
 /// The branch where fixes collect until they're released.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct PatchBranch {
     pub name: BranchName,
     /// The branch each repository inside the project was on before, by its place.
     pub came_from: BTreeMap<String, BranchName>,
+}
+
+impl PatchBranch {
+    /// Make it off each repository's own main and switch to it, in all of them or in none. A main that was
+    /// brought up to date stays that way when the branch can't be made after all.
+    pub fn make(
+        project: &Project,
+        name: BranchName,
+        mains: &[MainBranch],
+    ) -> Result<Self, NotMade> {
+        let all: Vec<&Repository> = mains.iter().map(|main| &main.repository).collect();
+        check_clean(&all).map_err(|why| NotMade::Refused(why.refusal(project, NOT_SWITCHED)))?;
+        let mut came_from = BTreeMap::new();
+        for repository in all.iter().filter(|one| !one.place().is_empty()) {
+            let back = way_back(project, repository).map_err(NotMade::Refused)?;
+            if let Some(back) = back.or(repository.current()?) {
+                came_from.insert(repository.place().to_owned(), back);
+            }
+        }
+        for main in mains {
+            main.catch_up().map_err(|error| {
+                let what = format!(
+                    "bring {} in {} up to date",
+                    main.name,
+                    main.repository.name()
+                );
+                NotMade::Refused(git_refused(&what, error))
+            })?;
+        }
+        in_all_or_none(&all, &[&name], |at, repository| {
+            repository.make(&name, Some(&mains[at].name))
+        })
+        .map_err(NotMade::Git)?;
+        Ok(Self { name, came_from })
+    }
 }
 
 // --- taking a release into main ---
@@ -1088,6 +1181,54 @@ pub struct MainBranch {
 }
 
 impl MainBranch {
+    /// Whether the branch is here, or else at the remote when there is one.
+    pub fn is_anywhere(&self) -> Result<bool, RemoteError> {
+        if self.repository.has_here(&self.name)? {
+            return Ok(true);
+        }
+        if self.repository.address()?.is_none() {
+            return Ok(false);
+        }
+        let there = self.repository.on_remote(&whole_ref(&self.name))?;
+        Ok(there.is_some())
+    }
+
+    /// Why a patch branch can't come off it: the remote can't be asked, it has commits the remote doesn't,
+    /// or there's no such branch.
+    fn check_patchable(&self) -> Outcome<()> {
+        let (main, at) = (&self.name, self.repository.name());
+        let not_asked = |error| match error {
+            RemoteError::Unreachable(error) => {
+                let text = format!(
+                    "Cadence couldn't reach the remote of {at}, so it can't make a patch branch. Git said:\n{error}\nPick it again once that's working."
+                );
+                Refusal::complete("unreachable", text)
+            }
+            RemoteError::Git(error) => error.into(),
+        };
+        let own = self.own_commits(None).map_err(not_asked)?;
+        if !own.is_empty() {
+            let own = own.join("\n");
+            let text = format!(
+                "{main} in {at} has commits that aren't on the remote, so Cadence can't make a patch branch from it yet:\n{own}\nPush them or move them to another branch, then pick it again."
+            );
+            return Err(Refusal::complete("own-commits", text));
+        }
+        if !self.is_anywhere().map_err(not_asked)? {
+            // only the project's own main can be named in the config
+            let fix = if self.repository.place().is_empty() {
+                "Make that branch or set git.base_branch with /cad-config"
+            } else {
+                "Make that branch"
+            };
+            let text = format!(
+                "There's no branch {main} in {at} or on its remote, so Cadence can't make a patch branch from it. {fix}, then pick it again."
+            );
+            return Err(Refusal::complete("no-main", text));
+        }
+        Ok(())
+    }
+
     /// The commits on your main that the remote doesn't have, leaving out the unpublished release it's
     /// handed. When the remote has no main yet, that's all of them. It asks the remote to tell.
     pub fn own_commits(&self, unpublished: Option<&Release>) -> Result<Vec<String>, RemoteError> {

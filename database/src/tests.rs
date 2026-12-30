@@ -1202,7 +1202,9 @@ fn refining_an_item_saves_only_what_gets_a_yes_and_keeps_its_parts_together() {
     );
     let backlog = || test.here(|here| order(&here.look().unwrap()));
 
-    let write = test.panel(&next::COMMAND, json!({"typed": "2"}))["write"].clone();
+    // a bug is asked about its release first
+    let this = json!({"typed": "2", "answers": {"Release": "This release"}});
+    let write = test.panel(&next::COMMAND, this)["write"].clone();
     assert_eq!(
         write["epic"],
         json!({"title": "Exports", "description": ""})
@@ -4088,8 +4090,8 @@ fn finished_project(test: &Test) -> PathBuf {
 }
 
 /// A bare repository that this project pushes to, with its main on it.
-fn with_remote(test: &Test, project: &Path) -> PathBuf {
-    let remote = test.base.join("remote.git");
+fn with_remote(test: &Test, project: &Path, name: &str) -> PathBuf {
+    let remote = test.base.join(name);
     fs::create_dir(&remote).unwrap();
     git(&remote, &["init", "-q", "--bare"]);
     git(&remote, &["symbolic-ref", "HEAD", "refs/heads/main"]);
@@ -4120,7 +4122,7 @@ fn current_branch(folder: &Path) -> String {
 fn main_takes_a_release_in_one_merge_commit() {
     let test = Test::new();
     let project = finished_project(&test);
-    with_remote(&test, &project);
+    with_remote(&test, &project, "remote.git");
     let take = || {
         test.here(|here| {
             let version = Version::new("v7.0.0").unwrap();
@@ -4228,7 +4230,7 @@ fn a_refused_release_leaves_everything_as_it_was() {
 fn main_catches_up_unless_it_has_commits_of_its_own() {
     let test = Test::new();
     let project = finished_project(&test);
-    let remote = with_remote(&test, &project);
+    let remote = with_remote(&test, &project, "remote.git");
     let other = test.base.join("other");
     git(&test.base, &["clone", "-q", "remote.git", "other"]);
     knows_who(&other);
@@ -4490,7 +4492,7 @@ fn version(text: &str) -> Version {
 fn a_push_says_how_it_ended() {
     let test = Test::new();
     let project = finished_project(&test);
-    let remote = with_remote(&test, &project);
+    let remote = with_remote(&test, &project, "remote.git");
     let repository = Repository::at(&project).unwrap().unwrap();
     let old = git(&project, &["rev-parse", "main"]);
     let to_main = |what: &str| repository.push(&format!("{what}:refs/heads/main"));
@@ -4748,7 +4750,7 @@ fn an_unpublished_release_goes_on_wherever_you_are() {
     knows_who(&project);
     commit(&project, "csv.txt", "rows");
     finish(&test, &["1"]);
-    let remote = with_remote(&test, &project);
+    let remote = with_remote(&test, &project, "remote.git");
     let hook = guarded(&remote);
     let needs_request = Ending::NeedsRequest(version("v7.0.0")).text();
     let first = release_line(&test, "v7.0.0");
@@ -5076,7 +5078,7 @@ fn goes_through_a_request() {
     fs::create_dir_all(project.join(".github/workflows")).unwrap();
     let workflow = "on:\n  push:\n    tags: ['v*']\njobs:\n  guard:\n    runs-on: x\n";
     commit(&project, ".github/workflows/release.yml", workflow);
-    let remote = with_remote(&test, &project);
+    let remote = with_remote(&test, &project, "remote.git");
     on_github(&test, &project, &remote);
     // main only takes a request
     let hook = remote.join("hooks/pre-receive");
@@ -5225,7 +5227,7 @@ done
 fn a_call_with_follow_only_looks() {
     let mut test = Test::new();
     let project = finished_project(&test);
-    let remote = with_remote(&test, &project);
+    let remote = with_remote(&test, &project, "remote.git");
     let undo = remote.join("hooks/post-receive");
     write_hook(&undo, PUTS_MAIN_BACK);
     let follow = json!({"follow": {"version": "v7.0.0"}});
@@ -5277,7 +5279,7 @@ fn a_call_with_follow_only_looks() {
     // somebody else gets to main first, so it has to be merged again
     let test = Test::new();
     let project = finished_project(&test);
-    let remote = with_remote(&test, &project);
+    let remote = with_remote(&test, &project, "remote.git");
     let hook = guarded(&remote);
     release_line(&test, "v7.0.0");
     fs::remove_file(hook).unwrap();
@@ -5451,7 +5453,7 @@ fn a_patch_bug_ships_with_its_patch_branch_and_never_with_its_epic() {
     in_patch(&test, "1", "patch-6.0.3", &[]);
     // one that's turned into a story is its epic's again
     in_patch(&test, "3", "patch-6.0.3", &[]);
-    into_story(&test, "3");
+    turn_into(&test, "3", ItemType::Story);
     finish(&test, &["1", "2", "3"]);
 
     let waiting = |branch: &str| {
@@ -5485,28 +5487,434 @@ fn a_patch_bug_ships_with_its_patch_branch_and_never_with_its_epic() {
     assert_eq!(branch_in("v7.0.0"), Some(branch_name("v7")));
 }
 
-fn into_story(test: &Test, number: &str) {
+fn turn_into(test: &Test, number: &str, item_type: ItemType) {
     test.here(|here| {
         let turned = here.change_item(number, |item| {
-            item.item_type = ItemType::Story;
+            item.item_type = item_type;
             Ok(())
         });
         turned.unwrap();
     });
 }
 
-/// Item 1 as a bug on patch-6.0.3, which the project and `tests` both have. Before it, `tests` was on side.
-fn patched(test: &Test, titles: &[&str]) -> (PathBuf, PathBuf) {
+/// A project on v7 with `tests` inside it on side. Each has a main that the branch it's on is ahead of.
+fn two_mains(test: &Test, titles: &[&str]) -> (PathBuf, PathBuf) {
     let project = ready(test, titles);
     knows_who(&project);
     let inner = inside(&project, "tests");
     // main ignores tests/ too
     git(&project, &["branch", "-f", "main", "v7"]);
-    git(&project, &["branch", "patch-6.0.3", "main"]);
     commit(&project, "seven.txt", "only on v7");
-    git(&inner, &["branch", "patch-6.0.3"]);
+    git(&inner, &["branch", "main"]);
+    commit(&inner, "side.txt", "only on side");
+    (project, inner)
+}
+
+/// Item 1 as a bug on patch-6.0.3, which the project and `tests` both have. Before it, `tests` was on side.
+fn patched(test: &Test, titles: &[&str]) -> (PathBuf, PathBuf) {
+    let (project, inner) = two_mains(test, titles);
+    for folder in [&project, &inner] {
+        git(folder, &["branch", "patch-6.0.3", "main"]);
+    }
     in_patch(test, "1", "patch-6.0.3", &[("tests", "side")]);
     (project, inner)
+}
+
+/// The same project, with that many bugs that nobody has been asked about.
+fn bugs(test: &Test, count: usize) -> (PathBuf, PathBuf) {
+    let titles = ["Broken", "Also broken", "Broken too"];
+    let folders = two_mains(test, &titles[..count]);
+    for number in 1..=count {
+        turn_into(test, &number.to_string(), ItemType::Bug);
+    }
+    folders
+}
+
+/// What picking this item with these answers comes to.
+fn answer_pick(test: &Test, number: &str, answers: Value) -> Value {
+    let request = json!({"typed": number, "answers": answers}).to_string();
+    test.send(&test.project(), &next::COMMAND, "panel", &request)
+}
+
+/// The same, answering that it goes in a patch on a new branch of this name.
+fn name_patch(test: &Test, number: &str, name: &str) -> Value {
+    let answers = json!({"Release": "A patch release", "Patch branch": name});
+    answer_pick(test, number, answers)
+}
+
+/// Each repository's branches with the commits they're on, and the one it's on.
+fn branches(folders: [&Path; 2]) -> Vec<(String, String)> {
+    let listed = |folder: &Path| {
+        let format = "--format=%(refname:short) %(objectname)";
+        let all = git(folder, &["for-each-ref", format, "refs/heads"]);
+        (current_branch(folder), all)
+    };
+    folders.into_iter().map(listed).collect()
+}
+
+/// Give a bare remote one commit on its main that isn't on any branch here.
+fn ahead_on_remote(folder: &Path) {
+    let on = current_branch(folder);
+    git(folder, &["switch", "-q", "-c", "ahead", "main"]);
+    commit(folder, "ahead.txt", "from somebody else");
+    git(folder, &["push", "-q", "origin", "ahead:main"]);
+    git(folder, &["switch", "-q", &on]);
+    git(folder, &["branch", "-q", "-D", "ahead"]);
+}
+
+#[test]
+fn a_picked_bug_is_asked_which_release_it_goes_in_before_anything_else() {
+    let test = Test::new();
+    let project = ready(&test, &["Broken", "Unclear", "Wanted", "Built", "Answered"]);
+    for number in ["1", "2", "4", "5"] {
+        turn_into(&test, number, ItemType::Bug);
+    }
+    test.here(|here| {
+        let changed = here.change_item("2", |item| {
+            item.criteria.clear();
+            Ok(())
+        });
+        changed.unwrap();
+        let changed = here.change_item("5", |item| {
+            item.goes_in = Some(GoesIn::ThisRelease);
+            Ok(())
+        });
+        changed.unwrap();
+    });
+    git(&project, &["switch", "-q", "main"]);
+
+    let typed = next_line(&test, "1");
+    assert_eq!(
+        (&typed["needs"], &typed["title"], current_branch(&project)),
+        (&json!("claude"), &json!("Item 1"), "main".into())
+    );
+    for number in ["1", "2"] {
+        let asking = pick_item(&test, number);
+        assert_eq!(asked(&asking), ["Release"], "{asking}");
+        let shown = question(&asking, "Release");
+        assert_eq!(
+            (
+                &shown["ask"],
+                &shown["choices"],
+                &shown["reasons"],
+                &shown["downside"]
+            ),
+            (
+                &json!("Does this go in this release, or do we need to make this a patch release?"),
+                &json!(["This release", "A patch release"]),
+                &json!("A patch interrupts what you're working on."),
+                &json!("Whoever hits this bug keeps hitting it until the release.")
+            )
+        );
+        assert_eq!(current_branch(&project), "main");
+    }
+
+    let answered = answer_pick(&test, "1", json!({"Release": "This release"}));
+    assert_eq!(
+        answered["saved"],
+        "Item 1 goes in this release.\nSwitched to v7\nPlanning item 1."
+    );
+    assert_eq!(
+        test.rows("goes_in", "backlog")[0],
+        json!(["\"ThisRelease\""])
+    );
+    for number in ["1", "3", "5"] {
+        let picked = pick_item(&test, number);
+        assert!(asked(&picked).is_empty(), "{picked}");
+    }
+    save_a_task(&test, "4");
+    let started = pick_item(&test, "4");
+    assert!(asked(&started).is_empty(), "{started}");
+    assert_eq!(current_branch(&project), "cadence/4");
+}
+
+#[test]
+fn the_first_patch_bug_names_the_branch_and_the_next_goes_on_it_until_it_is_released() {
+    let test = Test::new();
+    let (project, inner) = bugs(&test, 3);
+    let main_of = |folder: &Path| git(folder, &["rev-parse", "main"]);
+    let mains = (main_of(&project), main_of(&inner));
+
+    let naming = answer_pick(&test, "1", json!({"Release": "A patch release"}));
+    assert_eq!(asked(&naming), ["Patch branch"]);
+    let shown = question(&naming, "Patch branch");
+    assert_eq!(
+        (&shown["ask"], &shown["reasons"], &shown["required"]),
+        (
+            &json!("What should the patch branch be called?"),
+            &json!(
+                "It comes off main, and bug fixes collect there until you release it. Don't give it the name of the version, because git would mix the two up."
+            ),
+            &json!(true)
+        )
+    );
+    assert_eq!(both_on(&project, &inner), pair("v7", "side"));
+
+    let made = name_patch(&test, "1", "patch-6.0.3");
+    assert_eq!(
+        made["saved"],
+        "Made patch-6.0.3 from main\nItem 1 goes in the patch on patch-6.0.3.\nPlanning item 1."
+    );
+    assert_eq!(
+        both_on(&project, &inner),
+        pair("patch-6.0.3", "patch-6.0.3")
+    );
+    let patch_of = |folder: &Path| git(folder, &["rev-parse", "patch-6.0.3"]);
+    assert_eq!((patch_of(&project), patch_of(&inner)), mains);
+    let goes_in = test.rows("json(goes_in)", "backlog")[0][0].clone();
+    assert_eq!(
+        goes_in,
+        json!({"Patch": {"name": "patch-6.0.3", "came_from": {"tests": "side"}}})
+    );
+
+    let next = answer_pick(&test, "2", json!({"Release": "A patch release"}));
+    assert_eq!(
+        next["saved"],
+        "Item 2 goes in the patch on patch-6.0.3.\nPlanning item 2."
+    );
+    finish(&test, &["1", "2"]);
+    release(&test, "v6.0.3", "patch-6.0.3");
+    let after = answer_pick(&test, "3", json!({"Release": "A patch release"}));
+    assert_eq!(asked(&after), ["Patch branch"], "{after}");
+}
+
+#[test]
+fn a_patch_branch_comes_off_mains_that_were_brought_up_to_date() {
+    for is_main_here in [true, false] {
+        let test = Test::new();
+        let (project, inner) = bugs(&test, 1);
+        for (folder, remote) in [(&project, "remote.git"), (&inner, "tests.git")] {
+            with_remote(&test, folder, remote);
+            ahead_on_remote(folder);
+            if !is_main_here {
+                git(folder, &["branch", "-q", "-D", "main"]);
+            }
+        }
+
+        let made = name_patch(&test, "1", "patch-6.0.3");
+        assert_eq!(made["ok"], true, "{made}");
+        for folder in [&project, &inner] {
+            for branch in ["patch-6.0.3", "main"] {
+                let file = format!("{branch}:ahead.txt");
+                assert_eq!(git(folder, &["show", &file]), "from somebody else");
+            }
+        }
+    }
+}
+
+/// Both ways of asking for a new patch give this, nothing changes, and the next pick asks again.
+fn no_patch_branch(test: &Test, project: &Path, inner: &Path, is_it: impl Fn(&str) -> bool) {
+    let folders = [project, inner];
+    let was = (
+        branches(folders),
+        test.rows("goes_in, unsettled", "backlog"),
+    );
+    for refused in [
+        answer_pick(test, "1", json!({"Release": "A patch release"})),
+        name_patch(test, "1", "patch-6.0.3"),
+    ] {
+        let detail = refused["detail"].as_str().unwrap_or_default();
+        assert!(is_it(detail), "{refused}");
+        assert_eq!(refused["hint"], "", "{refused}");
+    }
+    let now = (
+        branches(folders),
+        test.rows("goes_in, unsettled", "backlog"),
+    );
+    assert_eq!(now, was);
+    assert_eq!(asked(&pick_item(test, "1")), ["Release"]);
+}
+
+#[test]
+fn without_a_name_for_a_main_no_patch_branch_is_made() {
+    let test = Test::new();
+    let (project, inner) = bugs(&test, 1);
+    git(&project, &["branch", "-m", "main", "trunk"]);
+    no_patch_branch(&test, &project, &inner, |detail| {
+        detail
+            == "Cadence couldn't tell which branch is your main one, so it can't make a patch branch. Set git.base_branch with /cad-config, then pick it again."
+    });
+    git(&project, &["branch", "-m", "trunk", "main"]);
+    git(&inner, &["branch", "-q", "-D", "main"]);
+    no_patch_branch(&test, &project, &inner, |detail| {
+        detail
+            == "Cadence couldn't tell which branch is the main one in tests/, so it can't make a patch branch. Give it a branch called main or master, then pick it again."
+    });
+}
+
+#[test]
+fn a_remote_that_cant_be_reached_stops_a_patch_branch() {
+    let test = Test::new();
+    let (project, inner) = bugs(&test, 1);
+    for (folder, at) in [(&project, "the project"), (&inner, "tests/")] {
+        let nowhere = test.base.join("nowhere.git");
+        git(
+            folder,
+            &["remote", "add", "origin", nowhere.to_str().unwrap()],
+        );
+        no_patch_branch(&test, &project, &inner, |detail| {
+            let start = format!(
+                "Cadence couldn't reach the remote of {at}, so it can't make a patch branch. Git said:\n"
+            );
+            detail.starts_with(&start) && detail.ends_with("\nPick it again once that's working.")
+        });
+        git(folder, &["remote", "remove", "origin"]);
+    }
+}
+
+#[test]
+fn a_main_with_commits_of_its_own_stops_a_patch_branch() {
+    for (at, remote) in [("the project", "remote.git"), ("tests/", "tests.git")] {
+        let test = Test::new();
+        let (project, inner) = bugs(&test, 1);
+        let folder = if at == "tests/" { &inner } else { &project };
+        with_remote(&test, folder, remote);
+        commit_on(folder, "main", "own.txt", "not pushed");
+        let own = git(folder, &["log", "-1", "--format=%h %s", "main"]);
+        let text = format!(
+            "main in {at} has commits that aren't on the remote, so Cadence can't make a patch branch from it yet:\n{own}\nPush them or move them to another branch, then pick it again."
+        );
+        no_patch_branch(&test, &project, &inner, |detail| detail == text);
+    }
+}
+
+#[test]
+fn a_main_that_is_nowhere_stops_a_patch_branch() {
+    let mut test = Test::new();
+    let (project, inner) = bugs(&test, 1);
+    let head = "refs/remotes/origin/HEAD";
+    git(&inner, &["symbolic-ref", head, "refs/remotes/origin/trunk"]);
+    no_patch_branch(&test, &project, &inner, |detail| {
+        detail
+            == "There's no branch trunk in tests/ or on its remote, so Cadence can't make a patch branch from it. Make that branch, then pick it again."
+    });
+    git(&inner, &["symbolic-ref", "-d", head]);
+    test.script = Box::new(|folder, name, args, input| {
+        if args == ["get", "git.base_branch"] {
+            return json!({"ok": true, "values": {"git.base_branch": "trunk"}});
+        }
+        unset(folder, name, args, input)
+    });
+    no_patch_branch(&test, &project, &inner, |detail| {
+        detail
+            == "There's no branch trunk in the project or on its remote, so Cadence can't make a patch branch from it. Make that branch or set git.base_branch with /cad-config, then pick it again."
+    });
+}
+
+#[test]
+fn a_patch_name_that_is_taken_is_asked_again_and_nothing_is_made() {
+    let test = Test::new();
+    let (project, inner) = bugs(&test, 1);
+    for (folder, remote) in [(&project, "remote.git"), (&inner, "tests.git")] {
+        with_remote(&test, folder, remote);
+        ahead_on_remote(folder);
+    }
+    git(&project, &["branch", "in-the-project"]);
+    git(&inner, &["branch", "in-tests"]);
+    // all but main, which was brought up to date
+    let others = || {
+        let of_each = branches([&project, &inner]).into_iter();
+        let others = of_each.map(|(on, all)| {
+            let lines = all.lines().filter(|line| !line.starts_with("main "));
+            (on, lines.collect::<Vec<_>>().join("\n"))
+        });
+        others.collect::<Vec<_>>()
+    };
+    let was = (others(), test.rows("goes_in, unsettled", "backlog"));
+
+    for name in ["in-the-project", "in-tests"] {
+        let again = name_patch(&test, "1", name);
+        assert_eq!(asked(&again), ["Patch branch"], "{again}");
+        let reasons = question(&again, "Patch branch")["reasons"].clone();
+        let reasons = reasons.as_str().unwrap();
+        assert!(reasons.contains("already exists"), "{reasons}");
+        assert_eq!((others(), test.rows("goes_in, unsettled", "backlog")), was);
+    }
+}
+
+#[test]
+fn a_new_patch_never_has_the_name_of_an_earlier_one() {
+    let test = Test::new();
+    let (project, inner) = bugs(&test, 2);
+    name_patch(&test, "1", "hotfix");
+    finish(&test, &["1"]);
+    release(&test, "v6.0.3", "hotfix");
+    git(&project, &["switch", "-q", "v7"]);
+    git(&inner, &["switch", "-q", "side"]);
+    for folder in [&project, &inner] {
+        git(folder, &["branch", "-q", "-D", "hotfix"]);
+    }
+    let was = branches([&project, &inner]);
+
+    let again = name_patch(&test, "2", "hotfix");
+    assert_eq!(asked(&again), ["Patch branch"], "{again}");
+    let reasons = question(&again, "Patch branch")["reasons"].clone();
+    let reasons = reasons.as_str().unwrap();
+    assert!(
+        reasons.starts_with("There was a patch on hotfix already, so pick another name."),
+        "{reasons}"
+    );
+    assert_eq!(branches([&project, &inner]), was);
+    assert_eq!(test.rows("goes_in", "backlog")[1], json!([null]));
+}
+
+#[test]
+fn once_the_answer_is_saved_no_refusal_says_that_nothing_was_saved() {
+    let test = Test::new();
+    let (project, _) = bugs(&test, 1);
+    git(&project, &["switch", "-q", "main"]);
+    // yours, and in the way of v7's own
+    fs::write(project.join("seven.txt"), "mine").unwrap();
+    let this = json!({"Release": "This release"});
+
+    let refused = answer_pick(&test, "1", this.clone());
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with(
+            "Item 1 goes in this release.\nCadence couldn't switch to v7, the branch for epic 1, Exports. Git said:\n"
+        ),
+        "{refused}"
+    );
+    let ends = |refused: &Value| {
+        let hint = refused["hint"].as_str().unwrap();
+        assert!(hint.ends_with("nothing else was saved"), "{refused}");
+    };
+    ends(&refused);
+    // the next call of the run still has the answer
+    ends(&answer_pick(&test, "1", this));
+    let next = pick_item(&test, "1");
+    assert_eq!(next["ok"], false);
+    assert!(asked(&next).is_empty(), "{next}");
+    fs::remove_file(project.join("seven.txt")).unwrap();
+    assert_eq!(
+        pick_item(&test, "1")["saved"],
+        "Switched to v7\nPlanning item 1."
+    );
+}
+
+#[test]
+fn the_same_goes_when_tests_cant_be_switched() {
+    let test = Test::new();
+    let (project, inner) = two_mains(&test, &["Broken", "Patched"]);
+    turn_into(&test, "1", ItemType::Bug);
+    git(&inner, &["branch", "patch-6.0.3", "main"]);
+    git(&inner, &["branch", "v7", "main"]);
+    commit_on(&inner, "v7", "seven.test", "theirs");
+    in_patch(&test, "2", "patch-6.0.3", &[("tests", "side")]);
+    git(&inner, &["switch", "-q", "patch-6.0.3"]);
+    fs::write(inner.join("seven.test"), "mine").unwrap();
+
+    let refused = answer_pick(&test, "1", json!({"Release": "This release"}));
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with(
+            "Item 1 goes in this release.\nCadence couldn't switch tests to v7. Git said:\n"
+        ),
+        "{refused}"
+    );
+    let hint = refused["hint"].as_str().unwrap();
+    assert!(hint.ends_with("nothing else was saved"), "{refused}");
+    assert_eq!(both_on(&project, &inner), pair("v7", "patch-6.0.3"));
 }
 
 /// What picking this item comes to.
@@ -5709,7 +6117,7 @@ fn a_patch_is_still_known_once_its_only_bug_is_a_story() {
     let test = Test::new();
     let (_, inner) = patched(&test, &["Broken"]);
     git(&inner, &["switch", "-q", "patch-6.0.3"]);
-    into_story(&test, "1");
+    turn_into(&test, "1", ItemType::Story);
     test.here(|here| {
         let project = here.look().unwrap();
         let patch = project.patch_called(&branch_name("patch-6.0.3")).unwrap();

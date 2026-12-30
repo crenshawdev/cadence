@@ -1,21 +1,32 @@
 //! What belongs to /cad-next: what can be started, and picking something.
 
+use std::rc::Rc;
+
 use serde_json::{Value, json};
 
 use crate::{
     agents,
-    branch::BRANCH_NAMES,
+    branch::{BRANCH_NAMES, NotMade, PatchBranch, every_main},
     database::number_of,
-    item::{CantStart, Item, Stage},
+    item::{CantStart, GoesIn, Item, Stage},
     list::{epic_line, item_line, window},
     project::Project,
     refine::{Refining, run_or_split},
-    round::{Asked, Command, Here, Outcome, Refusal, Round, is_number, number, open_item},
+    round::{
+        Answers, Asked, Command, Doubts, Here, Outcome, Question, Refusal, Round, answered,
+        choices, is_number, number, open_item, still_open,
+    },
     run::{Run, check_pick},
+    text::BranchName,
 };
 
+const PATCH_NAMES: [&str; 2] = ["Release", "Patch branch"];
+const THIS_RELEASE: &str = "This release";
+/// What a refusal ends with once the answer about the release is saved.
+const NOTHING_ELSE: &str = "nothing else was saved";
+
 pub const COMMAND: Command = Command {
-    names: &[&BRANCH_NAMES, &["Start", "Design"]],
+    names: &[&BRANCH_NAMES, &PATCH_NAMES, &["Start", "Design"]],
     numbered: &["Draft", "Choice", "Left", "Criterion", "Different"],
     takes_agents: true,
     takes_picks: true,
@@ -78,8 +89,27 @@ fn nothing_typed(here: &Here, asked: &Asked) -> Outcome<Round> {
     Ok(round)
 }
 
-/// A ready item goes on to be built, and the rest get refined first.
+/// Go on with a picked item. Claude sends every answer along, so a later call of a run can still hold the one
+/// about the release for a bug that has it saved, and then nothing may say that nothing was saved.
 fn start_item(here: &Here, asked: &Asked, project: &Project, number: &str) -> Outcome<Round> {
+    let (_, item) = open_item(project, number)?;
+    let given = asked.given.as_ref();
+    let is_saved =
+        item.goes_in.is_some() && given.is_some_and(|given| given.contains_key("Release"));
+    let went = go_on_with(here, asked, project, number);
+    if !is_saved {
+        return went;
+    }
+    went.map(|mut round| {
+        round.unsaved.get_or_insert_with(|| NOTHING_ELSE.into());
+        round
+    })
+    .map_err(|why| why.ending_with(NOTHING_ELSE))
+}
+
+/// A bug without an answer about its release gets that first. A ready item goes on to be built, and the rest
+/// get refined first.
+fn go_on_with(here: &Here, asked: &Asked, project: &Project, number: &str) -> Outcome<Round> {
     let (epic, item) = open_item(project, number)?;
     if asked.is_pick {
         check_pick(here, asked, project, item.can_be_planned(), Some(&item))?;
@@ -100,6 +130,31 @@ fn start_item(here: &Here, asked: &Asked, project: &Project, number: &str) -> Ou
     }
     item.check_start()
         .map_err(|why| refused("item", why, &[]))?;
+    if item.is_unanswered() {
+        let mut round = Round::started(format!("Item {number}"));
+        let bug = PickedBug {
+            here,
+            asked,
+            project,
+            item: &item,
+        };
+        if !bug.settle(&mut round)? {
+            return Ok(round);
+        }
+        // the answer is saved, so it goes on from what's there now
+        let saved = round.saved;
+        let project = here.look().map_err(|error| {
+            let why = Refusal::from(error).ending_with(NOTHING_ELSE);
+            why.after(&saved)
+        })?;
+        return match start_item(here, asked, &project, number) {
+            Ok(mut round) => {
+                round.saved.splice(0..0, saved);
+                Ok(round)
+            }
+            Err(why) => Err(why.after(&saved)),
+        };
+    }
     if item.stage() == Stage::NotReady {
         let mut round = refining.round();
         refining.begin(None, &mut round)?;
@@ -119,6 +174,106 @@ fn start_item(here: &Here, asked: &Asked, project: &Project, number: &str) -> Ou
         run_or_split(here, asked, number, &mut round)?;
     }
     Ok(round)
+}
+
+/// A bug you picked that has no answer yet about which release it goes in.
+struct PickedBug<'a> {
+    here: &'a Here<'a>,
+    asked: &'a Asked,
+    project: &'a Project,
+    item: &'a Item,
+}
+
+impl PickedBug<'_> {
+    /// Ask which release it goes in, have the branch made for a new patch and save the answer. False means
+    /// there's a question first, and nothing was saved.
+    fn settle(&self, round: &mut Round) -> Outcome<bool> {
+        let answers = self.asked.given.clone().unwrap_or_default();
+        round.questions = still_open(vec![release_question()], &answers, &Doubts::new());
+        if !round.questions.is_empty() {
+            return Ok(false);
+        }
+        let number = number_of(self.item.id);
+        if answered(&answers, "Release") == THIS_RELEASE {
+            self.save(GoesIn::ThisRelease)?;
+            round
+                .saved
+                .push(format!("Item {number} goes in this release."));
+            return Ok(true);
+        }
+        let patch = match self.project.patch_to_release()? {
+            Some(patch) => patch.clone(),
+            None => match self.new_patch(&answers, round)? {
+                Some(patch) => patch,
+                None => return Ok(false),
+            },
+        };
+        let line = format!("Item {number} goes in the patch on {}.", patch.name);
+        self.save(GoesIn::Patch(patch))?;
+        round.saved.push(line);
+        Ok(true)
+    }
+
+    /// Ask what the new patch's branch is called, and have it made. None means there's a question first.
+    fn new_patch(&self, answers: &Answers, round: &mut Round) -> Outcome<Option<PatchBranch>> {
+        // before the name is asked for, and again before it's used
+        let mains = every_main(self.here, self.project)?;
+        let main = &mains[0].name;
+        let name = answers
+            .get("Patch branch")
+            .and_then(|name| BranchName::new(name));
+        // looked up here, because a question's own check can't say that the database failed
+        let taken = match &name {
+            Some(name) if self.project.patch_called(name)?.is_some() => Some(format!(
+                "There was a patch on {name} already, so pick another name."
+            )),
+            _ => None,
+        };
+        let reasons = format!(
+            "It comes off {main}, and bug fixes collect there until you release it. Don't give it the name of the version, because git would mix the two up."
+        );
+        let question = Question {
+            required: true,
+            reasons: Some(reasons),
+            why_not: Some(Rc::new(move |_| taken.clone())),
+            ..Question::new("Patch branch", "What should the patch branch be called?")
+        };
+        round.questions = still_open(vec![question.clone()], answers, &Doubts::new());
+        let Some(name) = name.filter(|_| round.questions.is_empty()) else {
+            return Ok(None);
+        };
+        match PatchBranch::make(self.project, name, &mains) {
+            Ok(patch) => {
+                round.saved.push(format!("Made {} from {main}", patch.name));
+                Ok(Some(patch))
+            }
+            // git has something against that name, so it's asked again with git's words
+            Err(NotMade::Git(error)) => {
+                round.questions = vec![question.asked_again(&error.to_string())];
+                Ok(None)
+            }
+            Err(NotMade::Refused(why)) => Err(why),
+        }
+    }
+
+    fn save(&self, goes_in: GoesIn) -> Outcome<()> {
+        self.here.change_item(&number_of(self.item.id), |item| {
+            item.goes_in = Some(goes_in);
+            Ok(())
+        })
+    }
+}
+
+fn release_question() -> Question {
+    Question {
+        choices: choices(&[THIS_RELEASE, "A patch release"]),
+        reasons: Some("A patch interrupts what you're working on.".into()),
+        downside: Some("Whoever hits this bug keeps hitting it until the release.".into()),
+        ..Question::new(
+            "Release",
+            "Does this go in this release, or do we need to make this a patch release?",
+        )
+    }
 }
 
 /// An epic without stories gets broken up into them.
