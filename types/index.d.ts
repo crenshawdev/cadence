@@ -31,10 +31,13 @@ export type Board = { items: Item[]; epics: Epic[]; canStart: boolean; count: nu
 export type Asking = { title: string; questions: Question[]; note?: string; trouble?: string; unsaved?: string; drafted?: boolean }
 // One line of the release panel, as the program sends it.
 export type ReleaseLine = { mark: '✓' | '●' | '○' | '✗'; text: string; note?: string; started_at?: string; ended_at?: string; is_under?: boolean }
-// What the next look at a release sends along. Only the program reads the rest of it.
-export type Follow = { version: string }
+// What the next look at a release sends along. Only the program reads the rest of it. With `is_out` the
+// release is out and a question is left.
+export type Follow = { version: string; is_out?: boolean }
 // What Claude needs for a failed check: the call that prints its log, and the branch the fix goes on.
 export type FailedCheck = { log?: string; branch: string }
+// The merge of a patch that's open for Claude to settle, and where the user goes back to after it.
+export type Clash = { patch: string; branch: string; files: string[]; back: string }
 // `started_at` is when you ran the command, and `follow` is there while the release is on its way.
 export type ReleasePanel = { version: string; lines: ReleaseLine[]; follow?: Follow; started_at: number }
 

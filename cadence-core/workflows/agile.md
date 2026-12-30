@@ -30,6 +30,7 @@ Give each call of `/cad-release` ten minutes (`timeout: 600000`), since it waits
   in the question box is the header. Leave `answers` out until there is one, and leave out
   every question the user didn't answer. Use `""` for one they chose to leave empty.
 - For `/cad-next`, add `"isFirst": true` to the first call of a run, and to no call after it.
+- `follow` is for `/cad-release`. Whenever you were given one, send it as it came.
 - Keep the user's words exactly as typed, and escape only what JSON needs.
 - Send the JSON through this heredoc, never through a file.
 - Keep the JSON on one line. A line break could end the heredoc early.
@@ -41,8 +42,12 @@ read code, call anything or ask anything: every line word for word, each on its 
 folded into a sentence of yours. Add nothing to the program's text, here or below. Then:
 
 - When `failed` came back, show `text` word for word and go on with **failed-check**.
-- When `follow` came back, the release isn't over. Show `text` word for word and make the same call
-  again at once, with `follow` as it came and without `answers`. Don't end the turn.
+- When `clash` came back, show `text` word for word and go on with **clash**.
+- When `follow` came back without `is_out`, the release isn't over. Show `text` word for word and
+  make the same call again at once, with `follow` as it came and without `answers`. Don't end the
+  turn.
+- When `follow` came back with `is_out`, the release is out and a question is left, in `calls` or
+  in `text`. Ask it like any other, and send `follow` along with the answer.
 - When `typed` came back, send that as `typed` from then on.
 - When `done` came back, the run is over and the lines in `saved` are its report. Show every
   one of them word for word, with no summary of yours in their place or beside them, and `text`
@@ -82,6 +87,16 @@ A required check stopped the release, and `failed` says where to look. What has 
 
 To run it again, call `mcp__cadence__release`. Load it by name when the host lists it as deferred.
 Without that tool, call the program again yourself, without `follow`.
+</step>
+
+<step name="clash">
+A released patch clashes with a branch it goes into, and the merge of `clash.patch` is open on
+`clash.branch`. What has to come out of it:
+
+- The files in `clash.files` are settled, with the changes of both sides still there and nothing
+  else changed. When both sides can't stand, ask the user.
+- The merge is committed.
+- The user is back on `clash.back`, which is a branch, or a commit when they were on none.
 </step>
 
 </process>

@@ -12,10 +12,10 @@ const panel = atom({ plugin: 'cadence', key: 'release' } as const, null)
 const ticked = atom({ plugin: 'cadence', key: 'ticked' } as const, 0)
 
 // The release that's on its way. `said` is what the chat heard when its panel opened.
-type Following = { typed: string; said: string; looker?: Timer; ticker?: Timer }
+export type Following = { typed: string; said: string; looker?: Timer; ticker?: Timer }
 let following: Following | null = null
 
-// How the last one ended, which Claude gets with your next message.
+// How it ended, which Claude gets with your next message.
 let news = ''
 
 // What was typed for the release whose check failed, which Claude's tool may run again.
@@ -31,20 +31,27 @@ export function toRunAgain(): string | null {
   return again
 }
 
-// A failed check can't wait for your next message.
-async function wake($: EngineInterface, { text, failed }: Reply): Promise<void> {
-  const workflow = await $.fs.read($.plugin.root + '/cadence-core/workflows/agile.md')
-  const step = /<step name="failed-check">[^]*?<\/step>/.exec(workflow)?.[0]
-  // not awaited, because it only goes in once the session is idle
-  void $.prompt.submit({ text: [text, 'failed: ' + JSON.stringify(failed), step].filter(Boolean).join('\n\n') })
+// A release that's out can still have a `follow`, for the question that's left.
+export function isOnItsWay({ follow }: Reply): boolean {
+  return Boolean(follow && !follow.is_out)
 }
 
-// Take how a release ended. `isHeard` says Claude has the answer already.
+// A failed check or a clash can't wait for your next message.
+async function wake($: EngineInterface, { text, failed, clash }: Reply): Promise<void> {
+  const workflow = await $.fs.read($.plugin.root + '/cadence-core/workflows/agile.md')
+  const name = clash ? 'clash' : 'failed-check'
+  const step = new RegExp('<step name="' + name + '">[^]*?</step>').exec(workflow)?.[0]
+  const what = clash ? 'clash: ' + JSON.stringify(clash) : 'failed: ' + JSON.stringify(failed)
+  // not awaited, because it only goes in once the session is idle
+  void $.prompt.submit({ text: [text, what, step].filter(Boolean).join('\n\n') })
+}
+
+// Take how a release ended, or what came of the question after it. `isHeard` says Claude has the answer already.
 export async function ended($: EngineInterface, typed: string, reply: Reply, isHeard = false): Promise<void> {
   again = reply.failed ? typed : null
   if (isHeard) return
-  if (reply.failed) return wake($, reply)
-  news = reply.ok ? reply.text ?? '' : whyFailed(reply)
+  if (reply.failed || reply.clash) return wake($, reply)
+  news = [news, ...(reply.ok ? [reply.saved, reply.text] : [whyFailed(reply)])].filter(Boolean).join('\n')
 }
 
 const clock = (from: number, to: number) => {
@@ -96,21 +103,17 @@ export async function closeRelease($: EngineInterface): Promise<void> {
   await $.ui.close({ id: RELEASE })
 }
 
-// The next look comes five seconds after the last answer, so there are never two at once.
-function lookLater($: EngineInterface, run: Following): void {
-  run.looker = $.clock.after(5000, () => void look($, run))
-}
-
-async function look($: EngineInterface, run: Following): Promise<void> {
+// One look at a release that's on its way. Null when it isn't followed anymore.
+export async function look($: EngineInterface, run: Following): Promise<Reply | null> {
   const shown = await read($, panel)
-  if (following !== run || !shown?.follow) return
+  if (following !== run || !shown?.follow) return null
   const reply = await program($, 'cad-release', 'panel', { typed: run.typed, follow: shown.follow })
-  if (following !== run) return
+  if (following !== run) return null
   tell($, reply.saved ?? '')
   // an answer without lines leaves the old ones
   const lines = reply.lines ?? shown.lines
   await update($, panel, () => ({ ...shown, lines, follow: reply.follow }))
-  if (reply.follow) return lookLater($, run)
+  if (isOnItsWay(reply)) return reply
 
   stop()
   await tick($)
@@ -118,12 +121,13 @@ async function look($: EngineInterface, run: Following): Promise<void> {
   tell($, reply.ok ? reply.text ?? '' : whyFailed(reply))
   await ended($, shown.version, reply)
   if (lines.every(line => line.mark === '✓')) await $.ui.close({ id: RELEASE })
+  return reply
 }
 
-// Show a release that isn't over, and keep looking at it.
-export async function followRelease($: EngineInterface, typed: string, startedAt: number, reply: Reply): Promise<void> {
+// Show a release that isn't over. Who calls this looks at it from then on.
+export async function followRelease($: EngineInterface, typed: string, startedAt: number, reply: Reply): Promise<Following | null> {
   const { follow, lines = [], text = '' } = reply
-  if (!follow) return
+  if (!follow) return null
   stop()
   again = null
   const run: Following = { typed, said: text }
@@ -132,7 +136,7 @@ export async function followRelease($: EngineInterface, typed: string, startedAt
   await tick($)
   await open($)
   run.ticker = $.clock.every(1000, () => void tick($))
-  lookLater($, run)
+  return run
 }
 
 // What typing the command again gets while a release is on its way, or null when none is.

@@ -2,7 +2,7 @@
 // Claude Code takes `$` from another file only in a function written with `function`.
 import type { EngineInterface } from 'claude-code'
 
-import type { Epic, FailedCheck, Follow, Item, Question, ReleaseLine } from '../types'
+import type { Clash, Epic, FailedCheck, Follow, Item, Question, ReleaseLine } from '../types'
 
 export type Asked = Omit<Question, 'choices' | 'recommended' | 'picks' | 'status' | 'answer'> & { choices?: string[]; recommended?: string[] }
 
@@ -19,10 +19,11 @@ export type Reply = {
   epics?: Omit<Epic, 'type'>[]
   detail?: string
   hint?: string
-  // A release that isn't over, and how it stands.
+  // A release that isn't over or has a question left, and how it stands.
   lines?: ReleaseLine[]
   follow?: Follow
   failed?: FailedCheck
+  clash?: Clash
 }
 
 // An agent in one of these is still at work.

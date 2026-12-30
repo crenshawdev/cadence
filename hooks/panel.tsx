@@ -1,9 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Asking, Epic, Item, Question } from '../types'
+import type { Asking, Epic, Follow, Item, Question } from '../types'
 import { program, tell, whyFailed, type Asked, type Reply } from './program'
-import { RELEASE, closeRelease, drawRelease, ended, followRelease, openRelease, showRelease, takeNews, toRunAgain } from './release'
+import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { height, shorten } from './text'
 
 const PANE = 'ask'
@@ -43,7 +43,8 @@ let held = ''
 let isAway = false
 
 // The run of a typed command that has the panel, when code opened it and not the tool.
-type Run = { name: string; typed: string; answers: Record<string, string>; unsaved: string; isRunning: boolean; talk: string; startedAt: number }
+// `follow` is there once a release is out, for the question that's left.
+type Run = { name: string; typed: string; answers: Record<string, string>; unsaved: string; isRunning: boolean; talk: string; startedAt: number; follow?: Follow }
 let ours: Run | null = null
 
 const inPanel = ({ name }: Run) =>
@@ -182,14 +183,16 @@ async function round($: EngineInterface, run: Run): Promise<void> {
   const before = latest
   run.answers = withFinished(run)
   const isRelease = run.name === 'cad-release'
+  // one that's out has nothing left for the release panel
+  const hasReleasePanel = isRelease && !run.follow
   try {
     // behind the question and inside the press that answers it, so it's drawn at any width
-    if (isRelease && before) await openRelease($, run.answers.Version ?? run.typed, run.startedAt)
+    if (hasReleasePanel && before) await openRelease($, run.answers.Version ?? run.typed, run.startedAt)
     await update($, asking, () => null)
-    const reply = await program($, run.name, 'panel', { typed: run.typed, ...(before ? { answers: run.answers } : {}) })
+    const reply = await program($, run.name, 'panel', { typed: run.typed, ...(before ? { answers: run.answers } : {}), ...(run.follow ? { follow: run.follow } : {}) })
     tell($, reply.saved ?? '')
     // closed again before the question is, when there's nothing to follow after all
-    if (isRelease) await (reply.follow ? followRelease($, run.typed, run.startedAt, reply) : closeRelease($))
+    if (hasReleasePanel) await (isOnItsWay(reply) ? follow($, run.typed, run.startedAt, reply) : closeRelease($))
     run.unsaved = reply.unsaved ?? run.unsaved
     const all = reply.ask
       ? { ...unanswered(reply.ask.title, reply.ask.questions), note: reply.missing }
@@ -199,8 +202,13 @@ async function round($: EngineInterface, run: Run): Promise<void> {
       await $.ui.close({ id: PANE })
       // an ending that comes after a question is in here
       tell($, reply.ok ? reply.text ?? '' : whyFailed(reply))
-      if (isRelease && !reply.follow) await ended($, run.answers.Version ?? run.typed, reply)
+      if (isRelease && !isOnItsWay(reply)) await ended($, run.answers.Version ?? run.typed, reply)
       return
+    }
+    // out, with a question: what was said so far is for Claude too
+    if (isRelease && reply.follow?.is_out) {
+      run.follow = reply.follow
+      await ended($, run.answers.Version ?? run.typed, reply)
     }
     latest = all
     const index = reply.ok ? 0 : await read($, current)
@@ -214,8 +222,8 @@ async function round($: EngineInterface, run: Run): Promise<void> {
   }
 }
 
-async function start($: EngineInterface, name: string, typed: string, { title = '', unsaved = '' }: Reply, startedAt: number): Promise<boolean> {
-  const run: Run = { name, typed, answers: {}, unsaved, isRunning: false, talk: '', startedAt }
+async function start($: EngineInterface, name: string, typed: string, { title = '', unsaved = '', follow }: Reply, startedAt: number): Promise<boolean> {
+  const run: Run = { name, typed, answers: {}, unsaved, isRunning: false, talk: '', startedAt, follow }
   ours = run
   latest = null
   await update($, asking, () => null)
@@ -233,13 +241,43 @@ async function hasBox($: EngineInterface): Promise<boolean> {
   return (await $.tool.list()).some(tool => tool.name === 'AskUserQuestion')
 }
 
-async function handOver($: EngineInterface, call: 'box' | 'print', why: string, { name, typed, answers }: Pick<Run, 'name' | 'typed' | 'answers'>): Promise<string> {
+async function handOver($: EngineInterface, call: 'box' | 'print', why: string, { name, typed, answers, follow }: Pick<Run, 'name' | 'typed' | 'answers' | 'follow'>): Promise<string> {
   const workflow = await $.fs.read($.plugin.root + '/cadence-core/workflows/agile.md')
   return [
     why,
     workflow.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => $.plugin.root).replace("<command> <call> <<'", () => name + ' ' + call + " <<'").replace('`$ARGUMENTS`', () => 'the one below'),
-    'What they typed and the answers so far: ' + JSON.stringify({ typed, ...(Object.keys(answers).length > 0 ? { answers } : {}) }),
+    'What they typed and the answers so far: ' + JSON.stringify({ typed, ...(follow ? { follow } : {}), ...(Object.keys(answers).length > 0 ? { answers } : {}) }),
   ].join('\n\n')
+}
+
+// A release is out with a question left. True when the panel has it, and otherwise Claude is asked to ask it.
+async function askAboutPatch($: EngineInterface, typed: string, reply: Reply): Promise<boolean> {
+  const isFree = !ours && !(await isOpen($)) && !(await isOpen($, BOARD))
+  // a look's answer has the title only with its question
+  if (isFree && (await start($, 'cad-release', typed, { ...reply, title: reply.title ?? reply.ask?.title }, 0))) return true
+  const why = 'A release from /cad-release is out, and it has a question left that the panel can\'t take. Ask it by following this:'
+  const text = await handOver($, (await hasBox($)) ? 'box' : 'print', why, { name: 'cad-release', typed, answers: {}, follow: reply.follow })
+  // not awaited, because it only goes in once the session is idle
+  void $.prompt.submit({ text })
+  return false
+}
+
+// The looks are timed here, because release.tsx can't be handed a function that asks.
+async function follow($: EngineInterface, typed: string, startedAt: number, reply: Reply): Promise<void> {
+  const run = await followRelease($, typed, startedAt, reply)
+  if (run) lookLater($, run)
+}
+
+// The next look comes five seconds after the last answer, so there are never two at once.
+function lookLater($: EngineInterface, run: Following): void {
+  run.looker = $.clock.after(5000, () => void lookAgain($, run))
+}
+
+async function lookAgain($: EngineInterface, run: Following): Promise<void> {
+  const reply = await look($, run)
+  if (!reply) return
+  if (isOnItsWay(reply)) return lookLater($, run)
+  if (reply.follow) await askAboutPatch($, run.typed, reply)
 }
 
 async function noteOrigin($: EngineInterface, from: string): Promise<void> {
@@ -414,10 +452,13 @@ export const register: Register = on => {
     const startedAt = await $.clock.now()
     const reply = await program($, 'cad-release', 'line', { typed })
     tell($, reply.saved ?? '')
-    if (reply.follow) await followRelease($, typed, startedAt, reply)
-    else await ended($, typed, reply, true)
+    if (isOnItsWay(reply)) await follow($, typed, startedAt, reply)
+    else {
+      await ended($, typed, reply, true)
+      if (reply.follow) await askAboutPatch($, typed, reply)
+    }
     const failed = reply.failed && 'failed: ' + JSON.stringify(reply.failed)
-    return { result: reply.ok ? [reply.text, failed].filter(Boolean).join('\n\n') : whyFailed(reply) }
+    return { result: reply.ok ? [reply.saved, reply.text, failed].filter(Boolean).join('\n\n') : whyFailed(reply) }
   })
 
   // Answered here and not at tool.run, so nobody is asked for permission to be asked a question.
@@ -472,10 +513,16 @@ export const register: Register = on => {
       const startedAt = isRelease ? await $.clock.now() : 0
       const isBusy = from === 'composer' && (await isOpen($))
       const reply = await program($, name, 'line', { typed: e.args, ...(isBusy ? { isBusy } : {}) })
-      if (isRelease && reply.follow) {
+      if (isRelease && isOnItsWay(reply)) {
         tell($, reply.saved ?? '')
-        await followRelease($, e.args, startedAt, reply)
+        await follow($, e.args, startedAt, reply)
         return shown(reply.text ?? '')
+      }
+      // out, with a question left. It comes before the check for a busy panel, which says nothing was saved.
+      if (isRelease && reply.follow) {
+        await ended($, e.args, reply)
+        const isAsked = await askAboutPatch($, e.args, reply)
+        return shown([reply.saved, isAsked && 'The questions are in the panel.'].filter(Boolean).join('\n'))
       }
       // Claude doesn't see what's shown, so it has to be told how it ended
       if (isRelease && !reply.needs) await ended($, e.args, reply)
