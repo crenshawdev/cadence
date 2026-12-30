@@ -93,6 +93,9 @@ something or what to do about it, so a finding that goes against it is wrong. On
 that it wasn't carried out isn't. When the program refuses a result, correct what it
 names and hand it in again.
 
+With `design` in the order, the user has agreed to it. A finding that only wants
+the design to be different is wrong, and one that shows how the design fails isn't.
+
 The result of a review is `findings`, a list, empty when nothing survives. Each
 finding has `where`, the place in the plan or the file and line; `what`, what is
 wrong; and `fails`, the input or state and the wrong result it gives.

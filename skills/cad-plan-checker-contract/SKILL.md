@@ -33,6 +33,9 @@ as new, because the builder reads it as an order. A task is wrong too when build
 it as written gives code that goes against that page, because the builder follows
 the plan. Name the line it goes against. Preferences aren't.
 
+With `design` in the order, the user has agreed to it, and a task that goes
+against it is wrong.
+
 A choice is anything the story and the code don't settle. One the plan makes or
 leaves open without listing it among its choices is left out.
 </what_is_wrong>

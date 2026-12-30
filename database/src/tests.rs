@@ -3426,6 +3426,78 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
     assert_eq!(opened.borrow().len(), 3);
 }
 
+/// OpenAI is shown the design in front of the plan, and finds nothing.
+fn reads_the_design(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
+    let work: Value = serde_json::from_str(ask.work).unwrap();
+    let artifact = work["artifact"].as_str().unwrap();
+    assert_eq!(
+        artifact,
+        format!("The design the user agreed to:\n\n{DESIGNED}\n\nTask 1:\nWrite the file")
+    );
+    Ok(Review {
+        by: ask.by,
+        findings: Vec::new(),
+    })
+}
+
+#[test]
+fn whoever_checks_or_reviews_gets_the_agreed_design_and_the_verifier_doesnt() {
+    let mut test = Test::new();
+    test.review = reads_the_design;
+    ready(&test, &["Write CSV"]);
+    test.here(|here| {
+        here.change(|project, db| {
+            project.settings = with_openai();
+            project.save(db)
+        })
+        .unwrap();
+        here.change_item("1", |item| {
+            let unsettled = item.unsettled.get_or_insert_default();
+            unsettled.design = Some(ItemDesign {
+                state: DesignState::Agreed,
+                ..shown_design(1, Vec::new())
+            });
+            let planning = unsettled.planning.get_or_insert_default();
+            planning.take_plan(plan(&["Write the file"]));
+            unsettled.waiting_for = vec![
+                Role::PlanChecker,
+                Role::Reviewer,
+                Role::PageReviewer,
+                Role::Verifier,
+                Role::Outside,
+            ];
+            Ok(())
+        })
+        .unwrap();
+    });
+
+    let design = |role: &str| agent(&test, role, None)["design"].clone();
+    assert_eq!(design("cad-plan-checker"), DESIGNED);
+    assert_eq!(design("cad-reviewer"), DESIGNED);
+    assert_eq!(design("page-reviewer"), DESIGNED);
+    assert_eq!(design("cad-verifier"), Value::Null);
+    assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");
+
+    // once it has reviewed, the reviewer is there to prove findings wrong
+    test.here(|here| {
+        here.change_item("1", |item| {
+            item.look_mut().reviews.push(Review {
+                by: Reviewer::Claude,
+                findings: Vec::new(),
+            });
+            let unsettled = item.unsettled.get_or_insert_default();
+            unsettled.waiting_for = vec![Role::Reviewer];
+            Ok(())
+        })
+        .unwrap();
+    });
+    let judging = agent(&test, "cad-reviewer", None);
+    assert_eq!(
+        (&judging["findings"], &judging["design"]),
+        (&json!([]), &json!(DESIGNED))
+    );
+}
+
 #[test]
 fn a_waiting_design_opens_in_the_window_and_only_answers_to_this_version_count() {
     let mut test = Test::new();

@@ -433,7 +433,13 @@ impl<'a> Order<'a> {
         let mut texts = item.texts();
         let mut numbered = None;
         let design = item.design(&project.settings);
-        let gets_design = matches!(errand, Errand::Plan);
+        let agreed = agreed_design(item, &project.settings);
+        let shown = match errand {
+            // the planner works on it before you've said yes
+            Errand::Plan => design,
+            Errand::Check | Errand::Review | Errand::ReadAgainstPage | Errand::Judge => agreed,
+            Errand::Build | Errand::Verify => None,
+        };
         let job = match errand {
             Errand::Plan => JobOrder::Plan {
                 other_items: epic.titles_beside(item.id)?,
@@ -528,13 +534,17 @@ impl<'a> Order<'a> {
             },
             epic: epic.texts(),
             plan: planning.plan.as_ref().map(SentPlan::of),
-            design: design
-                .filter(|_| gets_design)
-                .map(|design| design.text.as_str()),
+            design: shown.map(|design| design.text.as_str()),
             job,
             hand_in: HAND_IN,
         })
     }
+}
+
+/// The item's design, once you've said yes to it.
+fn agreed_design<'a>(item: &'a Item, settings: &Settings) -> Option<&'a ItemDesign> {
+    let design = item.design(settings);
+    design.filter(|design| design.state == DesignState::Agreed)
 }
 
 /// Every task, done or not, under its number.
@@ -1116,6 +1126,14 @@ fn ask_outside(
     let effort = effort.and_then(|effort| effort.as_deref());
     let brief = include_str!("../../cadence-core/references/reviewer-brief.md");
     let instruction = format!("{brief}\n## The item\n\n{}", item_text(item));
+    let design = agreed_design(item, &project.settings);
+    let work = work.map(|work| match design {
+        Some(design) => format!(
+            "The design the user agreed to:\n\n{}\n\n{work}",
+            design.text
+        ),
+        None => work,
+    });
     let work = json!({"instruction": instruction, "artifact": work}).to_string();
     let left = project.settings.reviewers.iter().flatten();
     let left = left.filter(|one| !look.has_heard_from(one.name));

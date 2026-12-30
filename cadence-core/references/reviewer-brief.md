@@ -24,6 +24,10 @@ Keep bugs apart from improvements and preferences. Approach differences are not
 findings: judge the artifact against its goal, not against how you would have done
 it. Group findings that share one root cause into one finding.
 
+When the artifact starts with a design the user agreed to, a finding that only
+wants the design to be different is wrong, and one that shows how the design fails
+isn't.
+
 A missing test alone is never a defect, though an uncovered requirement or a
 measured coverage shortfall still draws a finding.
 
