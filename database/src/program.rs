@@ -2,7 +2,7 @@
 
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
     sync::mpsc,
     thread::{self, JoinHandle},
     time::Duration,
@@ -46,14 +46,8 @@ pub fn within(
     }
     let printed = read_all(child.stdout.take().expect("stdout is piped"));
     let complaints = read_all(child.stderr.take().expect("stderr is piped"));
-    let (send, receive) = mpsc::channel();
-    thread::spawn(move || {
-        let both = [printed, complaints].map(|pipe| pipe.join().expect("reading doesn't panic"));
-        let _ = send.send(both);
-    });
-    let Ok([printed, complaints]) = receive.recv_timeout(limit) else {
-        child.kill()?;
-        child.wait()?;
+    let both = || [printed, complaints].map(|pipe| pipe.join().expect("reading doesn't panic"));
+    let Some([printed, complaints]) = read_within(&mut child, both, limit)? else {
         return Ok(None);
     };
     Ok(Some(Output {
@@ -79,18 +73,32 @@ pub fn first_line(command: &mut Command, limit: Duration) -> io::Result<Option<S
         .stderr(Stdio::null())
         .spawn()?;
     let pipe = child.stdout.take().expect("stdout is piped");
+    let line = move || {
+        let mut line = String::new();
+        BufReader::new(pipe).read_line(&mut line).map(|_| line)
+    };
+    let Some(line) = read_within(&mut child, line, limit)? else {
+        return Ok(None);
+    };
+    Ok(Some(line?.trim_end().to_owned()))
+}
+
+/// Read what a running program prints, on another thread. None means it ran past the time and was stopped.
+fn read_within<T: Send + 'static>(
+    child: &mut Child,
+    read: impl FnOnce() -> T + Send + 'static,
+    limit: Duration,
+) -> io::Result<Option<T>> {
     let (send, receive) = mpsc::channel();
     thread::spawn(move || {
-        let mut line = String::new();
-        let read = BufReader::new(pipe).read_line(&mut line);
-        let _ = send.send(read.map(|_| line));
+        let _ = send.send(read());
     });
-    let Ok(line) = receive.recv_timeout(limit) else {
+    let Ok(read) = receive.recv_timeout(limit) else {
         child.kill()?;
         child.wait()?;
         return Ok(None);
     };
-    Ok(Some(line?.trim_end().to_owned()))
+    Ok(Some(read))
 }
 
 /// Each pipe has its own thread, so a program that fills one while the other is read can't hang us both.
