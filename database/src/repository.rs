@@ -207,6 +207,11 @@ pub fn tag_ref(version: &Version) -> String {
     format!("refs/tags/{version}")
 }
 
+/// The range for what `branch` changed since it left `back`.
+pub fn since_left(back: &BranchName, branch: &BranchName) -> String {
+    format!("{back}...{branch}")
+}
+
 /// How a merge git started ended up.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Merged {
@@ -396,7 +401,7 @@ impl Repository {
 
     /// What `branch` changed since it left `back`.
     pub fn diff(&self, back: &BranchName, branch: &BranchName) -> Result<String, GitError> {
-        self.said(&["diff", &format!("{back}...{branch}")])
+        self.said(&["diff", &since_left(back, branch)])
     }
 
     /// The lines that diff adds or changes. A file that was only renamed has none.
@@ -405,7 +410,7 @@ impl Repository {
         back: &BranchName,
         branch: &BranchName,
     ) -> Result<Vec<Lines>, GitError> {
-        let range = format!("{back}...{branch}");
+        let range = since_left(back, branch);
         // --find-renames also overrules a diff.renames that asks for copies, and a copy has no lines
         let diff = ["diff", "--diff-filter=d", "--find-renames", "--relative"];
         let names = [&diff[..], &["--name-only", "-z", &range]].concat();

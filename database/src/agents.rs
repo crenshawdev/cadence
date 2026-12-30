@@ -24,7 +24,7 @@ use crate::{
     program::at_once,
     project::Project,
     project_code::LookAlikes,
-    repository::{GitError, Repository},
+    repository::{GitError, Repository, since_left},
     round::{Asked, Here, Outcome, Refusal, Round, open_item},
     settings::{OutsideReviewer, Reviewer, Settings},
     text::{Editable, Texts, in_one_line},
@@ -607,7 +607,7 @@ fn commands(folder: &Path, item: &Item, building: &Building) -> Result<Vec<Strin
                 "git -C '{at}' log -p --cc --first-parent {since}..{branch}"
             )),
             None if repository.diff(back, &branch)?.is_empty() => {}
-            None => commands.push(format!("git -C '{at}' diff {back}...{branch}")),
+            None => commands.push(format!("git -C '{at}' diff {}", since_left(back, &branch))),
         }
     }
     Ok(commands)
