@@ -525,6 +525,49 @@ fn the_models_shown_are_saved_and_no_keys_saves_claude_alone_and_failed_lookups_
 }
 
 #[test]
+fn reviewers_picked_in_the_question_box_are_saved_though_it_quotes_their_names() {
+    let saved = |first: &str, second: &str| {
+        let mut test = Test::new();
+        // DeepSeek has just the one model, so its pick has no comma and gets no quotes
+        test.reviewers = |_| {
+            every_reviewer(|name| match name {
+                Reviewer::DeepSeek => json!({"ok": true, "models": [
+                    {"id": "deep-1", "tier": "flagship", "high_effort": true},
+                ]}),
+                _ => openai_models(),
+            })
+        };
+        let answers = json!({"Reviewer 1/2": first, "Reviewer 2/2": second});
+        let request = json!({"answers": answers}).to_string();
+        let answer = test.send(&test.project(), &agile::COMMAND, "box", &request);
+        assert_eq!(answer["ok"], true, "{answer}");
+        test.rows("json(settings)", "project")[0][0]["reviewers"].clone()
+    };
+    let with_three = |name: &str| {
+        json!({"name": name, "models": [
+            {"tier": "flagship", "id": "big-2"},
+            {"tier": "balanced", "id": "mid-1"},
+            {"tier": "cheap", "id": "small-1"},
+        ]})
+    };
+    let openai = r#""openai - flagship big-2, balanced mid-1, cheap small-1 (recommended)""#;
+    let gemini = r#""gemini - flagship big-2, balanced mid-1, cheap small-1 (recommended)""#;
+    let deepseek = "deepseek - flagship deep-1 (recommended)";
+    let deepinfra = r#""deepinfra - flagship big-2, balanced mid-1, cheap small-1 (recommended)""#;
+
+    assert_eq!(saved(openai, "Claude alone"), json!([with_three("openai")]));
+    assert_eq!(
+        saved(&[openai, gemini, deepseek].join(", "), deepinfra),
+        json!([
+            with_three("openai"),
+            with_three("gemini"),
+            {"name": "deepseek", "models": [{"tier": "flagship", "id": "deep-1"}]},
+            with_three("deepinfra"),
+        ])
+    );
+}
+
+#[test]
 fn an_edit_saves_its_flags_at_once_and_new_text_only_after_a_yes_to_what_was_shown() {
     let test = Test::new();
     test.epic("Exports");
