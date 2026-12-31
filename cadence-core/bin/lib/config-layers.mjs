@@ -8,9 +8,7 @@
 'use strict';
 
 import { isDeepStrictEqual } from 'node:util';
-import { checkGrammar } from './config-value.mjs';
 import { RETIRED_KEYS, retiredKeysIn } from './retired-keys.mjs';
-import { appliesAnswer } from './setting-conditions.mjs';
 import { isPlainObject } from './text-util.mjs';
 
 // Flattens a config object to dotted leaf paths. Arrays and null are leaves.
@@ -36,24 +34,16 @@ export function flatten(obj, prefix, acc) {
 /** @param {any} layer */
 const leaves = (layer) => (isPlainObject(layer) ? flatten(layer, '', {}) : {});
 
-// the reviewer names a list can hold: strings, as route.mjs reads them
-/** @param {any} list @returns {string[]|null} */
-function usableNames(list) {
-  if (!Array.isArray(list)) return null;
-  const names = list.filter((x) => typeof x === 'string' && x);
-  return names.length ? names : null;
-}
-
 /**
- * One layer's cell for one key. A global-only key in the repo and a `testing.*` key in global are ignored by the
- * merge; a null there is silent, as the merge's own warning is.
+ * One layer's cell for one key. A global-only key in the repo is ignored by the merge; a null there is silent, as the
+ * merge's own warning is.
  * @param {'repo'|'global'} layer
  */
 function cellFor(layer, key, spec, flat, torn, file) {
   if (torn) return { state: 'unreadable', file };
   if (!Object.hasOwn(flat, key)) return { state: 'unset' };
   const value = flat[key];
-  const ignored = layer === 'repo' ? spec.src === 'global' : key.startsWith('testing.');
+  const ignored = layer === 'repo' && spec.src === 'global';
   if (ignored) return value === null ? { state: 'unset' } : { state: 'ignored', value };
   return { state: 'set', value };
 }
@@ -94,9 +84,6 @@ export function layerRows({ keys, merged, files, both }) {
   /** @type {string[]} */
   const warnings = [];
 
-  // the cross-model names the user-global layer itself lists, which route.mjs requires of every provider
-  const globalNames = (usableNames(flat.global['review.reviewers']) || []).filter((n) => n !== 'claude-subagent');
-
   const rows = [];
   for (const [key, spec] of Object.entries(keys)) {
     const dflt = spec.default === undefined ? null : spec.default;
@@ -118,30 +105,8 @@ export function layerRows({ keys, merged, files, both }) {
     const merging = Object.hasOwn(inForce, key);
     row.winner = rc.state === 'set' ? 'repo'
       : gc.state === 'set' ? (merging ? 'global' : 'repo') : 'default';
-    let value = merging && inForce[key] !== null && inForce[key] !== undefined ? inForce[key] : dflt;
-    if (key === 'review.reviewers') {
-      const wanted = usableNames(value) || usableNames(dflt) || ['claude-subagent'];
-      const dropped = wanted.filter((n) => n !== 'claude-subagent' && !globalNames.includes(n));
-      const kept = wanted.filter((n) => !dropped.includes(n));
-      value = kept.length ? kept : ['claude-subagent'];
-      if (dropped.length) row.dropped = dropped;
-    }
-    if (spec.grammar === 'model_id' && checkGrammar(spec, value) !== null) {
-      warnings.push(`${key}: the stored value is not a model id and was read as null`);
-      value = null;
-      row.unusable = true;
-    }
-    row.value = value;
+    row.value = merging && inForce[key] !== null && inForce[key] !== undefined ? inForce[key] : dflt;
     rows.push(row);
-  }
-
-  // whether each setting does anything, read against the value in force of every key
-  const values = Object.create(null);
-  for (const r of rows) values[r.key] = r.value;
-  for (const r of rows) {
-    const answer = appliesAnswer(keys[r.key].applies_when, values);
-    r.applies = answer.applies;
-    if (!answer.applies) r.no_effect = answer.why;
   }
 
   // retired and unknown keys stay out of every count; a section set to a non-object over keys the schema holds

@@ -1,6 +1,6 @@
 // @ts-check
-// gate-agreement.mjs - what makes the `review.triggers.<t>.{gate,tier,effort}` rows a usable answer.
-// self-verify.mjs files each issue as a CI problem; route.mjs imports `gateTriggers` and `FIXED_GATES`.
+// gate-agreement.mjs - what makes the `review.triggers.<t>.{tier,effort}` rows a usable answer.
+// self-verify.mjs files each issue as a CI problem; route.mjs imports `reviewTriggers`.
 // Check that the schema default agrees with the purpose text and the value route.mjs resolves.
 // The prose half reads `defaults to <value>`; only a second one naming a different member of `values` disagrees.
 // Pure: no fs, no emit, no process, no Date, no randomness.
@@ -14,32 +14,29 @@ const obj = (v) => (isPlainObject(v) ? v : null);
 const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
 
 /**
- * The three fields one trigger carries, in walk order, so one trigger's three rows show together in a run of problems.
+ * The two fields one trigger carries, in walk order, so one trigger's rows show together in a run of problems.
  */
-const FIELDS = ['gate', 'tier', 'effort'];
-
-/** The triggers whose gate nobody can set. Each still has its tier and effort rows, and the tier row is what lists it. */
-export const FIXED_GATES = Object.freeze(/** @type {Record<string, string>} */ ({ risk_surface: 'blocking' }));
+const FIELDS = ['tier', 'effort'];
 
 /** The schema key holding one field of one trigger. One spelling, used everywhere. */
 /** @param {string} trigger @param {string} field */
 const rowKey = (trigger, field) => `review.triggers.${trigger}.${field}`;
 
 /**
- * Every trigger the schema defines a gate row for, or a tier row when its gate is fixed, in key order. Derived,
- * never hand-kept: a fifth trigger is walked without an edit here, and a retired one stops being walked and leaves
- * no phantom. route.mjs imports this so the resolver and the linter share one derivation.
+ * Every trigger the schema defines a tier row for, in key order. Derived, never hand-kept: a new trigger is walked
+ * without an edit here, and a retired one stops being walked and leaves no phantom. route.mjs imports this so the
+ * resolver and the linter share one derivation.
  * @param {any} schemaKeys the schema's `keys` object (key -> spec)
  * @returns {string[]}
  */
-export function gateTriggers(schemaKeys) {
+export function reviewTriggers(schemaKeys) {
   const keys = obj(schemaKeys) || {};
   const out = [];
   for (const key of Object.keys(keys)) {
     const parts = key.split('.');
     if (parts.length !== 4) continue;
     if (parts[0] !== 'review' || parts[1] !== 'triggers') continue;
-    if (parts[3] !== (Object.hasOwn(FIXED_GATES, parts[2]) ? 'tier' : 'gate')) continue;
+    if (parts[3] !== 'tier') continue;
     if (parts[2] && !out.includes(parts[2])) out.push(parts[2]);
   }
   return out;
@@ -60,9 +57,8 @@ export function gateAgreementIssues(schemaKeys) {
   const issues = [];
   const keys = obj(schemaKeys) || {};
 
-  for (const trigger of gateTriggers(keys)) {
+  for (const trigger of reviewTriggers(keys)) {
     for (const field of FIELDS) {
-      if (field === 'gate' && Object.hasOwn(FIXED_GATES, trigger)) continue;
       const key = rowKey(trigger, field);
       const spec = obj(keys[key]);
       if (!spec) {

@@ -1,7 +1,7 @@
 ---
 name: cad-config
-description: "Configure Cadence's config file - workflow toggles, the per-role model and effort interview, and interactive cross-model review provider setup"
-argument-hint: "[--walk | --review [redetect] | --surfaces | --testing | --roles [--global] | <key>=<value> ... | what you want to change]"
+description: "Configure Cadence's config file - workflow toggles and the per-role model and effort interview"
+argument-hint: "[--walk | --roles [--global] | <key>=<value> ... | what you want to change]"
 allowed-tools:
   - Read
   - Write

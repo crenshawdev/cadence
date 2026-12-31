@@ -1,12 +1,12 @@
 // @ts-check
 // planning-store.mjs - the one module every script write under `.planning` goes through
-// node: builtins plus the import-free text-util.mjs leaf, on purpose: the read hook fires on every tool call and loads this, so planning-files.mjs (93 KB) can't come in
+// node: builtins plus the import-free text-util.mjs leaf, on purpose
 // each primitive below is a thin pass to the node:fs call, same arguments and same thrown errors, so a caller that switches sees no change
 // the model keeps writing its own documents with its Write tool; this is the rule for scripts
 'use strict';
 
-import { appendFileSync, closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 // the one local import: text-util.mjs has no imports and no I/O, and the helper census allows one sleep
 import { sleep } from './text-util.mjs';
 
@@ -54,34 +54,14 @@ export function durableWrite(file, data) {
   try { fsyncSync(dir); } finally { closeSync(dir); }
 }
 
-/** Append `data` to `file`, creating it. @param {string} file @param {string | Uint8Array} data */
-export function appendFile(file, data) {
-  appendFileSync(file, data);
-}
-
 /** Overwrite `file` with `data`, creating it. Not atomic: a crash can leave it torn, so a caller that needs more uses atomicWrite. @param {string} file @param {string | Uint8Array} data */
 export function writeFile(file, data) {
   writeFileSync(file, data);
 }
 
-/** Create `file` holding `data`, throwing EEXIST when it is already there (the `wx` flag). @param {string} file @param {string | Uint8Array} data */
-export function writeFileNew(file, data) {
-  writeFileSync(file, data, { flag: 'wx' });
-}
-
-/** Hard-link `existing` at `path`, throwing EEXIST when `path` is taken. @param {string} existing @param {string} path */
-export function linkFile(existing, path) {
-  linkSync(existing, path);
-}
-
 /** Create `dir` and any missing parents; an existing one is fine. @param {string} dir */
 export function makeDir(dir) {
   mkdirSync(dir, { recursive: true });
-}
-
-/** Move `from` to `to`, replacing a file there. Follows a symlink at `to`, so a caller guards the destination first. @param {string} from @param {string} to */
-export function movePath(from, to) {
-  renameSync(from, to);
 }
 
 /** Delete one file. @param {string} file */
@@ -94,105 +74,6 @@ export function removeTree(dir) {
   rmSync(dir, { recursive: true });
 }
 
-// --- the records folder -----------------------------------------------------
-// what scripts keep lives under `.planning/records/`; what a person reads stays at the top of `.planning/`
-// this module is the only place that spells the folder's name, every other script asks it for a path
-
-/** The shared folder name for project records and archived phase records. */
-const RECORDS_DIR = 'records';
-
-/**
- * The top-level records directory of a planning root.
- * @param {string} planningRoot
- */
-export function recordsDir(planningRoot) {
-  return join(planningRoot, RECORDS_DIR);
-}
-
-/**
- * A path inside the top-level records directory.
- * @param {string} planningRoot
- * @param {...string} parts
- */
-export function recordsPath(planningRoot, ...parts) {
-  return join(planningRoot, RECORDS_DIR, ...parts);
-}
-
-/** Keep local logs, rotation files and temporary risk rulings out of git. */
-const RECORDS_IGNORE = [
-  "# Cadence's local diagnostics: the run record, the read record, their rotated generations, claim files and",
-  '# killed-mid-rotation temps. One machine\'s events, never committed.',
-  '/trace.jsonl',
-  '/trace.1.jsonl',
-  '/trace.1.jsonl.claim',
-  '/trace.1.jsonl.claim.*',
-  '/reads.jsonl',
-  '/reads.1.jsonl',
-  '/reads.1.jsonl.claim',
-  '/reads.1.jsonl.claim.*',
-  '/reads.jsonl.rotate.*',
-  '/reads.1.jsonl.evict.*',
-  '',
-  '# Carried risk rulings are transient and never staged',
-  '/risk-carry/',
-  '',
-].join('\n');
-
-/** Path to the project state marker. @param {string} planningRoot */
-export function statePath(planningRoot) {
-  return recordsPath(planningRoot, 'state.json');
-}
-
-/** Path to the milestone archive read by /cad-why. @param {string} planningRoot */
-export function archivePath(planningRoot) {
-  return recordsPath(planningRoot, 'ARCHIVE.md');
-}
-
-/** @param {string} planningRoot */
-export function filedPath(planningRoot) {
-  return recordsPath(planningRoot, 'FILED.md');
-}
-
-/** @param {string} planningRoot */
-export function declinedPath(planningRoot) {
-  return recordsPath(planningRoot, 'DECLINED.md');
-}
-
-/** Find the records folder under a phase directory for /cad-why. @param {string} phaseDir */
-export function phaseRecordsDir(phaseDir) {
-  return join(phaseDir, RECORDS_DIR);
-}
-
-/**
- * Make sure the records directory is there and is a real directory, writing its `.gitignore` when this call creates
- * it. A link here would carry every log, ledger and
- * carried queue out of the tree, so it is refused the way a symlinked file is. A planning root that is itself absent
- * stays an error (`ENOENT`): this creates the folder, never the project.
- * @param {string} planningRoot
- * @returns {{ok: boolean, reason?: string}} `reason` is `symlinked-records` or the fs error code
- */
-export function ensureRecordsDir(planningRoot) {
-  const dir = recordsDir(planningRoot);
-  let st = null;
-  try { st = lstatSync(dir); } catch { /* ENOENT is the first write */ }
-  if (st) {
-    if (st.isSymbolicLink()) return { ok: false, reason: 'symlinked-records' };
-    return st.isDirectory() ? { ok: true } : { ok: false, reason: 'ENOTDIR' };
-  }
-  try {
-    mkdirSync(dir);
-  } catch (e) {
-    const code = e && /** @type {any} */ (e).code;
-    // a concurrent first writer made it between our lstat and our mkdir, and its call writes the ignore file
-    if (code === 'EEXIST') return { ok: true };
-    return { ok: false, reason: code || 'mkdir-failed' };
-  }
-  // the folder is born with its ignore file, so no log can land in it unignored
-  // best effort: a hand-made one stays as it is, and `trace ignore` reports a folder left without one
-  try { writeFileSync(recordsPath(planningRoot, '.gitignore'), RECORDS_IGNORE, { flag: 'wx' }); } catch { /* see above */ }
-  return { ok: true };
-}
-
 // --- the lock --------------------------------------------------------------
 
 /** Suffix of the sibling lock file. */
@@ -200,8 +81,8 @@ const LOCK_SUFFIX = '.lock';
 
 /**
  * Total time a writer waits for a held lock before refusing. Ordinary overlap, two writers inside each other's write,
- * lets both bullets land. It's bounded because this sits in an interactive `/cad-capture` step. Two seconds leaves
- * margin for a twenty-writer burst on a busy runner.
+ * lets both writes land. It's bounded because somebody is waiting on the call. Two seconds leaves margin for a
+ * twenty-writer burst on a busy runner.
  */
 const LOCK_WAIT_MS = 2_000;
 
@@ -209,8 +90,8 @@ const LOCK_WAIT_MS = 2_000;
 const LOCK_POLL_MS = 5;
 
 /**
- * A lock older than this belongs to a writer that died holding it, and is broken so a crashed `/cad-capture` can't
- * wedge the queue. Minutes, not seconds: the critical section is one small read and one rename, so the margin is for
+ * A lock older than this belongs to a writer that died holding it, and is broken so a crashed writer can't
+ * wedge the file. Minutes, not seconds: the critical section is one small read and one rename, so the margin is for
  * a machine suspended mid-write.
  */
 const LOCK_STALE_MS = 120_000;
@@ -258,17 +139,17 @@ function takeLock(lockPath) {
 
 /**
  * Run `fn` holding the lock on `file`, and release it whatever happens. A throw from `fn` propagates, lock released.
- * Refusing the lock is `ok:false` with `reason` (default `'capture-locked'`), a value and not a throw: a throw inside a
- * `/cad-capture` step with no handler would lose the user's sentence behind a stack trace.
+ * Refusing the lock is `ok:false` with `reason` `'locked'`, a value and not a throw: a throw inside a
+ * call with no handler would lose what was being saved behind a stack trace.
  * The guard sits above atomicWrite on purpose: that promises crash-safety, not mutual exclusion.
  * @template T
- * @param {string} file @param {() => T} fn @param {string} [reason]
+ * @param {string} file @param {() => T} fn
  * @returns {{ok: true, value: T} | {ok: false, reason: string, detail: string}}
  */
-export function withPlanningFileLock(file, fn, reason = 'capture-locked') {
+export function withPlanningFileLock(file, fn) {
   const lockPath = `${file}${LOCK_SUFFIX}`;
   const taken = takeLock(lockPath);
-  if (taken.ok === false) return { ok: false, reason, detail: taken.detail };
+  if (taken.ok === false) return { ok: false, reason: 'locked', detail: taken.detail };
   try {
     return { ok: true, value: fn() };
   } finally {

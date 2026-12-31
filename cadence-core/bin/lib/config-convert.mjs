@@ -1,10 +1,9 @@
 // @ts-check
 // config-convert.mjs - the first Cadence command run in a project moves its old .planning/config.json into the
 // project's section of the user's one config file. Every setting then answers the same as before: the section holds
-// what the top of the file doesn't already give, the testing policy goes to its policy file, and what Cadence no
-// longer reads is named and dropped. A conversion that can't be done as it stands, or can't finish, leaves both files
+// what the top of the file doesn't already give, and what Cadence no longer reads is named and dropped. A conversion that can't be done as it stands, or can't finish, leaves both files
 // as they were, and the command goes on reading the old file.
-// agile.mjs, config.mjs and route.mjs call it before they read settings. A reader never converts: git-guard is a hook.
+// config.mjs and route.mjs call it before they read settings. A reader never converts: git-guard is a hook.
 // CADENCE_CONVERT=off keeps a call from converting: the preview's scratch copies read the state as it is, and tests read an old file in place.
 'use strict';
 
@@ -13,7 +12,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { GLOBAL_CONFIG, PROJECTS_KEY, POLICY_PATH, bothLayers, deepMerge, isPlainObject, layerIdentity, projectDirOf, projectNames, readLayer, sharesGlobal, withoutProjects } from './config-merge.mjs';
+import { BOTH_YES_KEYS, GLOBAL_CONFIG, PROJECTS_KEY, answerFor, bothLayers, deepMerge, isPlainObject, layerIdentity, projectDirOf, projectNames, sharesGlobal, withoutProjects } from './config-merge.mjs';
 import { flatten } from './config-layers.mjs';
 import { GLOBAL_ONLY_KEYS, dottedKeyPaths, stripGlobalOnly, withoutDottedKeys } from './global-only-keys.mjs';
 import { atomicWrite, durableWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
@@ -21,17 +20,12 @@ import { localGitEnv } from './publish-authorization.mjs';
 import { RETIRED_KEYS } from './retired-keys.mjs';
 import { setNotice } from './seam-io.mjs';
 import { schemaPath } from './test-seam.mjs';
-import { fill, writePolicy } from '../planning/testing-policy.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = schemaPath(join(HERE, '..', '..', 'config.schema.json'));
 
-/** The keys that are on only when the project and the top of the file both say yes. */
-const BOTH_YES = Object.freeze(['git.auto_close', 'git.guard_bypass']);
 /** Code reads whether these were written at all, so a written value stays when the top has none, even the default. */
-const PRESENCE = Object.freeze(['review.reviewers', 'review.triggers.plan.gate', 'git.protected_branches']);
-/** Not in the schema, but still read from the project's layer. */
-const EXTRA_KEYS = Object.freeze(['git.release_branch_name']);
+const PRESENCE = Object.freeze(['git.protected_branches']);
 
 /** The value at a dotted path, or undefined. @param {any} from @param {string} path */
 const at = (from, path) => path.split('.').reduce((v, k) => (isPlainObject(v) && Object.hasOwn(v, k) ? v[k] : undefined), from);
@@ -58,34 +52,20 @@ function valuesIn(top, layer, schema) {
   const merged = flatten(deepMerge(top, stripGlobalOnly(layer, 'x').layer), '', {});
   /** @type {Record<string, any>} */
   const out = {};
-  for (const key of [...Object.keys(schema), ...EXTRA_KEYS]) {
-    const dflt = Object.hasOwn(schema, key) && schema[key].default !== undefined ? schema[key].default : null;
-    out[key] = merged[key] !== undefined ? merged[key] : dflt;
-  }
+  for (const key of Object.keys(schema)) out[key] = answerFor(merged, schema, key);
   return out;
 }
 
 /**
- * A layer with its `testing` section replaced by `testing`, as the merge reads it, or left without one.
- * @param {any} layer @param {any} testing
+ * Work out the conversion: the section, what is dropped, and whether every setting answers the same. Pure: nothing is
+ * read or written here. `beforeOn` is each both-yes key's answer from the files as they are.
+ * @param {{oldObj: any, topObj: any, schema: Record<string, any>, beforeOn: Record<string, boolean>}} input
+ * @returns {{ok: true, section: any, dropped: string[], leftOut: string[]} | {ok: false, why: string}}
  */
-function withTesting(layer, testing) {
-  const { testing: _own, ...rest } = layer;
-  return testing === undefined ? rest : { ...rest, testing };
-}
-
-/**
- * Work out the conversion: the section, the policy to write, what is dropped, and whether every setting answers the
- * same. Pure: nothing is read or written here. `beforeOn` is each both-yes key's answer from the files as they are.
- * @param {{oldObj: any, topObj: any, schema: Record<string, any>, policy: {exists: boolean, value: any, readable: boolean},
- *   beforeOn: Record<string, boolean>}} input
- * @returns {{ok: true, section: any, policyToWrite: any, dropped: string[], leftOut: string[]} | {ok: false, why: string}}
- */
-export function planConversion({ oldObj, topObj, schema, policy, beforeOn }) {
-  const { testing: _topTesting, ...topForMerge } = withoutDottedKeys(withoutProjects(topObj));
+export function planConversion({ oldObj, topObj, schema, beforeOn }) {
+  const topForMerge = withoutDottedKeys(withoutProjects(topObj));
   const topLeaves = flatten(topForMerge, '', {});
   const leaves = flatten(withoutDottedKeys(oldObj), '', {});
-  const oldTesting = isPlainObject(oldObj.testing) ? oldObj.testing : null;
   const defaultOf = (/** @type {string} */ key) => (Object.hasOwn(schema, key) && schema[key].default !== undefined ? schema[key].default : null);
 
   /** @type {string[]} */
@@ -93,11 +73,8 @@ export function planConversion({ oldObj, topObj, schema, policy, beforeOn }) {
   /** @type {string[]} */
   const leftOut = [];
   const section = {};
-  // a `testing` that isn't an object counts for nothing, as the merge reads it
-  if (Object.hasOwn(oldObj, 'testing') && oldObj.testing !== null && oldTesting === null) dropped.push('testing');
   for (const [path, value] of Object.entries(leaves)) {
-    if (path === 'testing' || path.startsWith('testing.')) continue;
-    if (!Object.hasOwn(schema, path) && !EXTRA_KEYS.includes(path)) {
+    if (!Object.hasOwn(schema, path)) {
       dropped.push(Object.hasOwn(RETIRED_KEYS, path) ? `${path} (retired)` : path);
       continue;
     }
@@ -106,7 +83,7 @@ export function planConversion({ oldObj, topObj, schema, policy, beforeOn }) {
       if (value !== null) leftOut.push(path);
       continue;
     }
-    if (BOTH_YES.includes(path)) {
+    if (BOTH_YES_KEYS.includes(path)) {
       // only a yes is ever kept, and only when it did something: with no yes in the section the key is off either way
       if (value !== true) continue;
       if (beforeOn[path]) put(section, path, value);
@@ -120,53 +97,14 @@ export function planConversion({ oldObj, topObj, schema, policy, beforeOn }) {
     if (keep) put(section, path, value);
   }
 
-  // the testing policy goes to its policy file, which is written only when there is none yet
-  /** @type {any} */
-  let policyToWrite = null;
-  /** @type {any} */
-  let testingBefore = policy.exists && policy.readable ? policy.value : undefined;
-  /** @type {any} */
-  let testingAfter = testingBefore;
-  if (oldTesting !== null) {
-    testingBefore = oldTesting;
-    if (policy.exists && !policy.readable) {
-      return { ok: false, why: `${POLICY_PATH} can't be read as a JSON object, so the testing settings can't be moved there; repair it, then run /cad-config --testing` };
-    }
-    if (policy.exists) {
-      const mine = fill(oldTesting);
-      const theirs = fill(policy.value);
-      const differ = Object.keys(schema).filter((k) => k.startsWith('testing.')).map((k) => k.slice('testing.'.length))
-        .filter((k) => !isDeepStrictEqual(at(mine, k), at(theirs, k)));
-      if (differ.length) {
-        const lines = differ.map((k) => `testing.${k} is ${JSON.stringify(at(mine, k))} in .planning/config.json and ${JSON.stringify(at(theirs, k))} in ${POLICY_PATH}`);
-        return { ok: false, why: `the testing settings differ from ${POLICY_PATH}, which CI enforces and is never overwritten: ${lines.join('; ')}. `
-          + 'Settle them with /cad-config --testing, which writes both copies, and the next command converts' };
-      }
-    } else if (!isDeepStrictEqual(fill(oldTesting), fill({}))) {
-      policyToWrite = oldTesting;
-      testingAfter = fill(oldTesting);
-    } else {
-      testingAfter = undefined;
-    }
-  }
-
   // every setting has to answer what it answered, and each both-yes key has to be on exactly when it was
-  const before = valuesIn(topForMerge, withTesting(oldObj, testingBefore), schema);
-  const after = valuesIn(topForMerge, withTesting(section, testingAfter), schema);
-  const changed = Object.keys(before).filter((key) => (BOTH_YES.includes(key)
+  const before = valuesIn(topForMerge, oldObj, schema);
+  const after = valuesIn(topForMerge, section, schema);
+  const changed = Object.keys(before).filter((key) => (BOTH_YES_KEYS.includes(key)
     ? (at(section, key) === true && at(topForMerge, key) === true) !== (beforeOn[key] === true)
     : !isDeepStrictEqual(before[key], after[key])));
   if (changed.length) return { ok: false, why: `these settings would answer differently once moved: ${changed.join(', ')}` };
-  return { ok: true, section, policyToWrite, dropped: [...new Set(dropped)], leftOut: [...new Set(leftOut)] };
-}
-
-/** The policy file in the project: whether it is there, and what it holds when it reads as a JSON object. @param {string} root */
-function readPolicyFile(root) {
-  const file = join(root, POLICY_PATH);
-  if (!existsSync(file)) return { file, exists: false, readable: true, value: undefined };
-  const read = readLayer(file);
-  const readable = read.warning === null && isPlainObject(read.value);
-  return { file, exists: true, readable, value: readable ? read.value : undefined };
+  return { ok: true, section, dropped: [...new Set(dropped)], leftOut: [...new Set(leftOut)] };
 }
 
 /** Does git track this file? @param {string} root @param {string} file */
@@ -244,12 +182,11 @@ export function convertProject(given) {
     if ([names.repo, names.path].some((n) => n !== null && Object.hasOwn(sections, n))) return { skip: 'sectioned' };
     return { oldBytes, oldObj, globalBytes, topObj, sections };
   };
-  /** @param {any} got @returns {{policy: ReturnType<typeof readPolicyFile>, plan: any}} */
+  /** @param {any} got @returns {any} */
   const planFor = (got) => {
-    const policy = readPolicyFile(dir);
-    const own = bothLayers(dir, [...BOTH_YES]);
-    const beforeOn = Object.fromEntries(BOTH_YES.map((k) => [k, own.keys[k].on]));
-    return { policy, plan: planConversion({ oldObj: got.oldObj, topObj: got.topObj, schema, policy, beforeOn }) };
+    const own = bothLayers(dir, [...BOTH_YES_KEYS]);
+    const beforeOn = Object.fromEntries(BOTH_YES_KEYS.map((k) => [k, own.keys[k].on]));
+    return planConversion({ oldObj: got.oldObj, topObj: got.topObj, schema, beforeOn });
   };
   /** @param {string} message @param {Record<string, any>} [extra] */
   const tell = (message, extra) => setNotice({ warnings: [message], extra });
@@ -257,8 +194,8 @@ export function convertProject(given) {
   const first = gather();
   if (first.skip) return skip(first.skip);
   const early = planFor(first);
-  if (!early.plan.ok) {
-    tell(`${repoFile} was not moved into ${GLOBAL_CONFIG}, and this command read it as it is: ${early.plan.why}.`);
+  if (!early.ok) {
+    tell(`${repoFile} was not moved into ${GLOBAL_CONFIG}, and this command read it as it is: ${early.why}.`);
     return skip('refused');
   }
 
@@ -277,16 +214,12 @@ export function convertProject(given) {
         // read again inside the lock: another project may have saved since, or a second run may have converted this one
         const got = gather();
         if (got.skip) return { skipped: got.skip };
-        const { policy, plan } = planFor(got);
+        const plan = planFor(got);
         if (!plan.ok) return { refused: plan.why };
         const bak = backupPath(repoFile, got.oldBytes);
         if (!bak.made) {
           durableWrite(bak.path, got.oldBytes);
           undo.push(() => unlinkFile(bak.path));
-        }
-        if (plan.policyToWrite !== null) {
-          undo.push(() => unlinkFile(policy.file));
-          writePolicy(dir, plan.policyToWrite);
         }
         const whole = { ...got.topObj };
         const sections = { ...got.sections };
@@ -296,7 +229,7 @@ export function convertProject(given) {
         atomicWrite(target, JSON.stringify(whole, null, 2) + '\n');
         const isTracked = tracked(dir, relative(dir, repoFile));
         unlinkFile(repoFile);
-        return { plan, backup: bak.path, tracked: isTracked, policyWritten: plan.policyToWrite !== null ? policy.file : null };
+        return { plan, backup: bak.path, tracked: isTracked };
       } catch (e) {
         // put everything back while the lock is still held: a save by another project in a gap would be written over
         for (const step of undo.reverse()) { try { step(); } catch { /* it was never made, or is already gone */ } }
@@ -315,7 +248,7 @@ export function convertProject(given) {
     return skip('refused');
   }
 
-  const { plan, backup, tracked: isTracked, policyWritten } = result;
+  const { plan, backup, tracked: isTracked } = result;
   const parts = [`Moved this project's settings out of ${repoFile} into its section "${home}" of ${GLOBAL_CONFIG}, which now holds every Cadence setting. The original is kept at ${backup}.`];
   if (isTracked) {
     parts.push(`git tracks ${repoFile}, so its removal has to be committed: Cadence's merges refuse uncommitted changes. `
@@ -323,14 +256,13 @@ export function convertProject(given) {
       + 'the section is only in your file, so whoever pulls that commit first falls back to their top and the defaults '
       + '(the old file is still in git\'s history).');
   }
-  if (policyWritten !== null) parts.push(`The testing settings went to ${policyWritten}, which CI reads: commit it too.`);
   if (plan.dropped.length) parts.push(`Left out because Cadence no longer uses them: ${plan.dropped.join(', ')}.`);
   if (plan.leftOut.length) parts.push(`Left out because they did nothing in a project file: ${plan.leftOut.join(', ')}.`);
   if (plan.dropped.some((/** @type {string} */ k) => k.startsWith('stakes'))) {
     parts.push('`stakes` was one of them: run /cad-config --roles to set the models and efforts it stood for.');
   }
   tell(parts.join(' '), { converted: {
-    from: repoFile, to: GLOBAL_CONFIG, section: home, backup, removed: true, tracked: isTracked, policy: policyWritten,
+    from: repoFile, to: GLOBAL_CONFIG, section: home, backup, removed: true, tracked: isTracked,
     dropped: plan.dropped, left_out: plan.leftOut,
   } });
   return { converted: true };

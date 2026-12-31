@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { GLOBAL_ONLY_KEYS, dottedKeyPaths, dottedKeyWarning, stripGlobalOnly, withoutDottedKeys } from './global-only-keys.mjs';
-import { classifyOrigin } from './issue-decision.mjs';
+import { readOrigin } from './origin.mjs';
 import { localGitEnv } from './publish-authorization.mjs';
 import { schemaPath } from './test-seam.mjs';
 import { isPlainObject } from './text-util.mjs';
@@ -94,9 +94,6 @@ export function layerIdentity(p) {
 /** The global file's key that holds the sections. */
 export const PROJECTS_KEY = 'projects';
 
-/** Where a project's testing policy lives, under its root: the one home of every `testing.*` value, which CI reads too. */
-export const POLICY_PATH = '.github/cadence/coverage-policy.json';
-
 /**
  * The project a `.planning/config.json` path belongs to, as the folder holding `.planning`. Any other path is a plain
  * file, so a `--file` elsewhere is read as the file it is.
@@ -150,7 +147,7 @@ export function projectNames(dir) {
   const main = gitDir !== common && basename(common) === '.git' ? dirname(common) : top;
   const below = relative(top, here);
   const sub = below && !below.startsWith('..') && !isAbsolute(below) ? below.split(sep).join('/') : '';
-  const origin = classifyOrigin(gitSays(here, ['remote', 'get-url', 'origin']));
+  const origin = readOrigin(gitSays(here, ['remote', 'get-url', 'origin']));
   const repo = origin.host && origin.slug ? `${origin.host}/${origin.slug}`.toLowerCase() + (sub ? `/${sub}` : '') : null;
   return { repo, path: sub ? join(main, sub) : main, linked: gitDir !== common };
 }
@@ -189,13 +186,13 @@ export function withoutProjects(value) {
 }
 
 // --- a leftover old project file beside a section ---------------------------------------------------------------
-// Once a project has a section, its old file isn't read. The one exception is a `false` to either two-yes key: a
+// Once a project has a section, its old file isn't read. The one exception is a `false` to a two-yes key: a
 // checkout that still holds such a file says no to that key, and a clone's other checkouts must not turn it on by
 // converting first. A yes there turns nothing on, and nothing else in it counts. A file that is there but can't be read,
-// parsed or taken as an object may hold that no, so it keeps both keys off: only a file that isn't there is no leftover.
+// parsed or taken as an object may hold that no, so it keeps that key off: only a file that isn't there is no leftover.
 
 /** The keys that are on only when the project and the top of the global file both say yes. */
-export const BOTH_YES_KEYS = Object.freeze(['git.auto_close', 'git.guard_bypass']);
+export const BOTH_YES_KEYS = Object.freeze(['git.guard_bypass']);
 
 /** Nothing at that path, which is not the same as a `null` there. */
 const NONE = Symbol('none');
@@ -247,6 +244,14 @@ function schemaKeys() {
 }
 
 /**
+ * What a setting answers: the merged value, else the schema's default.
+ * @param {Record<string, any>} merged the merge as flat dotted keys @param {Record<string, any>} schema @param {string} key
+ */
+export function answerFor(merged, schema, key) {
+  return merged[key] !== undefined ? merged[key] : schema[key].default;
+}
+
+/**
  * What a leftover old file beside a section says: the two-yes keys its no keeps off, and every other setting whose value
  * there differs from the one in effect. `section` and `top` are the layers as the answer reads them, and `config` is
  * the merge with the no already applied.
@@ -268,17 +273,16 @@ function leftoverFindings(left, section, top, config) {
     on[key] = yes && !no;
   }
   const leaves = leafPaths(left, '', {});
-  const known = Object.keys(leaves).filter((k) => !k.startsWith('testing.') && k !== 'testing');
+  const known = Object.keys(leaves);
   if (!known.length) return { keptOff, differs };
   const schema = schemaKeys();
   if (schema === null) return { keptOff, differs };
   const here = leafPaths(config, '', {});
   for (const key of known) {
-    const inSchema = Object.hasOwn(schema, key) || key === 'git.release_branch_name';
+    const inSchema = Object.hasOwn(schema, key);
     // the global-only keys did nothing in a project file, whatever it held
     if (!inSchema || GLOBAL_ONLY_KEYS.includes(key)) continue;
-    const dflt = Object.hasOwn(schema, key) && schema[key].default !== undefined ? schema[key].default : null;
-    const now = BOTH_YES_KEYS.includes(key) ? on[key] : here[key] !== undefined ? here[key] : dflt;
+    const now = BOTH_YES_KEYS.includes(key) ? on[key] : answerFor(here, schema, key);
     if (!isDeepStrictEqual(leaves[key], now)) differs.push({ key, there: leaves[key], here: now });
   }
   return { keptOff, differs };
@@ -303,13 +307,13 @@ function leftoverWarning(repoFile, name, differs, keptOff) {
 }
 
 /**
- * What a leftover file that can't be checked says: both two-yes keys stay off here, and the file is named to be repaired
+ * What a leftover file that can't be checked says: the two-yes key stays off here, and the file is named to be repaired
  * or deleted. Never the "can be deleted" sentence, since its no is not known.
  * @param {string} repoFile @param {string} name the section's name @param {string} why
  */
 function uncheckedWarning(repoFile, name, why) {
   return `${repoFile} could not be checked for a no to ${BOTH_YES_KEYS.join(' or ')} (${why}), so ${BOTH_YES_KEYS.join(' and ')} `
-    + `stay off in this checkout: this project's settings are in its section "${name}" of ${GLOBAL_CONFIG}. `
+    + `stays off in this checkout: this project's settings are in its section "${name}" of ${GLOBAL_CONFIG}. `
     + 'Repair that file or delete it.';
 }
 
@@ -344,11 +348,11 @@ function layerState(layer, path) {
  * then reads `overruled`. A yes there, and any other setting in it, counts for nothing. A leftover that is there but
  * can't be read, parsed or taken as an object keeps a key off when the section and the top both say yes: `unchecked`.
  * Total: never throws, whatever `dir` is. `on` is true only when `repo` and `global` are both `set` and are different
- * layers; `shared` means they're one file, and then `global` reads `unset`. A `projects` or a section that isn't an
+ * layers: when they're one file, `global` reads `unset`. A `projects` or a section that isn't an
  * object makes the project's own answer `unreadable`.
  * @param {string} dir repo/planning root
  * @param {string[]} keys dotted key paths
- * @returns {{shared: boolean, repoFile: string, globalFile: string, keys: Record<string, {on: boolean, repo: LayerState, global: LayerState}>}}
+ * @returns {{repoFile: string, globalFile: string, keys: Record<string, {on: boolean, repo: LayerState, global: LayerState}>}}
  */
 export function bothLayers(dir, keys) {
   let repoFile = '';
@@ -372,7 +376,7 @@ export function bothLayers(dir, keys) {
     answers[key] = { on: state === 'set' && global === 'set' && !overruled && !unchecked,
       repo: overruled ? 'overruled' : unchecked ? 'unchecked' : state, global };
   }
-  return { shared, repoFile, globalFile: GLOBAL_CONFIG, keys: answers };
+  return { repoFile, globalFile: GLOBAL_CONFIG, keys: answers };
 }
 
 /**
@@ -380,12 +384,6 @@ export function bothLayers(dir, keys) {
  * @param {string} file
  */
 export const sharesGlobal = (file) => layerIdentity(file) !== null && layerIdentity(file) === layerIdentity(GLOBAL_CONFIG);
-
-// a policy was accepted when testing.scope is one of these; one predicate so the merge and readTestingPolicy agree
-// hand-maintained, not read off the schema, since git-guard's PreToolUse hook runs this
-export const ACCEPTED_TEST_SCOPES = Object.freeze(['focused', 'integrated', 'thorough']);
-/** @param {any} v */
-export const isAcceptedTestScope = (v) => typeof v === 'string' && ACCEPTED_TEST_SCOPES.includes(v);
 
 /**
  * Merge the global and repo layers (repo wins) into {config, source, warnings}. A layer that fails to parse or isn't
@@ -402,7 +400,6 @@ export const isAcceptedTestScope = (v) => typeof v === 'string' && ACCEPTED_TEST
  * section the repo layer came from, or null.
  *
  * `scopeWarnings` and `tornLayers` are separate fields, so an ignored key never reads as a torn layer.
- * The `testing` section is stripped from the global object by name.
  * @param {string} repoFile
  * @param {{asGlobal?: boolean}} [opts]
  */
@@ -456,38 +453,7 @@ export function mergeLayers(repoFile, opts = {}) {
   };
   globalValue = noDots(globalValue, GLOBAL_CONFIG);
   repoValue = noDots(repoValue, repoLabel);
-  // what the file or section holds, before the testing policy goes in: the one a writer spreads back
-  const stored = repoValue || null;
   const scopeWarnings = dottedWarnings;
-  // the testing policy is the policy file's alone. An old project file's own `testing` object is read as today until
-  // it is converted, and a `testing` anywhere else counts for nothing
-  const root = asGlobal || shared ? null : projectDirOf(repoFile);
-  const ownTesting = !found && isPlainObject(repoValue) && isPlainObject(repoValue.testing);
-  /** @type {{file: string, damage: string|null}|null} */
-  let policy = null;
-  let testingFrom = repoLabel;
-  if (root !== null && !ownTesting) {
-    if (isPlainObject(repoValue) && Object.hasOwn(repoValue, 'testing')) {
-      if (repoValue.testing !== null) {
-        scopeWarnings.push(`config section "testing" in ${repoLabel} was ignored: the testing policy lives in `
-          + `${POLICY_PATH} under the project root, and no config file holds a copy`);
-      }
-      const { testing: _ignored, ...rest } = repoValue;
-      repoValue = rest;
-    }
-    const file = join(root, POLICY_PATH);
-    const read = readLayer(file);
-    policy = { file, damage: null };
-    if (read.warning !== null || (read.present && !isPlainObject(read.value))) {
-      const why = read.warning !== null ? read.warning.replace(/^.*skipped: /, '') : 'its top level is not an object';
-      policy.damage = `the testing policy ${file} could not be read as a JSON object (${why}), `
-        + 'so whether a policy was accepted is unknown';
-      scopeWarnings.push(policy.damage);
-    } else if (read.present) {
-      repoValue = { ...(repoValue || {}), testing: noDots(read.value, file) };
-      testingFrom = file;
-    }
-  }
   if (globalValue) layers.push('global');
   if (repoValue) layers.push('repo');
   // both paths are one file, so the label follows what the caller addressed, not the filesystem
@@ -497,17 +463,7 @@ export function mergeLayers(repoFile, opts = {}) {
     ? { layer: repoValue, warnings: [] }
     : stripGlobalOnly(repoValue, repoLabel);
   scopeWarnings.push(...scoped.warnings);
-  // the global object the merge consumes has no testing section; layers.global is untouched
-  let globalForMerge = globalValue;
-  if (global && globalValue && Object.hasOwn(globalValue, 'testing')) {
-    const { testing, ...rest } = globalValue;
-    globalForMerge = rest;
-    if (testing !== null) {
-      scopeWarnings.push(`config section "testing" in ${GLOBAL_CONFIG} was ignored: the testing policy lives in `
-        + `${POLICY_PATH} under the project root, and no config file holds a copy`);
-    }
-  }
-  let config = deepMerge(globalForMerge || {}, scoped.layer || {});
+  let config = deepMerge(globalValue || {}, scoped.layer || {});
   // the old file isn't read once the section is, except for a no to a two-yes key; say so, and what differs
   if (found) {
     const left = leftoverOf(repoFile);
@@ -529,11 +485,6 @@ export function mergeLayers(repoFile, opts = {}) {
       scopeWarnings.push(leftoverWarning(repoFile, project.name, differs, keptOff));
     }
   }
-  if (!asGlobal && repoValue && isPlainObject(repoValue.testing) && repoValue.testing.scope != null
-      && !isAcceptedTestScope(repoValue.testing.scope)) {
-    scopeWarnings.push(`config key "testing.scope" is ${JSON.stringify(repoValue.testing.scope)} in ${testingFrom}, `
-      + 'which is not focused, integrated or thorough, so no testing policy is accepted');
-  }
   return {
     config,
     source: layers.length ? (shared ? sharedSource : layers.join('+')) : 'defaults',
@@ -544,69 +495,5 @@ export function mergeLayers(repoFile, opts = {}) {
     // de-duplicated for the same reason: a file that resolves as both layer paths is one torn layer, not two
     tornLayers: [...new Set(tornLayers)],
     section: found ? project.name : null,
-    stored,
-    // the project's policy file, and why it can't be read as a JSON object (null when it can, or isn't there)
-    policy,
-  };
-}
-
-/**
- * The one read of the testing policy keys: the merged `testing` section, the two forge keys the policy checks
- * address, whether the accepted-scope predicate holds, a scope outside it, and the merge's `warnings` and
- * `tornLayers`. It's here, not a new file, so self-verify's merge census keeps its count.
- *
- * The policy is the project's policy file, so a damaged one is reported as a torn layer here: a file that is there
- * but isn't a JSON object must never read as "no policy accepted". `mergeLayers` keeps it out of its own
- * `tornLayers`, since a damaged testing file mustn't make the guard ask on every push. `layerWarnings` and
- * `layerTorn` are the merge's own, without the policy file's damage.
- *
- * `testing` has no schema defaults applied (this file reads no schema): a key nobody set is absent. `accepted`
- * reads the repo layer's scope.
- * @param {string} file
- */
-export function readTestingPolicy(file) {
-  const { config, layers, warnings, tornLayers, policy } = mergeLayers(file);
-  const repoTesting = layers.repo && layers.repo.testing;
-  const scope = isPlainObject(repoTesting) ? repoTesting.scope : null;
-  const damage = policy && policy.damage ? policy : null;
-  return {
-    testing: isPlainObject(config.testing) ? config.testing : {},
-    forgeProvider: isPlainObject(config.git) && config.git.forge_provider !== undefined ? config.git.forge_provider : null,
-    forgeRepo: isPlainObject(config.git) && config.git.forge_repo !== undefined ? config.git.forge_repo : null,
-    accepted: isAcceptedTestScope(scope),
-    invalidScope: scope === null || scope === undefined || isAcceptedTestScope(scope) ? null : scope,
-    warnings: damage ? [...warnings, /** @type {string} */ (damage.damage)] : warnings,
-    tornLayers: damage ? [...tornLayers, damage.file] : tornLayers,
-    layerWarnings: warnings,
-    layerTorn: tornLayers,
-  };
-}
-
-/**
- * The same answer for the policy file's text at a commit: `text` is the file there, or null when the commit has none.
- * The forge keys and the unreadable layers are the ones of a read made now (`local`, a readTestingPolicy answer).
- * @param {string|null} text
- * @param {string} file the policy file's name, for a damaged one
- * @param {ReturnType<typeof readTestingPolicy>} local
- */
-export function testingPolicyAt(text, file, local) {
-  /** @type {any} */
-  let value = null;
-  let damage = null;
-  if (text !== null) {
-    try { value = JSON.parse(text); } catch (e) { damage = /** @type {Error} */ (e).message; }
-    if (damage === null && !isPlainObject(value)) damage = 'its top level is not an object';
-  }
-  const testing = damage === null && isPlainObject(value) ? value : {};
-  const scope = testing.scope;
-  const message = damage === null ? [] : [`the testing policy ${file} at that commit could not be read as a JSON object (${damage}), so whether a policy was accepted is unknown`];
-  return {
-    testing,
-    forgeProvider: local.forgeProvider,
-    forgeRepo: local.forgeRepo,
-    accepted: isAcceptedTestScope(scope),
-    invalidScope: scope === null || scope === undefined || isAcceptedTestScope(scope) ? null : scope,
-    warnings: [...local.layerWarnings, ...message],
-    tornLayers: damage === null ? local.layerTorn : [...local.layerTorn, file],
   };
 }

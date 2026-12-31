@@ -23,7 +23,7 @@ Say which place it is before asking.
 
 Three calls (`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/seam-ask-user.md`): model and
 effort for `cad-planner` and `cad-verifier`, then for `cad-reviewer` and `cad-executor`, then
-for `cad-plan-checker`, with the risk question below.
+for `cad-plan-checker`.
 
 **Model,** word for word:
 
@@ -45,33 +45,16 @@ A typed name is saved as it is. One this session can't use still runs, on the se
 model, with a warning, so read the saved name back to the user.
 
 **Effort,** for each role in turn: "How hard should the {planner | verifier | Claude reviewer
-| executor | plan checker} work when it starts? If the setting Retry a failure at higher
-effort is on, a failed try retries one step harder."
+| executor | plan checker} work when it starts?"
 
 The choices are `low` ("light thinking, fastest"), `medium` ("moderate thinking"), `high`
 ("deep thinking"), `xhigh` ("very deep thinking, slower"), `max` ("the deepest thinking,
 slowest and costliest") and the role's default, saved as `null`. Offer the one in force first
 and the three likeliest, and name the rest as "reachable via `Other`".
 
-**The plan review.** A story whose files touch a risky area has its plan review made
-blocking. Ask:
-
-- header: "Risky plans"
-- question: "Which risky areas should not make a story's plan review blocking? The review of the actual changes still runs."
-- options:
-  - "Leave it as it is (recommended) - areas already skipped stay skipped"
-  - "Choose areas to skip - you pick them next"
-
-After "Choose areas to skip", ask which, as multi-selects over two questions of four, with
-what each one means from `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/risk-surface.md`, and
-the ones skipped now named in the question. The picked list replaces the old one.
-
 ### 3. Save
 
-Do **Saving** in `config.md`. The risk answer is a setting of its own,
-`review.triggers.risk_surface.waive_routing_floor`: save it in this project's section, in a call
-of its own, and only when areas were picked. Name where each was written. With no change,
-write nothing.
+Do **Saving** in `config.md`. Name where each was written. With no change, write nothing.
 
 ## Stakes migration
 
@@ -105,6 +88,6 @@ its value has to be turned into the ten settings before it is removed.
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset [--global] stakes
    ```
 
-5. Say which places changed, and that the review settings didn't come across: the gates, and
-   the outside reviewers' tiers and efforts, are at their defaults unless set by name. Then
-   run the command that brought you here again.
+5. Say which places changed, and that the review settings didn't come across: the outside
+   reviewers' tiers and efforts are at their defaults unless set by name. Then run the command
+   that brought you here again.

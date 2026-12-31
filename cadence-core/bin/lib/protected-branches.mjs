@@ -1,7 +1,6 @@
 // @ts-check
-// protected-branches.mjs - the one coercion of `git.protected_branches` into the list the five readers guard with.
-// No empty or whitespace-only entry survives: land-cleanup and issue-check index `[0]` for a base ref, and an empty
-// one makes git answer emptily and successfully instead of failing.
+// protected-branches.mjs - the one coercion of `git.protected_branches` into the list git-guard guards with.
+// No empty or whitespace-only entry survives: it names no branch.
 // It coerces an already-merged `git` block and never calls mergeLayers, since each callsite wants a different answer.
 // A lone string is an easy hand-edit that names the branch the user means (#38), so honor it.
 'use strict';

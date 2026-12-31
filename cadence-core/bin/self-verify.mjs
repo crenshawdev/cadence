@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 // self-verify.mjs - the prose kept naming flags, keys and paths the code didn't have, so CI checks all
-// three across the live prose surfaces (workflows, references, skills, agents, templates, docs, README)
+// three across the live prose surfaces (workflows, references, skills, agents, docs, README)
 // and the registers behind the prose rules. docs/ is a clone of crenshawdev/cadence-docs at the commit
 // .github/docs-pin names; a full tree without it fails with one missing-input. docs/history/ and CHANGELOG
 // aren't read, they name cut keys on purpose. Each check keeps its reason at its own code.
@@ -11,7 +11,6 @@
 
 import { readFileSync, readdirSync, existsSync, statSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import vm from 'node:vm';
 import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { emit, emitCaught } from './lib/seam-io.mjs';
@@ -22,24 +21,19 @@ import {
 } from './lib/rung-agent.mjs';
 import { gateAgreementIssues } from './lib/gate-agreement.mjs';
 import { settingExplanationIssues } from './lib/setting-explanations.mjs';
-import { settingConditionIssues } from './lib/setting-conditions.mjs';
 import { plainWordsIssues } from './lib/plain-words.mjs';
 import { parseReachTable, reachIssues } from './lib/config-reach.mjs';
 import { globalOnlyMarkerIssues } from './lib/global-only-keys.mjs';
 import { dispatchPhrasingIssues } from './lib/dispatch-phrasing.mjs';
-import { relayIssues } from './lib/route-relay.mjs';
 import { dataRuleIssues } from './lib/data-rule.mjs';
 import { carriesSharedRule, roleTableIssues, SHARED_SKILL, CODE as SHARED_RULE_CODE } from './lib/shared-rule.mjs';
 import { mergeWarningIssues } from './lib/merge-warnings.mjs';
 import { FRONTMATTER_RE, parseSkillsField } from './lib/frontmatter.mjs';
 import { deferredReadIssues, DEFERRED_READS } from './lib/deferred-reads.mjs';
-import { referenceRouterIssues } from './lib/reference-routers.mjs';
 import { includeConsumerIssues } from './lib/include-consumers.mjs';
 import { refusalHintIssues } from './lib/refusal-hints.mjs';
-import { textTransportIssues } from './lib/text-transport.mjs';
 import { bulkOutputIssues } from './lib/bulk-output.mjs';
 import { scratchPathIssues } from './lib/scratch-path.mjs';
-import { captureWriterIssues } from './lib/capture-writers.mjs';
 import { hookEventIssues } from './lib/hook-events.mjs';
 import { writeModuleIssues } from './lib/planning-writers.mjs';
 // the flag table, its accessor and the evaluator are defined in lib/arg-contract.mjs and imported, not restated
@@ -139,7 +133,6 @@ function* mdFiles(root) {
   const dirs = [
     join(root, 'cadence-core', 'workflows'),
     join(root, 'cadence-core', 'references'),
-    join(root, 'cadence-core', 'templates'),
     join(root, 'skills'),
     join(root, 'agents'),
     // docs/ is the cadence-docs clone; left off the walk, a claim stops being enforced the moment it moves there
@@ -165,52 +158,6 @@ function* mdFiles(root) {
   if (existsSync(readme)) yield { file: readme };
 }
 
-// --- workflow scripts (D-21) ----------------------------------------------------
-
-// strings and comments in one pass, so an apostrophe in a comment can't open a string; strings become "",
-// comments a space and a template keeps one backtick, so the purity test still sees it
-const SCRIPT_TOKENS = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g;
-const codeOnly = (/** @type {string} */ t) => t.replace(SCRIPT_TOKENS, (m) => (m.startsWith('/') ? ' ' : m.startsWith('`') ? '`' : '""'));
-
-/**
- * The problems in one workflow script, by kind. The host skips an invalid `meta` with only a log line, and a named
- * workflow can be started with no args, so both are CI's to catch. Parses the text, and evaluates only a `meta`
- * literal that holds no call, name or template; a script's body is never run.
- * @param {string} text @param {string} rel
- */
-function workflowScriptIssues(text, rel) {
-  /** @type {{kind: string, file: string, detail: string}[]} */
-  const out = [];
-  const bad = (/** @type {string} */ kind, /** @type {string} */ detail) => out.push({ kind, file: rel, detail });
-  const m = /^export const meta = (\{[\s\S]*?\n\});?[ \t]*(?:\n|$)/.exec(text);
-  if (!m) {
-    bad('workflow-meta-invalid', 'the script must begin with `export const meta = {...}` closed by a } at column 0');
-    return out;
-  }
-  const lit = codeOnly(m[1]);
-  const idents = [...lit.matchAll(/[A-Za-z_$][\w$]*/g)];
-  const impure = /[()`]|=>|\.\.\./.test(lit)
-    || idents.some((i) => !['true', 'false', 'null'].includes(i[0]) && !/^\s*:/.test(lit.slice(i.index + i[0].length)));
-  let meta;
-  if (!impure) { try { meta = vm.runInNewContext(`(${m[1]})`, Object.create(null), { timeout: 100 }); } catch { /* reported below */ } }
-  if (impure || !meta || typeof meta !== 'object') bad('workflow-meta-invalid', 'meta must be a pure literal: no calls, names or templates');
-  else for (const k of ['name', 'description']) {
-    if (typeof meta[k] !== 'string' || !meta[k].trim()) bad('workflow-meta-invalid', `meta.${k} must be a non-blank string`);
-  }
-  const body = text.slice(m[0].length);
-  try { new vm.Script(`(async function () {\n${body}\n})`); }
-  catch (e) { bad('workflow-script-syntax', e && e.message ? e.message : String(e)); }
-  const code = codeOnly(body);
-  const call = code.search(/\bagent\s*\(/);
-  const guard = code.search(/\bargs\b/);
-  // a mention of args only guards if a return or throw can stop the script before the first agent( call
-  // and a helper's `return await agent(` is the call itself, so that return doesn't count
-  if (call >= 0 && (guard < 0 || guard > call || !/\b(?:return|throw)\b/.test(code.slice(guard, call).replace(/\breturn\s+(?:await\s+)?$/, '')))) {
-    bad('workflow-no-args-guard', 'args is not tested, with a return or throw to stop on it, before the first agent( call');
-  }
-  return out;
-}
-
 /**
  * Every `.mjs` source under cadence-core/bin, for check 12; mdFiles only walks `.md`. Skips tests, whose
  * fixtures hold any shape, including the ones this rule pins, and lib/config-merge.mjs, which defines
@@ -233,20 +180,18 @@ function* binFiles(root, opts = {}) {
 }
 
 /**
- * Expand <t>/<trigger>/<name>/<role> placeholders into every concrete key they stand for, across all of
+ * Expand <t>/<trigger>/<role> placeholders into every concrete key they stand for, across all of
  * them. `review.triggers.<t>.tier` covers every trigger's tier key, so one representative would under-cover
  * the reverse check. `<role>` is the only way to reach a role-named key: the tokenizer's segment class stops
  * at a hyphen, so `roles.cad-planner.model` reduces to `roles.cad` and matches no key.
- * @param {string} token @param {string[]} triggers @param {string[]} providers
+ * @param {string} token @param {string[]} triggers
  * @param {string[]} [roles]
  */
-function expand(token, triggers, providers, roles) {
+function expand(token, triggers, roles) {
   let out = [token];
   const subst = (list, re, values) =>
     list.flatMap((t) => re.test(t) ? values.map((v) => t.replace(re, v)) : [t]);
-  out = subst(out, /<tier>?/g, ['flagship', 'balanced', 'cheap']);
   out = subst(out, /<t(?:rigger)?>?/g, triggers);
-  out = subst(out, /<(?:name|provider)>?/g, providers);
   out = subst(out, /<role>?/g, Array.isArray(roles) ? roles : []);
   return out;
 }
@@ -343,8 +288,6 @@ function readVocabulary(root) {
   const FAMILIES = new Set(schemaKeys.map((k) => k.split('.')[0]));
   const TRIGGERS = [...new Set(schemaKeys
     .filter((k) => k.startsWith('review.triggers.')).map((k) => k.split('.')[2]))];
-  const PROVIDERS = [...new Set(schemaKeys
-    .filter((k) => k.startsWith('review.providers.')).map((k) => k.split('.')[2]))];
   // read off the schema like the lists above, so a seventh role is a schema edit and no rule moves
   const ROLES = [...new Set(schemaKeys
     .filter((k) => k.startsWith('roles.')).map((k) => k.split('.')[1]))];
@@ -352,14 +295,14 @@ function readVocabulary(root) {
   const BARE_KEYS = schemaKeys.filter((k) => !k.includes('.'));
 
   const seenTokens = new Set();
-  return { isFullTree, schema, schemaKeys, FAMILIES, TRIGGERS, PROVIDERS, ROLES, BARE_KEYS, seenTokens };
+  return { isFullTree, schema, schemaKeys, FAMILIES, TRIGGERS, ROLES, BARE_KEYS, seenTokens };
 }
 
   // 0. a full tree missing a core surface dir is a real break (#44), a fixture that omits one is not
 function checkCoreDirs(root, isFullTree, problems) {
   if (isFullTree) {
     for (const d of ['cadence-core/workflows', 'cadence-core/references',
-      'cadence-core/templates', 'skills', 'agents', 'workflows']) {
+      'skills', 'agents']) {
       if (!existsSync(join(root, d))) {
         problems.push({ kind: 'missing-input', file: d, detail: 'core surface dir absent' });
       }
@@ -369,7 +312,7 @@ function checkCoreDirs(root, isFullTree, problems) {
 
 // checks 1 to 3 over one text, bound to the schema's vocabulary and the run's problems
 function makeLintProse(root, problems, v) {
-  const { schemaKeys, FAMILIES, TRIGGERS, PROVIDERS, ROLES, seenTokens } = v;
+  const { schemaKeys, FAMILIES, TRIGGERS, ROLES, seenTokens } = v;
   const NON_KEY_SEGMENT = new Set(['md', 'json', 'mjs', 'test', 'schema']);
 
   // checks 1 to 3 over one text; feedSeen says whether its tokens count as a reader for 1b, tag prefixes each detail
@@ -377,12 +320,12 @@ function makeLintProse(root, problems, v) {
     // 1. config keys, URLs masked first: a hostname like git.jcrenshaw.dev reads as a `git.*` key and matches nothing
     const scanText = text.replace(/https?:\/\/[^\s)\]}>'"`]*/g, ' ');
     for (const m of scanText.matchAll(/\b([a-z_]+(?:\.[a-z_0-9<>]+)+)/g)) {
-      // A closing placeholder bracket can trail the token (`<review.consult.effort>`).
+      // A closing placeholder bracket can trail the token (`<review.triggers.plan.effort>`).
       const raw = m[1].replace(/>+$/, '');
       const family = raw.split('.')[0];
       if (!FAMILIES.has(family)) continue;
       if (raw.split('.').some((seg) => NON_KEY_SEGMENT.has(seg))) continue;
-      const expansions = expand(raw, TRIGGERS, PROVIDERS, ROLES);
+      const expansions = expand(raw, TRIGGERS, ROLES);
       // the reach table names every key, so feeding seenTokens would make 1b's inert-config-key unreachable. It
       // still gets the forward scan below, or a dead token in its prose would be scanned by nothing.
       if (feedSeen) for (const t of expansions) seenTokens.add(t);
@@ -404,7 +347,7 @@ function makeLintProse(root, problems, v) {
       if (!contract) continue;
       // a leading - is a flag (the bare form), not a subcommand, or `weight.mjs --root <path>` is unknown-subcommand
       const bare = w1.startsWith('-');
-      const sub = subcommandKey([w1, w2], contract);
+      const sub = subcommandKey([w1]);
       if (!contract[sub]) {
         problems.push({ kind: 'unknown-subcommand', file: rel,
           detail: `${tag}${script} ${bare ? '(bare form)' : sub}` });
@@ -414,7 +357,7 @@ function makeLintProse(root, problems, v) {
       // the bare form's first word is a flag and needs scanning; subcommand forms scan from w2
       const rest = bare
         ? ` ${w1} ${w2 || ''}${restRaw}`
-        : (sub.includes(' ') ? '' : ` ${w2 || ''}`) + restRaw;
+        : ` ${w2 || ''}${restRaw}`;
       for (const f of rest.matchAll(/--[a-z-]+/g)) {
         if (!allowed.has(f[0])) {
           problems.push({ kind: 'unknown-flag', file: rel, detail: `${tag}${script} ${sub} ${f[0]}` });
@@ -435,7 +378,7 @@ function makeLintProse(root, problems, v) {
   return lintProse;
 }
 
-// every prose file: checks 1 to 3, the bare-word readers for 1b, then 10, 11, 19, 20, 21 and 23
+// every prose file: checks 1 to 3, the bare-word readers for 1b, then 10, 19, 20, 21 and 23
 function walkProse(root, problems, v, lintProse) {
   const { BARE_KEYS, seenTokens } = v;
   for (const { file, unreadable } of mdFiles(root)) {
@@ -477,25 +420,11 @@ function walkProse(root, problems, v, lintProse) {
       }
     }
 
-    // 11. a prose file that issues a route.mjs resolve must carry the relay rule for its warnings[]
-    // (lib/route-relay.mjs), on every surface: it triggers on a literal invocation form, so widening costs no false
-    // positives.
-    for (const { code, detail } of relayIssues(text)) {
-      problems.push({ kind: code, file: rel, detail });
-    }
-
-    // 19. text transport (lib/text-transport.mjs): a caller-derived value goes to a seam as a path, not a quoted shell
-    // word. Every surface, since a dispatch in skills/ interpolates agent output the way a workflow does.
-    problems.push(...textTransportIssues(rel, text));
-
     // 20. bulk output (lib/bulk-output.mjs): a bulk tool call redirects to a scratch file and hands back a digest
     problems.push(...bulkOutputIssues(rel, text));
 
     // 21. per-run scratch (lib/scratch-path.mjs): check 20 sees that a redirect exists, never where it points
     problems.push(...scratchPathIssues(rel, text));
-
-    // 23. capture writers (lib/capture-writers.mjs): a CAPTURE.md write needs a row saying why it can't accumulate
-    problems.push(...captureWriterIssues(rel, text));
   }
 }
 
@@ -848,12 +777,10 @@ function checkSchemaRules(schema, problems) {
   for (const issues of [
     // 8b. the shipped roles.<role>.effort enums against RUNG_FILES, filed against the schema a maintainer edits
     effortEnumIssues(schema, RUNG_ORDER),
-    // 18. each review.triggers.<t> gate, tier and effort default is a member of its own values and named in its purpose
+    // 18. each review.triggers.<t> tier and effort default is a member of its own values and named in its purpose
     gateAgreementIssues(schema),
     // 28. each key's explain entries against the key: a value it refuses, or a walk key's value left unexplained
     settingExplanationIssues(schema),
-    // 29. each key's applies_when against the keys it names: a key the schema doesn't hold, a value that key refuses
-    settingConditionIssues(schema),
     // 30. what a person reads in the schema: a walked key's label, option text, and a dotted key, backtick or internal term in a question or label
     plainWordsIssues(schema),
   ]) {
@@ -935,9 +862,6 @@ function checkMergeWarnings(root, problems) {
 function checkReadRouters(root, problems) {
   // 13. every de-preloaded reference is still Read by name at the step that needs it (lib/deferred-reads.mjs)
   for (const issue of deferredReadIssues(root, deferredRows(problems))) problems.push(issue);
-
-  // 24. a cold-split reference stays reachable from its router, which grew no unregistered branch
-  for (const issue of referenceRouterIssues(root)) problems.push(issue);
 }
 
 // 14. every shipped seam is contracted. Check 2 skips a script with no CONTRACTS row, since
@@ -967,8 +891,7 @@ function checkContractedScripts(root, problems) {
 
 // 15. no literal U+0000 under cadence-core/bin. A NUL makes GNU grep -rn print nothing for the
 // file without -a and rg skip it, so it drops out of every search, and git grep doesn't catch it.
-// Extension-blind, since grep doesn't care that a file is a test, and scoped to bin because the
-// phase records elsewhere carry the same bytes and nobody may rewrite them.
+// Extension-blind, since grep doesn't care that a file is a test, and scoped to bin.
 function checkNulBytes(root, problems) {
   for (const { file, unreadable } of binFiles(root, { every: true })) {
     const rel = relative(root, file);
@@ -1014,7 +937,7 @@ function checkWriteModule(root, isFullTree, problems) {
 }
 
 function checkRegisters(root, problems) {
-  // 16. an @-included references/templates surface must be named in the command's eager prose (include-consumers)
+  // 16. an @-included references surface must be named in the command's eager prose (include-consumers)
   for (const issue of includeConsumerIssues(root)) problems.push(issue);
 
   // 22. a refusal a user can read must name the next step; the scan and exclusion register are in lib/refusal-hints.mjs
@@ -1025,24 +948,6 @@ function checkRegisters(root, problems) {
 
   // 26. no shipped file but an image or font over 256 KiB, and at most 512 files plus folders, every root included
   for (const issue of directoryLimitIssues(root)) problems.push(issue);
-}
-
-// 27. workflows/*.js at plugin root: checks 1 to 3 on the text, then the script's own rules (workflowScriptIssues)
-function checkWorkflowScripts(root, problems, lintProse) {
-  const wfDir = join(root, 'workflows');
-  if (existsSync(wfDir)) {
-    let names = [];
-    try { names = readdirSync(wfDir).filter((n) => n.endsWith('.js')).sort(); }
-    catch (e) { problems.push({ kind: 'unreadable-surface', file: 'workflows', detail: e.code || e.message }); }
-    for (const n of names) {
-      const rel = join('workflows', n);
-      let text;
-      try { text = readFileSync(join(wfDir, n), 'utf8'); }
-      catch (e) { problems.push({ kind: 'unreadable-surface', file: rel, detail: e.code || e.message }); continue; }
-      lintProse(text, rel, false, '');
-      problems.push(...workflowScriptIssues(text, rel));
-    }
-  }
 }
 
 function run(root) {
@@ -1075,7 +980,6 @@ function run(root) {
   checkNulBytes(root, problems);
   checkRegisters(root, problems);
   checkWriteModule(root, v.isFullTree, problems);
-  checkWorkflowScripts(root, problems, lintProse);
   return problems;
 }
 // --- entry ---------------------------------------------------------------------
@@ -1091,7 +995,7 @@ try {
   if (!rooted.ok) throw { seam: MISSING_FLAG_VALUE, detail: rooted.detail };
   const root = rooted.value || join(HERE, '..', '..');
   const problems = run(root);
-  emit({ ok: problems.length === 0, checked: 'config-keys, invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, effort-enums, config-reach, dispatch-phrasing, route-relay, merge-warnings, deferred-reads, reference-routers, script-contracts, nul-bytes, include-consumers, global-only-key-scope, gate-agreement, text-transport, bulk-output, scratch-path, refusal-hints, capture-writers, hook-events, directory-limits, data-rule, setting-explanations, setting-conditions, plain-words, workflow-scripts, write-module', problems });
+  emit({ ok: problems.length === 0, checked: 'config-keys, invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, effort-enums, config-reach, dispatch-phrasing, merge-warnings, deferred-reads, script-contracts, nul-bytes, include-consumers, global-only-key-scope, gate-agreement, bulk-output, scratch-path, refusal-hints, hook-events, directory-limits, data-rule, setting-explanations, plain-words, write-module', problems });
 } catch (e) {
   emitCaught(e);
 }

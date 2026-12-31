@@ -5,12 +5,19 @@
 
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tagSafeVersion } from './agile-paths.mjs';
 import { boundedRun } from './bounded-run.mjs';
 import { atomicWrite } from './planning-store.mjs';
 import { fenceScanner } from './text-util.mjs';
 
 /** @typedef {{ok: false, reason: string, detail: string, hint: string}} Refused */
+
+/** A version is a folder name and a tag, so it holds nothing a path or git would read as more, nor what git refuses in a tag. */
+const VERSION = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
+
+/** @param {string} v */
+function tagSafeVersion(v) {
+  return VERSION.test(v) && !v.includes('..') && !v.endsWith('.') && !v.endsWith('.lock');
+}
 
 /** The files a release governs, from the project folder. */
 export const GOVERNED = ['.claude-plugin/plugin.json', 'package.json', 'CHANGELOG.md'];

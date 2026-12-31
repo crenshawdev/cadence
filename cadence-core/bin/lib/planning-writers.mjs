@@ -25,11 +25,6 @@ export const CODES = Object.freeze({
  */
 export const FS_WRITE_EXCEPTIONS = Object.freeze([
   Object.freeze({
-    path: 'cadence-core/bin/clear-point.mjs',
-    writes: 'the safe-point file HEADROOM_CLEAR_POINT names, and the no-progress fingerprint under the git directory',
-    reason: 'the first is the session\'s, beside its transcript, and the host deletes it; the second is one clone\'s state git never tracks',
-  }),
-  Object.freeze({
     path: 'cadence-core/bin/welcome.mjs',
     writes: 'the welcome text it last showed, in the plugin\'s own data folder',
     reason: 'it belongs to the user\'s install and not to a project, and the data folder is what survives an update',

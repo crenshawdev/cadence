@@ -24,14 +24,13 @@ node cadence-core/bin/self-verify.mjs                         # the prose<->code
 npx tsc -p tsconfig.ci.json                                   # checkJs over cadence-core/bin, tests excluded
 ```
 
-The self-verify step is the one that catches most drift. It lints the prose against the code: every config key, script invocation, and file path named in the workflows has to actually exist, or the build fails. It also weighs every agent file, every SKILL.md, every workflow, and every file under `cadence-core/references/` and `cadence-core/templates/`, and fails when one EXCEEDS its recorded byte count in `cadence-core/bin/weight-budgets.json`, or when an agent's prose reaches for a tool its frontmatter never declared. A file with no entry there fails too. The budget is a ceiling, not an equality: a surface you shrank is green, and its entry can be re-pinned whenever it suits you. If you touch a command or a config key, run it before you push, because the build will run it for you either way.
+The self-verify step is the one that catches most drift. It lints the prose against the code: every config key, script invocation, and file path named in the workflows has to actually exist, or the build fails. It also weighs every agent file, every SKILL.md, every workflow, and every file under `cadence-core/references/`, and fails when one EXCEEDS its recorded byte count in `cadence-core/bin/weight-budgets.json`, or when an agent's prose reaches for a tool its frontmatter never declared. A file with no entry there fails too. The budget is a ceiling, not an equality: a surface you shrank is green, and its entry can be re-pinned whenever it suits you. If you touch a command or a config key, run it before you push, because the build will run it for you either way.
 
 Some things are kept in a register, and self-verify says which one when you miss it:
 
 - **The 25 agent files are generated.** Change `cadence-core/bin/lib/rung-agent.mjs` and run `node cadence-core/bin/agent-files.mjs`.
 - **A new setting** needs a row in `cadence-core/references/config-reach.md`, which says where its value is used.
-- **A prompt that tells the session to read another file** has a row in `lib/deferred-reads.mjs` or `lib/reference-routers.mjs`, so a deleted line can't leave a rule nobody reads.
-- **Text that came from a file, an agent or a forge** goes to a script as a path and never inside quotes on the command line, where the shell would run a `$(...)` in it. `lib/text-transport.mjs` lists the sites.
+- **A prompt that tells the session to read another file** has a row in `lib/deferred-reads.mjs`, so a deleted line can't leave a rule nobody reads.
 - **A call with more than about 10,000 bytes of output** goes to a file and reads back only what the step uses. `lib/bulk-output.mjs` lists those.
 - **A script that writes a planning file** does it through `lib/planning-store.mjs`. Any other write needs its reason in `lib/planning-writers.mjs`.
 
@@ -54,26 +53,15 @@ Both go in a comment, on one line.
 
 ## Seam arguments
 
-- A flag declares a DISPOSITION, not merely a type: what the seam does when the
-  value is wrong, chosen from exactly three words - refuse, warn, fall back. Making every typed
-  flag refuse would be wrong for some of them. `issue-check.mjs` falls back to a
-  constant on a malformed `--timeout-ms`, because that seam's whole contract is
-  that it never fails a land; the `--dir` family refuses.
-- Falling back means the flag reads as ABSENT and the caller's own default
-  answers. A flag with no value never takes the next flag as its
-  value, so a valueless `--branch` can't read the following `--dir` as a name.
-- The BARE form's disposition is declared SEPARATELY from the value's, in its
-  own field, because one flag set can need both: in `trace append` a bare
-  `--family` or `--event` refuses, while a bare `--plan`, `--sha` or `--base`
-  is dropped. The two axes differ on
-  ordinary flags too.
+- A flag with a missing or a wrong value is refused. An empty, a blank and a
+  flag-shaped value are all wrong, so a flag with no value never takes the next
+  flag as its value.
 - A new seam DECLARES its flags in `cadence-core/bin/lib/arg-contract.mjs`, one
-  row per flag carrying all four fields (`required`, `type`, `value`, `bare`),
-  rather than restating the rules in a parser of its own. That same table is
-  what self-verify checks documented invocations against, so a flag with no row
-  is a flag no prose may spell.
+  row per flag holding `required` and `type`, rather than restating the rules in
+  a parser of its own. That same table is what self-verify checks documented
+  invocations against, so a flag with no row is a flag no prose may spell.
 - The contract CLASSIFIES and the CALLER owns its own `reason` string, which is
-  why one `--dir` rule surfaces under two names: `planning.mjs` reads the
+  why one `--root` rule surfaces under two names: `planning.mjs` reads the
   classification back and refuses with `bad-args`, the single refusal vocabulary
   that file publishes, while the seams that end in an `e.seam` catch arm raise
   it and refuse with `missing-flag-value`. The module mints no reason code of
@@ -82,15 +70,12 @@ Both go in a comment, on one line.
   door of its dispatch rather than restating the rule at each handler, and
   `arg-contract-adoption.test.mjs` (cadence-tests repository) walks the whole table
   against the shipped binaries, so a row declaring a refusal nothing carries out
-  reddens there. That census is what the gap needed: 98 rows were declared for
-  one script and two of them were read, so a valueless flag wrote the boolean
-  `true` into a record.
+  reddens there.
 - PRESENCE is the stated exception. The shared door judges only the flags a
   caller actually PASSED, and a flag that is genuinely ABSENT is answered by the
-  bin that owns the wording, because the diagnostic for a missing enum-valued
-  flag - which of three kinds a capture is - is not expressible in a
-  declaration. So `required` records a fact for the bins
-  that choose to read it, never a rule the door enforces.
+  bin that owns the wording, because only that bin knows what the missing flag
+  was for. So `required` records a fact for the bins that choose to read it,
+  never a rule the door enforces.
 - The contract governs VALUE grammar only, and never refuses an UNDECLARED flag
   at runtime. Membership is the prose-side lint's job, so a flag missing from
   the table is caught where prose spells it rather than at a caller's expense.
@@ -98,7 +83,7 @@ Both go in a comment, on one line.
 ## Authoring style (for new workflows)
 
 - Structure: `<purpose>`, then `<process>` with named `<step>`s. Match the tone and
-  density of cadence-core/workflows/task.md: plain sentences, the reason with a rule
+  density of cadence-core/workflows/agile.md: plain sentences, the reason with a rule
   when it isn't obvious, each rule once, and exact commands where a mistake is costly.
 - Ask only when there's more than one possible answer, and read a saved answer
   instead of asking again (cadence-core/references/seam-ask-user.md).

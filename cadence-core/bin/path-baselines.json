@@ -2,26 +2,6 @@
   "_comment": "Per-path register read by `weight.mjs paths`: for one command's ordinary path, the files it opens (repository-relative, POSIX, in the report's order) and that path's report BASELINE in UTF-8 bytes. A baseline is the report's own figure and is NEVER raised - a path over it is the regression the cadence-tests hold catches. Each later phase adds rows for the paths it cuts. The arm only reports; deciding over or under is the test's job. Not a measured prose surface and not a config.schema.json key - it is a manifest beside the check, like weight-budgets.json.",
   "paths": [
     {
-      "command": "cad-task",
-      "variant": "inline",
-      "files": [
-        "skills/cad-task/SKILL.md",
-        "cadence-core/workflows/task.md",
-        "cadence-core/references/git-guard.md"
-      ],
-      "baseline": 31535
-    },
-    {
-      "command": "cad-land",
-      "variant": "ordinary",
-      "files": [
-        "skills/cad-land/SKILL.md",
-        "cadence-core/references/git-guard.md",
-        "cadence-core/workflows/land-publish.md"
-      ],
-      "baseline": 39475
-    },
-    {
       "command": "cad-config",
       "variant": "no args or key=value",
       "files": [

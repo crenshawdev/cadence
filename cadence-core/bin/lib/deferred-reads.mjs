@@ -39,20 +39,10 @@ function row(skill, reference, anchors, read_paragraphs, file) {
  *   anchors: readonly string[], read_paragraphs: number, file?: string}>}
  */
 export const DEFERRED_READS = Object.freeze([
-  row('cad-land', 'workflows/land-release.md', ['2'], 1),
-  row('cad-land', 'workflows/land-unattended.md', ['5'], 1),
-  row('cad-land', 'workflows/land-publish.md', ['5'], 1),
-  row('cad-land', 'workflows/land-after.md', ['6'], 1),
-  row('cad-plan-review', 'references/review-triggers.md', ['2'], 1),
-  row('cad-debug', 'references/recall.md', ['Finding the cause/1'], 1, 'cadence-core/workflows/debug.md'),
   row('cad-executor-contract', 'references/lean-build.md', ['before_you_start'], 1),
-  // one site: the route, the walk's pick and the menu are three doors into the one section
-  row('cad-config', 'workflows/config-surfaces.md', ['Risk surfaces (`--surfaces`)'], 1, 'cadence-core/workflows/config.md'),
-  row('cad-config', 'workflows/config-testing.md', ['Testing policy (`--testing`)'], 1, 'cadence-core/workflows/config.md'),
   // two arms, one file: each arm keeps its own Read so a deleted one fails on its own
   row('cad-config', 'workflows/config-roles.md',
     ['Roles interview (`--roles`)', 'Stakes migration'], 2, 'cadence-core/workflows/config.md'),
-  row('cad-config', 'workflows/config-review.md', ['Review provider setup'], 1, 'cadence-core/workflows/config.md'),
 ]);
 
 /** Sentences split on a terminator plus whitespace, a heuristic: one before markup (.** or .md) does not split. */

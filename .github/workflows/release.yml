@@ -17,8 +17,7 @@ jobs:
     # Either alone isn't enough: a red commit can sit on main, and any SHA can go green in a fork.
     runs-on: ubuntu-latest
     steps:
-      # fetch-depth: 0 because the reachability test walks history, and why-record.test.mjs reads
-      # this repo's own log and fails 23 arms on a depth-1 checkout.
+      # fetch-depth: 0 because the check that the tag is on main walks history.
       # tests/ is a plain clone of cadence-tests at the .github/tests-pin commit, not a submodule.
       # docs/ is the same, a clone of cadence-docs at the .github/docs-pin commit, and the same rule holds.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

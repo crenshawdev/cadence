@@ -22,7 +22,7 @@ export const CODES = Object.freeze({
 export const WAIVED = Object.freeze([]);
 
 /** An `@`-include path this rule judges: `cadence-core/<branch>/<file>`. */
-const INCLUDE_PATH_RE = /^cadence-core\/(references|templates|workflows)\/([A-Za-z0-9_\-./]+)$/;
+const INCLUDE_PATH_RE = /^cadence-core\/(references|workflows)\/([A-Za-z0-9_\-./]+)$/;
 
 /** A line the host expands as an include - dropped from every scan text. */
 const INCLUDE_LINE_RE = /^@\$\{CLAUDE_PLUGIN_ROOT\}\//;
