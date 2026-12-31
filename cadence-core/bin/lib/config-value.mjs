@@ -3,7 +3,6 @@
 // config.mjs runs its dispatch on import, so nothing else can import it, and self-verify's explanation check has
 // to answer exactly as validate and set do. The rules live here so both read one copy, moved over unchanged.
 // Pure: no fs, no emit, no process.
-import { isForgeSlug, splitForgeHost } from './forge-decision.mjs';
 import { isModelId } from './model-id.mjs';
 import { SAFE_BRANCH } from './publish-decision.mjs';
 
@@ -49,21 +48,9 @@ export function isBranchName(v) {
 }
 
 // Named grammars a schema key may claim, one predicate each, so checkValue doesn't grow a branch per key.
-// forge_repo and forge_host were string_or_null and let `forge example.com/../x` through onto a command line.
-// The predicates come from forge-decision and model-id, never restated: a second spelling enforces at two strengths.
+// The predicates come from publish-decision and model-id, never restated: a second spelling enforces at two strengths.
 // Each entry carries its own sentence, so the user reads what's wrong with the value.
 export const GRAMMARS = Object.freeze({
-  forge_slug: Object.freeze({
-    ok: (v) => isForgeSlug(v),
-    error: 'expected an owner/name slug - two or more segments of letters, digits, '
-      + '`.`, `_` or `-`, no segment starting with `-`, and no `.` or `..` segment',
-  }),
-  forge_host: Object.freeze({
-    ok: (v) => splitForgeHost(v) !== null,
-    error: 'expected a hostname, optionally followed by `:<port>` - dot-separated '
-      + 'labels of letters, digits and `-` where no label starts or ends with `-`, '
-      + 'and a port of 1-65535 in decimal with no leading zero',
-  }),
   branch_name: Object.freeze({
     ok: (v) => isBranchName(v),
     error: 'expected a branch name - letters, digits, `.`, `_`, `-` and `/`, starting with a letter or digit, '

@@ -33,7 +33,7 @@ scratch/
 # .github/tests-pin names (.github/CONTRIBUTING.md)
 /tests/
 
-# The accepted coverage command writes its LCOV report to the repo root
+# The coverage command writes its LCOV report to the repo root
 /lcov.info
 /.claude/settings.json
 /database/target/

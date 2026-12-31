@@ -28,7 +28,6 @@ first, then go on.
 |---|---|
 | `--review`, with or without `redetect` | Review provider setup |
 | `--surfaces` | Risk surfaces |
-| `--testing` | Testing policy |
 | `--roles`, with or without `--global` | Roles interview |
 | `--walk` | The walk |
 | starts with `<key>=` | Direct set |
@@ -101,9 +100,6 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set [--global] <key>="$
 - An empty `changed` means the value was already there. Otherwise name the file it wrote,
   `file`, and what `changed`. A project's setting goes to its section of the user's file:
   say so, with the section's name, `section`.
-- A `testing.*` setting is saved in `.github/cadence/coverage-policy.json` alone, which
-  `file` and `policy` name. CI reads that one file and no config file holds a copy. Say it
-  has to be committed.
 
 **`git.auto_close`** does nothing until the project's section and the top of your own
 file both turn it on. When `preview` answers a `second_file`, ask:
@@ -145,10 +141,6 @@ then run the call again and report what it answers.
 ## Risk surfaces (`--surfaces`)
 
 Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-surfaces.md` and follow it.
-
-## Testing policy (`--testing`)
-
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-testing.md` and follow it.
 
 ## Roles interview (`--roles`)
 

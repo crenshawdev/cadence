@@ -1,7 +1,7 @@
 // @ts-check
 // resident-weight.mjs - what one command and one dispatch carry; surface-weight.mjs weighs files alone.
 // Eager (per command): its SKILL.md plus every `@${CLAUDE_PLUGIN_ROOT}/<relpath>` include, one level only.
-// Reachable: eager plus every references, templates or workflows file its text names, one hop; a closure is ~231 KB.
+// Reachable: eager plus every references or workflows file its text names, one hop; a closure is ~231 KB.
 // Dispatch (per role): one `agents/<file>.md` plus the SKILL.md of each contract it preloads via `skills:`.
 // Command and dispatch numbers are never summed: a total would grow with plan count.
 // A command is a `skills/` directory without `user-invocable: false`, so contracts are out.
@@ -13,14 +13,14 @@ import { FRONTMATTER_RE, parseSkillsField } from './frontmatter.mjs';
 import { dirents, walk } from './surface-weight.mjs';
 import { byCodeUnit } from './text-util.mjs';
 
-/** The three branches a reachable citation may name. */
-const BRANCHES = ['references', 'templates', 'workflows'];
+/** The two branches a reachable citation may name. */
+const BRANCHES = ['references', 'workflows'];
 
 /** An `@`-include: the form the host expands, anchored to the line start. */
 const INCLUDE_RE = /^@\$\{CLAUDE_PLUGIN_ROOT\}\/([A-Za-z0-9_\-./]+)/gm;
 
-/** A named core surface, full or bare `<branch>/<file>`; the bare arm counts `(references/git-guard.md)`. */
-const CITE_RE = /(?:\$\{CLAUDE_PLUGIN_ROOT\}\/)?(?:cadence-core\/)?\b(references|templates|workflows)\/([A-Za-z0-9_\-.]+)/g;
+/** A named core surface, full or bare `<branch>/<file>`; the bare arm counts `(references/conventions.md)`. */
+const CITE_RE = /(?:\$\{CLAUDE_PLUGIN_ROOT\}\/)?(?:cadence-core\/)?\b(references|workflows)\/([A-Za-z0-9_\-.]+)/g;
 
 /** `user-invocable: false` in a leading frontmatter block. */
 const NOT_INVOCABLE_RE = /^user-invocable:[ \t]*false[ \t]*$/m;

@@ -222,22 +222,6 @@ export const CONTRACTS = {
     'detect-commands': {
       '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
-    // the accepted testing policy's committed form; --root is the project root and copies detect-commands's row
-    'test-policy render': {
-      '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // --base is read after --end-of-options so it can't act as a git option; a flag-shaped value is refused here too
-    'test-policy check': {
-      '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--commit': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // a valueless --commit or --wait refuses, or it would silently read as the flag being absent
-    'test-policy ci-status': {
-      '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--commit': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--wait': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-    },
     // --answered carries the set a layer already holds, so /cad-config --surfaces reaches the same option rule
     'detect-surfaces': {
       '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
@@ -457,24 +441,6 @@ export const CONTRACTS = {
     '*': {},
     '': {
       '--version': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-  },
-  'forge.mjs': {
-    '*': {
-      '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // detect stays the first non-'*' key: arg-contract-adoption.test.mjs tests the global --dir through it
-    detect: {},
-    // The create face. Both selectors refuse on both axes: a valueless --provider would look up undefined, a
-    // valueless --repo would name no repository, and this is the one subcommand here that mutates a forge.
-    // --confirmed is `required: false` here and enforced in the seam, whose refusal names the confirmation the caller
-    // owes the user. --remote-url is required by the provider, not the row, so the seam says which arm; a valueless
-    // one would point origin at nothing.
-    create: {
-      '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--repo': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--confirmed': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
-      '--remote-url': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
   },
   'route.mjs': {

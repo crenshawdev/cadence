@@ -23,10 +23,8 @@ const legacyTestSwitch = (key) => Object.freeze({
   replacement: null,
   since: 'v3.11.1',
   detail: 'the four legacy test switches went with their evidence, inspection '
-    + 'and re-run steps - the testing policy `/cad-config --testing` accepts '
-    + 'replaces them, and nothing reads this key. Run `/cad-config --testing`, '
-    + `then \`config.mjs unset ${key}\` and `
-    + `\`config.mjs unset --global ${key}\` to drop it`,
+    + 'and re-run steps, and nothing reads this key; '
+    + `\`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
 });
 
 /**
@@ -83,16 +81,23 @@ const retiredWindowCeiling = (key) => Object.freeze({
     + `reads this key; \`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
 });
 
-// These keys read quietly and give unset instructions on write.
-const quietRetirement = (/** @type {string} */ detail, since = 'v6.0.0') => (/** @type {string} */ key) => Object.freeze({
+// A config file that still holds one of these gets a warning, and a write is refused. Both name the unset commands.
+const warnedRetirement = (/** @type {string} */ detail, since = 'v7.0.0') => (/** @type {string} */ key) => Object.freeze({
   replacement: null,
   since,
-  quiet: true,
   detail: `${detail} \`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
+});
+
+// These keys read quietly and give unset instructions on write.
+const quietRetirement = (/** @type {string} */ detail, since = 'v6.0.0') => (/** @type {string} */ key) => Object.freeze({
+  ...warnedRetirement(detail, since)(key),
+  quiet: true,
 });
 
 const retiredPhaseKey = quietRetirement('it belonged to projects planned in phases, which Cadence no longer runs, and nothing reads it;');
 const retiredMapKey = quietRetirement('it belonged to the code map, which Cadence no longer builds.');
+const retiredPolicyKey = warnedRetirement('Cadence has no testing policy anymore;');
+const retiredHostKey = warnedRetirement('Cadence takes the code host from the project\'s setup;');
 
 /**
  * Every retired config key, keyed by the exact dotted token a user writes at the CLI: `checkPairs` looks a key
@@ -266,6 +271,18 @@ export const RETIRED_KEYS = Object.freeze({
   'planning.code_map': retiredMapKey('planning.code_map'),
   'roles.cad-mapper.model': retiredMapKey('roles.cad-mapper.model'),
   'roles.cad-mapper.effort': retiredMapKey('roles.cad-mapper.effort'),
+  'testing.scope': retiredPolicyKey('testing.scope'),
+  'testing.coverage.lines': retiredPolicyKey('testing.coverage.lines'),
+  'testing.coverage.branches': retiredPolicyKey('testing.coverage.branches'),
+  'testing.coverage.statements': retiredPolicyKey('testing.coverage.statements'),
+  'testing.coverage.include': retiredPolicyKey('testing.coverage.include'),
+  'testing.coverage.exclude': retiredPolicyKey('testing.coverage.exclude'),
+  'testing.coverage.commands': retiredPolicyKey('testing.coverage.commands'),
+  'testing.strong_areas': retiredPolicyKey('testing.strong_areas'),
+  'testing.required_jobs': retiredPolicyKey('testing.required_jobs'),
+  'git.forge_provider': retiredHostKey('git.forge_provider'),
+  'git.forge_repo': retiredHostKey('git.forge_repo'),
+  'git.forge_host': retiredHostKey('git.forge_host'),
   // The old template wrote 3 into every project, so that value is nobody's choice and warns no one; `set` still refuses it.
   'workflow.inline_plan_threshold': Object.freeze({
     replacement: null,

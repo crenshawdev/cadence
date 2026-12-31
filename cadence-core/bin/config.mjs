@@ -16,12 +16,11 @@ import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'nod
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { GLOBAL_CONFIG, PROJECTS_KEY, bothLayers, layerIdentity, mergeLayers, isPlainObject, projectDirOf, projectNames, sharesGlobal } from './lib/config-merge.mjs';
 import { locateProject, saveProjectSettings } from './lib/project-section.mjs';
 import { convertFor } from './lib/config-convert.mjs';
-import { POLICY_FILE, writePolicy } from './planning/testing-policy.mjs';
 import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from './lib/retired-keys.mjs';
 import { atomicWrite, makeDir, withPlanningFileLock } from './lib/planning-store.mjs';
 import { DONE, emit } from './lib/seam-io.mjs';
@@ -207,31 +206,6 @@ function setInto(obj, dotted, value) {
   node[parts[parts.length - 1]] = value;
 }
 
-// a `testing.*` key is kept in the project's policy file, and in no config file
-const isTestingKey = (key) => key.startsWith('testing.');
-
-// the policy file's text as an object: an absent file is an empty policy, one that won't parse is refused, never guessed at
-function readPolicyObject(policyFile) {
-  let text;
-  try { text = readFileSync(policyFile, 'utf8'); }
-  catch (e) {
-    if (e.code === 'ENOENT') return {};
-    return fail('read', `cannot read ${policyFile}: ${e.message}`, 'make the file readable and re-run');
-  }
-  let parsed;
-  try { parsed = JSON.parse(text); }
-  catch (e) {
-    return fail('read', `cannot read/parse ${policyFile}: ${e.message}`,
-      'repair the JSON in the file the detail names and re-run - a testing key is not saved over a policy it could not read');
-  }
-  if (!isPlainObject(parsed)) fail('read', `cannot read/parse ${policyFile}: top-level policy must be a JSON object`,
-    'make the top level of the file a JSON object and re-run');
-  return parsed;
-}
-
-// the policy file's path, from the project's own `.planning/config.json` path
-const policyFileOf = (root) => join(root, POLICY_FILE);
-
 // Every read-change-write of the global file holds its lock on the resolved file, as project-section.mjs and
 // config-convert.mjs do: a conversion or another project's save can land between the first read and the write, and the
 // section it wrote would be lost. `body` reads the file again inside the lock and gets the path to write, the target of
@@ -270,9 +244,8 @@ function set(file, tokens, create, explicit) {
   }
   const root = create || sharesGlobal(file) ? null : projectDirOf(file);
   const place = root === null ? { kind: /** @type {const} */ ('file') } : locateProject(file);
-  // a testing key needs no layer: it is saved in the policy file, so a refusal about the layer waits for the others
-  if (place.kind === 'refused' && pairs.some(({ key }) => !isTestingKey(key))) fail(place.reason, place.detail, place.hint);
-  const inSection = place.kind === 'section' || place.kind === 'new' || place.kind === 'refused';
+  if (place.kind === 'refused') fail(place.reason, place.detail, place.hint);
+  const inSection = place.kind === 'section' || place.kind === 'new';
   // the file as it is now: a copy to change, and the same read made again inside the lock for the global file, which
   // opens the lock's own target and not the path again, since a symlink there may point elsewhere by now
   const loadCfg = (from = file) => {
@@ -289,43 +262,30 @@ function set(file, tokens, create, explicit) {
   };
   let cfg = null;
   if (!inSection) cfg = loadCfg();
-  // an old file that still holds its own `testing` keeps both copies in step, as it always did
-  const policyOnly = root !== null && !(cfg !== null && isPlainObject(cfg.testing));
-  const policyPairs = policyOnly ? pairs.filter(({ key }) => isTestingKey(key)) : [];
-  const filePairs = pairs.filter((p) => !policyPairs.includes(p));
-  const policyFile = root === null ? '' : policyFileOf(root);
-  const policy = policyPairs.length ? readPolicyObject(policyFile) : {};
-  // every pair of every file is checked before any is written
-  const pathErrors = !inSection && filePairs.length ? checkPaths(cfg, filePairs) : [];
-  pathErrors.push(...checkPaths(policy, policyPairs.map(({ key, value }) => ({ key: key.slice('testing.'.length), value })))
-    .map((e) => ({ ...e, key: `testing.${e.key}` })));
+  // every pair is checked before any is written
+  const pathErrors = inSection ? [] : checkPaths(cfg, pairs);
   if (pathErrors.length) fail('invalid', pathErrors,
     `edit ${file} by hand to free the path each error names, then re-run`);
   const distinct = (list) => [...new Map(list.map((p) => [p.key, p])).values()];
-  const policyBefore = flatten(policy, '', {});
-  const policyChanged = distinct(policyPairs)
-    .filter(({ key, value }) => !isDeepStrictEqual(policyBefore[key.slice('testing.'.length)], value));
   /** @type {{key: string, value: any}[]} */
   let changed = [];
   /** @type {any} */
   let saved = null;
   if (inSection) {
-    if (filePairs.length) {
-      saved = saveProjectSettings(file, (layer) => {
-        const bad = checkPaths(layer, filePairs);
-        if (bad.length) fail('invalid', bad, `edit the section of ${GLOBAL_CONFIG} by hand to free the path each error names, then re-run`);
-        const before = flatten(layer, '', {});
-        changed = distinct(filePairs).filter(({ key, value }) => !isDeepStrictEqual(before[key], value));
-        for (const { key, value } of changed) setInto(layer, key, value);
-        return changed.length ? layer : null;
-      });
-      if (saved.ok === false) fail(saved.reason, saved.detail, saved.hint);
-      if (saved.where === 'file') fail('invalid', [{ key: '(file)', error: `${file} appeared while this was saving` }], 're-run the call: the project\'s settings are still in that file');
-    }
+    saved = saveProjectSettings(file, (layer) => {
+      const bad = checkPaths(layer, pairs);
+      if (bad.length) fail('invalid', bad, `edit the section of ${GLOBAL_CONFIG} by hand to free the path each error names, then re-run`);
+      const before = flatten(layer, '', {});
+      changed = distinct(pairs).filter(({ key, value }) => !isDeepStrictEqual(before[key], value));
+      for (const { key, value } of changed) setInto(layer, key, value);
+      return changed.length ? layer : null;
+    });
+    if (saved.ok === false) fail(saved.reason, saved.detail, saved.hint);
+    if (saved.where === 'file') fail('invalid', [{ key: '(file)', error: `${file} appeared while this was saving` }], 're-run the call: the project\'s settings are still in that file');
   } else {
     const apply = (node) => {
       const before = flatten(node, '', {});
-      const did = distinct(filePairs).filter(({ key, value }) => !isDeepStrictEqual(before[key], value));
+      const did = distinct(pairs).filter(({ key, value }) => !isDeepStrictEqual(before[key], value));
       for (const { key, value } of did) setInto(node, key, value);
       return did;
     };
@@ -334,7 +294,7 @@ function set(file, tokens, create, explicit) {
       // the read above may be stale by now: the file and the checks come again inside the lock
       const sure = underGlobalLock(file, (target) => {
         const again = loadCfg(target);
-        const bad = checkPaths(again, filePairs);
+        const bad = checkPaths(again, pairs);
         if (bad.length) fail('invalid', bad, `edit ${file} by hand to free the path each error names, then re-run`);
         const did = apply(again);
         if (did.length) atomicWrite(target, JSON.stringify(again, null, 2) + '\n');
@@ -347,44 +307,16 @@ function set(file, tokens, create, explicit) {
       atomicWrite(file, JSON.stringify(cfg, null, 2) + '\n');
     }
   }
-  if (policyChanged.length) {
-    for (const { key, value } of policyChanged) setInto(policy, key.slice('testing.'.length), value);
-    try { writePolicy(root, policy); }
-    catch (e) {
-      fail('policy-write', `${changed.length ? 'saved the settings, but ' : ''}could not write ${policyFile}: ${e.message}`,
-        'repair the path and run planning.mjs test-policy render --root <project>');
-    }
-  }
-  const answered = [...changed, ...policyChanged];
-  // where the pairs went: the section of the global file (and the name it is under), the policy file, or the file itself
-  if (saved) {
-    return out({ ok: true, file: saved.file, section: saved.name, ...(saved.from ? { moved_from: saved.from } : {}), changed: answered,
-      ...(policyChanged.length ? { policy: policyFile } : {}) });
-  }
-  if (policyPairs.length && !filePairs.length) {
-    return out({ ok: true, file: policyFile, changed: answered, ...(policyChanged.length ? { policy: policyFile } : {}) });
-  }
-  out({ ok: true, file, changed: answered, ...(policyChanged.length ? { policy: policyFile } : syncPolicy(file, cfg, changed.map((p) => p.key))) });
-}
-
-function syncPolicy(file, cfg, keys) {
-  if (!keys.some((key) => key === 'testing' || key.startsWith('testing.')) || sharesGlobal(file)) return {};
-  const parent = dirname(resolve(file));
-  const root = basename(parent) === '.planning' ? dirname(parent) : parent;
-  try { writePolicy(root, cfg.testing); }
-  catch (e) {
-    fail('policy-write', `saved ${file}, but could not write ${join(root, POLICY_FILE)}: ${e.message}`,
-      'repair the path and run planning.mjs test-policy render --root <project>');
-  }
-  return { policy: join(root, POLICY_FILE) };
+  // where the pairs went: the section of the global file (and the name it is under), or the file itself
+  if (saved) return out({ ok: true, file: saved.file, section: saved.name, ...(saved.from ? { moved_from: saved.from } : {}), changed });
+  out({ ok: true, file, changed });
 }
 
 // Removes dotted paths from exactly one layer file, never the merged view.
 // It validates nothing on purpose: refusing a retired key here would leave a migration with no way to remove it.
 // Nothing removed, nothing written: a no-op atomicWrite re-indents a hand-spaced layer and moves its sha256.
 // An emptied container isn't pruned: flatten skips an object with no entries, so validate passes over it.
-// A project's `testing.*` keys are removed from its policy file alone, unless its old file still holds `testing`.
-// A project's other keys are removed from its section of the global file, or from its old file while it has no section.
+// A project's keys are removed from its section of the global file, or from its old file while it has no section.
 // Nothing is removed from a section that isn't there, and unset never makes one.
 function unset(file, keys) {
   // the sections are no settings: a call aimed at the top level can't reach them
@@ -393,8 +325,8 @@ function unset(file, keys) {
     'unset a project\'s own setting from inside that project, without --global');
   const root = sharesGlobal(file) ? null : projectDirOf(file);
   const place = root === null ? { kind: /** @type {const} */ ('file') } : locateProject(file);
-  if (place.kind === 'refused' && keys.some((k) => !isTestingKey(k))) fail(place.reason, place.detail, place.hint);
-  const inSection = place.kind === 'section' || place.kind === 'new' || place.kind === 'refused';
+  if (place.kind === 'refused') fail(place.reason, place.detail, place.hint);
+  const inSection = place.kind === 'section' || place.kind === 'new';
   // the file as it is now, or null when there is none; read again inside the lock for the global file, from the lock's
   // own target and not the path again
   const loadCfg = (from = file) => {
@@ -411,8 +343,7 @@ function unset(file, keys) {
   };
   let cfg = null;
   if (!inSection) cfg = loadCfg();
-  const policyKeys = root !== null && !(cfg !== null && isPlainObject(cfg.testing)) ? keys.filter(isTestingKey) : [];
-  if (cfg === null && !inSection && !policyKeys.length) return out({ ok: true, file, removed: [] });
+  if (cfg === null && !inSection) return out({ ok: true, file, removed: [] });
   /** @param {any} node @param {string[]} paths @returns {string[]} the paths that were there, now gone */
   const take = (node, paths) => {
     const gone = [];
@@ -434,41 +365,26 @@ function unset(file, keys) {
     }
     return gone;
   };
-  const others = keys.filter((k) => !policyKeys.includes(k));
-  const policyFile = root === null ? '' : policyFileOf(root);
-  const policy = policyKeys.length ? readPolicyObject(policyFile) : {};
   let removed = [];
   /** @type {any} */
   let saved = null;
-  if (inSection && place.kind === 'section' && others.length) {
-    saved = saveProjectSettings(file, (layer) => { removed = take(layer, others); return removed.length ? layer : null; });
+  if (place.kind === 'section') {
+    saved = saveProjectSettings(file, (layer) => { removed = take(layer, keys); return removed.length ? layer : null; });
     if (saved.ok === false) fail(saved.reason, saved.detail, saved.hint);
   } else if (cfg !== null) {
-    removed = take(cfg, others);
+    removed = take(cfg, keys);
     if (removed.length && sharesGlobal(file)) {
       // the read above may be stale by now: the file comes again inside the lock
       removed = underGlobalLock(file, (target) => {
         const again = loadCfg(target);
-        const gone = again === null ? [] : take(again, others);
+        const gone = again === null ? [] : take(again, keys);
         if (gone.length) atomicWrite(target, JSON.stringify(again, null, 2) + '\n');
         return gone;
       });
     } else if (removed.length) atomicWrite(file, JSON.stringify(cfg, null, 2) + '\n');
   }
-  const policyRemoved = take(policy, policyKeys.map((k) => k.slice('testing.'.length))).map((k) => `testing.${k}`);
-  if (policyRemoved.length) {
-    try { writePolicy(root, policy); }
-    catch (e) {
-      fail('policy-write', `${removed.length ? 'saved the settings, but ' : ''}could not write ${policyFile}: ${e.message}`,
-        'repair the path and run planning.mjs test-policy render --root <project>');
-    }
-  }
-  const all = [...removed, ...policyRemoved];
-  if (saved && saved.where === 'section') return out({ ok: true, file: saved.file, section: saved.name, removed: all, ...(policyRemoved.length ? { policy: policyFile } : {}) });
-  if (policyKeys.length && !others.length) {
-    return out({ ok: true, file: policyFile, removed: all, ...(policyRemoved.length ? { policy: policyFile } : {}) });
-  }
-  out({ ok: true, file, removed: all, ...(policyRemoved.length ? { policy: policyFile } : syncPolicy(file, cfg, removed)) });
+  if (saved && saved.where === 'section') return out({ ok: true, file: saved.file, section: saved.name, removed });
+  out({ ok: true, file, removed });
 }
 
 // The effective value set: schema defaults, then the global layer, then the repo layer (the shared merge lib,
@@ -588,7 +504,6 @@ async function previewRead(tokens) {
 
   const cwd = process.cwd();
   const repoFile = join(cwd, '.planning', 'config.json');
-  const policyFile = policyFileOf(cwd);
   const layerOf = (key) => targetLayer(SCHEMA[key]);
   // Each layer is read once, here: an absent file is an unset layer, one that won't parse is refused, never guessed at.
   const readCopy = (file) => {
@@ -611,7 +526,7 @@ async function previewRead(tokens) {
   const shared = sharesGlobal(repoFile);
   // where this project's own settings are: its section of the global file (or the place for a new one), or its old file
   const place = shared ? { kind: /** @type {const} */ ('file') } : locateProject(repoFile);
-  if (place.kind === 'refused' && pairs.some((p) => layerOf(p.key) === 'repo' && !isTestingKey(p.key))) fail(place.reason, place.detail, place.hint);
+  if (place.kind === 'refused' && pairs.some((p) => layerOf(p.key) === 'repo')) fail(place.reason, place.detail, place.hint);
   const sectioned = place.kind === 'section' || place.kind === 'new' || place.kind === 'refused';
   const repoText = sectioned ? null : readCopy(repoFile);
   // an old file left beside a section is copied as it is: its no to a two-yes key still counts, and nothing else in it is read
@@ -621,11 +536,7 @@ async function previewRead(tokens) {
     try { leftoverText = readFileSync(repoFile, 'utf8'); }
     catch (e) { leftoverUnreadable = !(e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')); }
   }
-  // a project's testing keys are saved in its policy file, unless its old file still holds a `testing` of its own
-  const holdsTesting = repoText !== null && isPlainObject(JSON.parse(repoText).testing);
-  const inPolicy = (key) => isTestingKey(key) && !shared && !holdsTesting;
-  const policyText = pairs.some((p) => inPolicy(p.key)) ? readCopy(policyFile) : null;
-  if (repoText === null && !sectioned && pairs.some((p) => layerOf(p.key) === 'repo' && !inPolicy(p.key))) {
+  if (repoText === null && !sectioned && pairs.some((p) => layerOf(p.key) === 'repo')) {
     fail('read', `cannot read ${repoFile}: no such file`, 'set this project up with /cad-config, then re-run');
   }
   if (!GLOBAL_CONFIG && pairs.some((p) => layerOf(p.key) === 'global')) {
@@ -635,7 +546,6 @@ async function previewRead(tokens) {
   const scratch = mkdtempSync(join(tmpdir(), 'cad-preview-'));
   try {
     const scratchRepo = join(scratch, '.planning', 'config.json');
-    const scratchPolicy = policyFileOf(scratch);
     const scratchGlobal = shared ? scratchRepo : join(scratch, 'global', 'config.json');
     // the project's section, found again from the scratch folder: it is the scratch copy's only section, under the name
     // the scratch folder has, so the real readers and writers run on it exactly as they would on the project
@@ -646,7 +556,6 @@ async function previewRead(tokens) {
     else if (leftoverText !== null) writeFileSync(scratchRepo, leftoverText);
     // a leftover that is there but can't be read is a folder in the copy, which no user can read either
     else if (leftoverUnreadable) mkdirSync(scratchRepo);
-    if (policyText !== null) { mkdirSync(dirname(scratchPolicy), { recursive: true }); writeFileSync(scratchPolicy, policyText); }
     if (!shared && (globalText !== null || sectioned)) {
       mkdirSync(dirname(scratchGlobal), { recursive: true });
       if (!sectioned) writeFileSync(scratchGlobal, globalText);
@@ -695,7 +604,6 @@ async function previewRead(tokens) {
       const esc = (p) => JSON.stringify(p).slice(1, -1);
       let text = JSON.stringify(answer);
       if (!shared && GLOBAL_CONFIG) text = text.split(esc(scratchGlobal)).join(esc(GLOBAL_CONFIG));
-      text = text.split(esc(scratchPolicy)).join(esc(policyFile));
       if (sectioned && place.kind !== 'refused') text = text.split(esc(scratchName)).join(esc(place.name));
       return JSON.parse(text.split(esc(scratchRepo)).join(esc(repoFile)));
     };
@@ -710,12 +618,9 @@ async function previewRead(tokens) {
     const files = [];
     for (const layer of ['repo', 'global']) {
       const mine = pairs.filter((p) => (shared ? 'repo' : layerOf(p.key)) === layer);
-      const inFile = mine.filter((p) => !inPolicy(p.key));
-      const inPolicyFile = mine.filter((p) => inPolicy(p.key));
       // a project's pairs go to its section of the global file, so that file is named with the section's name
       const home = layer === 'repo' && sectioned && place.kind !== 'refused' ? { file: GLOBAL_CONFIG, section: place.name } : { file: layer === 'repo' ? repoFile : GLOBAL_CONFIG };
-      if (inFile.length) files.push({ layer, ...home, pairs: inFile });
-      if (inPolicyFile.length) files.push({ layer, file: policyFile, pairs: inPolicyFile });
+      if (mine.length) files.push({ layer, ...home, pairs: mine });
     }
     const otherRepo = sectioned && place.kind !== 'refused' ? { repo: GLOBAL_CONFIG, section: place.name } : { repo: repoFile };
     out({ ok: true, ...buildPreview({ files, otherFile: { ...otherRepo, global: GLOBAL_CONFIG }, before, after, candidates }) });

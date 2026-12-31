@@ -28,12 +28,11 @@ export const CENSUSES = Object.freeze([
     // no paren after mergeLayers here, or the merge-warnings rule reads this row as a callsite
     counts: 'the `mergeLayers` callsites and the files they span, each in one '
       + 'of the warning-surfacing arms',
-    asserted_by: 'the test named `check 12: the live tree is 10 callsites '
-      + 'over 7 files, each in an arm`',
+    asserted_by: 'the test named `check 12: the live tree is 8 callsites '
+      + 'over 6 files, each in an arm`',
     // lib/config-merge.mjs isn't a subject: that test skips it, so editing it can't move the count
     subjects: [
       'cadence-core/bin/config.mjs',
-      'cadence-core/bin/forge.mjs',
       'cadence-core/bin/git-guard.mjs',
       'cadence-core/bin/planning/core.mjs',
       'cadence-core/bin/planning/risk-check.mjs',
@@ -55,11 +54,10 @@ export const CENSUSES = Object.freeze([
     // a non-test asserting site on purpose; every plan that edits prose invalidates this census
     asserted_by: "`cadence-core/bin/self-verify.mjs`'s budget check, the "
       + '`budget-overrun` arm',
-    // five directory leases cover all the budgeted keys; listing the keys would be a second copy of weight-budgets.json
+    // four directory leases cover all the budgeted keys; listing the keys would be a second copy of weight-budgets.json
     subjects: [
       'agents/',
       'cadence-core/references/',
-      'cadence-core/templates/',
       'cadence-core/workflows/',
       'skills/',
     ],
@@ -113,14 +111,6 @@ export const CENSUSES = Object.freeze([
       + 'goes through redactUrl`',
     // wide by necessity: the census is taken over the concatenated seam, so a narrower subject wouldn't be pinned
     subjects: ['cadence-core/bin/planning.mjs', 'cadence-core/bin/planning/'],
-  }),
-  entry({
-    id: 'reference-router-branches',
-    holder: 'tests/reference-routers.test.mjs',
-    counts: "the register's row count and the number of ROUTERS those rows span",
-    asserted_by: 'the test named `the register pins its row count and its router count`',
-    // the module, not the references directory: both numbers are read off ROUTERS, so a reference split moves no count
-    subjects: ['cadence-core/bin/lib/reference-routers.mjs'],
   }),
   entry({
     id: 'planning-group-stems',

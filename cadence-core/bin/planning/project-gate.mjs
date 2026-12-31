@@ -20,8 +20,8 @@ const there = (path) => lstatSync(path, { throwIfNoEntry: false }) !== undefined
  */
 export function gateProject(dir) {
   // these read the source and not the planning records
-  const [command, sub] = ARGV.filter((word, i) => !word.startsWith('--') && !ARGV[i - 1]?.startsWith('--'));
-  if (command === 'detect-surfaces' || command === 'detect-commands' || (command === 'test-policy' && sub === 'render')) return true;
+  const [command] = ARGV.filter((word, i) => !word.startsWith('--') && !ARGV[i - 1]?.startsWith('--'));
+  if (command === 'detect-surfaces' || command === 'detect-commands') return true;
   // no folder, or a file where it belongs, is the handler's to report
   let st = null;
   try { st = statSync(dir); } catch { /* absent */ }

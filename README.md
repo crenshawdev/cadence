@@ -32,7 +32,7 @@ Cadence also does something a single session can't do well by itself:
 
 ## Install
 
-You'll need Claude Code with plugin support, Node.js and Git. To publish a release of a project on GitHub you also need `gh`, installed and signed in. Testing-policy enforcement currently requires GitHub Actions. Cadence's own scripts have no runtime package dependencies.
+You'll need Claude Code with plugin support, Node.js and Git. To publish a release of a project on GitHub you also need `gh`, installed and signed in. Cadence's own scripts have no runtime package dependencies.
 
 ```text
 /plugin marketplace add https://github.com/crenshawdev/foundation.git
@@ -67,10 +67,6 @@ Each item is built on a branch of its own and merged into its epic's branch when
 
 Cadence 7 starts fresh. It doesn't bring over a project that was planned in phases or made by Cadence 4.5.0 to 4.7.0.
 
-### Testing policy
-
-An agent can find a reason to write another test almost indefinitely. Cadence's testing policy, opt-in per repository, sets the scope before implementation: reuse existing tests that cover the behavior, add the fewest checks that prove the rest, and stop when the agreed behavior is covered and the required checks pass in GitHub Actions. Going past that needs a demonstrated defect, an uncovered acceptance requirement or a measured coverage shortfall. The [testing chapter](https://crenshawdev.github.io/cadence/testing/policy.html) has the rules, thresholds and supported tools.
-
 ## Foundation
 
 Cadence is one of the Claude Code plugins in Foundation, the marketplace you installed it from. Each lives in its own repository, and each installs the same way: `/plugin install <name>@foundation`.
@@ -91,7 +87,6 @@ Cadence is one of the Claude Code plugins in Foundation, the marketplace you ins
 | [Getting started](https://crenshawdev.github.io/cadence/getting-started/install.html) · [The agile path](https://crenshawdev.github.io/cadence/agile/start.html) | Installation and your first sprint. |
 | [Commands](https://crenshawdev.github.io/cadence/reference/commands.html) | The full command reference. |
 | [Configuration](https://crenshawdev.github.io/cadence/configuration/index.html) | Options, defaults, types and configuration scopes. Use `/cadence:cad-config` to change them. |
-| [Testing policy](https://crenshawdev.github.io/cadence/testing/policy.html) | Test scope, stopping rules, coverage and required CI jobs. |
 | [Permissions and data](https://crenshawdev.github.io/cadence/reference/permissions.html) | Provider calls, credentials, local records, shell permissions and publishing. |
 | [How it works](https://crenshawdev.github.io/cadence/how-it-works/roles.html) · [Controls and limits](https://crenshawdev.github.io/cadence/how-it-works/controls.html) | What the roles do and how the controls work. |
 | [Cost](https://crenshawdev.github.io/cadence/how-it-works/cost.html) | How to see where the spend went on your own runs. |

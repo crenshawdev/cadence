@@ -1,7 +1,7 @@
 // @ts-check
 // surface-weight.mjs - the one measurement of the plugin's prose-surface weight, used by weight.mjs (reports it) and
 // self-verify.mjs (enforces the budget with it), so the two can't diverge. Pure lib.
-// References and templates are walked whole, so a stray JSON file isn't left uncapped.
+// References are walked whole, so a stray JSON file isn't left uncapped.
 // An entry it can't read is skipped silently, since weight.mjs emits this verbatim; self-verify.mjs reports it.
 // Recursion is per entry, never a `recursive: true` readdir, which one throwing descendant would empty.
 // Descent follows the dirent, so a symlinked directory met mid-walk isn't descended, but a named root is.
@@ -75,9 +75,9 @@ export function* surfaces(root) {
       if (f.endsWith('.md') && isFile(f)) yield f;
     }
   }
-  // references/ and templates/ are walked recursively, every file whatever its extension; both are flat today, and the
-  // recursive walk keeps a future subdirectory from reopening the hole.
-  for (const branch of ['references', 'templates']) {
+  // references/ is walked recursively, every file whatever its extension; it is flat today, and the recursive walk
+  // keeps a future subdirectory from reopening the hole.
+  for (const branch of ['references']) {
     const dir = join(root, 'cadence-core', branch);
     if (!existsSync(dir)) continue;
     for (const f of walk(dir)) {

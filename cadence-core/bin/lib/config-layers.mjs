@@ -45,15 +45,15 @@ function usableNames(list) {
 }
 
 /**
- * One layer's cell for one key. A global-only key in the repo and a `testing.*` key in global are ignored by the
- * merge; a null there is silent, as the merge's own warning is.
+ * One layer's cell for one key. A global-only key in the repo is ignored by the merge; a null there is silent, as the
+ * merge's own warning is.
  * @param {'repo'|'global'} layer
  */
 function cellFor(layer, key, spec, flat, torn, file) {
   if (torn) return { state: 'unreadable', file };
   if (!Object.hasOwn(flat, key)) return { state: 'unset' };
   const value = flat[key];
-  const ignored = layer === 'repo' ? spec.src === 'global' : key.startsWith('testing.');
+  const ignored = layer === 'repo' && spec.src === 'global';
   if (ignored) return value === null ? { state: 'unset' } : { state: 'ignored', value };
   return { state: 'set', value };
 }

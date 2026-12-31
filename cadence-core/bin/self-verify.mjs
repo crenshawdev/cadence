@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 // self-verify.mjs - the prose kept naming flags, keys and paths the code didn't have, so CI checks all
-// three across the live prose surfaces (workflows, references, skills, agents, templates, docs, README)
+// three across the live prose surfaces (workflows, references, skills, agents, docs, README)
 // and the registers behind the prose rules. docs/ is a clone of crenshawdev/cadence-docs at the commit
 // .github/docs-pin names; a full tree without it fails with one missing-input. docs/history/ and CHANGELOG
 // aren't read, they name cut keys on purpose. Each check keeps its reason at its own code.
@@ -31,7 +31,6 @@ import { carriesSharedRule, roleTableIssues, SHARED_SKILL, CODE as SHARED_RULE_C
 import { mergeWarningIssues } from './lib/merge-warnings.mjs';
 import { FRONTMATTER_RE, parseSkillsField } from './lib/frontmatter.mjs';
 import { deferredReadIssues, DEFERRED_READS } from './lib/deferred-reads.mjs';
-import { referenceRouterIssues } from './lib/reference-routers.mjs';
 import { includeConsumerIssues } from './lib/include-consumers.mjs';
 import { refusalHintIssues } from './lib/refusal-hints.mjs';
 import { textTransportIssues } from './lib/text-transport.mjs';
@@ -137,7 +136,6 @@ function* mdFiles(root) {
   const dirs = [
     join(root, 'cadence-core', 'workflows'),
     join(root, 'cadence-core', 'references'),
-    join(root, 'cadence-core', 'templates'),
     join(root, 'skills'),
     join(root, 'agents'),
     // docs/ is the cadence-docs clone; left off the walk, a claim stops being enforced the moment it moves there
@@ -311,7 +309,7 @@ function readVocabulary(root) {
 function checkCoreDirs(root, isFullTree, problems) {
   if (isFullTree) {
     for (const d of ['cadence-core/workflows', 'cadence-core/references',
-      'cadence-core/templates', 'skills', 'agents']) {
+      'skills', 'agents']) {
       if (!existsSync(join(root, d))) {
         problems.push({ kind: 'missing-input', file: d, detail: 'core surface dir absent' });
       }
@@ -880,9 +878,6 @@ function checkMergeWarnings(root, problems) {
 function checkReadRouters(root, problems) {
   // 13. every de-preloaded reference is still Read by name at the step that needs it (lib/deferred-reads.mjs)
   for (const issue of deferredReadIssues(root, deferredRows(problems))) problems.push(issue);
-
-  // 24. a cold-split reference stays reachable from its router, which grew no unregistered branch
-  for (const issue of referenceRouterIssues(root)) problems.push(issue);
 }
 
 // 14. every shipped seam is contracted. Check 2 skips a script with no CONTRACTS row, since
@@ -959,7 +954,7 @@ function checkWriteModule(root, isFullTree, problems) {
 }
 
 function checkRegisters(root, problems) {
-  // 16. an @-included references/templates surface must be named in the command's eager prose (include-consumers)
+  // 16. an @-included references surface must be named in the command's eager prose (include-consumers)
   for (const issue of includeConsumerIssues(root)) problems.push(issue);
 
   // 22. a refusal a user can read must name the next step; the scan and exclusion register are in lib/refusal-hints.mjs
@@ -1017,7 +1012,7 @@ try {
   if (!rooted.ok) throw { seam: MISSING_FLAG_VALUE, detail: rooted.detail };
   const root = rooted.value || join(HERE, '..', '..');
   const problems = run(root);
-  emit({ ok: problems.length === 0, checked: 'config-keys, invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, effort-enums, config-reach, dispatch-phrasing, merge-warnings, deferred-reads, reference-routers, script-contracts, nul-bytes, include-consumers, global-only-key-scope, gate-agreement, text-transport, bulk-output, scratch-path, refusal-hints, capture-writers, hook-events, directory-limits, data-rule, setting-explanations, setting-conditions, plain-words, write-module', problems });
+  emit({ ok: problems.length === 0, checked: 'config-keys, invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, effort-enums, config-reach, dispatch-phrasing, merge-warnings, deferred-reads, script-contracts, nul-bytes, include-consumers, global-only-key-scope, gate-agreement, text-transport, bulk-output, scratch-path, refusal-hints, capture-writers, hook-events, directory-limits, data-rule, setting-explanations, setting-conditions, plain-words, write-module', problems });
 } catch (e) {
   emitCaught(e);
 }

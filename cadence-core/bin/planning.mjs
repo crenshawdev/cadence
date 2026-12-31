@@ -55,9 +55,6 @@ const COMMANDS = {
   trace: async (dir, sub, opts) => (await import('./planning/trace.mjs')).cmdTrace(dir, sub, opts),
   'risk-check': async (dir, sub, opts) =>
     (await import('./planning/risk-check.mjs')).cmdRiskCheck(dir, sub, opts),
-  // --root, never --dir, same as detect-commands
-  'test-policy': async (dir, sub, opts) =>
-    (await import('./planning/testing-policy.mjs')).cmdTestPolicy(dir, sub, opts),
   // per-finding rulings from a gate fire, kept beside the sibling REVIEW file
   adjudication: async (dir, _sub, opts) =>
     (await import('./planning/adjudication.mjs')).cmdAdjudication(dir, opts),

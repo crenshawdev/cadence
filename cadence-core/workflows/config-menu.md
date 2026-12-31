@@ -42,7 +42,7 @@ List the `rows` in order, numbered, by `label`, with the value and who set it: `
 
 Under the list, put `A. Advanced` when `advanced` isn't empty, the group's own setup when it
 has one (`--roles` for Models and effort, `--surfaces` for When reviews run, `--review` for
-Who reviews, `--testing` for Testing), and that `done` finishes the group.
+Who reviews), and that `done` finishes the group.
 
 **A number** opens that setting, with `layers --key <key>`. Show its key, `Now:` with the
 value and who set it, the default, global and repo values, and what it does: its
