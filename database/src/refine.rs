@@ -10,7 +10,7 @@ use crate::{
     database::{DatabaseError, ItemId, Save, SaveError, number_of},
     edit::{Verdict, approval, drafted, verdict},
     epic::Epic,
-    item::{Item, ItemType},
+    item::{Item, ItemType, Stage},
     project::Project,
     repository::Repository,
     round::{
@@ -248,6 +248,12 @@ impl Refining<'_> {
         }
         let chosen = answered(&answers, "Start");
         if chosen != NOT_NOW {
+            // a started one is past that safe point, and a clear now would cut into its planning
+            let mut picked = stories.iter().filter(|story| number_of(story.id) == chosen);
+            if picked.any(|story| story.stage() == Stage::Started) {
+                run_or_split(self.here, self.asked, chosen, &mut round)?;
+                return Ok(round);
+            }
             return self.start(chosen, round);
         }
         round.end_with(format!(
@@ -263,9 +269,7 @@ impl Refining<'_> {
             round.end_with(format!(
                 "{NO_REPOSITORY}. Make one, then /cad-next {number}."
             ));
-        } else if self.here.mark(&format!("/cadence:cad-next {number}"))? {
-            round.end();
-        } else {
+        } else if !round.reach(self.here.safe_point(Some(number))) {
             run_or_split(self.here, self.asked, number, &mut round)?;
         }
         Ok(round)

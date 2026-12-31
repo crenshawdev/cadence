@@ -3,18 +3,18 @@
 use super::*;
 use crate::{item::NotASpike, text::SpikeAnswer};
 
-const ANSWER: &str =
+pub(super) const ANSWER: &str =
     "Yes, it can.\n\nThe library writes it in one call:\n\n- as bytes\n- with its fonts";
 
-const ATTEMPT: &str = "First the library's own example, then a page with our fonts.";
+pub(super) const ATTEMPT: &str = "First the library's own example, then a page with our fonts.";
 
 /// What you read once item 1 is closed with that answer.
-fn closed_with(answer: &str) -> String {
+pub(super) fn closed_with(answer: &str) -> String {
     format!("Item 1 is closed. This is the answer:\n\n{answer}")
 }
 
 /// A spike as item 1, in a folder without a repository.
-fn spike(test: &Test) {
+pub(super) fn spike(test: &Test) {
     test.epic("Exports");
     test.panel(
         &backlog::COMMAND,
@@ -37,14 +37,14 @@ fn send(test: &Test, sent: &Value, hash: &Value, answers: Value) -> Value {
 }
 
 /// Have the program ask about what Claude would try, and give back the hash of that question.
-fn asked_about(test: &Test, attempt: &str) -> Value {
+pub(super) fn asked_about(test: &Test, attempt: &str) -> Value {
     let shown = send(test, &json!({"attempt": attempt}), &Value::Null, json!({}));
     assert_eq!(asked(&shown), ["Try"], "{shown}");
     shown["hash"].clone()
 }
 
 /// Your yes to it, with the answer Claude found.
-fn answer_with(test: &Test, hash: &Value, answer: &str) -> Value {
+pub(super) fn answer_with(test: &Test, hash: &Value, answer: &str) -> Value {
     let sent = json!({"attempt": ATTEMPT, "answer": answer});
     send(test, &sent, hash, json!({"Try": "Yes"}))
 }
@@ -293,20 +293,6 @@ fn a_spike_in_a_repository_is_run_on_its_epics_branch() {
         "{back}"
     );
     assert!(back["show"].is_object(), "{back}");
-}
-
-#[test]
-fn closing_a_spike_marks_where_headroom_goes_on() {
-    let mut test = Test::new();
-    let file = test.base.join("clear.json");
-    test.clear_point = Some(file.clone());
-    spike(&test);
-    let hash = asked_about(&test, ATTEMPT);
-    answer_with(&test, &hash, ANSWER);
-    assert_eq!(
-        fs::read_to_string(&file).unwrap(),
-        r#"{"next":"/cadence:cad-next"}"#
-    );
 }
 
 #[test]

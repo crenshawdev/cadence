@@ -158,7 +158,7 @@ impl PickedSpike<'_> {
         }
         round.saved.extend(finished.lines());
         round.end();
-        self.here.mark_next().map_err(|why| round.stopped_by(why))?;
+        round.reach(self.here.safe_point(None));
         Ok(Some(round))
     }
 }

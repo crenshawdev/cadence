@@ -1,5 +1,6 @@
 //! One test for each acceptance criterion.
 
+mod clearing;
 mod in_project;
 mod patch;
 mod rare;
@@ -26,6 +27,7 @@ use crate::{
         ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun, WhatFor,
     },
     case::Case,
+    clearing::Fill,
     database::{ItemId, Save, SaveError},
     design::{BRIGHT, Block, CODE, Design, DesignError, Diagram, INK, shown_size, styled},
     epic::{Epic, EpicKind},
@@ -63,8 +65,8 @@ struct Test {
     reviewers: fn(&str) -> Lookups,
     /// What the plugin's scripts print.
     script: Box<round::Script>,
-    /// Where Headroom looks for a safe point.
-    clear_point: Option<PathBuf>,
+    /// How full the session is.
+    fill: Option<&'static str>,
     /// What an outside model finds.
     review: fn(&Path, &ToReview) -> Result<Review, Unavailable>,
     /// The Claude Code sessions there are.
@@ -101,7 +103,7 @@ impl Test {
             who: |_| Ok(None),
             reviewers: no_keys,
             script: Box::new(unset),
-            clear_point: None,
+            fill: None,
             review: |_, _| panic!("no outside review was expected"),
             sessions: Vec::new(),
             wait: Box::new(|| false),
@@ -142,7 +144,7 @@ impl Test {
             review: &self.review,
             sessions: &|| Some(self.sessions.clone()),
             session: None,
-            clear_point: self.clear_point.clone(),
+            fill: self.fill.and_then(Fill::read),
             script: &self.script,
             wait: &self.wait,
             gh: &self.gh,
@@ -1335,8 +1337,7 @@ fn an_epic_is_broken_up_in_build_order_and_asks_which_story_to_start() {
     let mut test = Test::new();
     on_main(&test.project());
     git(&test.project(), &["switch", "-q", "-c", "v7"]);
-    let file = test.base.join("clear.json");
-    test.clear_point = Some(file.clone());
+    test.fill = Some("20");
     test.epic("Exports");
     let ask = |request: Value| test.panel(&next::COMMAND, request);
     let begun = ask(json!({"typed": "epic 1", "answers": {"Branch": "v7"}}));
@@ -1370,14 +1371,15 @@ fn an_epic_is_broken_up_in_build_order_and_asks_which_story_to_start() {
     let start = |answer: &str| {
         ask(json!({"typed": "epic 1", "drafts": redraft, "answers": {"Start": answer}}))
     };
+    let none = start("None for now");
     assert_eq!(
-        start("None for now")["saved"],
+        none["saved"],
         "Nothing was started. /cad-next 1 starts the first one."
     );
-    assert!(!file.exists());
-    assert_eq!(start("3")["done"], true);
-    let marked = fs::read_to_string(&file).unwrap();
-    assert_eq!(marked, r#"{"next":"/cadence:cad-next 3"}"#);
+    assert_eq!(none["safe_point"], Value::Null);
+    let started = start("3");
+    assert_eq!(started["done"], true);
+    assert_eq!(started["safe_point"], json!({"clears": true, "item": "3"}));
     assert_eq!(test.rows("id", "backlog").len(), 3);
 }
 
@@ -2941,26 +2943,6 @@ fn ready_to_merge(test: &Test, project: &Path, number: &str) {
         })
         .unwrap();
     });
-}
-
-#[test]
-fn a_finished_item_marks_where_headroom_goes_on() {
-    let mut test = Test::new();
-    let file = test.base.join("clear.json");
-    test.clear_point = Some(file.clone());
-    let project = ready(&test, &["Write CSV", "Pick columns"]);
-    knows_who(&project);
-    save_a_task(&test, "1");
-    save_a_task(&test, "2");
-    let finish = |number: &str| {
-        ready_to_merge(&test, &project, number);
-        let request = json!({"typed": number, "isFirst": true});
-        test.panel(&next::COMMAND, request);
-        fs::read_to_string(&file).unwrap()
-    };
-
-    assert_eq!(finish("1"), r#"{"next":"/cadence:cad-backlog"}"#);
-    assert_eq!(finish("2"), r#"{"next":"/cadence:cad-next"}"#);
 }
 
 /// A story that's ready, in an epic of its own with no branch yet.

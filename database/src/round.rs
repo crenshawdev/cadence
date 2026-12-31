@@ -13,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Erro
 use serde_json::{Map, Value, json};
 
 use crate::{
+    clearing::{Fill, SafePoint},
     database::{Database, DatabaseError, Save, SaveError, Transaction},
     design::DesignError,
     epic::Epic,
@@ -155,8 +156,8 @@ pub struct Outside<'a> {
     pub sessions: &'a dyn Fn() -> Option<Vec<Session>>,
     /// The ID of the session Claude runs this in, when it does.
     pub session: Option<String>,
-    /// The file Headroom reads a safe point from, while its auto-clear is on.
-    pub clear_point: Option<PathBuf>,
+    /// How full the session is, when a safe point can clear it.
+    pub fill: Option<Fill>,
     /// What one of the plugin's scripts prints.
     pub script: &'a Script,
     /// Wait a moment before looking again. False once the call has run long enough.
@@ -273,25 +274,9 @@ impl<'a> Here<'a> {
         }))
     }
 
-    /// Mark a safe point for Headroom to clear at, with the command that carries on. True means the run ends here.
-    pub fn mark(&self, next: &str) -> Outcome<bool> {
-        let Some(file) = &self.outside.clear_point else {
-            return Ok(false);
-        };
-        fs::write(file, json!({"next": next}).to_string())
-            .map_err(|error| Refusal::new("database", error.to_string(), FIX_IT))?;
-        Ok(true)
-    }
-
-    /// Where Headroom goes on after its clear. Plain /cad-next would go straight on with another started
-    /// item, so then it's the backlog.
-    pub fn mark_next(&self) -> Outcome<()> {
-        let next = if self.look()?.to_carry_on()?.is_empty() {
-            "/cadence:cad-next"
-        } else {
-            "/cadence:cad-backlog"
-        };
-        self.mark(next).map(drop)
+    /// The place a run got to, with the item that goes on after a clear there.
+    pub fn safe_point(&self, item: Option<&str>) -> SafePoint {
+        SafePoint::new(self.outside.fill.as_ref(), item)
     }
 
     /// Where the window reads an item's design from. The database has the design, so it's only a copy.
@@ -750,6 +735,16 @@ impl Round {
     pub fn end_with(&mut self, line: impl Into<String>) {
         self.saved.push(line.into());
         self.end();
+    }
+
+    /// Say where the run got to, clearing there or not. True means it ends here, for the clear.
+    pub fn reach(&mut self, safe_point: SafePoint) -> bool {
+        let clears = safe_point.clears;
+        self.told.insert("safe_point".into(), json!(safe_point));
+        if clears {
+            self.end();
+        }
+        clears
     }
 
     /// What it saved goes above why it stopped, because you won't get to read it anywhere else.

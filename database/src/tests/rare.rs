@@ -475,35 +475,6 @@ fn a_refusal_right_after_the_tasks_are_saved_keeps_the_lines_above_it() {
 }
 
 #[test]
-fn a_refusal_right_after_an_item_is_finished_keeps_the_lines_above_it() {
-    let mut test = Test::new();
-    // a folder can't be written to, so marking where Headroom goes on fails
-    test.clear_point = Some(test.base.clone());
-    let project = ready(&test, &["Write CSV"]);
-    knows_who(&project);
-    with_a_task(&test);
-    ready_to_merge(&test, &project, "1");
-    test.here(|here| {
-        here.change_item("1", |item| {
-            let unsettled = item.unsettled.get_or_insert_default();
-            unsettled.dropped.push("Task 1: Two at once.".into());
-            Ok(())
-        })
-        .unwrap();
-    });
-
-    let (detail, hint) = refused(&test, json!({"typed": "1", "isFirst": true}));
-    let finished = "Item 1 is finished and merged into v7.\n";
-    assert!(detail.starts_with(finished), "{detail}");
-    let dropped = "\nDropped, because it would hardly ever happen: Task 1: Two at once.\n";
-    assert!(detail.contains(dropped), "{detail}");
-    let why = fs::write(&test.base, "").unwrap_err().to_string();
-    assert!(detail.ends_with(&why), "{detail}");
-    assert!(hint.ends_with("nothing else was saved"), "{hint}");
-    assert_eq!(test.rows("state_id", "backlog"), [json!([2])]);
-}
-
-#[test]
 fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
     let choice = json!({"question": "A header row?", "why": "It's less code.", "ruling": null,
         "pick": {"answer": "Yes", "others": ["No"], "downside": "It's harder to change."}});
