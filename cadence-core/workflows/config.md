@@ -40,8 +40,8 @@ In `<key>=<value>`, a value runs to the next `<key>=` or to the end, so it can h
 
 ## The walk
 
-Every setting in turn, for someone who wants to see them all. The outside reviewers and
-the decision review's two keys aren't in it.
+Every setting in turn, for someone who wants to see them all. The outside reviewers
+aren't in it.
 
 1. Show a one-screen summary of the values in force. When the user ran `/cad-config` alone,
    end it with: `A menu of six settings groups is off. /cad-config workflow.config_menu=true
@@ -60,7 +60,7 @@ the decision review's two keys aren't in it.
    - Numbers and text are typed through `Other`, and an empty answer means unset. A list
      is typed one entry a line, never split at commas, because a command or a path can
      hold one. Show a `hint` as text, not as an option.
-   - Put the `review.triggers` gates, tiers and efforts behind one question, whether to
+   - Put the tiers and efforts of the plan and diff review behind one question, whether to
      go through them. For the risk surfaces setting, go to **Risk surfaces** instead.
    - The user can stop at any page.
 3. Only a value that differs from the one in force is a change. With none, say nothing
@@ -101,7 +101,7 @@ node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set [--global] <key>="$
   `file`, and what `changed`. A project's setting goes to its section of the user's file:
   say so, with the section's name, `section`.
 
-**`git.auto_close`** does nothing until the project's section and the top of your own
+**`git.guard_bypass`** does nothing until the project's section and the top of your own
 file both turn it on. When `preview` answers a `second_file`, ask:
 
 - header: "Both places"

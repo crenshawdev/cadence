@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { GLOBAL_CONFIG, PROJECTS_KEY, bothLayers, layerIdentity, mergeLayers, isPlainObject, projectDirOf, projectNames, sharesGlobal } from './lib/config-merge.mjs';
+import { BOTH_YES_KEYS, GLOBAL_CONFIG, PROJECTS_KEY, bothLayers, layerIdentity, mergeLayers, isPlainObject, projectDirOf, projectNames, sharesGlobal } from './lib/config-merge.mjs';
 import { locateProject, saveProjectSettings } from './lib/project-section.mjs';
 import { convertFor } from './lib/config-convert.mjs';
 import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from './lib/retired-keys.mjs';
@@ -27,7 +27,6 @@ import { DONE, emit } from './lib/seam-io.mjs';
 import { schemaPath } from './lib/test-seam.mjs';
 import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
 import { checkValue, checkGrammar } from './lib/config-value.mjs';
-import { AUTO_CLOSE_KEY } from './lib/repo-auto-close.mjs';
 import { flatten, layerRows } from './lib/config-layers.mjs';
 import { dependentsOf } from './lib/setting-conditions.mjs';
 import { GLOBAL_ONLY_KEYS, dottedKeyPaths, withoutDottedKeys } from './lib/global-only-keys.mjs';
@@ -405,13 +404,13 @@ function get(file, keys, asGlobal) {
   // hasOwn, not a bare SCHEMA[k], same as validate: a requested `__proto__` or `toString` found Object.prototype
   // and passed this filter as a spec, and assigning into values at `__proto__` stored nothing, so
   // `get __proto__` answered ok with empty values. unknown-key was always the right answer.
-  const unknown = wanted.filter((k) => !Object.hasOwn(SCHEMA, k) && k !== 'git.release_branch_name');
+  const unknown = wanted.filter((k) => !Object.hasOwn(SCHEMA, k));
   if (unknown.length) fail('unknown-key', unknown,
     'run `config.mjs keys` for the keys this schema carries, then ask for one of those');
   for (const k of wanted) {
     // redundant given the filter today, but a future path that builds wanted another way would inherit the hole
     const spec = Object.hasOwn(SCHEMA, k) ? SCHEMA[k] : undefined;
-    values[k] = layered[k] !== undefined ? layered[k] : spec ? spec.default : null;
+    values[k] = layered[k] !== undefined ? layered[k] : spec?.default;
     // a hand-edited layer never went through set's grammar, so a stored non-model-id answers null and the key is named
     if (spec && spec.grammar === 'model_id' && checkGrammar(spec, values[k]) !== null) {
       allWarnings.push(`${k}: the stored value is not a model id and was read as null`);
@@ -453,7 +452,7 @@ function layersRead(group, advanced, key, catalog) {
   const cwd = process.cwd();
   const repoFile = join(cwd, '.planning', 'config.json');
   const { config, layers, warnings, scopeWarnings, tornLayers } = mergeLayers(repoFile);
-  const both = bothLayers(cwd, [AUTO_CLOSE_KEY, 'git.guard_bypass']).keys;
+  const both = bothLayers(cwd, [...BOTH_YES_KEYS]).keys;
   const read = layerRows({ keys: SCHEMA, merged: { config, layers, tornLayers }, files: { repo: repoFile, global: GLOBAL_CONFIG }, both });
   const allWarnings = [...(warnings || []), ...(scopeWarnings || []), ...read.warnings];
   const head = { ok: true, unreadable: read.unreadable, ...(allWarnings.length ? { warnings: allWarnings } : {}) };

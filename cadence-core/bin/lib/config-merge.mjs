@@ -186,13 +186,13 @@ export function withoutProjects(value) {
 }
 
 // --- a leftover old project file beside a section ---------------------------------------------------------------
-// Once a project has a section, its old file isn't read. The one exception is a `false` to either two-yes key: a
+// Once a project has a section, its old file isn't read. The one exception is a `false` to a two-yes key: a
 // checkout that still holds such a file says no to that key, and a clone's other checkouts must not turn it on by
 // converting first. A yes there turns nothing on, and nothing else in it counts. A file that is there but can't be read,
-// parsed or taken as an object may hold that no, so it keeps both keys off: only a file that isn't there is no leftover.
+// parsed or taken as an object may hold that no, so it keeps that key off: only a file that isn't there is no leftover.
 
 /** The keys that are on only when the project and the top of the global file both say yes. */
-export const BOTH_YES_KEYS = Object.freeze(['git.auto_close', 'git.guard_bypass']);
+export const BOTH_YES_KEYS = Object.freeze(['git.guard_bypass']);
 
 /** Nothing at that path, which is not the same as a `null` there. */
 const NONE = Symbol('none');
@@ -271,10 +271,10 @@ function leftoverFindings(left, section, top, config) {
   if (schema === null) return { keptOff, differs };
   const here = leafPaths(config, '', {});
   for (const key of known) {
-    const inSchema = Object.hasOwn(schema, key) || key === 'git.release_branch_name';
+    const inSchema = Object.hasOwn(schema, key);
     // the global-only keys did nothing in a project file, whatever it held
     if (!inSchema || GLOBAL_ONLY_KEYS.includes(key)) continue;
-    const dflt = Object.hasOwn(schema, key) && schema[key].default !== undefined ? schema[key].default : null;
+    const dflt = schema[key].default !== undefined ? schema[key].default : null;
     const now = BOTH_YES_KEYS.includes(key) ? on[key] : here[key] !== undefined ? here[key] : dflt;
     if (!isDeepStrictEqual(leaves[key], now)) differs.push({ key, there: leaves[key], here: now });
   }
@@ -300,13 +300,13 @@ function leftoverWarning(repoFile, name, differs, keptOff) {
 }
 
 /**
- * What a leftover file that can't be checked says: both two-yes keys stay off here, and the file is named to be repaired
+ * What a leftover file that can't be checked says: the two-yes key stays off here, and the file is named to be repaired
  * or deleted. Never the "can be deleted" sentence, since its no is not known.
  * @param {string} repoFile @param {string} name the section's name @param {string} why
  */
 function uncheckedWarning(repoFile, name, why) {
   return `${repoFile} could not be checked for a no to ${BOTH_YES_KEYS.join(' or ')} (${why}), so ${BOTH_YES_KEYS.join(' and ')} `
-    + `stay off in this checkout: this project's settings are in its section "${name}" of ${GLOBAL_CONFIG}. `
+    + `stays off in this checkout: this project's settings are in its section "${name}" of ${GLOBAL_CONFIG}. `
     + 'Repair that file or delete it.';
 }
 
@@ -341,11 +341,11 @@ function layerState(layer, path) {
  * then reads `overruled`. A yes there, and any other setting in it, counts for nothing. A leftover that is there but
  * can't be read, parsed or taken as an object keeps a key off when the section and the top both say yes: `unchecked`.
  * Total: never throws, whatever `dir` is. `on` is true only when `repo` and `global` are both `set` and are different
- * layers; `shared` means they're one file, and then `global` reads `unset`. A `projects` or a section that isn't an
+ * layers: when they're one file, `global` reads `unset`. A `projects` or a section that isn't an
  * object makes the project's own answer `unreadable`.
  * @param {string} dir repo/planning root
  * @param {string[]} keys dotted key paths
- * @returns {{shared: boolean, repoFile: string, globalFile: string, keys: Record<string, {on: boolean, repo: LayerState, global: LayerState}>}}
+ * @returns {{repoFile: string, globalFile: string, keys: Record<string, {on: boolean, repo: LayerState, global: LayerState}>}}
  */
 export function bothLayers(dir, keys) {
   let repoFile = '';
@@ -369,7 +369,7 @@ export function bothLayers(dir, keys) {
     answers[key] = { on: state === 'set' && global === 'set' && !overruled && !unchecked,
       repo: overruled ? 'overruled' : unchecked ? 'unchecked' : state, global };
   }
-  return { shared, repoFile, globalFile: GLOBAL_CONFIG, keys: answers };
+  return { repoFile, globalFile: GLOBAL_CONFIG, keys: answers };
 }
 
 /**

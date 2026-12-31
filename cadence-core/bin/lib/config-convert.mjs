@@ -12,7 +12,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { GLOBAL_CONFIG, PROJECTS_KEY, bothLayers, deepMerge, isPlainObject, layerIdentity, projectDirOf, projectNames, sharesGlobal, withoutProjects } from './config-merge.mjs';
+import { BOTH_YES_KEYS, GLOBAL_CONFIG, PROJECTS_KEY, bothLayers, deepMerge, isPlainObject, layerIdentity, projectDirOf, projectNames, sharesGlobal, withoutProjects } from './config-merge.mjs';
 import { flatten } from './config-layers.mjs';
 import { GLOBAL_ONLY_KEYS, dottedKeyPaths, stripGlobalOnly, withoutDottedKeys } from './global-only-keys.mjs';
 import { atomicWrite, durableWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
@@ -24,12 +24,8 @@ import { schemaPath } from './test-seam.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = schemaPath(join(HERE, '..', '..', 'config.schema.json'));
 
-/** The keys that are on only when the project and the top of the file both say yes. */
-const BOTH_YES = Object.freeze(['git.auto_close', 'git.guard_bypass']);
 /** Code reads whether these were written at all, so a written value stays when the top has none, even the default. */
-const PRESENCE = Object.freeze(['review.reviewers', 'review.triggers.plan.gate', 'git.protected_branches']);
-/** Not in the schema, but still read from the project's layer. */
-const EXTRA_KEYS = Object.freeze(['git.release_branch_name']);
+const PRESENCE = Object.freeze(['review.reviewers', 'git.protected_branches']);
 
 /** The value at a dotted path, or undefined. @param {any} from @param {string} path */
 const at = (from, path) => path.split('.').reduce((v, k) => (isPlainObject(v) && Object.hasOwn(v, k) ? v[k] : undefined), from);
@@ -56,8 +52,8 @@ function valuesIn(top, layer, schema) {
   const merged = flatten(deepMerge(top, stripGlobalOnly(layer, 'x').layer), '', {});
   /** @type {Record<string, any>} */
   const out = {};
-  for (const key of [...Object.keys(schema), ...EXTRA_KEYS]) {
-    const dflt = Object.hasOwn(schema, key) && schema[key].default !== undefined ? schema[key].default : null;
+  for (const key of Object.keys(schema)) {
+    const dflt = schema[key].default !== undefined ? schema[key].default : null;
     out[key] = merged[key] !== undefined ? merged[key] : dflt;
   }
   return out;
@@ -81,7 +77,7 @@ export function planConversion({ oldObj, topObj, schema, beforeOn }) {
   const leftOut = [];
   const section = {};
   for (const [path, value] of Object.entries(leaves)) {
-    if (!Object.hasOwn(schema, path) && !EXTRA_KEYS.includes(path)) {
+    if (!Object.hasOwn(schema, path)) {
       dropped.push(Object.hasOwn(RETIRED_KEYS, path) ? `${path} (retired)` : path);
       continue;
     }
@@ -90,7 +86,7 @@ export function planConversion({ oldObj, topObj, schema, beforeOn }) {
       if (value !== null) leftOut.push(path);
       continue;
     }
-    if (BOTH_YES.includes(path)) {
+    if (BOTH_YES_KEYS.includes(path)) {
       // only a yes is ever kept, and only when it did something: with no yes in the section the key is off either way
       if (value !== true) continue;
       if (beforeOn[path]) put(section, path, value);
@@ -107,7 +103,7 @@ export function planConversion({ oldObj, topObj, schema, beforeOn }) {
   // every setting has to answer what it answered, and each both-yes key has to be on exactly when it was
   const before = valuesIn(topForMerge, oldObj, schema);
   const after = valuesIn(topForMerge, section, schema);
-  const changed = Object.keys(before).filter((key) => (BOTH_YES.includes(key)
+  const changed = Object.keys(before).filter((key) => (BOTH_YES_KEYS.includes(key)
     ? (at(section, key) === true && at(topForMerge, key) === true) !== (beforeOn[key] === true)
     : !isDeepStrictEqual(before[key], after[key])));
   if (changed.length) return { ok: false, why: `these settings would answer differently once moved: ${changed.join(', ')}` };
@@ -191,8 +187,8 @@ export function convertProject(given) {
   };
   /** @param {any} got @returns {any} */
   const planFor = (got) => {
-    const own = bothLayers(dir, [...BOTH_YES]);
-    const beforeOn = Object.fromEntries(BOTH_YES.map((k) => [k, own.keys[k].on]));
+    const own = bothLayers(dir, [...BOTH_YES_KEYS]);
+    const beforeOn = Object.fromEntries(BOTH_YES_KEYS.map((k) => [k, own.keys[k].on]));
     return planConversion({ oldObj: got.oldObj, topObj: got.topObj, schema, beforeOn });
   };
   /** @param {string} message @param {Record<string, any>} [extra] */

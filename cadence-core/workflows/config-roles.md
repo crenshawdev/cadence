@@ -45,8 +45,7 @@ A typed name is saved as it is. One this session can't use still runs, on the se
 model, with a warning, so read the saved name back to the user.
 
 **Effort,** for each role in turn: "How hard should the {planner | verifier | Claude reviewer
-| executor | plan checker} work when it starts? If the setting Retry a failure at higher
-effort is on, a failed try retries one step harder."
+| executor | plan checker} work when it starts?"
 
 The choices are `low` ("light thinking, fastest"), `medium` ("moderate thinking"), `high`
 ("deep thinking"), `xhigh` ("very deep thinking, slower"), `max` ("the deepest thinking,
@@ -105,6 +104,6 @@ its value has to be turned into the ten settings before it is removed.
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" unset [--global] stakes
    ```
 
-5. Say which places changed, and that the review settings didn't come across: the gates, and
-   the outside reviewers' tiers and efforts, are at their defaults unless set by name. Then
-   run the command that brought you here again.
+5. Say which places changed, and that the review settings didn't come across: the outside
+   reviewers' tiers and efforts are at their defaults unless set by name. Then run the command
+   that brought you here again.

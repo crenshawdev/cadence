@@ -54,9 +54,9 @@ the last line, and when it has no effect now, add "You can still set it now."
 - A list is typed one entry a line, and an empty answer means unset.
 - The risk surfaces setting goes to **Risk surfaces** in `config.md`, and anything under
   `review.providers` to **Review provider setup**. Neither is typed here.
-- A value equal to the one in force changes nothing: say so. For `git.auto_close` and
+- A value equal to the one in force changes nothing: say so. For `git.guard_bypass` and
   `review.reviewers` compare with what the file being written stores, because the value in
-  force comes from both places. When the project already turns `git.auto_close` on and the
+  force comes from both places. When the project already turns `git.guard_bypass` on and the
   user wants it on, the question about the second file is still asked.
 
 Then do **Saving** in `config.md`. Print its preview like this, leaving out a line with

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { rungFile, RUNG_FILES } from './lib/rung-agent.mjs';
-import { gateTriggers } from './lib/gate-agreement.mjs';
+import { reviewTriggers } from './lib/gate-agreement.mjs';
 import { retiredKeysIn } from './lib/retired-keys.mjs';
 import { emit as out, DONE } from './lib/seam-io.mjs';
 import { convertFor } from './lib/config-convert.mjs';
@@ -219,7 +219,7 @@ function resolveReviewerTiers(cfg, warnings) {
       + `the schema default ${JSON.stringify(dflt ?? null)} stands`);
     return dflt ?? null;
   };
-  for (const trigger of gateTriggers(schemaKeys())) {
+  for (const trigger of reviewTriggers(schemaKeys())) {
     reviewerTiers[trigger] = settle(`review.triggers.${trigger}.tier`, cfg.triggerTiers[trigger]);
     reviewerEfforts[trigger] = settle(`review.triggers.${trigger}.effort`, cfg.triggerEfforts[trigger]);
   }

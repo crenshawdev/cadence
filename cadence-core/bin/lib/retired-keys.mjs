@@ -41,31 +41,22 @@ const retiredModelKey = (key, replacement) => Object.freeze({
     + `\`config.mjs unset --global ${key}\` to drop this one`,
 });
 
-/**
- * The row all eight `risk.override.<surface>` bools share. Only the surface differs, and the detail names it as the
- * value to add to the waiver list. `replacement` stays null: the old keys were per-surface bools and the new one is an
- * `array_enum`, so `use "<key>" instead` would read as a drop-in and `set ...=true` on it is refused. The pointer rides `detail`.
- * @param {string} surface
- * @returns {RetiredKey}
- */
-const retiredRiskOverride = (surface) => Object.freeze({
+/** The row all eight `risk.override.<surface>` bools share. @type {RetiredKey} */
+const retiredRiskOverride = Object.freeze({
   replacement: null,
   since: 'v2.7.0',
-  detail: 'removed with the dispatch-time risk floor - the plan-time floor replaced it, so to waive it '
-    + `for \`${surface}\`, add \`${surface}\` to the list at review.triggers.risk_surface.waive_routing_floor; `
-    + 'the commit-time risk_surface review still judges the actual diff',
+  detail: 'removed with the dispatch-time risk floor, and the risky code review is gone too, so there is nothing to waive',
 });
 
 /**
- * The row the four workflow switches share. Each one's on path became the only path, so the detail says what runs now.
+ * The row the four workflow switches share. Only the key differs.
  * @param {string} key
- * @param {string} now what Cadence does in place of the switch
  * @returns {RetiredKey}
  */
-const retiredWorkflowSwitch = (key, now) => Object.freeze({
+const retiredWorkflowSwitch = (key) => Object.freeze({
   replacement: null,
   since: 'v4.4.0',
-  detail: `its on path is now the only path, so ${now}. Nothing reads this key; `
+  detail: 'Cadence runs no workflows anymore, so nothing reads this key; '
     + `\`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
 });
 
@@ -92,6 +83,13 @@ const warnedRetirement = (/** @type {string} */ detail, since = 'v7.0.0') => (/*
 const quietRetirement = (/** @type {string} */ detail, since = 'v6.0.0') => (/** @type {string} */ key) => Object.freeze({
   ...warnedRetirement(detail, since)(key),
   quiet: true,
+});
+
+const retiredPreShipKey = (/** @type {string} */ key) => Object.freeze({
+  replacement: null,
+  since: 'v3.2.0',
+  detail: 'the pre-ship review was removed, and /cad-next reviews every plan and everything built, so there is nothing to set; '
+    + `\`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
 });
 
 const retiredPhaseKey = quietRetirement('it belonged to projects planned in phases, which Cadence no longer runs, and nothing reads it;');
@@ -126,19 +124,16 @@ export const RETIRED_KEYS = Object.freeze({
       + 'which `/cad-config --roles` asks for and writes',
   }),
   'model.auto.escalate_on_failure': Object.freeze({
-    replacement: 'model.escalate_on_failure',
-    detail: 'escalation is no longer gated behind the retired `auto` mode; it is '
-      + 'honoured on every dispatch, for every role',
+    replacement: null,
+    detail: "removed with the `auto` mode - a failed try isn't retried at a harder effort anymore",
   }),
   'model.auto.ceiling': Object.freeze({
     replacement: null,
-    detail: 'removed with the `auto` mode - escalation no longer steps a spend '
-      + 'ladder, so there is no ceiling for it to stop at',
+    detail: "removed with the `auto` mode - a failed try isn't retried at a harder effort anymore, so there is no ceiling to stop at",
   }),
   'model.auto.max_escalations': Object.freeze({
     replacement: null,
-    detail: 'removed with the `auto` mode - a role escalates to exactly one rung, '
-      + "the retry rung its own routing cell names, so there is no second step to cap",
+    detail: "removed with the `auto` mode - a failed try isn't retried at a harder effort anymore, so there is nothing to cap",
   }),
   'workflow.subagent_timeout': Object.freeze({
     replacement: null,
@@ -148,39 +143,19 @@ export const RETIRED_KEYS = Object.freeze({
       + 'dispatch runs until it returns; size plans with workflow.max_plan_tasks '
       + 'instead, which is the real lever on what one dispatch costs',
   }),
-  'risk.override.auth': retiredRiskOverride('auth'),
-  'risk.override.migrations': retiredRiskOverride('migrations'),
-  'risk.override.billing': retiredRiskOverride('billing'),
-  'risk.override.concurrency': retiredRiskOverride('concurrency'),
-  'risk.override.destructive': retiredRiskOverride('destructive'),
-  'risk.override.secrets': retiredRiskOverride('secrets'),
-  'risk.override.api_contract': retiredRiskOverride('api_contract'),
-  'risk.override.untrusted_input': retiredRiskOverride('untrusted_input'),
-  'git.release_branch_name': quietRetirement('The release branch is recorded in local Git config as cadence.releaseBranch.')('git.release_branch_name'),
+  'risk.override.auth': retiredRiskOverride,
+  'risk.override.migrations': retiredRiskOverride,
+  'risk.override.billing': retiredRiskOverride,
+  'risk.override.concurrency': retiredRiskOverride,
+  'risk.override.destructive': retiredRiskOverride,
+  'risk.override.secrets': retiredRiskOverride,
+  'risk.override.api_contract': retiredRiskOverride,
+  'risk.override.untrusted_input': retiredRiskOverride,
+  'git.release_branch_name': quietRetirement('Cadence no longer keeps a release branch name.')('git.release_branch_name'),
   'review.mode': quietRetirement("Each reviewer's findings are checked separately.")('review.mode'),
-  'review.triggers.pre_ship.gate': Object.freeze({
-    replacement: null,
-    since: 'v3.2.0',
-    detail: 'the pre-ship trigger was removed - it was a fourth adversarial '
-      + 'pass over work risk_surface, diff and plan had already cleared, at the '
-      + 'one point where acting on a finding means committing on top of what is '
-      + 'being published; /cad-land now fires no review and its unattended '
-      + 'close halts on the risk_surface survivors the phase already recorded',
-  }),
-  'review.triggers.pre_ship.tier': Object.freeze({
-    replacement: null,
-    since: 'v3.2.0',
-    detail: 'removed with the pre-ship trigger - there is no fire left for a '
-      + 'model tier to select; set review.triggers.risk_surface.tier for the '
-      + 'gate that still runs on this branch\'s work',
-  }),
-  'review.triggers.pre_ship.effort': Object.freeze({
-    replacement: null,
-    since: 'v3.2.0',
-    detail: 'removed with the pre-ship trigger - there is no fire left for a '
-      + 'reasoning effort to reach; set review.triggers.risk_surface.effort for '
-      + 'the gate that still runs on this branch\'s work',
-  }),
+  'review.triggers.pre_ship.gate': retiredPreShipKey('review.triggers.pre_ship.gate'),
+  'review.triggers.pre_ship.tier': retiredPreShipKey('review.triggers.pre_ship.tier'),
+  'review.triggers.pre_ship.effort': retiredPreShipKey('review.triggers.pre_ship.effort'),
   'roles.cad-executor.codex.enabled': Object.freeze({
     replacement: null,
     since: 'v3.9.0',
@@ -240,14 +215,10 @@ export const RETIRED_KEYS = Object.freeze({
   'model.effort.cad-reviewer': retiredModelKey('model.effort.cad-reviewer', 'roles.cad-reviewer.effort'),
   'model.effort.cad-executor': retiredModelKey('model.effort.cad-executor', 'roles.cad-executor.effort'),
   'model.effort.cad-plan-checker': retiredModelKey('model.effort.cad-plan-checker', 'roles.cad-plan-checker.effort'),
-  'planning.workflow_plans': retiredWorkflowSwitch('planning.workflow_plans',
-    'plans always carry what a workflow needs, and each agent reads its composed input'),
-  'workflow.use_workflows': retiredWorkflowSwitch('workflow.use_workflows',
-    'an adjudicated review runs as a workflow whenever the Workflow tool is available'),
-  'workflow.multi_workflow': retiredWorkflowSwitch('workflow.multi_workflow',
-    'workflows can run at the same time, and none waits for another'),
-  'workflow.execute_workflows': retiredWorkflowSwitch('workflow.execute_workflows',
-    '/cad-next runs a wave of more than one story as a workflow whenever the Workflow tool is available'),
+  'planning.workflow_plans': retiredWorkflowSwitch('planning.workflow_plans'),
+  'workflow.use_workflows': retiredWorkflowSwitch('workflow.use_workflows'),
+  'workflow.multi_workflow': retiredWorkflowSwitch('workflow.multi_workflow'),
+  'workflow.execute_workflows': retiredWorkflowSwitch('workflow.execute_workflows'),
   'workflow.max_dispatch_tokens.cad-planner': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-planner'),
   'workflow.max_dispatch_tokens.cad-assumptions-analyzer': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-assumptions-analyzer'),
   'workflow.max_dispatch_tokens.cad-verifier': retiredWindowCeiling('workflow.max_dispatch_tokens.cad-verifier'),
@@ -265,7 +236,7 @@ export const RETIRED_KEYS = Object.freeze({
   'review.triggers.phase_diff.gate': retiredPhaseKey('review.triggers.phase_diff.gate'),
   'review.triggers.phase_diff.tier': retiredPhaseKey('review.triggers.phase_diff.tier'),
   'review.triggers.phase_diff.effort': retiredPhaseKey('review.triggers.phase_diff.effort'),
-  'review.triggers.risk_surface.gate': quietRetirement('The risky code review always blocks, so there is no gate to pick.', 'v6.0.1')('review.triggers.risk_surface.gate'),
+  'review.triggers.risk_surface.gate': quietRetirement('The risky code review is gone, so there is no gate to pick.', 'v6.0.1')('review.triggers.risk_surface.gate'),
   'roles.cad-assumptions-analyzer.model': retiredPhaseKey('roles.cad-assumptions-analyzer.model'),
   'roles.cad-assumptions-analyzer.effort': retiredPhaseKey('roles.cad-assumptions-analyzer.effort'),
   'planning.code_map': retiredMapKey('planning.code_map'),
@@ -283,6 +254,25 @@ export const RETIRED_KEYS = Object.freeze({
   'git.forge_provider': retiredHostKey('git.forge_provider'),
   'git.forge_repo': retiredHostKey('git.forge_repo'),
   'git.forge_host': retiredHostKey('git.forge_host'),
+  'model.escalate_on_failure': warnedRetirement('It retried a failed try at a harder effort, and went with that retry;')('model.escalate_on_failure'),
+  'git.auto_branch': warnedRetirement('It branched for commands that are gone, and went with them;')('git.auto_branch'),
+  'git.create_tag': warnedRetirement('It tagged a land, and went with landing;')('git.create_tag'),
+  'git.on_land_cleanup': warnedRetirement('It cleaned up after a land, and went with landing;')('git.on_land_cleanup'),
+  'git.issue_check': warnedRetirement('It listed open issues at a land, and went with landing;')('git.issue_check'),
+  'git.auto_close': warnedRetirement('It let a land merge by itself, and went with landing;')('git.auto_close'),
+  'planning.commit_docs': warnedRetirement('It committed planning records, and Cadence commits none;')('planning.commit_docs'),
+  'memory.backend': warnedRetirement('It searched old planning notes, and went with that search;')('memory.backend'),
+  'review.triggers.plan.gate': warnedRetirement('It said what a plan review\'s findings did, and /cad-next decides that now;')('review.triggers.plan.gate'),
+  'review.triggers.diff.gate': warnedRetirement('It said what a commit review\'s findings did, and /cad-next decides that now;')('review.triggers.diff.gate'),
+  'review.triggers.diff.when': warnedRetirement('It said when the commit review ran, and /cad-next decides that now;')('review.triggers.diff.when'),
+  'review.triggers.risk_surface.tier': warnedRetirement('It picked the model for the risky code review, and went with that review;')('review.triggers.risk_surface.tier'),
+  'review.triggers.risk_surface.effort': warnedRetirement('It set the effort of the risky code review, and went with that review;')('review.triggers.risk_surface.effort'),
+  'review.consult.enabled': warnedRetirement('It offered a second-model consult, and went with the consult;')('review.consult.enabled'),
+  'review.consult.tier': warnedRetirement('It picked the consult\'s model, and went with the consult;')('review.consult.tier'),
+  'review.consult.effort': warnedRetirement('It set the consult\'s effort, and went with the consult;')('review.consult.effort'),
+  'review.consult.attempt_threshold': warnedRetirement('It said when to offer a consult, and went with the consult;')('review.consult.attempt_threshold'),
+  'review.decision_review.tier': warnedRetirement('It picked the model that reviewed a decision, and went with the decision review;')('review.decision_review.tier'),
+  'review.decision_review.effort': warnedRetirement('It set the effort of a decision review, and went with the decision review;')('review.decision_review.effort'),
   // The old template wrote 3 into every project, so that value is nobody's choice and warns no one; `set` still refuses it.
   'workflow.inline_plan_threshold': Object.freeze({
     replacement: null,
