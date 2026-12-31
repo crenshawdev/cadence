@@ -63,14 +63,20 @@ fn main() -> ExitCode {
     }
 }
 
-/// One call of one command, such as cad-backlog panel, or design with its file.
+/// One call of one command, such as cad-backlog panel, design with its file, or project with a folder.
 /// None means a design's window already said its piece.
 fn answer(command: &str, call: &str) -> Option<Value> {
     let command = match command {
-        "cad-agile" => &agile::COMMAND,
-        "cad-backlog" => &backlog::COMMAND,
-        "cad-next" => &next::COMMAND,
-        "cad-release" => &releasing::COMMAND,
+        "cad-agile" => Some(&agile::COMMAND),
+        "cad-backlog" => Some(&backlog::COMMAND),
+        "cad-next" => Some(&next::COMMAND),
+        "cad-release" => Some(&releasing::COMMAND),
+        // the guard's question, which has no round
+        "project" if !call.is_empty() => None,
+        "project" => {
+            let hint = "name it, as in cadence-database project <folder>";
+            return Some(round::Refusal::new("usage", "project takes a folder", hint).to_json());
+        }
         // a design needs no home folder and no database, so it's answered right here
         "design" => {
             let shown = Design::read(Path::new(call)).and_then(Design::show);
@@ -83,14 +89,21 @@ fn answer(command: &str, call: &str) -> Option<Value> {
                 "cad-next",
                 "cad-release",
                 "design",
+                "project",
             ];
             return Some(round::usage("commands", &known));
         }
     };
-    let (Some(home), Ok(folder)) = (env::home_dir(), env::current_dir()) else {
+    let (Some(home), Ok(mut folder)) = (env::home_dir(), env::current_dir()) else {
         let detail = "can't find your home folder";
         return Some(round::Refusal::new("database", detail, round::FIX_IT).to_json());
     };
+    if command.is_none() {
+        // a command can name a folder it only makes when it runs
+        let named = folder.join(call);
+        let is_there = named.ancestors().find(|folder| folder.is_dir());
+        folder = is_there.map_or_else(|| named.clone(), Path::to_path_buf);
+    }
     let settings = env::var_os("CADENCE_GLOBAL_CONFIG")
         .filter(|file| !file.is_empty())
         .map_or_else(|| home.join(".claude/cadence/config.json"), PathBuf::from);
@@ -131,5 +144,8 @@ fn answer(command: &str, call: &str) -> Option<Value> {
             outside::Route::read(answer)
         },
     };
-    Some(round::answer(&outside, command, call, io::stdin()))
+    Some(match command {
+        Some(command) => round::answer(&outside, command, call, io::stdin()),
+        None => round::which_project(&outside),
+    })
 }
