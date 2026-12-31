@@ -942,6 +942,8 @@ fn picks(part: &str) -> Vec<&str> {
 
 /// One answer from the parts of a question, joined as the panel joins picks. None in one part doesn't cancel picks in another.
 fn join_parts(parts: &[String]) -> String {
+    // the box wraps a pick with commas in quotes, and no choice has any of its own, so they all go
+    let parts: Vec<String> = parts.iter().map(|part| part.replace('"', "")).collect();
     let picked: Vec<&str> = parts
         .iter()
         .map(|part| picks(part))

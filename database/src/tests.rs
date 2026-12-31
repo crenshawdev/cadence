@@ -232,6 +232,15 @@ fn openai_models() -> Value {
     ]})
 }
 
+/// What's saved for a reviewer that answered with those.
+fn saved_reviewer(name: &str) -> Value {
+    json!({"name": name, "models": [
+        {"tier": "flagship", "id": "big-2"},
+        {"tier": "balanced", "id": "mid-1"},
+        {"tier": "cheap", "id": "small-1"},
+    ]})
+}
+
 /// One reviewer answers, and each of the others fails in its own way.
 fn one_answers(_call: &str) -> Lookups {
     every_reviewer(|name| match name {
@@ -505,11 +514,7 @@ fn the_models_shown_are_saved_and_no_keys_saves_claude_alone_and_failed_lookups_
     test.panel(&agile::COMMAND, json!({"answers": {"Reviewers": openai}}));
     assert_eq!(
         settings(&test)["reviewers"],
-        json!([{"name": "openai", "models": [
-            {"tier": "flagship", "id": "big-2"},
-            {"tier": "balanced", "id": "mid-1"},
-            {"tier": "cheap", "id": "small-1"},
-        ]}])
+        json!([saved_reviewer("openai")])
     );
 
     let keyless = Test::new();
@@ -522,6 +527,45 @@ fn the_models_shown_are_saved_and_no_keys_saves_claude_alone_and_failed_lookups_
     unreached.reviewers = offline;
     unreached.panel(&agile::COMMAND, json!({"answers": {}}));
     assert_eq!(settings(&unreached)["reviewers"], json!(null));
+}
+
+#[test]
+fn reviewers_picked_in_the_question_box_are_saved_though_it_quotes_their_names() {
+    let saved = |first: &str, second: &str| {
+        let mut test = Test::new();
+        // DeepSeek has just the one model, so its pick has no comma and gets no quotes
+        test.reviewers = |_| {
+            every_reviewer(|name| match name {
+                Reviewer::DeepSeek => json!({"ok": true, "models": [
+                    {"id": "deep-1", "tier": "flagship", "high_effort": true},
+                ]}),
+                _ => openai_models(),
+            })
+        };
+        let answers = json!({"Reviewer 1/2": first, "Reviewer 2/2": second});
+        let request = json!({"answers": answers}).to_string();
+        let answer = test.send(&test.project(), &agile::COMMAND, "box", &request);
+        assert_eq!(answer["ok"], true, "{answer}");
+        test.rows("json(settings)", "project")[0][0]["reviewers"].clone()
+    };
+    let openai = r#""openai - flagship big-2, balanced mid-1, cheap small-1 (recommended)""#;
+    let gemini = r#""gemini - flagship big-2, balanced mid-1, cheap small-1 (recommended)""#;
+    let deepseek = "deepseek - flagship deep-1 (recommended)";
+    let deepinfra = r#""deepinfra - flagship big-2, balanced mid-1, cheap small-1 (recommended)""#;
+
+    assert_eq!(
+        saved(openai, "Claude alone"),
+        json!([saved_reviewer("openai")])
+    );
+    assert_eq!(
+        saved(&[openai, gemini, deepseek].join(", "), deepinfra),
+        json!([
+            saved_reviewer("openai"),
+            saved_reviewer("gemini"),
+            {"name": "deepseek", "models": [{"tier": "flagship", "id": "deep-1"}]},
+            saved_reviewer("deepinfra"),
+        ])
+    );
 }
 
 #[test]
