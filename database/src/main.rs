@@ -30,6 +30,7 @@ mod round;
 mod run;
 mod settings;
 mod setup;
+mod spike;
 mod task;
 mod text;
 

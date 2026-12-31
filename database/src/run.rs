@@ -220,7 +220,7 @@ impl Run<'_> {
         branch.delete();
         self.here.forget_design(self.number);
         round.saved.extend(finished.lines());
-        self.mark_next().map_err(|why| round.stopped_by(why))
+        self.here.mark_next().map_err(|why| round.stopped_by(why))
     }
 
     fn not_merged(&self, error: &GitError) -> [String; 2] {
@@ -229,17 +229,6 @@ impl Run<'_> {
             format!("Item {number} isn't merged. Git said:\n{error}"),
             format!("/cad-next {number} merges it once that's sorted out."),
         ]
-    }
-
-    /// Where Headroom goes on after its clear. Plain /cad-next would go straight on with another started
-    /// item, so then it's the backlog.
-    fn mark_next(&self) -> Outcome<()> {
-        let next = if self.here.look()?.to_carry_on()?.is_empty() {
-            "/cadence:cad-next"
-        } else {
-            "/cadence:cad-backlog"
-        };
-        self.here.mark(next).map(drop)
     }
 
     /// The item's branch, in the repositories it was made in.

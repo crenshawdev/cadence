@@ -6,7 +6,7 @@ use rusqlite::{
     ToSql,
     types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 
 use crate::{database::Save, settings::is_word};
 
@@ -50,7 +50,8 @@ impl Title {
 }
 
 /// What a spike found out. It can have line breaks.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Deserialize)]
+#[serde(try_from = "String")]
 pub struct SpikeAnswer(String);
 
 checked_text!(SpikeAnswer);
@@ -64,6 +65,14 @@ impl SpikeAnswer {
     /// What you read once its item is closed.
     pub fn shown_for(&self, number: &str) -> String {
         format!("Item {number} is closed. This is the answer:\n\n{self}")
+    }
+}
+
+impl TryFrom<String> for SpikeAnswer {
+    type Error = &'static str;
+
+    fn try_from(answer: String) -> Result<Self, Self::Error> {
+        Self::new(&answer).ok_or("an answer can't be blank")
     }
 }
 
@@ -245,4 +254,10 @@ pub fn some<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     given: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(given).map(Some)
+}
+
+/// A text that has to hold something.
+pub fn not_blank<'de, D: Deserializer<'de>>(given: D) -> Result<String, D::Error> {
+    let text = String::deserialize(given)?;
+    filled(&text).ok_or_else(|| D::Error::custom("a text here can't be blank"))
 }

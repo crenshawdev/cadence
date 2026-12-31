@@ -24,7 +24,7 @@ use crate::{
     project::{self, Places, Project},
     repository::{GitError, Repository, Who},
     settings::{ALONE, Reviewer},
-    text::{Texts, paragraphs, some},
+    text::{SpikeAnswer, Texts, not_blank, paragraphs, some},
 };
 
 pub type Answers = BTreeMap<String, String>;
@@ -77,6 +77,8 @@ pub struct Request {
     pub follow: Option<Follow>,
     #[serde(deserialize_with = "new_drafts")]
     pub drafts: Option<Vec<SentDraft>>,
+    #[serde(deserialize_with = "new_object")]
+    pub spike: Option<SentSpike>,
     pub hash: String,
     pub is_busy: bool,
     /// Claude's first call of a run.
@@ -94,6 +96,18 @@ pub struct Request {
 pub struct SentDraft {
     pub place: String,
     pub text: Texts,
+}
+
+/// What Claude sends about a spike.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SentSpike {
+    /// What it will try.
+    #[serde(deserialize_with = "not_blank")]
+    pub attempt: String,
+    /// What it found out, once it has.
+    #[serde(default, deserialize_with = "some")]
+    pub answer: Option<SpikeAnswer>,
 }
 
 /// serde would read a struct out of a list too, so it has to be an object first.
@@ -199,6 +213,15 @@ impl<'a> Here<'a> {
         })
     }
 
+    /// Save a changed copy and give it back. None when somebody else changed it after it was read.
+    pub fn save<T: Save>(&self, mut changed: T) -> Outcome<Option<T>> {
+        match self.change(|_, db| changed.save(db)) {
+            Ok(()) => Ok(Some(changed)),
+            Err(SaveError::Changed) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// Change one open item and save it. What two agents hand in at the same moment both gets in.
     pub fn change_item<T>(
         &self,
@@ -241,6 +264,17 @@ impl<'a> Here<'a> {
         fs::write(file, json!({"next": next}).to_string())
             .map_err(|error| Refusal::new("database", error.to_string(), FIX_IT))?;
         Ok(true)
+    }
+
+    /// Where Headroom goes on after its clear. Plain /cad-next would go straight on with another started
+    /// item, so then it's the backlog.
+    pub fn mark_next(&self) -> Outcome<()> {
+        let next = if self.look()?.to_carry_on()?.is_empty() {
+            "/cadence:cad-next"
+        } else {
+            "/cadence:cad-backlog"
+        };
+        self.mark(next).map(drop)
     }
 
     /// Where the window reads an item's design from. The database has the design, so it's only a copy.
@@ -407,6 +441,8 @@ pub struct Asked {
     pub text: Option<Texts>,
     /// The stories Claude drafted, with the same kind of hash.
     pub drafts: Option<Vec<SentDraft>>,
+    /// What Claude will try on a spike, and the answer once it has one. The same kind of hash again.
+    pub spike: Option<SentSpike>,
     pub hash: String,
     /// A panel is open already, so a line that isn't finished by itself saves nothing.
     pub is_busy: bool,
@@ -743,6 +779,7 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
     let mut unsaved = (command.unsaved)(&request.typed, None);
     let is_only_a_pick = command.takes_picks
         && request.drafts.is_none()
+        && request.spike.is_none()
         && request.answers.as_ref().is_none_or(Map::is_empty);
     match round(outside, command, call, request, &mut unsaved) {
         Ok(round) => shaped(call, round, unsaved),
@@ -784,6 +821,7 @@ fn round(
         project,
         text: request.text,
         drafts: request.drafts,
+        spike: request.spike,
         hash: request.hash,
         is_busy: request.is_busy,
         is_pick: call == "line" || request.is_first,

@@ -1068,8 +1068,12 @@ fn a_pick_that_cannot_start_says_why() {
         &backlog::COMMAND,
         json!({"typed": "add --spike --epic 1 Try PDF"}),
     );
+    save_a_task(&test, "2");
     for (typed, why) in [
-        ("2", "Item 2 is a spike, and a spike can't run yet"),
+        (
+            "2",
+            "Item 2 was planned or built before it became a spike, so it can't run: nobody would finish its tasks and its branch",
+        ),
         (
             "epic 1",
             "Epic 1 has stories already, and these are open: 1",

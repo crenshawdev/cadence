@@ -4,7 +4,6 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::{
-    database::SaveError,
     round::{
         Asked, Flags, Found, Here, Outcome, Question, Refusal, Round, choices, hash_of, number,
         read_flags,
@@ -90,7 +89,7 @@ impl<T: Editable> Edit<'_, T> {
         // a panel is open already, so a line that isn't finished by itself saves nothing
         let is_held = self.asked.is_busy && (!questions.is_empty() || needs_text);
         if changed != *self.seen && !is_held {
-            let Some(changed) = self.save(changed)? else {
+            let Some(changed) = self.here.save(changed)? else {
                 return Ok(None);
             };
             round.saved = vec![format!("Changed {}", self.seen.name())];
@@ -142,7 +141,7 @@ impl<T: Editable> Edit<'_, T> {
         };
         match verdict(answer) {
             Verdict::Yes => {
-                if self.save(changed)?.is_none() {
+                if self.here.save(changed)?.is_none() {
                     return Ok(None);
                 }
                 round.saved = vec![format!("Changed {name}")];
@@ -155,15 +154,6 @@ impl<T: Editable> Edit<'_, T> {
             Verdict::Words(words) => self.hand_to_claude(&mut round, words),
         }
         Ok(Some(round))
-    }
-
-    /// None when somebody else changed it after it was read.
-    fn save(&self, mut changed: T) -> Outcome<Option<T>> {
-        match self.here.change(|_, db| changed.save(db)) {
-            Ok(()) => Ok(Some(changed)),
-            Err(SaveError::Changed) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
     }
 
     fn done(&self) -> Round {

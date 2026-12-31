@@ -8,7 +8,7 @@ use crate::{
     agents,
     branch::{BRANCH_NAMES, NotMade, PatchBranch, every_main},
     database::number_of,
-    item::{CantStart, GoesIn, Item, Stage},
+    item::{CantStart, GoesIn, Item, ItemType, Stage},
     list::{epic_line, item_line, window},
     project::Project,
     refine::{Refining, run_or_split},
@@ -17,6 +17,7 @@ use crate::{
         answered, choices, is_number, number, open_item, still_open,
     },
     run::{Run, check_pick},
+    spike::{PickedSpike, TRY},
     text::BranchName,
 };
 
@@ -24,7 +25,7 @@ const PATCH_NAMES: [&str; 2] = ["Release", "Patch branch"];
 const THIS_RELEASE: &str = "This release";
 
 pub const COMMAND: Command = Command {
-    names: &[&BRANCH_NAMES, &PATCH_NAMES, &["Start", "Design"]],
+    names: &[&BRANCH_NAMES, &PATCH_NAMES, &["Start", "Design", TRY]],
     numbered: &["Draft", "Choice", "Left", "Criterion", "Different"],
     takes_agents: true,
     takes_picks: true,
@@ -92,7 +93,9 @@ fn nothing_typed(here: &Here, asked: &Asked) -> Outcome<Round> {
 fn start_item(here: &Here, asked: &Asked, project: &Project, number: &str) -> Outcome<Round> {
     let Some((_, item)) = project.item_with_epic(number)? else {
         // reading an answer starts nothing, so nothing about the pick is checked
-        return match project.answer_of(number)? {
+        // and what Claude sends about a spike is never answered with an earlier answer
+        let answer = project.answer_of(number)?;
+        return match answer.filter(|_| asked.spike.is_none()) {
             Some(answer) => Ok(Round::saying(answer.shown_for(number))),
             None => Err(Refusal::not_open(number, "item")),
         };
@@ -134,6 +137,19 @@ fn go_on_with(here: &Here, asked: &Asked, project: &Project, number: &str) -> Ou
     }
     item.check_start()
         .map_err(|why| refused("item", why, &[]))?;
+    // one that's something else by now is refused there, when what's about a spike comes in
+    if item.item_type == ItemType::Spike || asked.spike.is_some() {
+        let spike = PickedSpike {
+            here,
+            asked,
+            epic,
+            item: &item,
+        };
+        return match spike.go_on()? {
+            Some(round) => Ok(round),
+            None => start_item(here, asked, &here.look()?, number),
+        };
+    }
     if item.is_unanswered() {
         let mut round = Round::started(format!("Item {number}"));
         let bug = PickedBug {
@@ -333,10 +349,15 @@ fn start_epic(here: &Here, asked: &Asked, project: &Project, number: &str) -> Ou
 fn refused(kind: &str, why: CantStart, stories: &[&Item]) -> Refusal {
     match why {
         CantStart::NotOpen(number) => Refusal::not_open(number, kind),
-        CantStart::Spike(item) => {
+        CantStart::PlannedBefore(item) => {
             let id = number_of(item);
-            let detail = format!("Item {id} is a spike, and a spike can't run yet");
-            Refusal::new("cant-run", detail, "pick something else")
+            let detail = format!(
+                "Item {id} was planned or built before it became a spike, so it can't run: nobody would finish its tasks and its branch"
+            );
+            let hint = format!(
+                "turn it back with /cad-backlog edit {id} --story or --bug, then pick it again"
+            );
+            Refusal::new("cant-run", detail, &hint)
         }
         CantStart::CatchAll(epic) => {
             let id = number_of(epic);

@@ -61,12 +61,13 @@ The first run asks the setup questions, then adds an epic from your answers. `/c
 | Add an epic | `/cadence:cad-agile` | What it should achieve, whether it needs a review date, and whether it's part of an initiative. |
 | Fill and order the backlog | `/cadence:cad-backlog` | What's in it and what comes first. You add, move, drop and change items, in a full window or with one line. |
 | Pick what's next and refine it | `/cadence:cad-next` | What to start, whether a bug goes in this release or in a patch release, which branch its epic's work goes on or what a new patch branch is called, and whether each drafted story is right. |
+| Answer a spike | `/cadence:cad-next` | Whether Claude should try what it says it will, or what should be different. |
 | Plan and build it | `/cadence:cad-next` | Whether the design is how you'd do it, and the choices the plan leaves open, before anything is built. For a rare case that puts no work and no security at risk, the planner's pick counts. |
 | Review, check and merge it | `/cadence:cad-next` | What's still wrong after one round of fixes. |
 | Cut a release | `/cadence:cad-release` | When, which version, and after a patch release whether to bring it into the working branch. |
 | Publish other work | `/cadence:cad-land` | How. |
 
-Each item is built on a branch of its own and merged into its epic's branch when it's finished, or into the patch branch for a bug that goes in a patch release. A spike can't run yet. `/cadence:cad-release` releases the branch you're on and publishes it by itself: the finished items go into main under a version, with a tag, and on to the remote. Where main only takes a request it opens and merges one, which works on GitHub only for now. `/cadence:cad-land` publishes everything else.
+Each item is built on a branch of its own and merged into its epic's branch when it's finished, or into the patch branch for a bug that goes in a patch release. A spike is a question on the backlog and builds nothing: Claude finds out, the answer is saved with the item and the item is closed. `/cadence:cad-release` releases the branch you're on and publishes it by itself: the finished items go into main under a version, with a tag, and on to the remote. Where main only takes a request it opens and merges one, which works on GitHub only for now. `/cadence:cad-land` publishes everything else.
 
 Cadence 7 starts fresh. It doesn't bring over a project that was planned in phases or made by Cadence 4.5.0 to 4.7.0.
 

@@ -15,13 +15,14 @@ allowed-tools:
 
 <objective>
 Show what can be started, or take the picked item or epic on: its stories drafted, then planned
-and built. Only what the user says yes to is saved.
+and built, or a spike's question answered. Only what the user says yes to is saved.
 </objective>
 
 <execution_context>
 @${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/agile.md
 @${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/refine.md
 @${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/build.md
+@${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/spike.md
 </execution_context>
 
 <process>

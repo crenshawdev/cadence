@@ -68,12 +68,19 @@ pub enum Stage {
 pub enum CantStart {
     /// It isn't open, or isn't this project's.
     NotOpen(String),
-    /// A spike can't run yet.
-    Spike(Option<ItemId>),
+    /// It was planned or built before it became a spike, and nobody would finish its tasks and its branch.
+    PlannedBefore(Option<ItemId>),
     /// Its items come one at a time.
     CatchAll(Option<EpicId>),
     /// It's broken up already.
     HasStories(Option<EpicId>),
+}
+
+/// Only a spike takes an answer. This is what the item is instead.
+#[derive(Debug, PartialEq)]
+pub struct NotASpike {
+    pub item: Option<ItemId>,
+    pub item_type: ItemType,
 }
 
 /// Something that has to be true when the item is done.
@@ -130,15 +137,18 @@ pub struct Finished {
     pub dropped: Vec<String>,
     /// The new files that aren't the item's.
     pub new_files: Vec<String>,
+    /// What a spike found out.
+    pub answer: Option<SpikeAnswer>,
 }
 
 impl Finished {
     /// What you get to read about it.
     pub fn lines(&self) -> Vec<String> {
         let number = number_of(self.item);
-        let mut lines = vec![match &self.into {
-            Some(into) => format!("Item {number} is finished and merged into {into}."),
-            None => format!("Item {number} is finished."),
+        let mut lines = vec![match (&self.answer, &self.into) {
+            (Some(answer), _) => answer.shown_for(&number),
+            (None, Some(into)) => format!("Item {number} is finished and merged into {into}."),
+            (None, None) => format!("Item {number} is finished."),
         }];
         let met = self.met.iter();
         lines.extend(met.map(|(criterion, saw)| in_one_line(&format!("Met: {criterion} - {saw}"))));
@@ -233,8 +243,8 @@ impl Item {
     }
 
     pub fn check_start(&self) -> Result<(), CantStart> {
-        if self.item_type == ItemType::Spike {
-            return Err(CantStart::Spike(self.id));
+        if self.item_type == ItemType::Spike && self.stage() == Stage::Started {
+            return Err(CantStart::PlannedBefore(self.id));
         }
         Ok(())
     }
@@ -244,9 +254,19 @@ impl Item {
         self.stage() == Stage::Started && self.check_start().is_ok()
     }
 
-    /// Whether it can go to the planner as it is.
+    /// Whether it can go to the planner as it is. A spike never does.
     pub fn can_be_planned(&self) -> bool {
-        self.stage() != Stage::NotReady && self.check_start().is_ok()
+        self.item_type != ItemType::Spike && self.stage() != Stage::NotReady
+    }
+
+    pub fn check_spike(&self) -> Result<(), NotASpike> {
+        if self.item_type != ItemType::Spike {
+            return Err(NotASpike {
+                item: self.id,
+                item_type: self.item_type,
+            });
+        }
+        Ok(())
     }
 
     pub fn waits_for(&self, role: Role) -> bool {
@@ -491,7 +511,15 @@ impl Item {
             left_as_it_is: unsettled.left_as_it_is,
             dropped: unsettled.dropped,
             new_files: building.new_files.named(),
+            answer: self.answer.clone(),
         }
+    }
+
+    /// Close a spike with what it found out.
+    pub fn close_with(&mut self, answer: SpikeAnswer) -> Result<Finished, NotASpike> {
+        self.check_spike()?;
+        self.answer = Some(answer);
+        Ok(self.finish())
     }
 
     /// The plan's tasks become the item's own, each with its answers under it. Gives back the plan.

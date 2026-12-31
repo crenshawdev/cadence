@@ -59,6 +59,7 @@ folded into a sentence of yours. Add nothing to the program's text, here or belo
 - When `write` came back for `/cad-next`, draft as refine.md says and call again with `drafts`
   beside `typed`. Leave out the earlier answers to drafts. When the user says in the chat what
   to change about a draft, those words are its answer.
+- When `show` or `find_out` came back, go on as spike.md says.
 - When `agents` or `waiting` came back, go on as build.md says, which also says when to call again.
 - When `ask` came back, give it to `mcp__cadence__ask` unchanged. When that says to use
   `AskUserQuestion`, make the same call with `box`.
@@ -68,7 +69,7 @@ folded into a sentence of yours. Add nothing to the program's text, here or belo
 
 Then make the call again, with the new answers added to the earlier ones. When a question
 comes back, leave out its earlier answer. When `hash` came back, send it unchanged with the
-same `text` or `drafts`. Never make up an answer.
+same `text`, `drafts` or `spike`. Never make up an answer.
 
 On `ok:false`, correct the JSON and call again when `reason` is `bad-answers`. Otherwise show
 `detail` and `hint` and stop.
