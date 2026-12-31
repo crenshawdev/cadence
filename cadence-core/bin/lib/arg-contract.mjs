@@ -557,18 +557,7 @@ export const CONTRACTS = {
     '*': {},
     resolve: {
       '--role': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--attempt': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
       '--file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // the config preview resolves over a scratch copy: --planning-root keeps the story and the floor on the real tree
-      // while --file names the copy
-      '--planning-root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // a file in the agile folder each, refusing on both axes, and a story needs its sprint
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the prefixed name for the two reviews that resolve no routing: they dispatch the base cad-reviewer
-    'agent-type': {
-      '--stem': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
     },
   },
   'worktree-base.mjs': {
@@ -577,36 +566,11 @@ export const CONTRACTS = {
     },
     resolve: {},
   },
-  'outside-review.mjs': {
-    '*': {},
-    run: {
-      '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--range': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--path': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--against': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--instruction-file': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--out': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--advisory': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--decision': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
-      '--provider': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-  },
   'review-provider.mjs': {
     '*': {
       '--key-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
     },
     review: {
-      '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--model': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--effort': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    consult: {
       '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--model': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
       '--effort': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },

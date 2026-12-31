@@ -677,8 +677,7 @@ async function previewRead(tokens) {
     const readSide = async () => {
       const answers = await Promise.all([
         ...candidates.map((key) => start('config.mjs', ['layers', '--key', key], scratch)),
-        ...roles.map((role) => start('route.mjs', ['resolve', '--role', role, '--file', scratchRepo,
-          '--planning-root', join(cwd, '.planning')], cwd)),
+        ...roles.map((role) => start('route.mjs', ['resolve', '--role', role, '--file', scratchRepo], cwd)),
       ]);
       const rows = {};
       candidates.forEach((key, i) => {

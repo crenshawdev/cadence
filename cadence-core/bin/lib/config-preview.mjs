@@ -52,8 +52,8 @@ export function candidateKeys(schema, keys) {
 }
 
 /**
- * What route decides differently between the two sides, field by field. An object field (`review`, `reviewers`)
- * is compared one level down so the answer names `review.plan`, not the whole map.
+ * What route decides differently between the two sides, field by field. An object field (`reviewer_tiers`)
+ * is compared one level down so the answer names `reviewer_tiers.plan`, not the whole map.
  * @param {any} before @param {any} after
  * @returns {{field: string, before: any, after: any}[]}
  */

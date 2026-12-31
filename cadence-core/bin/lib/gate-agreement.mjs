@@ -1,6 +1,6 @@
 // @ts-check
 // gate-agreement.mjs - what makes the `review.triggers.<t>.{gate,tier,effort}` rows a usable answer.
-// self-verify.mjs files each issue as a CI problem; route.mjs imports `gateTriggers` and `FIXED_GATES`.
+// self-verify.mjs files each issue as a CI problem; route.mjs imports `gateTriggers`.
 // Check that the schema default agrees with the purpose text and the value route.mjs resolves.
 // The prose half reads `defaults to <value>`; only a second one naming a different member of `values` disagrees.
 // Pure: no fs, no emit, no process, no Date, no randomness.
@@ -19,7 +19,7 @@ const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' &&
 const FIELDS = ['gate', 'tier', 'effort'];
 
 /** The triggers whose gate nobody can set. Each still has its tier and effort rows, and the tier row is what lists it. */
-export const FIXED_GATES = Object.freeze(/** @type {Record<string, string>} */ ({ risk_surface: 'blocking' }));
+const FIXED_GATES = Object.freeze(/** @type {Record<string, string>} */ ({ risk_surface: 'blocking' }));
 
 /** The schema key holding one field of one trigger. One spelling, used everywhere. */
 /** @param {string} trigger @param {string} field */
