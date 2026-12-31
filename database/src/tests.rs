@@ -40,7 +40,7 @@ use crate::{
     project::{MoveError, Place, Places, Project},
     project_code::{LookAlikes, Pair, ProjectCode},
     release::Release,
-    releasing::{self, Clash, Ending, NotIn, Stop},
+    releasing::{self, Clash, Ending, NotIn, Stop, Unclean},
     repository::{self, GitError, Lines, Pushed, Repository, Who, WhoPart},
     round::{self, Here, Lookups},
     settings::{CodeHost, OutsideReviewer, Reviewer, Settings},
@@ -4304,11 +4304,13 @@ fn every_ending_says_what_was_agreed() {
             "There's nothing finished on this branch to release yet. Switch to the branch you want to release, or run /cad-next to build the next item.",
         ),
         (
-            Ending::Stopped(Stop::OpenMerge),
+            Ending::Stopped(Stop::Unclean(Unclean::OpenMerge)),
             "There's a merge open in the project, so nothing was released.",
         ),
         (
-            Ending::Stopped(Stop::Uncommitted(files(&["a.txt", "b.txt"]))),
+            Ending::Stopped(Stop::Unclean(Unclean::Uncommitted(files(&[
+                "a.txt", "b.txt",
+            ])))),
             "Nothing has been released yet, because you have uncommitted changes:\na.txt\nb.txt\nCommit or stash them, then run /cad-release again.",
         ),
         (
@@ -4432,11 +4434,13 @@ fn every_ending_says_what_was_agreed() {
             "patch-6.0.3 isn't in v7 or v8 yet. Merge it yourself, or run /cad-release on patch-6.0.3 and it asks again.",
         ),
         (
-            not_in(NotIn::OpenMerge),
+            not_in(NotIn::Unclean(Unclean::OpenMerge)),
             "There's a merge open in the project, so patch-6.0.3 isn't in v7 yet.",
         ),
         (
-            not_in(NotIn::Uncommitted(files(&["a.txt", "b.txt"]))),
+            not_in(NotIn::Unclean(Unclean::Uncommitted(files(&[
+                "a.txt", "b.txt",
+            ])))),
             "patch-6.0.3 isn't in v7 yet, because you have uncommitted changes:\na.txt\nb.txt\nCommit or stash them, then run /cad-release on patch-6.0.3.",
         ),
         (
@@ -4473,7 +4477,7 @@ fn every_ending_says_what_was_agreed() {
     commit(&project, "csv.txt", "other rows");
     git(&project, &["switch", "-q", "v7"]);
     let _ = repository::git(&project, &["merge", "main"]).output();
-    stops(Stop::OpenMerge);
+    stops(Stop::Unclean(Unclean::OpenMerge));
     git(&project, &["merge", "--abort"]);
     git(&project, &["remote", "add", "origin", "../nowhere"]);
     let words = main_branch(&project).own_commits(None).unwrap_err();
@@ -4546,7 +4550,7 @@ fn a_release_asks_only_for_its_version() {
     let refused = test.send(&project, &releasing::COMMAND, "panel", "{}");
     assert_eq!(
         refused["detail"],
-        Stop::Uncommitted(files(&["csv.txt"])).text()
+        Stop::Unclean(Unclean::Uncommitted(files(&["csv.txt"]))).text()
     );
     assert!(git(&project, &["tag", "-l", "v7.0.0"]).is_empty());
 }
@@ -5367,7 +5371,10 @@ fn a_call_with_follow_only_looks() {
     let looked = || look(&test, "panel")["text"].as_str().unwrap().to_owned();
 
     fs::write(project.join("csv.txt"), "mine").unwrap();
-    assert_eq!(looked(), Stop::Uncommitted(files(&["csv.txt"])).text());
+    assert_eq!(
+        looked(),
+        Stop::Unclean(Unclean::Uncommitted(files(&["csv.txt"]))).text()
+    );
     git(&project, &["checkout", "-q", "csv.txt"]);
     git(&project, &["switch", "-q", "main"]);
     commit(&project, "mine.txt", "mine");

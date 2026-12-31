@@ -129,11 +129,16 @@ pub enum Ending {
     YouSettle(Clash),
 }
 
+/// What's in the project's repository that keeps anything from being merged there.
+pub enum Unclean {
+    OpenMerge,
+    Uncommitted(Vec<String>),
+}
+
 /// Why a released patch isn't in a working branch.
 pub enum NotIn {
     NotNow,
-    OpenMerge,
-    Uncommitted(Vec<String>),
+    Unclean(Unclean),
     /// Git's words.
     GitRefused(String),
 }
@@ -166,8 +171,7 @@ pub enum Stop {
     OwnCommits(Vec<String>),
     /// Git's words.
     Unreachable(String),
-    OpenMerge,
-    Uncommitted(Vec<String>),
+    Unclean(Unclean),
     /// Git wouldn't do this.
     GitRefused {
         what: String,
@@ -252,10 +256,10 @@ impl Ending {
                     NotIn::NotNow => format!(
                         "{not_in}. Merge it yourself, or run /cad-release on {patch} and it asks again."
                     ),
-                    NotIn::OpenMerge => {
+                    NotIn::Unclean(Unclean::OpenMerge) => {
                         format!("There's a merge open in the project, so {not_in}.")
                     }
-                    NotIn::Uncommitted(files) => format!(
+                    NotIn::Unclean(Unclean::Uncommitted(files)) => format!(
                         "{not_in}, because you have uncommitted changes:\n{}\nCommit or stash them, then run /cad-release on {patch}.",
                         files.join("\n")
                     ),
@@ -327,8 +331,8 @@ impl Stop {
             Self::Unreachable(words) => format!(
                 "Nothing has been released yet, because Cadence couldn't reach the remote. Git said:\n{words}\nRun /cad-release again once that's working."
             ),
-            Self::OpenMerge => "There's a merge open in the project, so nothing was released.".into(),
-            Self::Uncommitted(files) => format!(
+            Self::Unclean(Unclean::OpenMerge) => "There's a merge open in the project, so nothing was released.".into(),
+            Self::Unclean(Unclean::Uncommitted(files)) => format!(
                 "Nothing has been released yet, because you have uncommitted changes:\n{}\nCommit or stash them, then run /cad-release again.",
                 files.join("\n")
             ),
@@ -361,7 +365,7 @@ impl Stop {
             Self::NoMain => "no-main",
             Self::OwnCommits(_) => "own-commits",
             Self::Unreachable(_) => "unreachable",
-            Self::OpenMerge | Self::Uncommitted(_) => "uncommitted",
+            Self::Unclean(_) => "uncommitted",
             Self::GitRefused { .. } => "git-refused",
             Self::Files { .. } => "release-files",
             Self::OtherVersion(_) => "not-published",
@@ -504,15 +508,23 @@ impl<'a> Releasing<'a> {
         })
     }
 
-    /// What stops a merge: somebody at work, something open or uncommitted here, a remote that can't be
-    /// reached, or commits of your own on main. The repositories inside the project don't count.
-    fn in_the_way(&self, unpublished: Option<&Release>) -> Outcome<Option<Stop>> {
+    /// Whether anything can be merged in the project's repository now. Somebody at work is refused, and the
+    /// repositories inside the project don't count.
+    fn unclean(&self) -> Outcome<Option<Unclean>> {
         check_nobody_works(self.here, self.asked, &self.asked.project)?;
-        match check_clean(&[&self.main.repository]) {
-            Ok(()) => {}
-            Err(Blocked::OpenMerge { .. }) => return Ok(Some(Stop::OpenMerge)),
-            Err(Blocked::Uncommitted(files)) => return Ok(Some(Stop::Uncommitted(files))),
+        Ok(match check_clean(&[&self.main.repository]) {
+            Ok(()) => None,
+            Err(Blocked::OpenMerge { .. }) => Some(Unclean::OpenMerge),
+            Err(Blocked::Uncommitted(files)) => Some(Unclean::Uncommitted(files)),
             Err(Blocked::Git(error)) => return Err(error.into()),
+        })
+    }
+
+    /// What stops a release: what stops any merge, a remote that can't be reached, or commits of your own on
+    /// main.
+    fn in_the_way(&self, unpublished: Option<&Release>) -> Outcome<Option<Stop>> {
+        if let Some(unclean) = self.unclean()? {
+            return Ok(Some(Stop::Unclean(unclean)));
         }
         Ok(match self.main.own_commits(unpublished) {
             Ok(own) => (!own.is_empty()).then_some(Stop::OwnCommits(own)),
@@ -1145,17 +1157,10 @@ impl<'a> Releasing<'a> {
             return Ok(not_in(lacking, NotIn::NotNow).round(Vec::new()));
         }
 
-        check_nobody_works(self.here, self.asked, &self.asked.project)?;
-        let repository = &self.main.repository;
-        let why = match check_clean(&[repository]) {
-            Ok(()) => None,
-            Err(Blocked::OpenMerge { .. }) => Some(NotIn::OpenMerge),
-            Err(Blocked::Uncommitted(files)) => Some(NotIn::Uncommitted(files)),
-            Err(Blocked::Git(error)) => return Err(error.into()),
-        };
-        if let Some(why) = why {
-            return Ok(not_in(lacking, why).round(Vec::new()));
+        if let Some(unclean) = self.unclean()? {
+            return Ok(not_in(lacking, NotIn::Unclean(unclean)).round(Vec::new()));
         }
+        let repository = &self.main.repository;
 
         let on_clash = match chosen {
             Some(ClashAnswer::ClaudeSettles | ClashAnswer::YouSettle) => OnClash::LeaveOpen,
