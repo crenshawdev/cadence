@@ -206,6 +206,24 @@ impl Default for Look {
     }
 }
 
+/// A look's findings, through `iter` or `iter_mut`: the bugs, then what's against the page, then what
+/// the plan checker found. Verdicts are matched to findings by this order.
+macro_rules! findings_of {
+    ($look:expr, $iter:ident) => {
+        $look
+            .reviews
+            .$iter()
+            .flat_map(|review| review.findings.$iter())
+            .chain($look.page_review.$iter().flatten())
+            .chain(
+                $look
+                    .plan_check
+                    .$iter()
+                    .flat_map(|check| check.findings.$iter()),
+            )
+    };
+}
+
 impl Look {
     /// One that nobody has looked at yet.
     pub const fn numbered(number: u32) -> Self {
@@ -287,12 +305,8 @@ impl Look {
         self.reviews.iter().flat_map(|review| &review.findings)
     }
 
-    /// The bugs, then what's against the page, then what the plan checker found.
     pub fn findings(&self) -> impl Iterator<Item = &Finding> {
-        let checker = self.plan_check.iter().flat_map(|check| &check.findings);
-        self.bugs()
-            .chain(self.page_review.iter().flatten())
-            .chain(checker)
+        findings_of!(self, iter)
     }
 
     /// What of all the findings is dropped as rare.
@@ -307,14 +321,7 @@ impl Look {
 
     /// The verdicts are in the order of the findings, one for each.
     pub fn judge(&mut self, verdicts: Vec<Verdict>) {
-        let bugs = self.reviews.iter_mut();
-        let bugs = bugs.flat_map(|review| &mut review.findings);
-        let checker = self.plan_check.iter_mut();
-        let checker = checker.flat_map(|check| &mut check.findings);
-        let findings = bugs
-            .chain(self.page_review.iter_mut().flatten())
-            .chain(checker);
-        for (finding, verdict) in findings.zip(verdicts) {
+        for (finding, verdict) in findings_of!(self, iter_mut).zip(verdicts) {
             finding.verdict = Some(verdict);
         }
     }
