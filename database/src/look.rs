@@ -5,6 +5,7 @@ use std::{fmt, mem};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    case::Case,
     plan::Choice,
     settings::{Reviewer, Settings, named},
     text::in_one_line,
@@ -75,15 +76,17 @@ pub struct Finding {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Verdict {
     ProvedWrong,
-    Holds { fix: String, downside: String },
+    Holds {
+        fix: String,
+        downside: String,
+        #[serde(default)]
+        case: Case,
+    },
 }
 
 impl Finding {
-    /// None when it doesn't hold up.
-    fn problem(&self) -> Option<Problem> {
-        let Some(Verdict::Holds { fix, downside }) = &self.verdict else {
-            return None;
-        };
+    /// Where it is, what's wrong and how it fails, as you read it.
+    fn in_words(&self) -> String {
         let Self {
             place,
             what,
@@ -95,8 +98,32 @@ impl Finding {
             .as_ref()
             .map(|line| format!(" It goes against: {line}"));
         let against = against.unwrap_or_default();
+        in_one_line(&format!("{place}: {what} {fails}{against}"))
+    }
+
+    /// What you get to read about one that holds up and is dropped, because it would hardly ever happen.
+    /// What goes against the page never is.
+    pub fn dropped(&self) -> Option<String> {
+        let is_rare = matches!(
+            self.verdict,
+            Some(Verdict::Holds {
+                case: Case::Rare,
+                ..
+            })
+        );
+        (is_rare && self.rule.is_none()).then(|| self.in_words())
+    }
+
+    /// None when it doesn't hold up, or is dropped.
+    fn problem(&self) -> Option<Problem> {
+        let Some(Verdict::Holds { fix, downside, .. }) = &self.verdict else {
+            return None;
+        };
+        if self.dropped().is_some() {
+            return None;
+        }
         Some(Problem {
-            what: in_one_line(&format!("{place}: {what} {fails}{against}")),
+            what: self.in_words(),
             fix: in_one_line(fix),
             downside: downside.clone(),
         })
@@ -266,6 +293,11 @@ impl Look {
         self.bugs()
             .chain(self.page_review.iter().flatten())
             .chain(checker)
+    }
+
+    /// What of all the findings is dropped as rare.
+    pub fn dropped(&self) -> impl Iterator<Item = String> {
+        self.findings().filter_map(Finding::dropped)
     }
 
     /// Whether somebody still has to try to prove the findings wrong.

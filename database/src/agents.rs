@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     branch::{ItemBranch, NotCounted},
     building::{About, Building, Fix, Job, Report, ReportError, SentReport, WhatFor},
+    case::Case,
     database::{DatabaseError, ItemId, number_of},
     epic::Epic,
     item::{Criterion, Item, ItemType, NotTaken},
@@ -295,6 +296,7 @@ enum JobOrder<'a> {
     },
     Check {
         settled: Vec<&'a String>,
+        dropped: &'a [String],
         #[serde(skip_serializing_if = "Option::is_none")]
         asked_for: Option<&'a [Problem]>,
     },
@@ -302,6 +304,7 @@ enum JobOrder<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         tasks: Option<Vec<&'a str>>,
         settled: Vec<&'a String>,
+        dropped: &'a [String],
         #[serde(flatten)]
         code: Option<CodeToReview<'a>>,
     },
@@ -318,6 +321,7 @@ enum JobOrder<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         tasks: Option<Vec<&'a str>>,
         settled: Vec<&'a String>,
+        dropped: &'a [String],
         #[serde(skip_serializing_if = "Option::is_none")]
         asked_for: Option<&'a [Problem]>,
         findings: Vec<ToJudge<'a>>,
@@ -436,6 +440,7 @@ impl<'a> Order<'a> {
         let unsettled = item.unsettled.as_ref();
         let left = unsettled.map_or(&[][..], |unsettled| &unsettled.left_as_it_is);
         let settled: Vec<&String> = left.iter().chain(&building.decided).collect();
+        let dropped = unsettled.map_or(&[][..], |unsettled| &unsettled.dropped);
         let write_tests = project.settings.writes_tests != Some(false);
         // there are none while it's being planned
         let tasks = item.tasks.all()?.iter();
@@ -476,10 +481,15 @@ impl<'a> Order<'a> {
                 }),
                 plan_as_one: planning.as_one,
             },
-            Errand::Check => JobOrder::Check { settled, asked_for },
+            Errand::Check => JobOrder::Check {
+                settled,
+                dropped,
+                asked_for,
+            },
             Errand::ReviewPlan => JobOrder::Review {
                 tasks,
                 settled,
+                dropped,
                 code: None,
             },
             Errand::ReviewCode => {
@@ -493,6 +503,7 @@ impl<'a> Order<'a> {
                 JobOrder::Review {
                     tasks,
                     settled,
+                    dropped,
                     code: Some(code),
                 }
             }
@@ -531,6 +542,7 @@ impl<'a> Order<'a> {
                 JobOrder::Judge {
                     tasks,
                     settled,
+                    dropped,
                     asked_for,
                     findings: findings.collect(),
                     write_tests,
@@ -1022,6 +1034,7 @@ struct SentVerdict {
     would: String,
     #[serde(default)]
     downside: String,
+    case: Option<Case>,
 }
 
 /// Each comes under a number from 1 to `count`. They go back in that order, one for each, or `why` they don't.
@@ -1050,15 +1063,17 @@ fn read_verdicts(sent: SentVerdicts, findings: usize) -> Result<HandedIn, BadRes
     let each = in_order(sent.verdicts, findings, |one| one.finding, why)?;
     let mut verdicts = Vec::new();
     for one in each {
-        verdicts.push(if one.wrong {
-            Verdict::ProvedWrong
-        } else if is_blank(&one.would) || is_blank(&one.downside) {
-            let why = "a finding that holds needs would and downside";
-            return Err(BadResult::new(why));
-        } else {
-            Verdict::Holds {
+        let has_both = !is_blank(&one.would) && !is_blank(&one.downside);
+        verdicts.push(match one.case {
+            _ if one.wrong => Verdict::ProvedWrong,
+            Some(case) if has_both => Verdict::Holds {
                 fix: one.would,
                 downside: one.downside,
+                case,
+            },
+            _ => {
+                let why = "a finding that holds needs would, downside and case, which is everyday, rare or rare but serious";
+                return Err(BadResult::new(why));
             }
         });
     }

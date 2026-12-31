@@ -3,6 +3,7 @@ mod agile;
 mod backlog;
 mod branch;
 mod building;
+mod case;
 mod database;
 mod design;
 mod edit;

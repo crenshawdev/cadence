@@ -100,6 +100,18 @@ something or what to do about it, so a finding that goes against it is wrong. On
 that it wasn't carried out isn't. When the program refuses a result, correct what it
 names and hand it in again.
 
+What the order lists under `dropped` held up and was dropped as rare.
+
+- A review raises one of those again only when it can show that it happens in
+  normal use, loses somebody's work or is about security. A review of a plan also
+  does when it goes against the page, and then the finding has that line as its
+  `rule`.
+- For whoever proves findings wrong, a finding that only repeats one of them is
+  wrong. One that shows any of those things doesn't only repeat it. Neither does one
+  with a `rule`, which is judged on its own and is never wrong because the same thing
+  was dropped. The page reviewer doesn't see the list, so it can raise one without
+  knowing.
+
 With `design` in the order, the user has agreed to it. A finding that only wants
 the design to be different is wrong, and one that shows how the design fails isn't.
 
@@ -148,8 +160,26 @@ An order that holds `findings` is another job: prove each of them wrong, on the
 code, and raise none of your own. The result is `verdicts`, one for each finding,
 with `finding`, its number in the order, and `wrong`, which is true only when you
 found what proves it wrong. A finding you can't settle holds. For each one that
-holds, also give `would`, what you would do about it, and `downside`, what that
-costs.
+holds, also give `would`, what you would do about it, `downside`, what that costs,
+and `case`, how rare the case is:
+
+- `everyday` when it happens in normal use. Also when you can't tell.
+- `rare` when it would hardly ever happen in normal use.
+- `rare but serious` when it's hardly ever too, but somebody would lose work, or
+  it's about security.
+
+These are always `everyday`, however rare the case is:
+
+- What leaves an acceptance criterion unmet.
+- Something wrong with a plan that the builder is sure to run into, such as a task
+  that can't be built as written.
+- A finding that something the user decided wasn't carried out: a ruling under a
+  task or with a choice of the plan, an entry under `settled`, or a fix under
+  `asked_for`. What counts is that it was decided, not how rare the case is that
+  it's about.
+- What goes against the page on how to write code, also when the finding doesn't
+  name the line, which an outside model's never does. So read the page first for
+  every order that holds `findings`, and not only for a finding with `rule`.
 
 The findings can be about a plan. Check those against the plan and the code it
 names, and a `rule` is then about the code the task asks for. With `asked_for`
@@ -159,10 +189,10 @@ its `would` says, or something that comes to the same. That the plan would work
 without it doesn't prove the finding wrong.
 
 A finding with `rule` is about how the code is written. It goes against that line of
-the same page, so read the page first. That the code works doesn't prove it wrong.
-It's wrong when the code doesn't go against that line, when the line is from the
-page's part about tests and `write_tests` is false, or when it won't cost whoever
-changes the code next anything.
+the same page. It needs a `case` too, and is fixed whatever that says. That the code
+works doesn't prove it wrong. It's wrong when the code doesn't go against that line,
+when the line is from the page's part about tests and `write_tests` is false, or when
+it won't cost whoever changes the code next anything.
 </items>
 
 <other_jobs>

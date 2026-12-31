@@ -19,6 +19,9 @@ pub struct Unsettled {
     pub waiting_for: Vec<Role>,
     /// What's wrong that you ruled to leave. The builder has to know it too.
     pub left_as_it_is: Vec<String>,
+    /// What held up and was dropped as rare. You read it once the item is finished.
+    #[serde(default)]
+    pub dropped: Vec<String>,
     /// None once its tasks are saved.
     pub planning: Option<Planning>,
     /// None until the item has its branch.
@@ -50,6 +53,21 @@ impl Unsettled {
         }
         self.planning.get_or_insert_default().take_plan(plan);
         Ok(())
+    }
+
+    /// Close the look at the plan, and keep what it dropped.
+    pub fn close_plan_look(&mut self) {
+        let done = self.planning.get_or_insert_default().close_look();
+        self.keep_dropped(&done);
+    }
+
+    /// Save what a closed look dropped, without what's there or left as it is already.
+    pub fn keep_dropped(&mut self, look: &Look) {
+        for what in look.dropped() {
+            if !self.dropped.contains(&what) && !self.left_as_it_is.contains(&what) {
+                self.dropped.push(what);
+            }
+        }
     }
 }
 
@@ -185,11 +203,13 @@ impl Planning {
     }
 
     /// What the first look finds goes to the planner without asking you. What a later one finds, you get asked.
-    pub fn close_look(&mut self) {
+    /// Gives back the look it closed.
+    pub fn close_look(&mut self) -> Look {
         let done = self.look.close();
         let problems = done.problems();
-        let left_out = done.plan_check.map(|check| check.left_out);
-        let left_out = left_out.unwrap_or_default();
+        let checked = done.plan_check.iter();
+        let left_out = checked.flat_map(|check| check.left_out.clone());
+        let left_out: Vec<LeftOut> = left_out.collect();
         self.turn = Turn::You;
         if done.number == 1 {
             if !problems.is_empty() || !left_out.is_empty() {
@@ -197,7 +217,7 @@ impl Planning {
             }
             self.to_fix = problems;
             self.left_out = left_out;
-            return;
+            return done;
         }
         for problem in problems {
             let mut asked = self.still_wrong.iter();
@@ -210,6 +230,7 @@ impl Planning {
                 plan.keep(task, choice);
             }
         }
+        done
     }
 
     /// Take what you said to everything that was open. The planner gets another turn when the plan has to change.

@@ -22,6 +22,11 @@ The planner and the builder work by it.
 When the order holds `asked_for`, the plan was changed to fix those and to follow
 the user's rulings, and whether it does is part of your answer. What the order
 lists under `settled` the user has decided to leave as it is.
+
+What it lists under `dropped` held up and was dropped, because it would hardly ever
+happen. Raise one of those again only when you can show that it happens in normal
+use, loses somebody's work, is about security or goes against the page, with that
+line as its `rule`.
 </order>
 
 <what_is_wrong>

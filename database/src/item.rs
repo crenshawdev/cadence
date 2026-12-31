@@ -122,6 +122,8 @@ pub struct Finished {
     /// Each criterion with what the check saw of it.
     pub met: Vec<(String, String)>,
     pub left_as_it_is: Vec<String>,
+    /// What held up and was dropped as rare.
+    pub dropped: Vec<String>,
     /// The new files that aren't the item's.
     pub new_files: Vec<String>,
 }
@@ -138,6 +140,12 @@ impl Finished {
         lines.extend(met.map(|(criterion, saw)| in_one_line(&format!("Met: {criterion} - {saw}"))));
         let left = self.left_as_it_is.iter();
         lines.extend(left.map(|what| in_one_line(&format!("Left as it is: {what}"))));
+        let dropped = self.dropped.iter().map(|what| {
+            in_one_line(&format!(
+                "Dropped, because it would hardly ever happen: {what}"
+            ))
+        });
+        lines.extend(dropped);
         let new = self.new_files.iter();
         lines.extend(new.map(|file| format!("New file, not committed: {file}")));
         lines
@@ -445,6 +453,7 @@ impl Item {
             saw: checks.iter().map(|check| check.saw.clone()).collect(),
         };
         building.keep_look(done.number, last, wrong);
+        unsettled.keep_dropped(&done);
     }
 
     /// What the commit is called that merges it back.
@@ -468,6 +477,7 @@ impl Item {
             into: building.merges_into.remove(""),
             met: criteria.zip(saw).collect(),
             left_as_it_is: unsettled.left_as_it_is,
+            dropped: unsettled.dropped,
             new_files: building.new_files.named(),
         }
     }

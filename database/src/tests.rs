@@ -23,6 +23,7 @@ use crate::{
         About, Answered, Building, Commits, Done, Fix, Instead, Job, LastLook, Reply, Report,
         ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun, WhatFor,
     },
+    case::Case,
     database::{ItemId, Save, SaveError},
     design::{BRIGHT, Block, CODE, Design, DesignError, Diagram, INK, shown_size, styled},
     epic::{Epic, EpicKind},
@@ -1449,6 +1450,7 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_a_later_one_finds_to_y
     let held = Verdict::Holds {
         fix: "Write the header.".into(),
         downside: "One more line.".into(),
+        case: Case::Everyday,
     };
     planning
         .look
@@ -1686,7 +1688,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     let order = agent(&test, "judge", None);
     assert_eq!(order["findings"][0]["what"], "No header.");
     let verdict = json!({"finding": 1, "wrong": false, "would": "Write the header.",
-        "downside": "One more line."});
+        "downside": "One more line.", "case": "everyday"});
     hand_in(&test, "judge", json!({"verdicts": [verdict]}));
 
     let fixing = go_on(typed());
@@ -2259,6 +2261,7 @@ fn holds(look: &mut Look) {
     let verdict = Verdict::Holds {
         fix: "Write the rows.".into(),
         downside: "It takes longer.".into(),
+        case: Case::Everyday,
     };
     look.judge(vec![verdict; look.findings().count()]);
 }
@@ -2552,7 +2555,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     assert_eq!(
         order("cad-reviewer"),
         json!({"ok": true, "saved": "", "item": item, "epic": epic,
-            "tasks": ["Write the file"], "settled": [], "commands": commands,
+            "tasks": ["Write the file"], "settled": [], "dropped": [], "commands": commands,
             "hand_in": hand_in_hint})
     );
     assert_eq!(
@@ -3116,6 +3119,7 @@ fn new_text_starts_a_started_item_over_and_keeps_where_its_branch_goes() {
     item.unsettled = Some(Unsettled {
         waiting_for: vec![Role::Builder],
         left_as_it_is: vec!["No check.".into()],
+        dropped: vec!["No footer.".into()],
         planning: None,
         building: Some(built),
         design: Some(shown_design(1, Vec::new())),

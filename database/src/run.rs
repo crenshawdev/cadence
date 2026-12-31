@@ -315,8 +315,7 @@ impl Run<'_> {
             if has_tasks {
                 item.close_look();
             } else {
-                let unsettled = item.unsettled.get_or_insert_default();
-                unsettled.planning.get_or_insert_default().close_look();
+                item.unsettled.get_or_insert_default().close_plan_look();
             }
             Ok(())
         })?;

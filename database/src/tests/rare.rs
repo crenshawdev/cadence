@@ -23,9 +23,18 @@ fn sent(what: &str, rule: Option<&str>) -> Value {
 }
 
 /// The judge's word that the finding under this number holds.
-fn upheld(finding: usize) -> Value {
+fn upheld(finding: usize, case: &str) -> Value {
     json!({"finding": finding, "wrong": false, "would": "Write the header.",
-        "downside": "One more line."})
+        "downside": "One more line.", "case": case})
+}
+
+/// The same, once it's taken.
+fn holds_as(case: Case) -> Verdict {
+    Verdict::Holds {
+        fix: "Write the header.".into(),
+        downside: "One more line.".into(),
+        case,
+    }
 }
 
 /// The planner hands in a plan of one task with these choices.
@@ -69,10 +78,7 @@ fn on_a_later_look_what_the_plan_checker_finds_is_judged_before_you_are_asked() 
     assert!(thrown_out.still_wrong.is_empty() && thrown_out.to_fix.is_empty());
     assert_eq!(thrown_out.next(&settings), Step::SaveTasks);
 
-    let held = second_look(Verdict::Holds {
-        fix: "Write the header.".into(),
-        downside: "One more line.".into(),
-    });
+    let held = second_look(holds_as(Case::Everyday));
     let wrong = problem("Task 1: No header. The file has no names.");
     assert_eq!(held.still_wrong, [wrong]);
 }
@@ -95,7 +101,7 @@ fn the_judge_gets_the_plan_checkers_findings_and_the_planner_only_what_held() {
     assert_eq!(order["findings"][0]["rule"], line, "{order}");
     assert_eq!(order["findings"][1]["rule"], Value::Null, "{order}");
     let thrown_out = json!({"finding": 2, "wrong": true});
-    let verdicts = json!({"verdicts": [upheld(1), thrown_out]});
+    let verdicts = json!({"verdicts": [upheld(1, "everyday"), thrown_out]});
     hand_in(&test, "judge", verdicts);
 
     go_on_with(&test, false);
@@ -113,7 +119,7 @@ fn the_judge_gets_what_you_had_fixed_in_a_plan() {
     let judge_order = || {
         go_on_with(&test, false);
         let order = agent(&test, "judge", None);
-        hand_in(&test, "judge", json!({"verdicts": [upheld(1)]}));
+        hand_in(&test, "judge", json!({"verdicts": [upheld(1, "everyday")]}));
         order
     };
     let planned_again = || {
@@ -179,10 +185,150 @@ fn a_line_of_the_page_is_taken_from_a_review_of_a_plan_and_not_of_code() {
 }
 
 #[test]
-fn a_plan_check_saved_in_the_old_shape_is_done_again() {
+fn a_rare_finding_in_code_is_dropped_unless_its_serious_or_against_the_page() {
+    let mut item = built();
+    item.has_tasks = true;
+    let review = |findings| Review {
+        by: Reviewer::Claude,
+        findings,
+    };
+    let look = item.look_mut();
+    let bugs = ["No header.", "Two at once.", "The file is lost."];
+    look.reviews.push(review(bugs.map(found).to_vec()));
+    look.page_review = Some(vec![against_page("It writes and sends.")]);
+    let cases = [Case::Everyday, Case::Rare, Case::RareButSerious, Case::Rare];
+    look.judge(cases.map(holds_as).to_vec());
+    item.close_look();
+    let to_fix = item.building().to_fix;
+    let to_fix: Vec<&str> = to_fix.iter().map(|fix| &*fix.problem.what).collect();
+    let page = "export.rs:1: It writes and sends. A change has to be made twice. It goes against: A function does one job.";
+    assert_eq!(
+        to_fix,
+        [
+            "Task 1: No header. The file has no names.",
+            "Task 1: The file is lost. The file has no names.",
+            page
+        ]
+    );
+    let two_at_once = "Task 1: Two at once. The file has no names.";
+    let dropped = |item: &Item| item.unsettled.as_ref().unwrap().dropped.clone();
+    assert_eq!(dropped(&item), [two_at_once]);
+
+    // what a later look finds comes to you, and a rare one isn't part of that
+    let look = item.look_mut();
+    look.reviews
+        .push(review(["Two at once.", "No footer."].map(found).to_vec()));
+    look.judge([Case::Rare, Case::Everyday].map(holds_as).to_vec());
+    item.close_look();
+    let still = item.building().still_wrong;
+    let still: Vec<&str> = still.iter().map(|fix| &*fix.problem.what).collect();
+    assert_eq!(still, ["Task 1: No footer. The file has no names."]);
+    assert_eq!(dropped(&item), [two_at_once]);
+}
+
+#[test]
+fn a_rare_finding_in_a_plan_is_dropped_and_stays_until_the_end() {
+    let settings = Settings::default();
+    let looked_at = |finding: Finding| {
+        let mut unsettled = Unsettled::default();
+        let written = plan(&["Write the file"]);
+        unsettled.take_plan(written, &settings).unwrap();
+        let look = &mut unsettled.planning.as_mut().unwrap().look;
+        look.plan_check = Some(PlanCheck {
+            findings: vec![finding],
+            left_out: Vec::new(),
+        });
+        look.judge(vec![holds_as(Case::Rare)]);
+        unsettled.close_plan_look();
+        unsettled
+    };
+
+    let rare = looked_at(found("Two at once."));
+    assert_eq!(rare.next(&settings), Step::SaveTasks);
+    let two_at_once = "Task 1: Two at once. The file has no names.";
+    assert_eq!(rare.dropped, [two_at_once]);
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    item.unsettled = Some(rare);
+    item.save_tasks().unwrap();
+    assert_eq!(item.unsettled.unwrap().dropped, [two_at_once]);
+
+    let against = looked_at(Finding {
+        rule: Some("A function does one job.".into()),
+        ..found("It does two jobs.")
+    });
+    assert_eq!(against.next(&settings), Step::Plan);
+    assert_eq!(against.planning.unwrap().to_fix.len(), 1);
+    assert!(against.dropped.is_empty());
+}
+
+#[test]
+fn what_is_dropped_from_the_plan_and_the_code_is_read_once_the_item_is_finished() {
+    let test = Test::new();
+    looking_at_a_plan(&test);
+    knows_who(&test.project());
+    let looks = || go_on_with(&test, false);
+    let seen_by = |role: &str| agent(&test, role, None)["dropped"].clone();
+    let findings = [sent("Two at once.", None), sent("No header.", None)];
+    check_with(&test, json!(findings));
+    hand_in(&test, "cad-reviewer", json!({"findings": []}));
+    looks();
+    let mut unsaid = upheld(1, "rare");
+    unsaid.as_object_mut().unwrap().remove("case");
+    let verdicts = json!({"verdicts": [unsaid, upheld(2, "everyday")]});
+    let refused = agent(&test, "judge", Some(verdicts));
+    assert_eq!(
+        (&refused["reason"], &refused["detail"]),
+        (
+            &json!("bad-result"),
+            &json!(
+                "a finding that holds needs would, downside and case, which is everyday, rare or rare but serious"
+            )
+        )
+    );
+    let verdicts = json!({"verdicts": [upheld(1, "rare"), upheld(2, "everyday")]});
+    hand_in(&test, "judge", verdicts);
+
+    looks();
+    hand_in_plan(&test, json!([]));
+    looks();
+    let from_plan = "Task 1: Two at once. The file has no names.";
+    assert_eq!(seen_by("cad-plan-checker"), json!([from_plan]));
+    check_with(&test, json!([sent("Still no header.", None)]));
+    looks();
+    assert_eq!(seen_by("judge"), json!([from_plan]));
+    let thrown_out = json!({"verdicts": [{"finding": 1, "wrong": true}]});
+    hand_in(&test, "judge", thrown_out);
+
+    looks();
+    commit(&test.project(), "export.txt", "rows\n");
+    hand_in(&test, "cad-executor", json!({"task": 1}));
+    hand_in(&test, "cad-executor", json!({"suite": "passed"}));
+    looks();
+    assert_eq!(seen_by("cad-reviewer"), json!([from_plan]));
+    let findings = json!({"findings": [sent("Nobody reads it.", None)]});
+    hand_in(&test, "cad-reviewer", findings);
+    hand_in(&test, "page-reviewer", json!({"findings": []}));
+    let met = json!({"criterion": 1, "met": true, "saw": "It wrote the rows."});
+    hand_in(&test, "cad-verifier", json!({"criteria": [met]}));
+    looks();
+    hand_in(&test, "judge", json!({"verdicts": [upheld(1, "rare")]}));
+
+    let came_to = "Item 1 is finished and merged into v7.\n\
+        Met: It works - It wrote the rows.\n\
+        Dropped, because it would hardly ever happen: Task 1: Two at once. The file has no names.\n\
+        Dropped, because it would hardly ever happen: Task 1: Nobody reads it. The file has no names.";
+    assert_eq!(looks()["saved"], came_to);
+    assert_eq!(test.rows("id", "backlog").len(), 1);
+}
+
+#[test]
+fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
+    let finding = json!({"place": "Task 1", "what": "No header.", "fails": "No names.",
+        "rule": null, "verdict": {"Holds": {"fix": "Write the header.",
+            "downside": "One more line."}}});
     let look = json!({"number": 1, "asked_for": [], "check": {"wrong": [], "left_out": []},
-        "criteria": null, "reviews": [{"by": "claude", "findings": []}], "unavailable": [],
-        "page_review": null});
+        "criteria": null, "reviews": [{"by": "claude", "findings": [finding]}],
+        "unavailable": [], "page_review": null});
     let saved = json!({"waiting_for": [], "left_as_it_is": [], "building": null, "design": null,
         "planning": {"turn": "Lookers", "plan": {"tasks": [{"text": "Write the file", "choices": []}]},
             "too_big": null, "as_one": false, "to_fix": [], "left_out": [], "still_wrong": [],
@@ -192,4 +338,8 @@ fn a_plan_check_saved_in_the_old_shape_is_done_again() {
         unsettled.next(&Settings::default()),
         Step::Look(vec![Role::PlanChecker])
     );
+    assert!(unsettled.dropped.is_empty());
+    let review = &unsettled.planning.unwrap().look.reviews[0];
+    let everyday = holds_as(Case::Everyday);
+    assert_eq!(review.findings[0].verdict, Some(everyday));
 }
