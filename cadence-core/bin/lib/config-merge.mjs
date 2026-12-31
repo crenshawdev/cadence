@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { GLOBAL_ONLY_KEYS, dottedKeyPaths, dottedKeyWarning, stripGlobalOnly, withoutDottedKeys } from './global-only-keys.mjs';
-import { classifyOrigin } from './issue-decision.mjs';
+import { readOrigin } from './origin.mjs';
 import { localGitEnv } from './publish-authorization.mjs';
 import { schemaPath } from './test-seam.mjs';
 import { isPlainObject } from './text-util.mjs';
@@ -147,7 +147,7 @@ export function projectNames(dir) {
   const main = gitDir !== common && basename(common) === '.git' ? dirname(common) : top;
   const below = relative(top, here);
   const sub = below && !below.startsWith('..') && !isAbsolute(below) ? below.split(sep).join('/') : '';
-  const origin = classifyOrigin(gitSays(here, ['remote', 'get-url', 'origin']));
+  const origin = readOrigin(gitSays(here, ['remote', 'get-url', 'origin']));
   const repo = origin.host && origin.slug ? `${origin.host}/${origin.slug}`.toLowerCase() + (sub ? `/${sub}` : '') : null;
   return { repo, path: sub ? join(main, sub) : main, linked: gitDir !== common };
 }

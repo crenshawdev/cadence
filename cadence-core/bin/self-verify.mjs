@@ -33,10 +33,8 @@ import { FRONTMATTER_RE, parseSkillsField } from './lib/frontmatter.mjs';
 import { deferredReadIssues, DEFERRED_READS } from './lib/deferred-reads.mjs';
 import { includeConsumerIssues } from './lib/include-consumers.mjs';
 import { refusalHintIssues } from './lib/refusal-hints.mjs';
-import { textTransportIssues } from './lib/text-transport.mjs';
 import { bulkOutputIssues } from './lib/bulk-output.mjs';
 import { scratchPathIssues } from './lib/scratch-path.mjs';
-import { captureWriterIssues } from './lib/capture-writers.mjs';
 import { hookEventIssues } from './lib/hook-events.mjs';
 import { writeModuleIssues } from './lib/planning-writers.mjs';
 // the flag table, its accessor and the evaluator are defined in lib/arg-contract.mjs and imported, not restated
@@ -354,7 +352,7 @@ function makeLintProse(root, problems, v) {
       if (!contract) continue;
       // a leading - is a flag (the bare form), not a subcommand, or `weight.mjs --root <path>` is unknown-subcommand
       const bare = w1.startsWith('-');
-      const sub = subcommandKey([w1, w2], contract);
+      const sub = subcommandKey([w1]);
       if (!contract[sub]) {
         problems.push({ kind: 'unknown-subcommand', file: rel,
           detail: `${tag}${script} ${bare ? '(bare form)' : sub}` });
@@ -364,7 +362,7 @@ function makeLintProse(root, problems, v) {
       // the bare form's first word is a flag and needs scanning; subcommand forms scan from w2
       const rest = bare
         ? ` ${w1} ${w2 || ''}${restRaw}`
-        : (sub.includes(' ') ? '' : ` ${w2 || ''}`) + restRaw;
+        : ` ${w2 || ''}${restRaw}`;
       for (const f of rest.matchAll(/--[a-z-]+/g)) {
         if (!allowed.has(f[0])) {
           problems.push({ kind: 'unknown-flag', file: rel, detail: `${tag}${script} ${sub} ${f[0]}` });
@@ -427,18 +425,11 @@ function walkProse(root, problems, v, lintProse) {
       }
     }
 
-    // 19. text transport (lib/text-transport.mjs): a caller-derived value goes to a seam as a path, not a quoted shell
-    // word. Every surface, since a dispatch in skills/ interpolates agent output the way a workflow does.
-    problems.push(...textTransportIssues(rel, text));
-
     // 20. bulk output (lib/bulk-output.mjs): a bulk tool call redirects to a scratch file and hands back a digest
     problems.push(...bulkOutputIssues(rel, text));
 
     // 21. per-run scratch (lib/scratch-path.mjs): check 20 sees that a redirect exists, never where it points
     problems.push(...scratchPathIssues(rel, text));
-
-    // 23. capture writers (lib/capture-writers.mjs): a CAPTURE.md write needs a row saying why it can't accumulate
-    problems.push(...captureWriterIssues(rel, text));
   }
 }
 
@@ -1012,7 +1003,7 @@ try {
   if (!rooted.ok) throw { seam: MISSING_FLAG_VALUE, detail: rooted.detail };
   const root = rooted.value || join(HERE, '..', '..');
   const problems = run(root);
-  emit({ ok: problems.length === 0, checked: 'config-keys, invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, effort-enums, config-reach, dispatch-phrasing, merge-warnings, deferred-reads, script-contracts, nul-bytes, include-consumers, global-only-key-scope, gate-agreement, text-transport, bulk-output, scratch-path, refusal-hints, capture-writers, hook-events, directory-limits, data-rule, setting-explanations, setting-conditions, plain-words, write-module', problems });
+  emit({ ok: problems.length === 0, checked: 'config-keys, invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, effort-enums, config-reach, dispatch-phrasing, merge-warnings, deferred-reads, script-contracts, nul-bytes, include-consumers, global-only-key-scope, gate-agreement, bulk-output, scratch-path, refusal-hints, hook-events, directory-limits, data-rule, setting-explanations, setting-conditions, plain-words, write-module', problems });
 } catch (e) {
   emitCaught(e);
 }

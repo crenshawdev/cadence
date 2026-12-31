@@ -44,14 +44,6 @@ export const REGISTER = Object.freeze({
       file: 'lib/bulk-output.mjs',
       reason: 'static classification rows self-verify READS, never an envelope a user sees (D-05)',
     }),
-    Object.freeze({
-      file: 'lib/text-transport.mjs',
-      reason: 'static classification rows self-verify READS, never an envelope a user sees (D-05)',
-    }),
-    Object.freeze({
-      file: 'lib/trace.mjs',
-      reason: 'returns `{written:false, reason}` with no `ok` field - a best-effort record whose callers swallow the refusal (D-07)',
-    }),
   ]),
 });
 

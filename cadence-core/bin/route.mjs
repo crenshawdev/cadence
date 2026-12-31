@@ -288,7 +288,7 @@ function parseArgs(a) {
       o.usage = flag === '--role' && !a.includes(flag) ? SYNOPSIS : detail;
       return o;
     }
-    // A `fallback` or absent flag reads undefined and leaves this object's default; no row here declares `warn`.
+    // An absent optional flag reads undefined and leaves this object's default.
     if (parsed.value !== undefined) o[key] = parsed.value;
   }
   return o;

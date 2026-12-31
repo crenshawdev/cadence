@@ -4,7 +4,6 @@
 // to answer exactly as validate and set do. The rules live here so both read one copy, moved over unchanged.
 // Pure: no fs, no emit, no process.
 import { isModelId } from './model-id.mjs';
-import { SAFE_BRANCH } from './publish-decision.mjs';
 
 // Checks one parsed value's type against a schema spec: null if ok, else an error string. Callers reach
 // checkValue, which runs this first, so a wrong-typed value reports the type and not a grammar it could never meet.
@@ -38,24 +37,10 @@ export function checkType(spec, v) {
   }
 }
 
-// A whole branch name a shell can't act on. SAFE_BRANCH is the rule `git-publish.mjs reap` enforces, so an accepted
-// name is never one reap then refuses; the extra ones are what `git checkout -b` refuses anyway: `..`, a trailing `/`
-// or `.`, a `.lock` ending, and a path component that starts with a dot. Callers on read use this.
-/** @param {unknown} v */
-export function isBranchName(v) {
-  return typeof v === 'string' && SAFE_BRANCH.test(v) && !v.includes('..') && !v.endsWith('/') && !v.endsWith('.')
-    && !v.endsWith('.lock') && !v.split('/').some((c) => c.startsWith('.'));
-}
-
 // Named grammars a schema key may claim, one predicate each, so checkValue doesn't grow a branch per key.
-// The predicates come from publish-decision and model-id, never restated: a second spelling enforces at two strengths.
+// The predicate comes from model-id, never restated: a second spelling enforces at two strengths.
 // Each entry carries its own sentence, so the user reads what's wrong with the value.
 export const GRAMMARS = Object.freeze({
-  branch_name: Object.freeze({
-    ok: (v) => isBranchName(v),
-    error: 'expected a branch name - letters, digits, `.`, `_`, `-` and `/`, starting with a letter or digit, '
-      + 'with no `..`, no trailing `/` or `.`, no `.lock` ending and no `/`-separated part starting with `.`',
-  }),
   model_id: Object.freeze({
     ok: (v) => isModelId(v),
     error: 'expected a model id - 1 to 128 characters of letters, digits, `.`, `_`, `:` '

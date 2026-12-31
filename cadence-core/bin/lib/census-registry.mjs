@@ -28,14 +28,12 @@ export const CENSUSES = Object.freeze([
     // no paren after mergeLayers here, or the merge-warnings rule reads this row as a callsite
     counts: 'the `mergeLayers` callsites and the files they span, each in one '
       + 'of the warning-surfacing arms',
-    asserted_by: 'the test named `check 12: the live tree is 8 callsites '
-      + 'over 6 files, each in an arm`',
+    asserted_by: 'the test named `check 12: the live tree is 6 callsites '
+      + 'over 4 files, each in an arm`',
     // lib/config-merge.mjs isn't a subject: that test skips it, so editing it can't move the count
     subjects: [
       'cadence-core/bin/config.mjs',
       'cadence-core/bin/git-guard.mjs',
-      'cadence-core/bin/planning/core.mjs',
-      'cadence-core/bin/planning/risk-check.mjs',
       'cadence-core/bin/review-provider.mjs',
       'cadence-core/bin/route.mjs',
     ],
@@ -63,22 +61,6 @@ export const CENSUSES = Object.freeze([
     ],
   }),
   entry({
-    id: 'text-transport-register',
-    holder: 'tests/text-transport.test.mjs',
-    counts: "the register's own row count and its derived-row count",
-    asserted_by: 'the test named `the register pins its row count`',
-    subjects: ['cadence-core/bin/lib/text-transport.mjs'],
-  }),
-  entry({
-    id: 'capture-writers-register',
-    holder: 'tests/capture-writers.test.mjs',
-    counts: "the register's row count, and that none of its rows is durable - a "
-      + 'durable row is a reported problem on the live tree, so that is the '
-      + "classification's own floor rather than a tally",
-    asserted_by: 'the test named `the register pins its row count`',
-    subjects: ['cadence-core/bin/lib/capture-writers.mjs'],
-  }),
-  entry({
     id: 'bulk-output-register',
     holder: 'tests/bulk-output.test.mjs',
     counts: "the register's row count and its transport splits, redirect and file",
@@ -101,16 +83,6 @@ export const CENSUSES = Object.freeze([
     asserted_by: 'the test named `register: the surviving cut rows are '
       + 'byte-identical, and the register is exactly the rows the cuts made`',
     subjects: ['cadence-core/bin/lib/deferred-reads.mjs'],
-  }),
-  entry({
-    id: 'planning-detail-sites',
-    holder: 'tests/planning-lease-check.test.mjs',
-    counts: 'the error-detail sites across the whole planning seam and those '
-      + 'of them wrapped in `redactUrl`',
-    asserted_by: "the test named `source: planning.mjs's no-staged-set detail "
-      + 'goes through redactUrl`',
-    // wide by necessity: the census is taken over the concatenated seam, so a narrower subject wouldn't be pinned
-    subjects: ['cadence-core/bin/planning.mjs', 'cadence-core/bin/planning/'],
   }),
   entry({
     id: 'planning-group-stems',

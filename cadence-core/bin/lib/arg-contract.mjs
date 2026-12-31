@@ -5,19 +5,6 @@
 'use strict';
 
 import { flagValue, missingFlagValue } from './seam-input.mjs';
-import { requireInt } from './require-int.mjs';
-import { requirePlanKey } from './plan-key.mjs';
-
-/**
- * Flattens a classifier's `{ok:true, <key>} | {ok:false}` union into the one flat shape this module speaks.
- * Not a JSDoc discriminated union: with `strict: false` in tsconfig.ci.json that pattern hit a TS2339.
- * @param {{ok: boolean}} r @param {string} [key] the accepted field's name
- * @returns {{ok: boolean, value: any}}
- */
-function flat(r, key = 'value') {
-  const any = /** @type {any} */ (r);
-  return { ok: any.ok === true, value: any.ok === true ? any[key] : undefined };
-}
 
 /**
  * type -> the classifier that judges a present value. `boolean` is absent on purpose: its grammar is presence,
@@ -27,73 +14,51 @@ function flat(r, key = 'value') {
 const CLASSIFIERS = {
   // non-blank, not just non-empty: `--root "   "` used to fall through to a `no-root` ENOENT, so planning.mjs trims too
   string: (raw) => ({ ok: raw.trim() !== '', value: raw }),
-  int: (raw) => flat(requireInt(raw)),
-  'plan-key': (raw) => flat(requirePlanKey(raw), 'key'),
 };
 
 /**
- * Applies one disposition. `raw` is the caller's own spelling, kept by `warn` and dropped by the other two.
- * The three words (refuse, warn, fallback) are the ones every shipped position already used; making every typed flag
- * refuse would reverse two of them.
- * `fallback` reads as absent without consulting the token: the old permissive reader took the next flag as a value
- * (`decide --branch --dir <p>` answered `--dir` as the branch name). helper-census.test.mjs pins this arm's body here.
- * @param {string} disposition @param {string} flag @param {string|undefined} raw
- * @returns {{ok: boolean, value: any, detail: string}}
- */
-function dispose(disposition, flag, raw) {
-  if (disposition === 'refuse') return { ok: false, value: undefined, detail: flag };
-  // the value survives so the caller can name it in the warning and still resolve; no shipped row declares it today
-  if (disposition === 'warn') return { ok: true, value: raw, detail: flag };
-  return { ok: true, value: undefined, detail: '' };
-}
-
-/**
- * Classifies one occurrence of `flag` against its declaration. `tail` is `argv` sliced so that occurrence sits at
- * index 0, which lets `flagValue`, an indexOf reader that answers about the first spelling it finds, be consulted
- * per occurrence instead of re-spelled here. Absence isn't this function's: `tail` starts at an occurrence, so
- * `flagValue` never answers undefined there.
+ * Classifies one occurrence of `flag` against its declaration: a missing, an empty, a flag-shaped and a blank value
+ * are all refused. `tail` is `argv` sliced so that occurrence sits at index 0, which lets `flagValue`, an indexOf
+ * reader that answers about the first spelling it finds, be consulted per occurrence instead of re-spelled here.
+ * Absence isn't this function's: `tail` starts at an occurrence, so `flagValue` never answers undefined there.
  * @param {string[]} tail @param {string} flag
- * @param {{required: boolean, type: string, value: string, bare: string}} spec
+ * @param {{required: boolean, type: string}} spec
  * @returns {{ok: boolean, value: any, detail: string}}
  */
 function evaluateOccurrence(tail, flag, spec) {
+  const refused = { ok: false, value: undefined, detail: flag };
   let raw;
   try {
     raw = flagValue(tail, flag);
   } catch {
-    return dispose(spec.bare, flag, undefined);
+    return refused;
   }
   const parsed = CLASSIFIERS[spec.type](raw);
-  if (!parsed.ok) return dispose(spec.value, flag, raw);
-  return { ok: true, value: parsed.value, detail: '' };
+  return parsed.ok ? { ok: true, value: parsed.value, detail: '' } : refused;
 }
 
 /**
  * Classifies `flag`'s value in `argv` against its declaration. Absent and present-with-nothing-usable differ:
  * `flagValue` answers undefined only for an absent flag and throws for the missing, empty and flag-shaped spellings.
  * Here that throw becomes a classification, so this never throws; `requireFlag` is the throwing half.
- * Check each occurrence of a repeated flag. Refusals take precedence over warnings.
+ * Check each occurrence of a repeated flag.
  * @param {string[]} argv the argument list, subcommand words included
  * @param {string} flag the flag as it is spelled on the command line (`--dir`)
- * @param {{required: boolean, type: string, value: string, bare: string}} spec
- * @returns {{ok: boolean, value: any, detail: string}} `ok:false` refuses; `detail` on `ok:true` is a warning
+ * @param {{required: boolean, type: string}} spec
+ * @returns {{ok: boolean, value: any, detail: string}} `ok:false` refuses, and `detail` names the flag
  */
 export function evaluateFlag(argv, flag, spec) {
-  // a boolean flag's grammar is presence: neither disposition can fire, and an absent one is false, not undefined
+  // a boolean flag's grammar is presence: nothing to refuse, and an absent one is false, not undefined
   if (spec.type === 'boolean') return { ok: true, value: argv.includes(flag), detail: '' };
 
   /** @type {{ok: boolean, value: any, detail: string}|undefined} */
   let first;
-  /** @type {{ok: boolean, value: any, detail: string}|undefined} */
-  let warned;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] !== flag) continue;
     const r = evaluateOccurrence(argv.slice(i), flag, spec);
     if (!r.ok) return r;
-    if (r.detail && warned === undefined) warned = r;
     if (first === undefined) first = r;
   }
-  if (warned !== undefined) return warned;
   if (first !== undefined) return first;
   return spec.required
     ? { ok: false, value: undefined, detail: flag }
@@ -104,12 +69,11 @@ export function evaluateFlag(argv, flag, spec) {
  * The same classification raised, not returned, for the seven bins whose dispatch ends in an `e.seam` catch arm.
  * They already read `--dir` through `flagValue`, so a declared row adds no control flow and no reason code.
  * planning.mjs, route.mjs and config.mjs hold no such arm: a throw there would surface as reason "internal", so
- * they use `evaluateFlag`. A `fallback` row never reaches the throw; a `warn` row would drop its diagnostic here.
+ * they use `evaluateFlag`.
  * @param {string[]} argv
  * @param {string} flag
- * @param {{required: boolean, type: string, value: string, bare: string}} spec
- * @returns {any} the accepted value, or `undefined` for an absent or
- *   fallback-dispositioned flag. Never returns on the refusing path.
+ * @param {{required: boolean, type: string}} spec
+ * @returns {any} the accepted value, or `undefined` for an absent flag. Never returns on the refusing path.
  */
 export function requireFlag(argv, flag, spec) {
   const r = evaluateFlag(argv, flag, spec);
@@ -129,18 +93,15 @@ export function rowReader(argv, table) {
 }
 
 /**
- * Resolves a script's leading positional words to the subcommand key its table is filed under.
+ * Resolves a script's leading positional word to the subcommand key its table is filed under.
  * The bare form (no words, or a first flag) is `''`, or `weight.mjs --root <path>` reports `unknown-subcommand`.
- * A declared pair like `trace append` forms one key. A query after `recall` is an argument.
- * An undeclared key comes back as the first word, and the caller decides whether that's a refusal or a report.
+ * An undeclared key comes back as the word, and the caller decides whether that's a refusal or a report.
  * @param {string[]} words the positional words, subcommand first
- * @param {Record<string, unknown>} table the script's `CONTRACTS` row
  * @returns {string} the table key, `''` for the bare form
  */
-export function subcommandKey(words, table) {
-  const [w1, w2] = words || [];
-  if (!w1 || w1.startsWith('-')) return '';
-  return w2 && table && Object.prototype.hasOwnProperty.call(table, `${w1} ${w2}`) ? `${w1} ${w2}` : w1;
+export function subcommandKey(words) {
+  const [word] = words || [];
+  return !word || word.startsWith('-') ? '' : word;
 }
 
 /**
@@ -148,18 +109,16 @@ export function subcommandKey(words, table) {
  * A value door, not a presence door: it judges only the flags present and leaves a missing required one to the
  * bin that owns the wording, as review-provider.mjs does. So `required` is a fact the table states for bins that
  * read it, not a rule enforced here.
- * The `'*'` row goes first because planning.mjs refused a valueless `--dir` before it looked at its subcommand.
+ * The `'*'` row goes first, so a bad flag every subcommand takes is refused before the subcommand's own.
  * @param {string[]} argv the whole argument list, subcommand words included
  * @param {Record<string, Record<string, any>>} table one script's table
  * @param {string} key the subcommand key `subcommandKey` resolved
- * @returns {{ok: boolean, detail: string, values: Record<string, any>,
- *   warned: string[]}} `ok:false` refuses naming the flag; `values` are accepted flags, `warned` the raw `warn` ones
+ * @returns {{ok: boolean, detail: string, values: Record<string, any>}} `ok:false` refuses naming the flag;
+ *   `values` are the accepted flags
  */
 export function evaluateRow(argv, table, key) {
   /** @type {Record<string, any>} */
   const values = {};
-  /** @type {string[]} */
-  const warned = [];
   const seen = new Set();
   for (const row of [table['*'], table[key]]) {
     for (const flag of flagNames(row)) {
@@ -167,263 +126,57 @@ export function evaluateRow(argv, table, key) {
       seen.add(flag);
       if (!argv.includes(flag)) continue;
       const r = evaluateFlag(argv, flag, row[flag]);
-      if (!r.ok) return { ok: false, detail: r.detail, values, warned };
-      if (r.detail) warned.push(r.detail);
+      if (!r.ok) return { ok: false, detail: r.detail, values };
       if (r.value !== undefined) values[flag] = r.value;
     }
   }
-  return { ok: true, detail: '', values, warned };
-}
-
-/**
- * Answers the one presence question a `CONTRACTS` row can't state: does a flag's value oblige one of a set of others.
- * `evaluateRow` stays a value door; a conditional rule's diagnostic is exactly the flags it names.
- * Every occurrence of the conditioning flag is judged, since `parseArgs` keeps the last: `--event rearm --event
- * gate_pass` would walk a settle event past a door that decided on `rearm`.
- * Values compare untrimmed, and any one required flag satisfies the rule, not all.
- * @param {string[]} argv the whole argument list, subcommand words included
- * @param {Record<string, {when: string, is: string[], requires: string[]}>|undefined} table
- *   one script's presence rules
- * @param {string} key the subcommand key `subcommandKey` resolved
- * @returns {{ok: boolean, flag: string, value: string, requires: string[]}}
- *   `ok:false` names the flag, its value and the flags owed
- */
-export function evaluatePresence(argv, table, key) {
-  const pass = { ok: true, flag: '', value: '', requires: [] };
-  const rule = (table || {})[key];
-  if (!rule) return pass;
-  /** @type {string|undefined} */
-  let value;
-  for (let i = 0; i < argv.length && value === undefined; i++) {
-    if (argv[i] === rule.when && rule.is.includes(argv[i + 1])) value = argv[i + 1];
-  }
-  if (value === undefined) return pass;
-  if (rule.requires.some((flag) => argv.includes(flag))) return pass;
-  return { ok: false, flag: rule.when, value, requires: [...rule.requires] };
+  return { ok: true, detail: '', values };
 }
 
 // --- the contract table: script -> subcommand -> flag -> grammar ------------
 // Global flags allowed everywhere on a script sit under '*'.
-// Every entry declares `required`, `type`, `value` and `bare`, none defaulted, so a missing field reddens in the test.
-// The dispositions reproduce what ships and don't tidy it. A `boolean` row's are inert but declared `fallback` anyway.
+// Every entry declares `required` and `type`, neither defaulted, so a missing field reddens in the test.
 // Every top-level script under cadence-core/bin needs a row, or the prose lint skips it.
 export const CONTRACTS = {
   'planning.mjs': {
-    '*': {
-      // an empty --dir used to read as ./.planning, a tree nobody named, so --dir and --root refuse it everywhere
-      '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // the sprint and story whose record's files list is the lease, a file in the agile folder each; the seam needs both
-    'lease-check': {
-      '--sprint': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--add': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
+    '*': {},
     'detect-commands': {
-      '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      // an empty --root would read as the cwd, a tree nobody named, so it is refused
+      '--root': { required: false, type: 'string' },
     },
     // --answered carries the set a layer already holds, so /cad-config --surfaces reaches the same option rule
     'detect-surfaces': {
-      '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--answered': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    recall: {
-      '--top': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-    },
-    // The record a /cad-task run leaves under .planning/tasks/<slug>/, so recall and /cad-why can both reach it.
-    // --slug is joined onto a directory path, so it's one path segment or nothing written. No declared type states
-    // Both ends are required for a finished record, while --start only reserves a name.
-    'task-record': {
-      '--slug': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--start': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--head': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--text': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--text-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // Both refs are required because the record must identify the commits the caller checked.
-    'risk-check run': {
-      // --phase is `required: false` because exactly one of --phase 0, a task's, and --sprint <file> names the work; the seam refuses neither
-      '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // the sprint and story, a file in the agile folder each, standing where --phase and --plan do. The seam
-      // refuses either with --phase or --plan, a story without its sprint, and a file the agile judge turns away
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--plan': { required: false, type: 'plan-key', value: 'refuse', bare: 'refuse' },
-      '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--head': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--surfaces': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // the ignored nested clone the range was made in, as `story range --repo` names it: the seam reads both refs and the diff there and refuses any other directory
-      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // A named range needs its own record, so an earlier narrower range cannot satisfy a later one.
-    'risk-check status': {
-      // --phase is `required: false` for the reason it is on `risk-check run`: a sprint stands in its place
-      '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // the sprint and story, as on `risk-check run`; the story takes --plan's place in the named range
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--plan': { required: false, type: 'plan-key', value: 'refuse', bare: 'refuse' },
-      // optional here, required on run: the named range is all-or-none and the seam owns that rule
-      '--base': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--head': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // the ignored nested clone the named range is read in, as on the run row; it goes with the named range, never the sprint-wide answer
-      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // The adjudication record a blocking or adjudicated fire leaves beside its REVIEW-<trigger>-<discriminator>.md.
-    adjudication: {
-      // --phase is `required: false` because exactly one of --phase 0, a task's, and --sprint <file> names the fire; the seam refuses neither
-      '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // the sprint and story, a file each, standing where --phase and --task do: the record lands in the
-      // story's own records folder. The seam refuses either with --phase or --task, a sprint with no story, and a file the judge turns away
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--discriminator': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --base and --head are both required, as on risk-check run; the seam stores full ids, not the caller's spelling
-      '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--head': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --payload is a file, never inline JSON: it's verbatim reviewer text, and one unescaped quote in a heredoc
-      // makes it unparseable after the adjudication is done
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --round is the blocking re-arm's round (capped at one). A re-arm reuses the discriminator, so without it
-      // round two's record would replace round one's rulings. Optional, default 1, so an ordinary fire keeps the
-      // REVIEW file's name.
-      '--round': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // --task names the task slug when a task fires, so the record lands in the task's own folder. A
-      // sprint's or a story's fire passes nothing.
-      '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // the ignored nested clone the range was made in: both refs, the citations and fix_file are read there, and the record still lands in the project
-      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // The adjudicated gate's REVIEW-<trigger>-<discriminator>.md: Markdown, six headings per survivor. --base and
-    // --head ride the file's header; fireIdentity requires both, as it does for the record.
-    'review-file': {
-      // --phase is `required: false` for the reason it is on `adjudication`: a sprint and a story stand in its place
-      '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--discriminator': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--head': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      // a file, never inline: reviewer text carries arbitrary quoting
-      '--payload': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--round': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--task': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // a range made in an ignored nested clone, named as on `adjudication`
-      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // the correction face: marks survivor <n> re-ruled, the payload then being {ruling, found} and not the survivors
-      '--mark': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-    },
-    // A finished review-panel run to the record's payload and the review file's input. --run-file is the host's
-    // `<session>/workflows/<run id>.json`, read whole because the completion notice cuts a long result short. --out-dir is
-    // this run's scratch directory and must exist; the payload, the survivors and the kept answers land in it.
-    // --answers-file is the main session's answers (voice, index, then a ruling and/or fix_commit, fix_file or overridden); each
-    // call keeps what earlier ones were given in the out-dir, so a later answer replaces only its own finding's.
-    'workflow-run': {
-      // --phase is `required: false` because exactly one of --phase 0, a task's, and --sprint <file> names the run; the seam refuses neither
-      '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // the sprint, a file in the agile folder standing where --phase does; --plans then takes story keys
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--run-file': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--out-dir': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--answers-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --plans is an execute wave's plan numbers, comma-separated (1,2,3). With it the run is a wave however its file reads.
-      // Without it a wave is told by its file.
-      '--plans': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'rearm-count': {
-      '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--trigger': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--base': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--sha': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    'trace append': {
-      '--repo': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --phase is `required: false` because exactly one of --phase 0, a task's, and --sprint <file> names the work; the seam refuses neither
-      '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // the sprint and story, a file in the agile folder each, standing where --phase and --plan do. The seam
-      // refuses either with --phase or --plan, a story without its sprint, and a file the agile judge turns away
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--story': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--family': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--event': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --plan, --sha, --base and --detail fall back on both axes, the drop the body already performs. --trigger refuses
-      // a bare flag: a receipt with a blank trigger joins no fire.
-      '--plan': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
-      '--base': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
-      '--sha': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
-      '--detail': { required: false, type: 'string', value: 'fallback', bare: 'fallback' },
-      // --detail-file is --detail's path transport: inline, $(...) runs inside a double-quoted shell word
-      '--detail-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --raised is the adjudicated arm's raised-finding count, so a 0-of-0 fire and a 0-of-9 one stop reading alike
-      '--raised': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // --survivors, --downgraded and --refuted are a fire's settled figures. --detail isn't a machine-join surface
-      // (one trigger was spelled four ways), so this is the only structured route. The seam derives them from the
-      // record's rulings, which is how it can recount and refuse a disagreeing receipt.
-      '--survivors': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--downgraded': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--refuted': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // --round names which round of a capped re-arm a receipt settles, so the recount reads that round's record
-      '--round': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      // --trigger names the trigger an event belongs to so a receipt joins its fire; risk-check status needs one
-      '--trigger': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --anchor names the window a receipt settles, as the sha its own phase_start carried. lib/trace.mjs derives a
-      // run's id off the newest anchor of its sprint or task, so a settlement after a re-anchor got the new window and could never
-      // settle the old fire (GH-227). The value is the sha, never a whole correlation id. Refuses on both axes: a
-      // blank anchor reads as "no anchor" while the caller believes the receipt was bound. risk-check status's range
-      // check is what objects.
-      '--anchor': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      // --authorization-id is the id of the human answer a receipt descends from, minted when the engineer answers. One
-      // answer applied to two ranges is two receipts, and nothing said they came from one decision (GH-220). Refuses on
-      // both axes: a blank id reads as "no id" while the caller believes it was labelled.
-      '--authorization-id': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-    // --events asks for the raw event array; the default is the outcome events, in fewer bytes
-    'trace render': {
-      '--sprint': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--phase': { required: false, type: 'int', value: 'refuse', bare: 'refuse' },
-      '--events': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
-    },
-    // --file is Cadence's own queue, the only file a capture writes; no --section, or bullets land under no known heading
-    capture: {
-      '--kind': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--text': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--text-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--file': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--root': { required: false, type: 'string' },
+      '--answered': { required: false, type: 'string' },
     },
   },
   'config.mjs': {
     '*': {},
     validate: {
-      '--file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--global': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--file': { required: false, type: 'string' },
+      '--global': { required: false, type: 'boolean' },
     },
     // check takes --global to inspect the write-time refusal; no --file row, since the question is the global layer
     check: {
-      '--global': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--global': { required: false, type: 'boolean' },
     },
     set: {
-      '--file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--global': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--file': { required: false, type: 'string' },
+      '--global': { required: false, type: 'boolean' },
     },
     // unset picks its layer as set does and needs a row because optFile reads it; its keys are positional words
     unset: {
-      '--file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--global': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--file': { required: false, type: 'string' },
+      '--global': { required: false, type: 'boolean' },
     },
     // --global is on every face that takes a file; it was live on get but undeclared, and no prose spelled it
     get: {
-      '--file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--global': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--file': { required: false, type: 'string' },
+      '--global': { required: false, type: 'boolean' },
     },
     // --walk narrows the read to the keys that hold a `question`; bare `keys` still returns the whole map
     keys: {
-      '--walk': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--walk': { required: false, type: 'boolean' },
     },
     // read-only: takes the key=value tokens `set` takes and no flag, since each key's own target decides the file
     preview: {},
@@ -431,57 +184,57 @@ export const CONTRACTS = {
     catalog: {},
     // the menu's read of where each setting's value comes from; the repo is the cwd, a group name or a dotted key narrows it
     layers: {
-      '--group': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--advanced': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
-      '--key': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--group': { required: false, type: 'string' },
+      '--advanced': { required: false, type: 'boolean' },
+      '--key': { required: false, type: 'string' },
     },
   },
   // the version in the project's files and the date on its changelog, for /cad-release
   'release-files.mjs': {
     '*': {},
     '': {
-      '--version': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--version': { required: true, type: 'string' },
     },
   },
   'route.mjs': {
     '*': {},
     resolve: {
-      '--role': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--role': { required: true, type: 'string' },
+      '--file': { required: false, type: 'string' },
     },
   },
   'worktree-base.mjs': {
     '*': {
-      '--dir': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--dir': { required: false, type: 'string' },
     },
     resolve: {},
   },
   'review-provider.mjs': {
     '*': {
-      '--key-file': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--key-file': { required: false, type: 'string' },
     },
     review: {
-      '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--model': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--effort': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--payload': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--provider': { required: true, type: 'string' },
+      '--model': { required: true, type: 'string' },
+      '--effort': { required: false, type: 'string' },
+      '--payload': { required: false, type: 'string' },
     },
     'key-check': {
-      '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--provider': { required: true, type: 'string' },
     },
     'detect-models': {
-      '--provider': { required: true, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--provider': { required: true, type: 'string' },
     },
   },
   'weight.mjs': {
     '*': {
-      '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--root': { required: false, type: 'string' },
     },
     // '' is the bare form, `weight.mjs --root <path>`: without it the prose lint reads the first flag as the subcommand
     '': {},
     resident: {
-      '--command': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-      '--role': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--command': { required: false, type: 'string' },
+      '--role': { required: false, type: 'string' },
     },
     // no flags of its own, `--root` is the '*' row's; the row is here so the prose lint knows the word
     paths: {},
@@ -489,7 +242,7 @@ export const CONTRACTS = {
   // self-verify.mjs has no subcommand, so it carries a bare row like the hooks below; the prose lint checks its flags
   'self-verify.mjs': {
     '*': {
-      '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--root': { required: false, type: 'string' },
     },
     '': {},
   },
@@ -508,38 +261,22 @@ export const CONTRACTS = {
   'skim.mjs': {
     '*': {},
     '': {
-      '--stats': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
-      '--no-numbers': { required: false, type: 'boolean', value: 'fallback', bare: 'fallback' },
+      '--stats': { required: false, type: 'boolean' },
+      '--no-numbers': { required: false, type: 'boolean' },
     },
   },
   // skill-preload-proof.mjs takes no subcommand; --out is the only way it writes a result, the stored file included
   'skill-preload-proof.mjs': {
     '*': {},
     '': {
-      '--out': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
+      '--out': { required: false, type: 'string' },
     },
   },
   // agent-files.mjs takes no subcommand; --root points it at another tree, which the tests need
   'agent-files.mjs': {
     '*': {},
     '': {
-      '--root': { required: false, type: 'string', value: 'refuse', bare: 'refuse' },
-    },
-  },
-};
-
-// --- the conditional presence rules: script -> subcommand -> one rule --------
-// The second declared structure, read by `evaluatePresence` alone, and never a fifth field in a row, since the prose
-// lint reads a row's keys as flag names.
-// The one rule: a review fire is settled by an adjudication, gate_pass or override receipt, and trace.mjs recounts the
-// figures against the committed record. A gate_pass carrying none once cleared a blocking range asserting nothing.
-// It lives at the argument door because trace.mjs has no runtime refusal keyed to an event name.
-export const PRESENCE_RULES = {
-  'planning.mjs': {
-    'trace append': {
-      when: '--event',
-      is: ['adjudication', 'gate_pass', 'override'],
-      requires: ['--survivors', '--downgraded', '--refuted'],
+      '--root': { required: false, type: 'string' },
     },
   },
 };
@@ -548,7 +285,7 @@ export const PRESENCE_RULES = {
  * The flag names a row declares, for the prose lint that reads this table from the other side. It asks twice per
  * invocation it finds in prose, once for the subcommand's row and once for `'*'`, and unions them. Asking for names is
  * what lets one table serve the lint and the CLI refusals: a row is a value-grammar object, and a check that spread one
- * would read its four grammar fields as flag names.
+ * would read its grammar fields as flag names.
  * @param {Record<string, any>|undefined} row
  * @returns {string[]}
  */

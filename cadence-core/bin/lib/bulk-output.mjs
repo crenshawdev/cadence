@@ -28,22 +28,6 @@ export const CODES = Object.freeze({
  */
 export const BULK_SHAPES = Object.freeze([
   Object.freeze({
-    shape: 'trace render',
-    token: /\btrace\s+render\b/g,
-    seam: 'planning.mjs',
-    bounded: Object.freeze([]),
-    forms: Object.freeze([]),
-    why: 'measured 68,044 B unscoped and 14,857 B scoped on this repository, 2026-08-17 - the largest response any Cadence prose prescribes',
-  }),
-  Object.freeze({
-    shape: 'recall',
-    token: /\brecall\b/g,
-    seam: 'planning.mjs',
-    bounded: Object.freeze([]),
-    forms: Object.freeze([]),
-    why: 'measured 8,617 B on this repository, 2026-08-17 - UNDER the threshold, and watched anyway because it is the second-largest seam response in the tree and its size is a property of the corpus rather than of the call',
-  }),
-  Object.freeze({
     shape: 'config catalog',
     token: /\bcatalog\b/g,
     seam: 'config.mjs',
