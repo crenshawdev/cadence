@@ -22,20 +22,17 @@ You decide what you're building and the constraints it needs to respect. Cadence
 | What can be built now? | The stories that build on nothing unfinished and share no file with each other. Two or more can be built side by side, each in its own worktree. That needs Claude Code's `worktree.baseRef` set to `head`, which `/cadence:cad-config` offers to do. When a condition isn't met, Cadence says which and builds them one at a time. |
 | When is a story done? | When another agent has checked every acceptance line against the commits that were built, and all of them passed. The script that records that result is the only way a story gets marked done. |
 | What if it fails? | It gets one repair and a second check. If that fails too, the story is held for you and the others carry on. |
-| What has to be reviewed? | A script scans each story's commits for the risky areas Cadence watches, such as logins, secrets or deletes. A match gets a blocking review, and no setting turns that off. |
+| What has to be reviewed? | Every plan and everything built. Nothing turns that off. |
 
 Some of this still rests on a model's judgment. An agent writes the code, and another one rules on each acceptance line. Scripts control what happens with the answer, and they can't prove the answer is right. [Controls and limits](https://crenshawdev.github.io/cadence/how-it-works/controls.html) says which rules are code and which are instructions.
 
-Cadence also does two things a single session can't do well by itself:
+Cadence also does something a single session can't do well by itself:
 
-- **Code can be explained.** `/cadence:cad-why <path>:<line>` shows the commits behind a line, with the story, task, decision and review each one belongs to.
 - **Another model can check the work.** Claude reviews in a fresh context by default. OpenAI, Gemini, DeepSeek and DeepInfra models can review too, on your own key, once you set one up with `/cadence:cad-config --review`.
-
-Out of the box, each plan is reviewed and the findings are reported without stopping the build, unless the story touches a risky area. The review of every story's commits is off until you set `review.triggers.diff.gate`.
 
 ## Install
 
-You'll need Claude Code with plugin support, Node.js, Git, and a signed-in forge CLI: `gh`, `glab` or `tea`. Testing-policy enforcement currently requires GitHub Actions. Cadence's own scripts have no runtime package dependencies.
+You'll need Claude Code with plugin support, Node.js and Git. To publish a release of a project on GitHub you also need `gh`, installed and signed in. Testing-policy enforcement currently requires GitHub Actions. Cadence's own scripts have no runtime package dependencies.
 
 ```text
 /plugin marketplace add https://github.com/crenshawdev/foundation.git
@@ -65,21 +62,10 @@ The first run asks the setup questions, then adds an epic from your answers. `/c
 | Plan and build it | `/cadence:cad-next` | Whether the design is how you'd do it, and the choices the plan leaves open, before anything is built. For a rare case that puts no work and no security at risk, the planner's pick counts. |
 | Review, check and merge it | `/cadence:cad-next` | What's still wrong after one round of fixes. |
 | Cut a release | `/cadence:cad-release` | When, which version, and after a patch release whether to bring it into the working branch. |
-| Publish other work | `/cadence:cad-land` | How. |
 
-Each item is built on a branch of its own and merged into its epic's branch when it's finished, or into the patch branch for a bug that goes in a patch release. A spike is a question on the backlog and builds nothing: Claude finds out, the answer is saved with the item and the item is closed. `/cadence:cad-release` releases the branch you're on and publishes it by itself: the finished items go into main under a version, with a tag, and on to the remote. Where main only takes a request it opens and merges one, which works on GitHub only for now. `/cadence:cad-land` publishes everything else.
+Each item is built on a branch of its own and merged into its epic's branch when it's finished, or into the patch branch for a bug that goes in a patch release. A spike is a question on the backlog and builds nothing: Claude finds out, the answer is saved with the item and the item is closed. `/cadence:cad-release` releases the branch you're on and publishes it by itself: the finished items go into main under a version, with a tag, and on to the remote. Where main only takes a request it opens and merges one, which works on GitHub only for now. Any other push is your own.
 
 Cadence 7 starts fresh. It doesn't bring over a project that was planned in phases or made by Cadence 4.5.0 to 4.7.0.
-
-### Outside the agile path
-
-| Command | What it's for |
-|---|---|
-| `/cadence:cad-task` | An urgent fix. It branches off main, merges into main and is pulled into the open release. It pushes nothing. Work that isn't urgent goes to `/cadence:cad-backlog add`. |
-| `/cadence:cad-debug` | Finding a bug's cause before changing anything. What it learns survives a `/clear`. |
-| `/cadence:cad-decision-review` | Trying to prove one decision wrong before you build on it. |
-| `/cadence:cad-minimalism-review` | Listing code that works and doesn't need to exist. |
-| `/cadence:cad-docs-verify` | Checking what the docs claim against the code. |
 
 ### Testing policy
 
@@ -103,14 +89,14 @@ Cadence is one of the Claude Code plugins in Foundation, the marketplace you ins
 | Start here | What you'll find |
 |---|---|
 | [Getting started](https://crenshawdev.github.io/cadence/getting-started/install.html) · [The agile path](https://crenshawdev.github.io/cadence/agile/start.html) | Installation and your first sprint. |
-| [Commands](https://crenshawdev.github.io/cadence/reference/commands.html) | The full command reference; also available through `/cadence:cad-help`. |
+| [Commands](https://crenshawdev.github.io/cadence/reference/commands.html) | The full command reference. |
 | [Configuration](https://crenshawdev.github.io/cadence/configuration/index.html) | Options, defaults, types and configuration scopes. Use `/cadence:cad-config` to change them. |
 | [Testing policy](https://crenshawdev.github.io/cadence/testing/policy.html) | Test scope, stopping rules, coverage and required CI jobs. |
 | [Permissions and data](https://crenshawdev.github.io/cadence/reference/permissions.html) | Provider calls, credentials, local records, shell permissions and publishing. |
 | [How it works](https://crenshawdev.github.io/cadence/how-it-works/roles.html) · [Controls and limits](https://crenshawdev.github.io/cadence/how-it-works/controls.html) | What the roles do and how the controls work. |
 | [Cost](https://crenshawdev.github.io/cadence/how-it-works/cost.html) | How to see where the spend went on your own runs. |
 
-Cadence adds no telemetry. Its records stay in your repository and go wherever you push them. When a review runs as a workflow, Cadence also reads that run's file and journal from Claude Code's session folder to collect the findings, and changes neither. It runs inside Claude Code, so your session is still subject to the host's data handling. An outside reviewer is sent project material only when your own configuration turns it on. [Permissions and data](https://crenshawdev.github.io/cadence/reference/permissions.html) lists exactly what it's sent.
+Cadence adds no telemetry. Its records stay in your repository and go wherever you push them. It runs inside Claude Code, so your session is still subject to the host's data handling. An outside reviewer is sent project material only when your own configuration turns it on. [Permissions and data](https://crenshawdev.github.io/cadence/reference/permissions.html) lists exactly what it's sent.
 
 ## Help
 

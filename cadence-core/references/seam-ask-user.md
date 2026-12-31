@@ -14,12 +14,11 @@ How a command asks the user something and waits for the answer.
   included, loading it by name when the host lists it as deferred. When its result says
   to use `AskUserQuestion`, do that and send no second notification.
 - Structured choice: the `AskUserQuestion` tool, when the session doesn't have the
-  panel or its result says so, and always for the two under "No recommendation". It
-  takes at most four options per question and at most four questions per call, with
-  `multiSelect: true` when more than one option may be picked. A longer list is split
-  across questions, and an option that is always there, such as NONE, counts toward the
-  four. Put independent questions in one call. A question whose wording depends on an
-  earlier answer waits for it.
+  panel or its result says so. It takes at most four options per question and at most
+  four questions per call, with `multiSelect: true` when more than one option may be
+  picked. A longer list is split across questions, and an option that is always there,
+  such as NONE, counts toward the four. Put independent questions in one call. A
+  question whose wording depends on an earlier answer waits for it.
 - Open-ended question: outside the panel, end the turn with the question in plain prose.
 - Neither tool: print every question that can be asked at that point, with the options,
   the recommendation, the reasons and the downside, and stop. The next message holds the
@@ -35,11 +34,5 @@ in force.
 for display and never a pre-selection: the user still chooses and the seam still
 blocks. Take the recommendation from what the step already knows, and add no work to
 find one. Every question with one pick has a recommendation, its reasons and its
-downside, except the two below. A question that takes several picks may leave them out,
-and a typed one has none.
-
-**No recommendation.** Two questions are shown plainly, with no option recommended
-or moved to the front, because the choice is the user's alone:
-- how /cad-land publishes (push, a request, a tag, or leave it local);
-- what to do when work would land on a protected branch
-  (`references/git-guard.md`, rail 1).
+downside. A question that takes several picks may leave them out, and a typed one has
+none.

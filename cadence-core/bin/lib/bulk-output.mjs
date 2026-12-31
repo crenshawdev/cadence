@@ -70,12 +70,6 @@ function site(surface, shape, call, bytes, measured, transport, reason) {
   return Object.freeze({ surface, shape, call, bytes, measured, transport, ...(reason === undefined ? {} : { reason }) });
 }
 
-// every recall and git diff figure was taken on 2026-08-17, so their builders fix the date
-/** @param {string} surface @param {string} call @param {string} reason */
-const recallSite = (surface, call, reason) => site(surface, 'recall', call, 8617, '2026-08-17', 'none', reason);
-/** @param {string} surface @param {string} call @param {'redirect'|'file'|'none'} transport @param {string} [reason] */
-const gitDiffSite = (surface, call, transport, reason) => site(surface, 'git diff', call, 'unbounded', '2026-08-17', transport, reason);
-
 /**
  * The register: one row per examined site. surface is a root-relative POSIX path, shape the watched shape's id, call
  * the call as written with any redirect stripped, bytes the measured response size or 'unbounded' where the range
@@ -88,15 +82,7 @@ const gitDiffSite = (surface, call, transport, reason) => site(surface, 'git dif
  *   transport: 'redirect'|'file'|'none', reason?: string}>}
  */
 export const BULK_OUTPUT = Object.freeze([
-  recallSite('cadence-core/workflows/debug.md', "recall '<words from the symptom>'",
-    'under the 10,000-byte threshold, and the step uses the hits themselves'),
-  recallSite('cadence-core/references/recall.md', 'recall "<terms>"',
-    'the reference shows what one call answers, and it is under the threshold'),
-
   site('cadence-core/workflows/config-menu.md', 'config catalog', 'catalog', 60763, '2026-11-08', 'redirect'),
-
-  gitDiffSite('cadence-core/references/review-triggers.md', 'git diff <base>..<head>', 'none',
-    'the command a reviewer runs in its own context, so the diff never reaches this transcript'),
 ]);
 
 /** Whitespace, then `>` or `>>`, then something: a redirect, not a placeholder. */

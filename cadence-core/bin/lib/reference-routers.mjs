@@ -38,25 +38,8 @@ function routes(router, pairs) {
  * @type {ReadonlyArray<{router: string, branch: string, cold: string}>}
  */
 export const ROUTERS = Object.freeze([
-  ...routes('cadence-core/references/review-triggers.md', [
-    ['4. Run the reviewers (adjudicated or risk_surface, with the Workflow tool)', 'cadence-core/references/review-workflow.md'],
-    ['4. Run the reviewers (anything else)', 'cadence-core/references/review-inline.md'],
-    ['6. Write the review file', 'cadence-core/references/review-record.md'],
-    ['6. Go through the gate', 'cadence-core/references/triage-gate.md'],
-  ]),
-  ...routes('cadence-core/references/review-workflow.md', [
-    ['the workflow could not run', 'cadence-core/references/review-inline.md'],
-  ]),
-  ...routes('cadence-core/references/triage-gate.md', [
-    ['Recording it', 'cadence-core/references/review-record.md'],
-    ['Recording it (a finding is left unfixed)', 'cadence-core/references/triage-gate-unfixed.md'],
-  ]),
   ...routes('cadence-core/references/test-policy.md', [
     ['the CI job', 'cadence-core/references/test-policy-ci.md'],
-  ]),
-  // a workflow, not a reference: a config that still holds `stakes` goes to its migration
-  ...routes('cadence-core/references/seam-spawn-agent.md', [
-    ['a warning that `stakes` was ignored', 'cadence-core/workflows/config-roles.md'],
   ]),
 ]);
 

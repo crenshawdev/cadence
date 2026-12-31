@@ -98,7 +98,7 @@ Both go in a comment, on one line.
 ## Authoring style (for new workflows)
 
 - Structure: `<purpose>`, then `<process>` with named `<step>`s. Match the tone and
-  density of cadence-core/workflows/task.md: plain sentences, the reason with a rule
+  density of cadence-core/workflows/agile.md: plain sentences, the reason with a rule
   when it isn't obvious, each rule once, and exact commands where a mistake is costly.
 - Ask only when there's more than one possible answer, and read a saved answer
   instead of asking again (cadence-core/references/seam-ask-user.md).

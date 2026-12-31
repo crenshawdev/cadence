@@ -5,12 +5,6 @@ Rules a command points to when it needs one. Nothing loads this page by itself.
 ## Paths
 
 - Cadence's own files: `${CLAUDE_PLUGIN_ROOT}/cadence-core/`.
-- The project's records: `.planning/` at the repository's root, with the agile
-  records under `.planning/agile/`. What scripts and gates keep is in
-  `.planning/records/`, a story's records sit beside its file, and a task's sit in
-  the task's folder.
-- `.planning/records/state.json` says which path the project is on. Only scripts
-  write it.
 
 ## Config resolution
 
@@ -19,16 +13,6 @@ Read settings with one call that names every key you need:
 project's file over the user's file over the defaults, which reading one file by
 hand doesn't. A key the schema doesn't have fails the whole call, so fix the name
 and run it again.
-
-## Caller-derived text
-
-Text that came from an agent, a file, a commit or a forge goes to a script as a path:
-write it to a scratch file with the Write tool and pass `--<field>-file <path>`, or
-`-F <path>` for `git tag` and `git commit`. Inside double quotes the shell runs
-`$(...)` and backticks before the script ever starts, and a path can't do that.
-
-Text the command wrote itself goes inline: a fixed word, a template, or something the
-user typed at a shell.
 
 ## Bulk tool output
 
@@ -49,7 +33,7 @@ read back only the fields the step uses.
 - A read-back stops when it can't trust the file: `scratch-unreadable` when it can't
   be read or parsed, `scratch-shape` when the field isn't there, `scratch-stale` when
   the token differs. Never fill in a default, because an empty list reads as a real
-  answer. At a blocking gate this counts as neither a pass nor a fail, so ask.
+  answer.
 
 A call its own flags keep short (`--stat`, `--name-only`), or one that runs in another
 agent's context, stays inline.
@@ -63,6 +47,5 @@ need each other's answers go out together in one message.
 
 - Say what changed, the commit hashes and the files.
 - When everything the command produced is saved, and committed where the config says
-  so, say in one line that it is safe to `/clear` and what survives it, and mark it
-  with `clear-point.mjs`.
+  so, say in one line that it is safe to `/clear` and what survives it.
 - Suggest at most one next step, unless the work really forks.
