@@ -26,8 +26,33 @@ use crate::{
 const NEEDS_REQUEST: &str = "Changes must be made through a pull request.";
 
 const NOT_NOW: &str = "Not now";
-const CLAUDE_SETTLES: &str = "Have Claude settle it";
-const YOU_SETTLE: &str = "I'll settle it myself";
+
+/// What you can have done about a clash.
+#[derive(Clone, Copy)]
+enum ClashAnswer {
+    ClaudeSettles,
+    YouSettle,
+    NotNow,
+}
+
+impl ClashAnswer {
+    /// In the order the question lists them.
+    const ALL: [Self; 3] = [Self::ClaudeSettles, Self::YouSettle, Self::NotNow];
+
+    /// As the question lists it.
+    fn choice(self) -> &'static str {
+        match self {
+            Self::ClaudeSettles => "Have Claude settle it",
+            Self::YouSettle => "I'll settle it myself",
+            Self::NotNow => NOT_NOW,
+        }
+    }
+
+    /// None when it's none of the choices.
+    fn read(answer: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|one| one.choice() == answer)
+    }
+}
 
 pub const COMMAND: Command = Command {
     names: &[&["Version", "Bring in", "Clash"]],
@@ -1108,13 +1133,15 @@ impl<'a> Releasing<'a> {
         if !open.is_empty() {
             return Ok(left_to_ask(open, Vec::new(), lacking));
         }
-        let chosen = answered(&answers, "Clash");
+        // None until there's an answer that's one of the choices
+        let chosen = ClashAnswer::read(answered(&answers, "Clash"));
         let not_in = |branches: &[BranchName], why| Ending::NotBroughtIn {
             patch: name.clone(),
             branches: branches.to_vec(),
             why,
         };
-        if answered(&answers, "Bring in") == NOT_NOW || chosen == NOT_NOW {
+        let is_put_off = matches!(chosen, Some(ClashAnswer::NotNow));
+        if answered(&answers, "Bring in") == NOT_NOW || is_put_off {
             return Ok(not_in(lacking, NotIn::NotNow).round(Vec::new()));
         }
 
@@ -1130,10 +1157,9 @@ impl<'a> Releasing<'a> {
             return Ok(not_in(lacking, why).round(Vec::new()));
         }
 
-        let on_clash = if [CLAUDE_SETTLES, YOU_SETTLE].contains(&chosen) {
-            OnClash::LeaveOpen
-        } else {
-            OnClash::Undo
+        let on_clash = match chosen {
+            Some(ClashAnswer::ClaudeSettles | ClashAnswer::YouSettle) => OnClash::LeaveOpen,
+            Some(ClashAnswer::NotNow) | None => OnClash::Undo,
         };
         let back = WasOn::of(repository)?.to_string();
         let (mut brought, mut endings, mut clash) = (Vec::new(), Vec::new(), None);
@@ -1173,17 +1199,18 @@ impl<'a> Releasing<'a> {
                 },
             );
         }
-        match clash {
-            Some(clash) if chosen == CLAUDE_SETTLES => endings.push(Ending::ClaudeSettles(clash)),
-            Some(clash) if chosen == YOU_SETTLE => endings.push(Ending::YouSettle(clash)),
-            // it's undone by now, so closing the question leaves nothing open
-            Some(clash) => {
-                let question = clash_question(&clash);
-                let open = still_open(vec![question], &answers, &Doubts::new());
-                let saved = endings.iter().map(Ending::text).collect();
-                return Ok(left_to_ask(open, saved, &still));
+        if let Some(clash) = clash {
+            match chosen {
+                Some(ClashAnswer::ClaudeSettles) => endings.push(Ending::ClaudeSettles(clash)),
+                Some(ClashAnswer::YouSettle) => endings.push(Ending::YouSettle(clash)),
+                // it's undone by now, so closing the question leaves nothing open
+                Some(ClashAnswer::NotNow) | None => {
+                    let question = clash_question(&clash);
+                    let open = still_open(vec![question], &answers, &Doubts::new());
+                    let saved = endings.iter().map(Ending::text).collect();
+                    return Ok(left_to_ask(open, saved, &still));
+                }
             }
-            None => {}
         }
         Ok(Ending::all_in_one(&endings))
     }
@@ -1280,7 +1307,7 @@ fn clash_question(clash: &Clash) -> Question {
     } = clash;
     let files = files.join("\n");
     Question {
-        choices: choices(&[CLAUDE_SETTLES, YOU_SETTLE, NOT_NOW]),
+        choices: choices(&ClashAnswer::ALL.map(ClashAnswer::choice)),
         reasons: Some("Claude keeps what both sides changed and commits the merge.".into()),
         downside: Some("Nobody reviews that merge, so look it over yourself.".into()),
         ..Question::new(
