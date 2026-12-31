@@ -436,6 +436,73 @@ fn a_rare_question_of_a_design_is_still_asked() {
     assert_eq!(asked(&asking), ["Choice 1", "Design"], "{asking}");
 }
 
+/// What a call that's refused comes to for item 1.
+fn refused(test: &Test, request: Value) -> (String, String) {
+    let input = request.to_string();
+    let answer = test.send(&test.project(), &next::COMMAND, "panel", &input);
+    assert_eq!(answer["ok"], false, "{answer}");
+    let text = |name: &str| answer[name].as_str().unwrap().to_owned();
+    (text("detail"), text("hint"))
+}
+
+#[test]
+fn a_refusal_right_after_the_tasks_are_saved_keeps_the_lines_above_it() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    commit(&project, "export.txt", "rows\n");
+    let mut written = plan(&["Write the file"]);
+    written.add(1, rare("Two at once?")).unwrap();
+    test.here(|here| {
+        here.change_item("1", |item| {
+            let unsettled = item.unsettled.get_or_insert_default();
+            let planning = unsettled.planning.get_or_insert_default();
+            planning.take_plan(written);
+            planning.close_look();
+            Ok(())
+        })
+        .unwrap();
+    });
+    fs::write(project.join("export.txt"), "half\n").unwrap();
+
+    let (detail, hint) = refused(&test, json!({"typed": "1"}));
+    let said = "Saved 1 task for item 1.\n\
+        Rare case, so the planner's pick counts: Two at once? Yes\n\
+        There are uncommitted changes, so nothing was switched:";
+    assert!(detail.starts_with(said), "{detail}");
+    assert!(detail.contains("export.txt"), "{detail}");
+    assert!(hint.ends_with("nothing else was saved"), "{hint}");
+    assert_eq!(test.rows("backlog_id", "task"), [json!([1])]);
+}
+
+#[test]
+fn a_refusal_right_after_an_item_is_finished_keeps_the_lines_above_it() {
+    let mut test = Test::new();
+    // a folder can't be written to, so marking where Headroom goes on fails
+    test.clear_point = Some(test.base.clone());
+    let project = ready(&test, &["Write CSV"]);
+    knows_who(&project);
+    with_a_task(&test);
+    ready_to_merge(&test, &project, "1");
+    test.here(|here| {
+        here.change_item("1", |item| {
+            let unsettled = item.unsettled.get_or_insert_default();
+            unsettled.dropped.push("Task 1: Two at once.".into());
+            Ok(())
+        })
+        .unwrap();
+    });
+
+    let (detail, hint) = refused(&test, json!({"typed": "1", "isFirst": true}));
+    let finished = "Item 1 is finished and merged into v7.\n";
+    assert!(detail.starts_with(finished), "{detail}");
+    let dropped = "\nDropped, because it would hardly ever happen: Task 1: Two at once.\n";
+    assert!(detail.contains(dropped), "{detail}");
+    let why = fs::write(&test.base, "").unwrap_err().to_string();
+    assert!(detail.ends_with(&why), "{detail}");
+    assert!(hint.ends_with("nothing else was saved"), "{hint}");
+    assert_eq!(test.rows("state_id", "backlog"), [json!([2])]);
+}
+
 #[test]
 fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
     let choice = json!({"question": "A header row?", "why": "It's less code.", "ruling": null,

@@ -13,8 +13,8 @@ use crate::{
     project::Project,
     refine::{Refining, run_or_split},
     round::{
-        Answers, Asked, Command, Doubts, Here, Outcome, Question, Refusal, Round, answered,
-        choices, is_number, number, open_item, still_open,
+        Answers, Asked, Command, Doubts, Here, NOTHING_ELSE, Outcome, Question, Refusal, Round,
+        answered, choices, is_number, number, open_item, still_open,
     },
     run::{Run, check_pick},
     text::BranchName,
@@ -22,8 +22,6 @@ use crate::{
 
 const PATCH_NAMES: [&str; 2] = ["Release", "Patch branch"];
 const THIS_RELEASE: &str = "This release";
-/// What a refusal ends with once the answer about the release is saved.
-const NOTHING_ELSE: &str = "nothing else was saved";
 
 pub const COMMAND: Command = Command {
     names: &[&BRANCH_NAMES, &PATCH_NAMES, &["Start", "Design"]],
@@ -142,17 +140,15 @@ fn go_on_with(here: &Here, asked: &Asked, project: &Project, number: &str) -> Ou
             return Ok(round);
         }
         // the answer is saved, so it goes on from what's there now
-        let saved = round.saved;
-        let project = here.look().map_err(|error| {
-            let why = Refusal::from(error).ending_with(NOTHING_ELSE);
-            why.after(&saved)
-        })?;
+        let project = here
+            .look()
+            .map_err(|error| round.stopped_by(error.into()))?;
         return match start_item(here, asked, &project, number) {
-            Ok(mut round) => {
-                round.saved.splice(0..0, saved);
-                Ok(round)
+            Ok(mut went) => {
+                went.saved.splice(0..0, round.saved);
+                Ok(went)
             }
-            Err(why) => Err(why.after(&saved)),
+            Err(why) => Err(round.stopped_by(why)),
         };
     }
     if item.stage() == Stage::NotReady {

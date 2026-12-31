@@ -87,7 +87,12 @@ impl Run<'_> {
                 Step::Ask(open) => self.ask_about_plan(open, round)?,
                 Step::AskDesign(design) => self.ask_about_design(&item, design, round)?,
                 Step::CloseLook => self.close_look(&item, look, round)?,
-                Step::SaveTasks => self.save_tasks(round)?,
+                Step::SaveTasks => {
+                    self.save_tasks(round)?;
+                    // the lines about the tasks are only said once, so a refusal keeps them
+                    let went = self.go_on_to_build(round);
+                    return went.map_err(|why| round.stopped_by(why));
+                }
                 Step::Plan => {
                     let line = self.plan_line(&item, &project.settings);
                     self.start(&project, reads, &[Role::Planner], line, round)?
@@ -215,7 +220,7 @@ impl Run<'_> {
         branch.delete();
         self.here.forget_design(self.number);
         round.saved.extend(finished.lines());
-        self.mark_next()
+        self.mark_next().map_err(|why| round.stopped_by(why))
     }
 
     fn not_merged(&self, error: &GitError) -> [String; 2] {
@@ -518,8 +523,8 @@ impl Run<'_> {
         None
     }
 
-    /// False when Headroom gets to clear here.
-    fn save_tasks(&self, round: &mut Round) -> Outcome<bool> {
+    /// Save the plan's tasks as the item's, and say so.
+    fn save_tasks(&self, round: &mut Round) -> Outcome<()> {
         let number = self.number;
         let plan = self
             .here
@@ -535,11 +540,17 @@ impl Run<'_> {
             let line = format!("Rare case, so the planner's pick counts: {question} {answer}");
             in_one_line(&line)
         }));
-        let is_marked = self.here.mark(&format!("/cadence:cad-next {number}"))?;
-        if is_marked {
+        Ok(())
+    }
+
+    /// Headroom gets to clear here, and without it the run goes on.
+    fn go_on_to_build(&self, round: &mut Round) -> Outcome<Option<String>> {
+        let next = format!("/cadence:cad-next {}", self.number);
+        if self.here.mark(&next)? {
             round.end();
+            return Ok(None);
         }
-        Ok(!is_marked)
+        self.go_on(round)
     }
 }
 

@@ -60,6 +60,9 @@ pub const EDIT_NAMES: [&str; 2] = ["Change", "Save this"];
 /// The choice that makes something new, such as a branch or an initiative.
 pub const NEW_ONE: &str = "A new one";
 
+/// What a refusal ends with once something is saved before it.
+pub const NOTHING_ELSE: &str = "nothing else was saved";
+
 /// What comes in on standard input. Any name can be left out, but null isn't the same as leaving it out.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -678,6 +681,11 @@ impl Round {
     pub fn end_with(&mut self, line: impl Into<String>) {
         self.saved.push(line.into());
         self.end();
+    }
+
+    /// What it saved goes above why it stopped, because you won't get to read it anywhere else.
+    pub fn stopped_by(&self, why: Refusal) -> Refusal {
+        why.after(&self.saved).ending_with(NOTHING_ELSE)
     }
 
     /// Ask what's still open, or save what the answers describe once nothing is.

@@ -2867,6 +2867,34 @@ fn an_item_is_merged_back_in_every_repository_or_in_none() {
     }
 }
 
+/// An item with a task, made ready to merge without an agent: one call makes its branch, and then it's all
+/// saved as done, so the next one finishes it.
+fn ready_to_merge(test: &Test, project: &Path, number: &str) {
+    let request = json!({"typed": number, "isFirst": true});
+    test.panel(&next::COMMAND, request);
+    let at = Commits::from([(String::new(), git(project, &["rev-parse", "HEAD"]))]);
+    test.here(|here| {
+        here.change_item(number, |item| {
+            item.tasks.all_mut()?[0].is_done = true;
+            item.criteria[0].is_met = true;
+            let unsettled = item.unsettled.get_or_insert_default();
+            let building = unsettled.building.get_or_insert_default();
+            building.suite_run = Some(SuiteRun {
+                at: at.clone(),
+                failing: Vec::new(),
+            });
+            building.last_look = Some(LastLook {
+                at: at.clone(),
+                criteria: vec!["It works".into()],
+                saw: vec!["It does.".into()],
+            });
+            building.looking_at = at;
+            Ok(())
+        })
+        .unwrap();
+    });
+}
+
 #[test]
 fn a_finished_item_marks_where_headroom_goes_on() {
     let mut test = Test::new();
@@ -2876,31 +2904,9 @@ fn a_finished_item_marks_where_headroom_goes_on() {
     knows_who(&project);
     save_a_task(&test, "1");
     save_a_task(&test, "2");
-    // no agents: one call makes its branch, then it's all saved as done, and the next one finishes it
     let finish = |number: &str| {
+        ready_to_merge(&test, &project, number);
         let request = json!({"typed": number, "isFirst": true});
-        test.panel(&next::COMMAND, request.clone());
-        let at = Commits::from([(String::new(), git(&project, &["rev-parse", "HEAD"]))]);
-        test.here(|here| {
-            here.change_item(number, |item| {
-                item.tasks.all_mut()?[0].is_done = true;
-                item.criteria[0].is_met = true;
-                let unsettled = item.unsettled.get_or_insert_default();
-                let building = unsettled.building.get_or_insert_default();
-                building.suite_run = Some(SuiteRun {
-                    at: at.clone(),
-                    failing: Vec::new(),
-                });
-                building.last_look = Some(LastLook {
-                    at: at.clone(),
-                    criteria: vec!["It works".into()],
-                    saw: vec!["It does.".into()],
-                });
-                building.looking_at = at;
-                Ok(())
-            })
-            .unwrap();
-        });
         test.panel(&next::COMMAND, request);
         fs::read_to_string(&file).unwrap()
     };
