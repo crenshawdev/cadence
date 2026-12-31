@@ -96,6 +96,18 @@ one file you read outside the repositories that `commands` names. Read the files
 around the code too. The page's part about tests only counts when `write_tests` is
 true.
 
+This subject replaces everything this contract says about judging correctness, and
+that includes the input or state step 3 asks for. Code that works but goes against
+the page is what you're looking for. Raise it only when it will cost whoever changes
+this code next: they'd have to change more places, or could get it wrong. Leave out
+what goes against the page without costing anybody anything. In step 3, check those
+two things instead: that the code really goes against the page, and that it will
+cost somebody. Keep a finding when both are true, and drop the rest. Put the most
+important one first. Each one also has `rule`, the line of the page it goes against,
+word for word, and its `fails` is what it costs the next change. When it's a copy,
+name both places and one change that would have to be made in both. When there's no
+such change, it only looks alike, so drop it.
+
 `look_alike` in the order lists pairs of places Cadence found that look alike, where
 this item changed at least one. The item's own place comes first, and when it changed
 both, either can be first. The paths start at the project's folder, also for a place
