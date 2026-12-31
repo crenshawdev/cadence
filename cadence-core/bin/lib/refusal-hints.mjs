@@ -49,14 +49,6 @@ export const REGISTER = Object.freeze({
       reason: 'static classification rows self-verify READS, never an envelope a user sees (D-05)',
     }),
     Object.freeze({
-      file: 'lib/release-decision.mjs',
-      reason: 'static classification rows self-verify READS, never an envelope a user sees (D-05)',
-    }),
-    Object.freeze({
-      file: 'lib/why-query.mjs',
-      reason: 'sub-envelope returns re-wrapped as `bad-query` by why.mjs before anything is emitted (D-07)',
-    }),
-    Object.freeze({
       file: 'lib/trace.mjs',
       reason: 'returns `{written:false, reason}` with no `ok` field - a best-effort record whose callers swallow the refusal (D-07)',
     }),

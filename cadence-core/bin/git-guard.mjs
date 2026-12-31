@@ -3,8 +3,8 @@
 // PreToolUse hook: the inviolable git rails, enforced by the harness instead of prose, for Bash tool calls
 // acts only inside a Cadence project (a .planning/ dir in the cwd or above) and stays silent elsewhere
 // the push rail's walk climbs past a .git file (linked worktree, submodule), so a push from one under the project counts
-// git push asks when it can reach a protected branch or the rail can't rule that out; cad-land's publish is never seen
-// a pull or merge request opened or merged with gh, glab or tea always asks; cad-land's own go through that seam too
+// git push asks when it can reach a protected branch or the rail can't rule that out
+// a pull or merge request opened or merged with gh, glab or tea always asks
 // git commit or git merge on a protected branch follows git.on_protected: ask (default), refuse (alias "deny") or allow
 // git.guard_bypass true in both config layers turns the push and commit rails off; the request and merge rails stay
 // an internal error exits 0, so a broken guard can't block work
@@ -173,8 +173,7 @@ function pushFor({ dirs, opts, args, at }, calls, cwd) {
   const root = planningRoot(target, hasForPush);
   if (!root || bypassed(root)) return null;
   const { config, warnings, tornLayers } = readLayers(root);
-  const publishing = 'Publishing is /cad-land\'s job (references/git-guard.md, rail 3). '
-    + 'Approve only if you are deliberately publishing.';
+  const publishing = 'Of Cadence, only /cad-release pushes. Approve only if you are deliberately publishing.';
   // a lost protected list can't say which branch is safe, so a torn layer asks on every push
   if (tornLayers.length) {
     return { decision: 'ask', reason: `Cadence rail: ${warnings[0]} - the push rail is deciding with DEFAULTS, so it asks. ${publishing}` };
@@ -301,8 +300,7 @@ async function main() {
   if (requests.length && planningRoot(cwd, hasForPush)) {
     const merges = requests.some((r) => r.verb === 'merge');
     picks.push({ decision: 'ask', reason: `Cadence rail: this ${merges ? 'merges' : 'opens'} a pull or merge request `
-      + `(${requests[0].cli}). /cad-land does that through git-publish.mjs, which never asks here. `
-      + `Approve only if you mean to ${merges ? 'merge' : 'open'} it yourself now.` });
+      + `(${requests[0].cli}). Approve only if you mean to ${merges ? 'merge' : 'open'} it yourself now.` });
   }
 
   if (verbs.some((v) => v === 'push' || v === 'commit' || v === 'merge')) {

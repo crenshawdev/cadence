@@ -18,7 +18,7 @@ export const CODES = Object.freeze({
 });
 
 /** Free-text flags with a matching --<field>-file flag. */
-export const TEXT_FLAGS = Object.freeze(['detail', 'text', 'why']);
+export const TEXT_FLAGS = Object.freeze(['detail', 'text']);
 
 /**
  * One register row. The named fields are the keys, written in the order the register has always carried them, and

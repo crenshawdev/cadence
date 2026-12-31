@@ -456,8 +456,6 @@ export function mergeLayers(repoFile, opts = {}) {
   };
   globalValue = noDots(globalValue, GLOBAL_CONFIG);
   repoValue = noDots(repoValue, repoLabel);
-  // what the file or section holds, before the testing policy goes in: the one a writer spreads back
-  const stored = repoValue || null;
   const scopeWarnings = dottedWarnings;
   // the testing policy is the policy file's alone. An old project file's own `testing` object is read as today until
   // it is converted, and a `testing` anywhere else counts for nothing
@@ -544,7 +542,6 @@ export function mergeLayers(repoFile, opts = {}) {
     // de-duplicated for the same reason: a file that resolves as both layer paths is one torn layer, not two
     tornLayers: [...new Set(tornLayers)],
     section: found ? project.name : null,
-    stored,
     // the project's policy file, and why it can't be read as a JSON object (null when it can, or isn't there)
     policy,
   };
