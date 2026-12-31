@@ -218,6 +218,14 @@ function underGlobalLock(file, body) {
   return locked.value;
 }
 
+// Where the settings behind `file` are: the project's section of the global file, or the file itself.
+function placeOf(file, isGlobal) {
+  const root = isGlobal ? null : projectDirOf(file);
+  const place = root === null ? { kind: /** @type {const} */ ('file') } : locateProject(file);
+  if (place.kind === 'refused') fail(place.reason, place.detail, place.hint);
+  return { place, inSection: place.kind === 'section' || place.kind === 'new' };
+}
+
 // `create` (the --global path) starts from an empty config and makes the parent dir; a corrupt file still fails.
 // A project's own settings (no --file, or --file naming its `.planning/config.json`) are saved where they are: its
 // section of the global file, made when it has neither a section nor an old file, or the old file while that is the one read.
@@ -240,10 +248,7 @@ function set(file, tokens, create, explicit) {
     file = GLOBAL_CONFIG;
     create = true;
   }
-  const root = create || sharesGlobal(file) ? null : projectDirOf(file);
-  const place = root === null ? { kind: /** @type {const} */ ('file') } : locateProject(file);
-  if (place.kind === 'refused') fail(place.reason, place.detail, place.hint);
-  const inSection = place.kind === 'section' || place.kind === 'new';
+  const { inSection } = placeOf(file, create || sharesGlobal(file));
   // the file as it is now: a copy to change, and the same read made again inside the lock for the global file, which
   // opens the lock's own target and not the path again, since a symlink there may point elsewhere by now
   const loadCfg = (from = file) => {
@@ -321,10 +326,7 @@ function unset(file, keys) {
   const sections = keys.filter((k) => k === PROJECTS_KEY || k.startsWith(`${PROJECTS_KEY}.`));
   if (sections.length && sharesGlobal(file)) fail('invalid', sections.map((key) => ({ key, error: 'the project sections are not settings, and a call on the top level cannot remove them' })),
     'unset a project\'s own setting from inside that project, without --global');
-  const root = sharesGlobal(file) ? null : projectDirOf(file);
-  const place = root === null ? { kind: /** @type {const} */ ('file') } : locateProject(file);
-  if (place.kind === 'refused') fail(place.reason, place.detail, place.hint);
-  const inSection = place.kind === 'section' || place.kind === 'new';
+  const { place, inSection } = placeOf(file, sharesGlobal(file));
   // the file as it is now, or null when there is none; read again inside the lock for the global file, from the lock's
   // own target and not the path again
   const loadCfg = (from = file) => {
