@@ -202,19 +202,23 @@ impl PickedBug<'_> {
             return Ok(true);
         }
         let patch = match self.project.patch_to_release()? {
-            Some(patch) => patch.clone(),
+            Some(patch) => {
+                let patch = patch.clone();
+                self.save(GoesIn::Patch(patch.clone()))?;
+                patch
+            }
             None => match self.new_patch(&answers, round)? {
                 Some(patch) => patch,
                 None => return Ok(false),
             },
         };
         let line = format!("Item {number} goes in the patch on {}.", patch.name);
-        self.save(GoesIn::Patch(patch))?;
         round.saved.push(line);
         Ok(true)
     }
 
-    /// Ask what the new patch's branch is called, and have it made. None means there's a question first.
+    /// Ask what the new patch's branch is called, have it made and save the bug in it. None means there's a
+    /// question first.
     fn new_patch(&self, answers: &Answers, round: &mut Round) -> Outcome<Option<PatchBranch>> {
         // before the name is asked for, and again before it's used
         let mains = every_main(self.here, self.project)?;
@@ -240,7 +244,8 @@ impl PickedBug<'_> {
         let Some(name) = name.filter(|_| round.questions.is_empty()) else {
             return Ok(None);
         };
-        match PatchBranch::make(self.project, name, &mains) {
+        let save = |patch: &PatchBranch| self.save(GoesIn::Patch(patch.clone()));
+        match PatchBranch::make(self.project, name, &mains, save) {
             Ok(patch) => {
                 round.saved.push(format!("Made {} from {main}", patch.name));
                 Ok(Some(patch))

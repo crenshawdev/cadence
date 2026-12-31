@@ -5950,6 +5950,30 @@ fn a_patch_never_has_the_name_of_an_epics_branch_even_one_thats_gone() {
 }
 
 #[test]
+fn a_patch_branch_is_taken_away_again_when_the_answer_cant_be_saved() {
+    let test = Test::new();
+    let (project, inner) = bugs(&test, 1);
+    behind(
+        &test,
+        "CREATE TRIGGER refused BEFORE UPDATE ON backlog BEGIN SELECT RAISE(ABORT, 'not today'); END",
+    );
+    let was = branches([&project, &inner]);
+
+    let refused = name_patch(&test, "1", "hotfix");
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["detail"].as_str().unwrap().contains("not today"),
+        "{refused}"
+    );
+    assert_eq!(branches([&project, &inner]), was);
+    // the same name is still free
+    behind(&test, "DROP TRIGGER refused");
+    let saved = name_patch(&test, "1", "hotfix");
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(both_on(&project, &inner), pair("hotfix", "hotfix"));
+}
+
+#[test]
 fn once_the_answer_is_saved_no_refusal_says_that_nothing_was_saved() {
     let test = Test::new();
     let (project, _) = bugs(&test, 1);

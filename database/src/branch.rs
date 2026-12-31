@@ -691,16 +691,13 @@ fn in_all_or_none<T, E: From<GitError>>(
     mut what: impl FnMut(usize, &Repository) -> Result<T, E>,
 ) -> Result<Vec<T>, E> {
     // noted for all of them before any is touched
-    let before = repositories
-        .iter()
-        .map(|repository| Before::of(repository, names.iter().copied()));
-    let before: Vec<Before> = before.collect::<Result<_, _>>()?;
+    let before = Before::of_all(repositories, names)?;
     let mut done = Vec::new();
     for (at, repository) in repositories.iter().enumerate() {
         match what(at, repository) {
             Ok(one) => done.push(one),
             Err(error) => {
-                before[..=at].iter().rev().for_each(Before::put_back);
+                Before::put_all_back(&before[..=at]);
                 return Err(error);
             }
         }
@@ -1091,6 +1088,7 @@ pub fn every_main(here: &Here, project: &Project) -> Outcome<Vec<MainBranch>> {
 pub enum NotMade {
     /// Git wouldn't make the branch.
     Git(GitError),
+    /// Something stood in the way of it, or it couldn't be saved.
     Refused(Refusal),
 }
 
@@ -1109,12 +1107,13 @@ pub struct PatchBranch {
 }
 
 impl PatchBranch {
-    /// Make it off each repository's own main and switch to it, in all of them or in none. A main that was
-    /// brought up to date stays that way when the branch can't be made after all.
+    /// Make it off each repository's own main, switch to it and have `save` keep it, in all of them or in
+    /// none. A main that was brought up to date stays that way when the branch can't be made after all.
     pub fn make(
         project: &Project,
         name: BranchName,
         mains: &[MainBranch],
+        save: impl FnOnce(&Self) -> Outcome<()>,
     ) -> Result<Self, NotMade> {
         let all: Vec<&Repository> = mains.iter().map(|main| &main.repository).collect();
         check_clean(&all).map_err(|why| NotMade::Refused(why.refusal(project, NOT_SWITCHED)))?;
@@ -1135,11 +1134,17 @@ impl PatchBranch {
                 NotMade::Refused(git_refused(&what, error))
             })?;
         }
-        in_all_or_none(&all, &[&name], |at, repository| {
-            repository.make(&name, Some(&mains[at].name))
+        let patch = Self { name, came_from };
+        let before = Before::of_all(&all, &[&patch.name])?;
+        in_all_or_none(&all, &[&patch.name], |at, repository| {
+            repository.make(&patch.name, Some(&mains[at].name))
         })
         .map_err(NotMade::Git)?;
-        Ok(Self { name, came_from })
+        if let Err(why) = save(&patch) {
+            Before::put_all_back(&before);
+            return Err(NotMade::Refused(why));
+        }
+        Ok(patch)
     }
 
     /// Merge this commit of it into a working branch, and put you back where you were. Only a clash that's
@@ -1445,6 +1450,22 @@ impl<'a> Before<'a> {
             on,
             missing,
         })
+    }
+
+    /// How each of these stands.
+    fn of_all(
+        repositories: &[&'a Repository],
+        names: &[&'a BranchName],
+    ) -> Result<Vec<Self>, GitError> {
+        let each = repositories
+            .iter()
+            .map(|repository| Self::of(repository, names.iter().copied()));
+        each.collect()
+    }
+
+    /// The last one touched goes back first.
+    fn put_all_back(all: &[Self]) {
+        all.iter().rev().for_each(Self::put_back);
     }
 
     /// Git can refuse here too, say in a hook. You've already got the first refusal, which is the one that counts.
