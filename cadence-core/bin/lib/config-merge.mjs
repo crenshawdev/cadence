@@ -113,6 +113,12 @@ function realOr(p) {
   try { return realpathSync(p); } catch { return resolvePath(p); }
 }
 
+/** The way from `top` down to `folder`, or '' when `folder` isn't below it. @param {string} top @param {string} folder */
+export function pathBelow(top, folder) {
+  const below = relative(top, folder);
+  return below && !below.startsWith('..') && !isAbsolute(below) ? below : '';
+}
+
 /**
  * What git says in `dir`, or null on any failure: no git, no repository, no such remote. Aimed at `dir` alone.
  * @param {string} dir @param {string[]} args
@@ -145,8 +151,7 @@ export function projectNames(dir) {
   const common = realOr(resolvePath(here, cd));
   // a linked worktree's git dir sits inside the common one, and the main worktree is the common dir's parent
   const main = gitDir !== common && basename(common) === '.git' ? dirname(common) : top;
-  const below = relative(top, here);
-  const sub = below && !below.startsWith('..') && !isAbsolute(below) ? below.split(sep).join('/') : '';
+  const sub = pathBelow(top, here).split(sep).join('/');
   const origin = readOrigin(gitSays(here, ['remote', 'get-url', 'origin']));
   const repo = origin.host && origin.slug ? `${origin.host}/${origin.slug}`.toLowerCase() + (sub ? `/${sub}` : '') : null;
   return { repo, path: sub ? join(main, sub) : main, linked: gitDir !== common };

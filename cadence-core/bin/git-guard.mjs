@@ -2,8 +2,9 @@
 // @ts-check
 // PreToolUse hook: the inviolable git rails, enforced by the harness instead of prose, for Bash tool calls
 // acts only inside a Cadence project and stays silent elsewhere. A .planning/ folder in the repository settles that,
-// and without one it asks Cadence's program; a push the program knows no project for still takes a .planning/ above the
-// repository, and a request takes one above a submodule or linked worktree without asking
+// though a push from further down also asks Cadence's program for a project saved below it. Without one it asks the
+// program; a push it knows no project for still takes a .planning/ above the repository, and a request takes one above
+// a submodule or linked worktree without asking
 // when the program can't say, a push and a request ask and say why, and a commit or merge goes through with a line that
 // it wasn't checked
 // git push asks when it can reach a protected branch or the rail can't rule that out
@@ -13,13 +14,13 @@
 // an internal error exits 0, so a broken guard can't block work
 'use strict';
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { forgeRequests, gitInvocations, planningRoot, segments } from './lib/git-segments.mjs';
 
 // the rails' modules load only when the command pushes, commits, merges, or opens or merges a request, since this hook
 // runs on every Bash call
-let mergeLayers, bothLayers, resolveProtectedBranches, readCurrentBranch, readPushConfig;
+let mergeLayers, bothLayers, pathBelow, resolveProtectedBranches, readCurrentBranch, readPushConfig;
 let spawnSync, fileURLToPath, programPath;
 
 // push options taking a separate argument, skipped with it so the remote and the refspecs read right
@@ -234,8 +235,13 @@ function startProgram(folder) {
  */
 function projectFor(folder, kind) {
   const root = planningRoot(folder, kind === 'request' ? hasForRequest : has);
-  if (root) return { kind: 'project', root };
+  // a push from further down may be from a project saved below that .planning/, and then its settings count
+  if (root && (kind !== 'push' || root === folder)) return { kind: 'project', root };
   const known = askProgram(folder);
+  if (root) {
+    const further = known.kind === 'project' && pathBelow(realpathSync(root), known.folder);
+    return { kind: 'project', root: further ? known.folder : root };
+  }
   if (known.kind === 'unknown') return known;
   if (known.kind === 'project') {
     // in a repository inside the project, only a push is the project's business
@@ -384,7 +390,7 @@ async function main() {
   const picks = [];
 
   if (judged.length || requests.length) {
-    ({ mergeLayers, bothLayers } = await import('./lib/config-merge.mjs'));
+    ({ mergeLayers, bothLayers, pathBelow } = await import('./lib/config-merge.mjs'));
     ({ resolveProtectedBranches } = await import('./lib/protected-branches.mjs'));
     ({ readCurrentBranch, readPushConfig } = await import('./lib/git-head.mjs'));
     ({ spawnSync } = await import('node:child_process'));
