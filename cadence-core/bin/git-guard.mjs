@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // @ts-check
 // PreToolUse hook: the inviolable git rails, enforced by the harness instead of prose, for Bash tool calls
-// acts only inside a Cadence project (a .planning/ dir in the folder or above) and stays silent elsewhere
-// how far up it looks goes by the command: a commit or merge stops at the first .git, a request climbs past a .git file
-// (linked worktree, submodule), and a push climbs past any .git, so one from a repository inside a project counts
+// acts only inside a Cadence project and stays silent elsewhere. A .planning/ folder in the repository settles that,
+// and without one it asks Cadence's program; a push the program knows no project for still takes a .planning/ above the
+// repository, and a request takes one above a submodule or linked worktree without asking
+// when the program can't say, a push and a request ask and say why, and a commit or merge goes through with a line that
+// it wasn't checked
 // git push asks when it can reach a protected branch or the rail can't rule that out
 // a pull or merge request opened or merged with gh, glab or tea always asks
 // git commit or git merge on a protected branch follows git.on_protected: ask (default), refuse (alias "deny") or allow
@@ -12,11 +14,13 @@
 'use strict';
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { forgeRequests, gitInvocations, planningRoot, segments } from './lib/git-segments.mjs';
 
-// the rails' modules load only when the command pushes, commits or merges, since this hook runs on every Bash call
+// the rails' modules load only when the command pushes, commits, merges, or opens or merges a request, since this hook
+// runs on every Bash call
 let mergeLayers, bothLayers, resolveProtectedBranches, readCurrentBranch, readPushConfig;
+let spawnSync, fileURLToPath, programPath;
 
 // push options taking a separate argument, skipped with it so the remote and the refspecs read right
 const PUSH_OPT_WITH_ARG = new Set(['-o', '--push-option', '--receive-pack', '--exec', '--repo']);
@@ -91,12 +95,13 @@ function configRedirect(lines) {
 const BYPASS_KEY = 'git.guard_bypass';
 const bypassed = (root) => bothLayers(root, [BYPASS_KEY]).keys[BYPASS_KEY].on;
 
-// only ask and deny get written; with nothing to say it writes nothing and Claude Code's own permission flow decides
-function decide(decision, reason) {
-  const hookSpecificOutput = decision === 'deny'
-    ? { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason }
-    : { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: reason };
-  process.stdout.write(JSON.stringify({ hookSpecificOutput }) + '\n');
+// only ask and deny are permission decisions, and a line is for the user alone; with neither it writes nothing and
+// Claude Code's own permission flow decides
+function report(pick, line) {
+  if (!pick && !line) return;
+  const hookSpecificOutput = pick
+    && { hookEventName: 'PreToolUse', permissionDecision: pick.decision, permissionDecisionReason: pick.reason };
+  process.stdout.write(JSON.stringify({ hookSpecificOutput, systemMessage: line }) + '\n');
 }
 
 // the push and branch rails read the project's layers here, and each acts on a torn one
@@ -109,7 +114,7 @@ function readLayers(root) {
 // the protected-branch decision for a git commit or merge, or null; it returns so main can order the rails
 // the bypass reaches the commit alone: a merge onto a protected branch is what the user kept this hook for
 /**
- * @param {string} root Cadence project root (holds .planning/)
+ * @param {string} root the Cadence project's folder
  * @param {string} cwd
  * @param {'commit'|'merge'} verb
  * @returns {{decision: string, reason: string} | null}
@@ -165,26 +170,79 @@ function branchDecision(root, cwd, verb) {
 
 const has = (dir, name) => existsSync(join(dir, name));
 
-/** The push rail's probe: only .planning counts, so no .git stops the climb. */
+/** For a push the program knows no project for: only .planning counts, so no .git stops the climb. */
 const hasPastGit = (dir, name) => name === '.planning' && has(dir, name);
 
-/** The request rail's probe: .git counts only as a directory; a worktree's or submodule's is a file, so climb on. */
+/** The request rail's probe: .git counts only as a directory; a worktree's or submodule's is a file, so climb on. A
+ * request asks whichever project it's in, so the outer one will do. */
 const hasForRequest = (dir, name) => {
   if (name !== '.git') return has(dir, name);
   try { return statSync(join(dir, name)).isDirectory(); } catch { return false; }
 };
 
-const PROBES = { push: hasPastGit, commit: has, request: hasForRequest };
+// all the starts in one run share this, because Claude Code drops the hook at the 10 seconds in hooks.json and the
+// command then goes on without a question
+let timeLeft = 5000;
+const answers = new Map();
 
 /**
- * Which project a folder is in, for a push, a commit (a merge too) or a request.
+ * What Cadence's program knows about a folder, asked once a run.
  * @param {string} folder
- * @param {keyof typeof PROBES} kind
- * @returns {{kind: 'project', root: string} | {kind: 'none'}}
+ * @returns {{kind: 'project', folder: string, isOwnRepository: boolean} | {kind: 'none'} | {kind: 'unknown', why: string}}
+ */
+function askProgram(folder) {
+  if (!answers.has(folder)) answers.set(folder, startProgram(folder));
+  return answers.get(folder);
+}
+
+// it never throws: main swallows a throw, and the push would go through
+function startProgram(folder) {
+  const unknown = (why) => ({ kind: /** @type {const} */ ('unknown'), why });
+  try {
+    const database = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'database');
+    const exe = `cadence-database${process.platform === 'win32' ? '.exe' : ''}`;
+    const program = programPath(join(database, 'target', 'release', exe));
+    const began = Date.now();
+    // never below 1, since 0 would mean no limit at all
+    const run = spawnSync(program, ['project', folder],
+      { encoding: 'utf8', timeout: Math.max(1, timeLeft), killSignal: 'SIGKILL' });
+    timeLeft -= Date.now() - began;
+    if (run.error) {
+      const { code, message } = /** @type {NodeJS.ErrnoException} */ (run.error);
+      if (code === 'ENOENT') return unknown(`${program} isn't there, so run cargo build --release in ${database}`);
+      return unknown(code === 'ETIMEDOUT' ? 'the program took longer than 5 seconds' : message);
+    }
+    let answer;
+    try { answer = JSON.parse(run.stdout); } catch { /* not an answer, so standard error says why */ }
+    if (answer?.ok === false && typeof answer.detail === 'string') return unknown(answer.detail);
+    const project = answer?.ok === true ? answer.project : undefined;
+    if (project === null) return { kind: 'none' };
+    if (typeof project?.folder === 'string' && typeof project.is_own_repository === 'boolean') {
+      return { kind: 'project', folder: project.folder, isOwnRepository: project.is_own_repository };
+    }
+    return unknown(run.stderr.trim() || 'the program gave no answer');
+  } catch (e) {
+    return unknown(/** @type {Error} */ (e).message);
+  }
+}
+
+/**
+ * Which project's settings count in a folder, for a push, a commit (a merge too) or a request.
+ * @param {string} folder
+ * @param {'push'|'commit'|'request'} kind
+ * @returns {{kind: 'project', root: string} | {kind: 'none'} | {kind: 'unknown', why: string}}
  */
 function projectFor(folder, kind) {
-  const root = planningRoot(folder, PROBES[kind]);
-  return root ? { kind: 'project', root } : { kind: 'none' };
+  const root = planningRoot(folder, kind === 'request' ? hasForRequest : has);
+  if (root) return { kind: 'project', root };
+  const known = askProgram(folder);
+  if (known.kind === 'unknown') return known;
+  if (known.kind === 'project') {
+    // in a repository inside the project, only a push is the project's business
+    return kind === 'push' || known.isOwnRepository ? { kind: 'project', root: known.folder } : { kind: 'none' };
+  }
+  const above = kind === 'push' ? planningRoot(folder, hasPastGit) : null;
+  return above ? { kind: 'project', root: above } : { kind: 'none' };
 }
 
 // the push decision, in the repository a plain -C names or the session directory; the bypass turns it off
@@ -194,9 +252,12 @@ function pushFor({ dirs, opts, args, at }, calls, cwd) {
   const plainDirs = dirs.every((d) => PLAIN_WORD.test(d));
   const target = plainDirs ? dirs.reduce((dir, d) => resolve(dir, d), cwd) : cwd;
   const project = projectFor(target, 'push');
+  const publishing = 'Of Cadence, only /cad-release pushes. Approve only if you are deliberately publishing.';
+  if (project.kind === 'unknown') {
+    return { decision: 'ask', reason: `Cadence rail: couldn't check whether this push can reach a protected branch: ${project.why}. ${publishing}` };
+  }
   if (project.kind === 'none' || bypassed(project.root)) return null;
   const { config, warnings, tornLayers } = readLayers(project.root);
-  const publishing = 'Of Cadence, only /cad-release pushes. Approve only if you are deliberately publishing.';
   // a lost protected list can't say which branch is safe, so a torn layer asks on every push
   if (tornLayers.length) {
     return { decision: 'ask', reason: `Cadence rail: ${warnings[0]} - the push rail is deciding with DEFAULTS, so it asks. ${publishing}` };
@@ -268,15 +329,19 @@ function landsFrom(segs, calls, at, cwd) {
 function movedDecision(verb, dirs, dir) {
   const lits = dirs.map(literalDir);
   const project = projectFor(lits.includes(null) ? dir : lits.reduce((t, d) => resolve(t, /** @type {string} */ (d)), dir), 'commit');
-  if (project.kind === 'none' || (verb === 'commit' && bypassed(project.root))) return null;
+  // unknown gets no ask either, so the line that it wasn't checked stays
+  if (project.kind !== 'project' || (verb === 'commit' && bypassed(project.root))) return null;
   if (readLayers(project.root).config.git?.on_protected === 'allow') return null;
   return { decision: 'ask', reason: `Cadence rail: this ${verb} comes after a command that can change its branch or `
     + `its repository, so it may land on a protected branch (git.protected_branches). Approve only if it lands where you mean.` };
 }
 
-// what branchDecision says in the project a folder is in, or null without one
+// what branchDecision says in the project a folder is in, null without one, or a pass when nobody could say
 function decisionFor(folder, verb) {
   const project = projectFor(folder, 'commit');
+  if (project.kind === 'unknown') {
+    return { decision: 'pass', reason: `Cadence rail: this ${verb} wasn't checked for a protected branch: ${project.why}.` };
+  }
   return project.kind === 'project' ? branchDecision(project.root, folder, verb) : null;
 }
 
@@ -318,18 +383,25 @@ async function main() {
   /** @type {{decision: string, reason: string}[]} */
   const picks = [];
 
-  // a request opened or merged asks, bypass or not; its lookup climbs past a .git file, so a worktree counts as the
-  // project's
-  if (requests.length && projectFor(cwd, 'request').kind === 'project') {
-    const merges = requests.some((r) => r.verb === 'merge');
-    picks.push({ decision: 'ask', reason: `Cadence rail: this ${merges ? 'merges' : 'opens'} a pull or merge request `
-      + `(${requests[0].cli}). Approve only if you mean to ${merges ? 'merge' : 'open'} it yourself now.` });
-  }
-
-  if (judged.length) {
+  if (judged.length || requests.length) {
     ({ mergeLayers, bothLayers } = await import('./lib/config-merge.mjs'));
     ({ resolveProtectedBranches } = await import('./lib/protected-branches.mjs'));
     ({ readCurrentBranch, readPushConfig } = await import('./lib/git-head.mjs'));
+    ({ spawnSync } = await import('node:child_process'));
+    ({ fileURLToPath } = await import('node:url'));
+    ({ programPath } = await import('./lib/test-seam.mjs'));
+
+    // a request opened or merged asks, bypass or not, in a project its .planning/ or the program names, and when the
+    // program can't say
+    const project = requests.length ? projectFor(cwd, 'request') : null;
+    if (project && project.kind !== 'none') {
+      const merges = requests.some((r) => r.verb === 'merge');
+      const unchecked = project.kind === 'unknown'
+        ? `, and Cadence couldn't check whether it's for one of its projects: ${project.why}` : '';
+      picks.push({ decision: 'ask', reason: `Cadence rail: this ${merges ? 'merges' : 'opens'} a pull or merge request `
+        + `(${requests[0].cli})${unchecked}. Approve only if you mean to ${merges ? 'merge' : 'open'} it yourself now.` });
+    }
+
     // each push, commit or merge is judged in its own repo
     for (const call of judged) {
       if (call.verb === 'push') {
@@ -346,8 +418,8 @@ async function main() {
   }
 
   // across every rail a deny beats an ask, and the first reason of that kind shows
-  const pick = picks.find((p) => p.decision === 'deny') || picks[0];
-  if (pick) decide(pick.decision, pick.reason);
+  const pick = picks.find((p) => p.decision === 'deny') || picks.find((p) => p.decision === 'ask');
+  report(pick, picks.find((p) => p.decision === 'pass')?.reason);
 }
 
 main().catch(() => { /* never block on a guard failure */ });
