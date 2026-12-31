@@ -3,7 +3,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Timer } from 'claude-code'
 
 import type { ReleaseLine, ReleasePanel } from '../types'
-import { program, tell, whyFailed, type Reply } from './program'
+import { program, submit, tell, whyFailed, type Reply } from './program'
 
 export const RELEASE = 'release'
 
@@ -42,8 +42,7 @@ async function wake($: EngineInterface, { text, failed, clash }: Reply): Promise
   const name = clash ? 'clash' : 'failed-check'
   const step = new RegExp('<step name="' + name + '">[^]*?</step>').exec(workflow)?.[0]
   const what = clash ? 'clash: ' + JSON.stringify(clash) : 'failed: ' + JSON.stringify(failed)
-  // not awaited, because it only goes in once the session is idle
-  void $.prompt.submit({ text: [text, what, step].filter(Boolean).join('\n\n') })
+  submit($, [text, what, step].filter(Boolean).join('\n\n'))
 }
 
 // Take how a release ended, or what came of the question after it. `isHeard` says Claude has the answer already.

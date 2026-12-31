@@ -58,6 +58,12 @@ export async function program($: EngineInterface, name: string, call: 'panel' | 
   }
 }
 
+// A prompt that code sends Claude. Claude Code refuses one from inside a command's hook, so it goes from a
+// timer. It isn't awaited, because it only goes in once the session is idle.
+export function submit($: EngineInterface, text: string): void {
+  $.clock.after(0, () => void $.prompt.submit({ text }))
+}
+
 // The chat draws a line break in a log line as a broken character.
 export function tell($: EngineInterface, text: string): void {
   text.split('\n').filter(Boolean).forEach(line => $.ui.log(line))

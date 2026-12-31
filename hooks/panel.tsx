@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
-import { program, tell, whyFailed, type Asked, type Reply } from './program'
+import { program, submit, tell, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { height, shorten } from './text'
 
@@ -257,8 +257,7 @@ async function askAboutPatch($: EngineInterface, typed: string, reply: Reply): P
   if (isFree && (await start($, 'cad-release', typed, { ...reply, title: reply.title ?? reply.ask?.title }, 0))) return true
   const why = 'A release from /cad-release is out, and it has a question left that the panel can\'t take. Ask it by following this:'
   const text = await handOver($, (await hasBox($)) ? 'box' : 'print', why, { name: 'cad-release', typed, answers: {}, follow: reply.follow })
-  // not awaited, because it only goes in once the session is idle
-  void $.prompt.submit({ text })
+  submit($, text)
   return false
 }
 
