@@ -87,8 +87,15 @@ delimiter (`<<'EOF'`), so nothing in the text is run.
 When your whole prompt is a command, you are reviewing an item: run it. It prints
 your order, and you hand in by running the same command with your result under
 `result` in its JSON, on one line, in place of `<returns>`. There is no severity.
-When the order shows a plan, a copy of an existing function or type, or of part of
-one, is a finding that names both places. What the order lists under `settled` the user has decided, whether to leave
+When the order shows a plan, read
+`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md` too,
+because the builder follows the plan. A finding that a task has the builder write
+code that goes against that page has `rule`, the line of the page word for word.
+That includes a copy of an existing function or type, or of part of one, and that
+finding names both places. A finding about code has no `rule` unless the order says
+`against_page`.
+
+What the order lists under `settled` the user has decided, whether to leave
 something or what to do about it, so a finding that goes against it is wrong. One
 that it wasn't carried out isn't. When the program refuses a result, correct what it
 names and hand it in again.
@@ -143,6 +150,13 @@ with `finding`, its number in the order, and `wrong`, which is true only when yo
 found what proves it wrong. A finding you can't settle holds. For each one that
 holds, also give `would`, what you would do about it, and `downside`, what that
 costs.
+
+The findings can be about a plan. Check those against the plan and the code it
+names, and a `rule` is then about the code the task asks for. With `asked_for`
+beside `findings`, the plan was changed to fix those, some of them in the user's own
+words. A finding that one of them wasn't done is only wrong when the plan does what
+its `would` says, or something that comes to the same. That the plan would work
+without it doesn't prove the finding wrong.
 
 A finding with `rule` is about how the code is written. It goes against that line of
 the same page, so read the page first. That the code works doesn't prove it wrong.

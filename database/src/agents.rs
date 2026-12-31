@@ -95,7 +95,8 @@ pub fn start(
 enum Errand {
     Plan,
     Check,
-    Review,
+    ReviewPlan,
+    ReviewCode,
     /// Read the code against the page on how to write code.
     ReadAgainstPage,
     /// Try to prove the findings wrong.
@@ -135,7 +136,8 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
     let errand = match caller {
         Role::Planner => Some(Errand::Plan),
         Role::PlanChecker => Some(Errand::Check),
-        Role::Reviewer => Some(Errand::Review),
+        Role::Reviewer if item.has_tasks => Some(Errand::ReviewCode),
+        Role::Reviewer => Some(Errand::ReviewPlan),
         Role::PageReviewer => Some(Errand::ReadAgainstPage),
         Role::Judge => Some(Errand::Judge),
         Role::Builder => Some(Errand::Build),
@@ -222,7 +224,7 @@ fn take(handed_in: HandedIn, item: &mut Item, settings: &Settings) -> Result<(),
         }
         HandedIn::Design(design) => item.take_design(design, settings)?,
         HandedIn::TooBig(why) => planning_of(item).too_big = Some(why),
-        HandedIn::Check(check) => planning_of(item).look.check = Some(check),
+        HandedIn::Check(check) => planning_of(item).look.plan_check = Some(check),
         HandedIn::Criteria(checks) => {
             item.take_check(&checks);
             item.look_mut().criteria = Some(checks);
@@ -316,6 +318,8 @@ enum JobOrder<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         tasks: Option<Vec<&'a str>>,
         settled: Vec<&'a String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        asked_for: Option<&'a [Problem]>,
         findings: Vec<ToJudge<'a>>,
         write_tests: bool,
     },
@@ -438,6 +442,9 @@ impl<'a> Order<'a> {
         let tasks: Vec<&str> = tasks.map(|task| task.description.as_str()).collect();
         let tasks = Some(tasks).filter(|tasks| !tasks.is_empty());
         let look = item.look();
+        // what you had fixed while planning is never in `settled`
+        let is_replanned = !item.has_tasks && look.number > 1;
+        let asked_for = is_replanned.then_some(&look.asked_for[..]);
         let mut texts = item.texts();
         let mut numbered = None;
         let design = item.design(&project.settings);
@@ -446,7 +453,8 @@ impl<'a> Order<'a> {
             // the planner works on it before you've said yes
             Errand::Plan => design,
             Errand::Check
-            | Errand::Review
+            | Errand::ReviewPlan
+            | Errand::ReviewCode
             | Errand::ReadAgainstPage
             | Errand::Judge
             | Errand::Build => agreed,
@@ -468,26 +476,24 @@ impl<'a> Order<'a> {
                 }),
                 plan_as_one: planning.as_one,
             },
-            Errand::Check => JobOrder::Check {
+            Errand::Check => JobOrder::Check { settled, asked_for },
+            Errand::ReviewPlan => JobOrder::Review {
+                tasks,
                 settled,
-                asked_for: (look.number > 1).then_some(&look.asked_for),
+                code: None,
             },
-            Errand::Review => {
-                let code = if item.has_tasks {
-                    // nobody checks the ones against the page
-                    let to_fix = building.to_fix.iter();
-                    let to_fix = to_fix.filter(|fix| fix.what_for != WhatFor::Page);
-                    Some(CodeToReview {
-                        commands: commands(folder, item, building)?,
-                        to_fix: to_fix.map(|fix| ToFix::of(None, fix)).collect(),
-                    })
-                } else {
-                    None
+            Errand::ReviewCode => {
+                // nobody checks the ones against the page
+                let to_fix = building.to_fix.iter();
+                let to_fix = to_fix.filter(|fix| fix.what_for != WhatFor::Page);
+                let code = CodeToReview {
+                    commands: commands(folder, item, building)?,
+                    to_fix: to_fix.map(|fix| ToFix::of(None, fix)).collect(),
                 };
                 JobOrder::Review {
                     tasks,
                     settled,
-                    code,
+                    code: Some(code),
                 }
             }
             Errand::ReadAgainstPage => JobOrder::ReadAgainstPage {
@@ -525,6 +531,7 @@ impl<'a> Order<'a> {
                 JobOrder::Judge {
                     tasks,
                     settled,
+                    asked_for,
                     findings: findings.collect(),
                     write_tests,
                 }
@@ -736,13 +743,11 @@ fn read(
     match errand {
         Errand::Plan => read_plan(parse(result)?, planning.as_one),
         Errand::Check => read_check(parse(result)?, planning.plan.as_ref()),
-        Errand::Review => {
-            let findings = read_findings::<SentFinding>(parse(result)?)?;
-            let by = Reviewer::Claude;
-            Ok(HandedIn::Reviews(vec![Ok(Review { by, findings })]))
-        }
+        Errand::ReviewPlan => read_review(parse(result)?, NamesLine::Sometimes),
+        Errand::ReviewCode => read_review(parse(result)?, NamesLine::Never),
         Errand::ReadAgainstPage => {
-            let findings = read_findings::<SentPageFinding>(parse(result)?)?;
+            let sent: SentReview = parse(result)?;
+            let findings = read_findings(sent.findings, NamesLine::Always)?;
             Ok(HandedIn::PageReview(findings))
         }
         Errand::Judge => read_verdicts(parse(result)?, look.findings().count()),
@@ -916,14 +921,12 @@ fn bad_choice(question: &str, what: &str) -> BadResult {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SentCheck {
-    wrong: Vec<Problem>,
+    findings: Vec<SentFinding>,
     choices: Vec<SentChoice>,
 }
 
 fn read_check(sent: SentCheck, plan: Option<&Plan>) -> Result<HandedIn, BadResult> {
-    if !sent.wrong.iter().all(Problem::is_whole) {
-        return Err(not_whole());
-    }
+    let findings = read_findings(sent.findings, NamesLine::Sometimes)?;
     // tried on a copy, because the planner gets to add them first
     let mut plan = plan
         .cloned()
@@ -931,15 +934,15 @@ fn read_check(sent: SentCheck, plan: Option<&Plan>) -> Result<HandedIn, BadResul
     let left_out = sent.choices.into_iter();
     let left_out: Result<_, _> = left_out.map(|choice| choice.add_to(&mut plan)).collect();
     Ok(HandedIn::Check(PlanCheck {
-        wrong: sent.wrong,
+        findings,
         left_out: left_out?,
     }))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SentReview<T> {
-    findings: Vec<T>,
+struct SentReview {
+    findings: Vec<SentFinding>,
 }
 
 #[derive(Deserialize)]
@@ -947,17 +950,7 @@ struct SentReview<T> {
 struct SentFinding {
     #[serde(rename = "where")]
     place: String,
-    what: String,
-    fails: String,
-}
-
-/// One against the page. It's no good without its line, and a bug can't bring one.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SentPageFinding {
-    #[serde(rename = "where")]
-    place: String,
-    rule: String,
+    rule: Option<String>,
     what: String,
     fails: String,
 }
@@ -968,34 +961,48 @@ impl From<SentFinding> for Finding {
             place: sent.place,
             what: sent.what,
             fails: sent.fails,
-            rule: None,
+            rule: sent.rule,
             verdict: None,
         }
     }
 }
 
-impl From<SentPageFinding> for Finding {
-    fn from(sent: SentPageFinding) -> Self {
-        Self {
-            place: sent.place,
-            what: sent.what,
-            fails: sent.fails,
-            rule: Some(sent.rule),
-            verdict: None,
-        }
-    }
+/// Whether a finding names a line of the page on how to write code.
+#[derive(Clone, Copy)]
+enum NamesLine {
+    /// A review of code looks for bugs.
+    Never,
+    /// A plan can have a task that goes against the page.
+    Sometimes,
+    /// The page look finds nothing else.
+    Always,
 }
 
-/// Either kind of finding, checked.
-fn read_findings<T: Into<Finding>>(sent: SentReview<T>) -> Result<Vec<Finding>, BadResult> {
-    let findings: Vec<Finding> = sent.findings.into_iter().map(Into::into).collect();
+fn read_review(sent: SentReview, names_line: NamesLine) -> Result<HandedIn, BadResult> {
+    let findings = read_findings(sent.findings, names_line)?;
+    let by = Reviewer::Claude;
+    Ok(HandedIn::Reviews(vec![Ok(Review { by, findings })]))
+}
+
+fn read_findings(sent: Vec<SentFinding>, names_line: NamesLine) -> Result<Vec<Finding>, BadResult> {
+    let mut findings: Vec<Finding> = sent.into_iter().map(Into::into).collect();
     if findings.iter().any(|one| is_blank(&one.what)) {
         return Err(BadResult::new("each finding says what is wrong"));
     }
-    let mut rules = findings.iter().filter_map(|one| one.rule.as_deref());
-    if rules.any(is_blank) {
-        let why = "each finding names the line of the page it goes against";
-        return Err(BadResult::new(why));
+    for finding in &mut findings {
+        let is_named = finding.rule.as_deref().is_some_and(|line| !is_blank(line));
+        match names_line {
+            NamesLine::Never if finding.rule.is_some() => {
+                let why = "a finding about code names no line of the page, so leave rule out";
+                return Err(BadResult::new(why));
+            }
+            NamesLine::Always if !is_named => {
+                let why = "each finding names the line of the page it goes against";
+                return Err(BadResult::new(why));
+            }
+            NamesLine::Sometimes if !is_named => finding.rule = None,
+            _ => {}
+        }
     }
     Ok(findings)
 }

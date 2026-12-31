@@ -1,6 +1,7 @@
 //! One test for each acceptance criterion.
 
 mod patch;
+mod rare;
 
 use std::{
     cell::RefCell,
@@ -1398,8 +1399,8 @@ fn everyone_looks_at_a_plan_first_and_without_choices_its_tasks_are_saved() {
     planning.take_plan(plan(&["Write the file"]));
     let all = vec![Role::PlanChecker, Role::Reviewer, Role::Outside];
     assert_eq!(planning.next(&settings), Step::Look(all));
-    planning.look.check = Some(PlanCheck {
-        wrong: Vec::new(),
+    planning.look.plan_check = Some(PlanCheck {
+        findings: Vec::new(),
         left_out: Vec::new(),
     });
     planning.look.reviews.push(Review {
@@ -1422,13 +1423,6 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_a_later_one_finds_to_y
     let mut planning = Planning::default();
     planning.take_plan(plan(&["Write the file", "Add the button"]));
     let header = choice("A header row?", "Yes", "No");
-    planning.look.check = Some(PlanCheck {
-        wrong: vec![problem("Task 2 has no check.")],
-        left_out: vec![LeftOut {
-            task: 2,
-            choice: header.clone(),
-        }],
-    });
     let finding = |what: &str| Finding {
         place: "Task 1".into(),
         what: what.into(),
@@ -1436,24 +1430,35 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_a_later_one_finds_to_y
         rule: None,
         verdict: None,
     };
+    let no_check = Finding {
+        place: "Task 2".into(),
+        ..finding("No check.")
+    };
+    planning.look.plan_check = Some(PlanCheck {
+        findings: vec![no_check],
+        left_out: vec![LeftOut {
+            task: 2,
+            choice: header.clone(),
+        }],
+    });
     planning.look.reviews.push(Review {
         by: Reviewer::Claude,
         findings: vec![finding("No rows."), finding("No\nheader.")],
     });
     assert_eq!(planning.next(&settings), Step::Judge);
-    planning.look.judge(vec![
-        Verdict::ProvedWrong,
-        Verdict::Holds {
-            fix: "Write the header.".into(),
-            downside: "One more line.".into(),
-        },
-    ]);
+    let held = Verdict::Holds {
+        fix: "Write the header.".into(),
+        downside: "One more line.".into(),
+    };
+    planning
+        .look
+        .judge(vec![Verdict::ProvedWrong, held.clone(), held.clone()]);
     assert_eq!(planning.next(&settings), Step::CloseLook);
     planning.close_look();
     assert_eq!(planning.next(&settings), Step::Plan);
     let to_fix = [
         problem("Task 1: No header. The columns have no names."),
-        problem("Task 2 has no check."),
+        problem("Task 2: No check. The columns have no names."),
     ];
     assert_eq!(planning.to_fix, to_fix);
 
@@ -1464,12 +1469,13 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_a_later_one_finds_to_y
         planning.next(&settings),
         Step::Look(vec![Role::PlanChecker])
     );
-    planning.look.check = Some(PlanCheck {
-        wrong: vec![problem("Task 1 has no check.")],
+    planning.look.plan_check = Some(PlanCheck {
+        findings: vec![finding("No check.")],
         left_out: Vec::new(),
     });
+    planning.look.judge(vec![held]);
     planning.close_look();
-    let wrong = problem("Task 1 has no check.");
+    let wrong = problem("Task 1: No check. The columns have no names.");
     let open = vec![Open::Choice(header), Open::StillWrong(wrong.clone())];
     assert_eq!(planning.next(&settings), Step::Ask(open));
 
@@ -1479,7 +1485,7 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_a_later_one_finds_to_y
         ruling: "Yes".into(),
     };
     planning.rule(vec![yes, Ruled::LeaveIt(wrong)], &mut left);
-    assert_eq!(left, ["Task 1 has no check."]);
+    assert_eq!(left, ["Task 1: No check. The columns have no names."]);
     assert_eq!(planning.next(&settings), Step::SaveTasks);
 }
 
@@ -1670,7 +1676,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     );
     let run = looking["run"].as_str().unwrap();
     assert!(run.contains(r#"{"role":"outside","typed":"1"}"#), "{run}");
-    let nothing = || json!({"wrong": [], "choices": []});
+    let nothing = || json!({"findings": [], "choices": []});
     hand_in(&test, "cad-plan-checker", nothing());
     hand_in(&test, "cad-reviewer", json!({"findings": []}));
     assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");

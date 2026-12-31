@@ -188,7 +188,8 @@ impl Planning {
     pub fn close_look(&mut self) {
         let done = self.look.close();
         let problems = done.problems();
-        let left_out = done.check.map(|check| check.left_out).unwrap_or_default();
+        let left_out = done.plan_check.map(|check| check.left_out);
+        let left_out = left_out.unwrap_or_default();
         self.turn = Turn::You;
         if done.number == 1 {
             if !problems.is_empty() || !left_out.is_empty() {

@@ -31,7 +31,7 @@ build something else than that, or couldn't tell whether a task is done, and you
 can say how. A name for code that doesn't exist is wrong unless the plan marks it
 as new, because the builder reads it as an order. A task is wrong too when building
 it as written gives code that goes against that page, because the builder follows
-the plan. Name the line it goes against. Preferences aren't.
+the plan. Give that line as the finding's `rule`. Preferences aren't.
 
 With `design` in the order, the user has agreed to it, and a task that goes
 against it is wrong.
@@ -44,9 +44,10 @@ leaves open without listing it among its choices is left out.
 Run the same command again, with your result under `result` in its JSON, on one
 line. The result has:
 
-- `wrong`: a list, empty when the plan holds. Each has `what`, what is wrong and
-  how it fails; `would`, what you would do about it; and `downside`, what that
-  costs.
+- `findings`: a list, empty when the plan holds. Each has `where`, the task and
+  the part of it; `what`, what is wrong; `fails`, how it fails; and `rule` only
+  when a task goes against the page, with that line word for word. Another agent
+  tries to prove each one wrong, and says what to do about the ones that hold.
 - `choices`: the choices left out, an empty list when there are none. Each has
   `question`, said for someone who hasn't read the code; `pick`, the answer you
   would take; `others`, one to three other answers, each short and on one line

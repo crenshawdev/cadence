@@ -119,7 +119,7 @@ impl fmt::Display for Unavailable {
 /// What the plan checker found.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct PlanCheck {
-    pub wrong: Vec<Problem>,
+    pub findings: Vec<Finding>,
     pub left_out: Vec<LeftOut>,
 }
 
@@ -163,7 +163,7 @@ pub struct Look {
     /// What had to be fixed before it, so the checker can tell whether it was.
     pub asked_for: Vec<Problem>,
     /// None until the plan checker has handed in.
-    pub check: Option<PlanCheck>,
+    pub plan_check: Option<PlanCheck>,
     /// One for each criterion of the code. None until the verifier has handed in, and an item without
     /// criteria hands in an empty list.
     pub criteria: Option<Vec<CriterionCheck>>,
@@ -185,7 +185,7 @@ impl Look {
         Self {
             number,
             asked_for: Vec::new(),
-            check: None,
+            plan_check: None,
             criteria: None,
             reviews: Vec::new(),
             unavailable: Vec::new(),
@@ -240,7 +240,7 @@ impl Look {
         let mut outside = settings.reviewers.iter().flatten();
         let is_outside_left = outside.any(|one| !self.has_heard_from(one.name));
         let all = [
-            (Role::PlanChecker, is_plan && self.check.is_none()),
+            (Role::PlanChecker, is_plan && self.plan_check.is_none()),
             (
                 Role::Reviewer,
                 is_reviewed && !self.has_heard_from(Reviewer::Claude),
@@ -260,9 +260,12 @@ impl Look {
         self.reviews.iter().flat_map(|review| &review.findings)
     }
 
-    /// The bugs, then what's against the page.
+    /// The bugs, then what's against the page, then what the plan checker found.
     pub fn findings(&self) -> impl Iterator<Item = &Finding> {
-        self.bugs().chain(self.page_review.iter().flatten())
+        let checker = self.plan_check.iter().flat_map(|check| &check.findings);
+        self.bugs()
+            .chain(self.page_review.iter().flatten())
+            .chain(checker)
     }
 
     /// Whether somebody still has to try to prove the findings wrong.
@@ -274,7 +277,11 @@ impl Look {
     pub fn judge(&mut self, verdicts: Vec<Verdict>) {
         let bugs = self.reviews.iter_mut();
         let bugs = bugs.flat_map(|review| &mut review.findings);
-        let findings = bugs.chain(self.page_review.iter_mut().flatten());
+        let checker = self.plan_check.iter_mut();
+        let checker = checker.flat_map(|check| &mut check.findings);
+        let findings = bugs
+            .chain(self.page_review.iter_mut().flatten())
+            .chain(checker);
         for (finding, verdict) in findings.zip(verdicts) {
             finding.verdict = Some(verdict);
         }
@@ -291,9 +298,8 @@ impl Look {
         found.filter_map(Finding::problem)
     }
 
-    /// Everything that's wrong with a plan: the findings that held up, then what the plan checker found.
+    /// Everything that's wrong with a plan: what of all the findings held up.
     pub fn problems(&self) -> Vec<Problem> {
-        let wrong = self.check.iter().flat_map(|check| check.wrong.clone());
-        self.held().chain(wrong).collect()
+        self.findings().filter_map(Finding::problem).collect()
     }
 }
