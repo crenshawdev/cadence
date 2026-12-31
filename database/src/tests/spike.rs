@@ -374,10 +374,9 @@ fn a_closed_spikes_answer_is_saved_with_it_and_shown_by_its_number() {
 
     fs::write(project.join("notes.txt"), "mine").unwrap();
     let shown = next_line(&test, "1");
-    let text = format!("Item 1 is closed. This is the answer:\n\n{ANSWER}");
     assert_eq!(
         (&shown["done"], &shown["text"]),
-        (&json!(true), &json!(text)),
+        (&json!(true), &json!(closed_with(ANSWER))),
         "{shown}"
     );
     let story = next_line(&test, "2");
