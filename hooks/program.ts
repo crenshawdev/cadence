@@ -2,7 +2,7 @@
 // Claude Code takes `$` from another file only in a function written with `function`.
 import type { EngineInterface } from 'claude-code'
 
-import type { Clash, Epic, FailedCheck, Follow, Item, Question, ReleaseLine } from '../types'
+import type { Clash, Epic, FailedCheck, Follow, Item, Question, ReleaseLine, SafePoint } from '../types'
 
 export type Asked = Omit<Question, 'choices' | 'recommended' | 'picks' | 'status' | 'answer'> & { choices?: string[]; recommended?: string[] }
 
@@ -24,6 +24,7 @@ export type Reply = {
   follow?: Follow
   failed?: FailedCheck
   clash?: Clash
+  safe_point?: SafePoint
 }
 
 // An agent in one of these is still at work.
@@ -31,6 +32,11 @@ const WORKING = ['pending', 'running', 'waiting']
 
 // The backlog's window.
 export const BOARD = 'backlog'
+
+// You, at the terminal or on your phone.
+export function isPerson(from: string): boolean {
+  return from === 'composer' || from === 'bridge'
+}
 
 export async function areAgentsWorking($: EngineInterface): Promise<boolean> {
   return (await $.agent.list()).some(agent => agent.type.startsWith('cadence:') && WORKING.includes(agent.status))
@@ -71,7 +77,7 @@ export async function start($: EngineInterface, typed: string): Promise<Reply> {
   if (!reply.ok) tell($, whyFailed(reply))
   if (reply.needs === 'claude') {
     // first, so you see a switched branch before Claude starts
-    tell($, reply.saved ?? '')
+    tellFirstLines($, reply)
     // closing a window that isn't open does nothing
     await $.ui.close({ id: BOARD })
     await $.command.run({ command: 'cadence:cad-next', args: typed })
@@ -88,6 +94,20 @@ export function submit($: EngineInterface, text: string): void {
 // The chat draws a line break in a log line as a broken character.
 export function tell($: EngineInterface, text: string): void {
   text.split('\n').filter(Boolean).forEach(line => $.ui.log(line))
+}
+
+// What the typed line's own answer said. Claude's first call doesn't say it again, so a clear would lose it.
+let firstLines = ''
+
+export function tellFirstLines($: EngineInterface, { saved = '' }: Reply): void {
+  tell($, saved)
+  firstLines = saved
+}
+
+export function takeFirstLines(): string {
+  const taken = firstLines
+  firstLines = ''
+  return taken
 }
 
 export function whyFailed({ detail, hint }: Reply): string {

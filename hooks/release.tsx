@@ -31,6 +31,10 @@ export function toRunAgain(): string | null {
   return again
 }
 
+export function isFollowing(): boolean {
+  return following !== null
+}
+
 // A release that's out can still have a `follow`, for the question that's left.
 export function isOnItsWay({ follow }: Reply): boolean {
   return Boolean(follow && !follow.is_out)

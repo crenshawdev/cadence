@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
-import { BOARD, program, start as startItem, submit, tell, whyFailed, type Asked, type Reply } from './program'
+import { NEXT_CALL, hear as hearMessage, passOnFill, take, turnEnded } from './clear'
+import { BOARD, isPerson, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { height, shorten } from './text'
 
@@ -286,7 +287,7 @@ async function lookAgain($: EngineInterface, run: Following): Promise<void> {
 }
 
 async function noteOrigin($: EngineInterface, from: string): Promise<void> {
-  if (from === 'composer' || from === 'bridge') isRemote = from === 'bridge'
+  if (isPerson(from)) isRemote = from === 'bridge'
   if (from === 'bridge' && (await isOpen($, BOARD))) await $.ui.close({ id: BOARD })
 }
 
@@ -443,6 +444,16 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // Claude's own calls of the program: the session's fill goes in, and a safe point comes out.
+  on('tool.call', { tool: 'Bash', command: NEXT_CALL }, async ($, e, next) => {
+    if (e.agentId) return next(e)
+    await passOnFill($)
+    const ran = await next(e)
+    // a call that failed brings no safe point
+    if (ran.deny === undefined && !ran.isError) take(ran.result.stdout)
+    return ran
+  })
+
   // Before `ask`'s hook, and it does what typing the command does. You said yes to the fix already.
   on('tool.call', { tool: RELEASE_TOOL }, async $ => {
     const typed = toRunAgain()
@@ -531,7 +542,7 @@ export const register: Register = on => {
       if (!reply.needs) return shown([reply.saved, reply.text].filter(Boolean).join('\n'))
       if (isBusy) return shown(BUSY)
       if (reply.needs === 'claude') {
-        tell($, reply.saved ?? '')
+        tellFirstLines($, reply)
         return next(e)
       }
       if (from === 'composer' && (await start($, name, e.args, reply, startedAt))) return shown('The questions are in the panel.')
@@ -560,10 +571,11 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    hearMessage(e)
     const from = e.origin.kind
     await noteOrigin($, from)
     // a command is answered in code, so the news waits for something Claude reads
-    const isYours = (from === 'composer' || from === 'bridge') && !e.command
+    const isYours = isPerson(from) && !e.command
     const ended = isYours ? takeNews() : ''
     const news = ended && 'This is how /cad-release ended. The user has seen it:\n' + ended
     const noted = (note: string) => {
@@ -590,6 +602,11 @@ export const register: Register = on => {
     const entered = await next(noted(isOurCommand ? 'This session has the tool ' + TOOL + '.' : ''))
     if (from === 'bridge' && (await isOpen($))) await $.ui.close({ id: PANE, value: 'phone' })
     return entered
+  })
+
+  on('turn.complete', ($, e, next) => {
+    if (!e.agentId) turnEnded($, e.reason)
+    return next(e)
   })
 
   on('ui.focus', { requestId: PANE }, async (_, e, next) => {
