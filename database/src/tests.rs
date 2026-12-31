@@ -6357,6 +6357,25 @@ fn only_what_shipped_is_brought_in() {
 }
 
 #[test]
+fn a_patch_main_had_already_is_brought_in_and_not_what_main_merged_after_it() {
+    let test = Test::new();
+    let project = patch_to_ship(&test);
+    git(&project, &["switch", "-q", "main"]);
+    git(&project, &["merge", "-q", "--no-ff", "patch-6.0.3"]);
+    git(&project, &["switch", "-q", "-c", "unrelated"]);
+    commit(&project, "other.txt", "something else");
+    git(&project, &["switch", "-q", "main"]);
+    git(&project, &["merge", "-q", "--no-ff", "unrelated"]);
+    git(&project, &["switch", "-q", "patch-6.0.3"]);
+    release_line(&test, "v6.0.3");
+
+    let yes = release_call(&test, "v6.0.3", json!({"Bring in": "Yes"}), &out("v6.0.3"));
+    assert_eq!(yes["text"], "patch-6.0.3 is in v7 now.", "{yes}");
+    assert_eq!(git(&project, &["show", "v7:fix.txt"]), "fixed");
+    assert_eq!(lacks(&project, "v7"), "0");
+}
+
+#[test]
 fn a_patch_that_shipped_twice_is_asked_about_for_its_newest_version() {
     let test = Test::new();
     let project = patch_to_ship(&test);

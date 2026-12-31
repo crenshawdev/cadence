@@ -18,7 +18,11 @@ pub struct Release {
 impl Release {
     /// What the merge commit, the tag and the request are all called.
     pub fn title(&self) -> String {
-        format!("Release {}", self.version)
+        Self::title_of(&self.version)
+    }
+
+    pub fn title_of(version: &Version) -> String {
+        format!("Release {version}")
     }
 
     /// Each epic's title with its items' titles as a list.

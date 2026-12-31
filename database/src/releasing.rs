@@ -1013,8 +1013,14 @@ impl<'a> Releasing<'a> {
     /// The commit of the released branch that went into this version.
     fn shipped(&self, version: &Version) -> Outcome<String> {
         let tagged = self.tagged(version)?;
-        let commit = self.main.repository.commit_at(&format!("{tagged}^2"))?;
-        // without a second parent, main had the branch already and that's all there is
+        let repository = &self.main.repository;
+        // when main had the branch already, the release made no merge and the tag is on whatever was there,
+        // which can be a merge of something else
+        let commit = if repository.subject(&tagged)? == Release::title_of(version) {
+            repository.commit_at(&format!("{tagged}^2"))?
+        } else {
+            None
+        };
         Ok(commit.unwrap_or(tagged))
     }
 

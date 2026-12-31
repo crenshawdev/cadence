@@ -524,6 +524,11 @@ impl Repository {
         self.said(&args).map(drop).map_err(GitError::without_hints)
     }
 
+    /// The first line of this commit's message.
+    pub fn subject(&self, commit: &str) -> Result<String, GitError> {
+        self.said(&["log", "-1", "--no-show-signature", "--format=%s", commit])
+    }
+
     /// The commit this name stands for, in full. None when git can't find it.
     pub fn commit_at(&self, name: &str) -> Result<Option<String>, GitError> {
         self.target(&format!("{name}^{{commit}}"))
