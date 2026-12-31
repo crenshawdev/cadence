@@ -38,6 +38,10 @@ impl fmt::Display for GitError {
     }
 }
 
+/// How every merge starts. A branch's mergeOptions can have git stop short of the commit and still say it
+/// went well, and what's on the command line wins over those.
+const MERGE: [&str; 4] = ["merge", "--commit", "--no-squash", "--no-overwrite-ignore"];
+
 /// LC_ALL=C keeps git's messages in English.
 pub fn git(folder: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
@@ -488,17 +492,17 @@ impl Repository {
     pub fn merge(&self, branch: &BranchName) -> Result<Merged, GitError> {
         // git puts what it's handed into the merge message, so no refs/heads/ here
         let from = branch.to_string();
-        self.start_merge(&["merge", "--no-edit", "--no-overwrite-ignore", &from])
+        self.start_merge(&["--no-edit", &from])
     }
 
     /// The same for a commit, which needs to be told what the merge is called.
     pub fn merge_commit(&self, commit: &str, message: &str) -> Result<Merged, GitError> {
-        let args = ["merge", "--no-overwrite-ignore", "-m", message, commit];
-        self.start_merge(&args)
+        self.start_merge(&["-m", message, commit])
     }
 
-    fn start_merge(&self, args: &[&str]) -> Result<Merged, GitError> {
-        let Err(error) = run(&mut git(&self.folder, args)) else {
+    fn start_merge(&self, how: &[&str]) -> Result<Merged, GitError> {
+        let args = [&MERGE[..], how].concat();
+        let Err(error) = run(&mut git(&self.folder, &args)) else {
             return Ok(Merged::Done);
         };
         let clashing = self.clashing()?;
@@ -513,14 +517,7 @@ impl Repository {
     /// Merge a whole ref or a commit into what you're on, always with a commit of its own. Unlike `merge`,
     /// a clash is an error too, and it stays open for whoever asked to abort.
     pub fn merge_as(&self, what: &str, message: &str) -> Result<(), GitError> {
-        let args = [
-            "merge",
-            "--no-ff",
-            "--no-overwrite-ignore",
-            "-m",
-            message,
-            what,
-        ];
+        let args = [&MERGE[..], &["--no-ff", "-m", message, what]].concat();
         self.said(&args).map(drop).map_err(GitError::without_hints)
     }
 

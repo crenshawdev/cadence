@@ -2838,6 +2838,11 @@ fn an_item_is_merged_back_in_every_repository_or_in_none() {
 
     branch.bring_in().unwrap();
     commit(&project, "export.txt", "both");
+    // or git would say it went well and commit nothing
+    git(
+        &project,
+        &["config", "branch.v7.mergeOptions", "--no-commit"],
+    );
     branch.merge_back(message).unwrap();
     for (folder, back) in [(&project, "v7"), (&inner, "side")] {
         assert_eq!(standing_of(folder), (back.into(), true));
@@ -6398,6 +6403,22 @@ fn only_what_shipped_is_brought_in() {
     let line = release_line(&test, "v6.0.4");
     assert_eq!(line["follow"], out("v6.0.4"), "{line}");
     assert_eq!(line["needs"], "questions");
+}
+
+#[test]
+fn a_patch_is_committed_even_when_the_branch_is_set_to_merge_without_a_commit() {
+    let test = Test::new();
+    let project = patch_to_ship(&test);
+    git(
+        &project,
+        &["config", "branch.v7.mergeOptions", "--no-commit"],
+    );
+    release_line(&test, "v6.0.3");
+
+    let yes = release_call(&test, "v6.0.3", json!({"Bring in": "Yes"}), &out("v6.0.3"));
+    assert_eq!(yes["text"], "patch-6.0.3 is in v7 now.", "{yes}");
+    assert_eq!(lacks(&project, "v7"), "0");
+    assert!(!has_open_merge(&project));
 }
 
 #[test]
