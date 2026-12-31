@@ -1676,11 +1676,12 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");
     let judging = go_on(typed());
     assert_eq!(judging["saved"], "Trying to prove 1 finding wrong.");
-    let order = agent(&test, "cad-reviewer", None);
+    assert_eq!(starts(&judging), ["cadence:cad-reviewer"]);
+    let order = agent(&test, "judge", None);
     assert_eq!(order["findings"][0]["what"], "No header.");
     let verdict = json!({"finding": 1, "wrong": false, "would": "Write the header.",
         "downside": "One more line."});
-    hand_in(&test, "cad-reviewer", json!({"verdicts": [verdict]}));
+    hand_in(&test, "judge", json!({"verdicts": [verdict]}));
 
     let fixing = go_on(typed());
     assert_eq!(fixing["saved"], "Changing the plan of item 1.");
@@ -2666,12 +2667,12 @@ fn whoever_proves_findings_wrong_gets_the_line_of_the_page_with_them() {
         ..against_page("No header.")
     };
     building.look.reviews.push(Review {
-        by: Reviewer::Claude,
+        by: Reviewer::OpenAI,
         findings: vec![bug],
     });
     building.look.page_review = Some(vec![against_page("It writes and sends.")]);
-    waiting_on(&test, Role::Reviewer, building);
-    let order = agent(&test, "cad-reviewer", None);
+    waiting_on(&test, Role::Judge, building);
+    let order = agent(&test, "judge", None);
     assert_eq!(order["write_tests"], true);
     let fails = "A change has to be made twice.";
     assert_eq!(
@@ -3494,20 +3495,16 @@ fn whoever_checks_or_reviews_gets_the_agreed_design_and_the_verifier_doesnt() {
     assert_eq!(design("cad-verifier"), Value::Null);
     assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");
 
-    // once it has reviewed, the reviewer is there to prove findings wrong
+    // and so does whoever proves findings wrong
     test.here(|here| {
         here.change_item("1", |item| {
-            item.look_mut().reviews.push(Review {
-                by: Reviewer::Claude,
-                findings: Vec::new(),
-            });
             let unsettled = item.unsettled.get_or_insert_default();
-            unsettled.waiting_for = vec![Role::Reviewer];
+            unsettled.waiting_for = vec![Role::Judge];
             Ok(())
         })
         .unwrap();
     });
-    let judging = agent(&test, "cad-reviewer", None);
+    let judging = agent(&test, "judge", None);
     assert_eq!(
         (&judging["findings"], &judging["design"]),
         (&json!([]), &json!(DESIGNED))

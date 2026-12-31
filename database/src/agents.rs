@@ -135,10 +135,9 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
     let errand = match caller {
         Role::Planner => Some(Errand::Plan),
         Role::PlanChecker => Some(Errand::Check),
-        // one that has reviewed already is here to prove the findings wrong
-        Role::Reviewer if look.has_heard_from(Reviewer::Claude) => Some(Errand::Judge),
         Role::Reviewer => Some(Errand::Review),
         Role::PageReviewer => Some(Errand::ReadAgainstPage),
+        Role::Judge => Some(Errand::Judge),
         Role::Builder => Some(Errand::Build),
         Role::Verifier => Some(Errand::Verify),
         Role::Outside => None,

@@ -18,6 +18,7 @@ named!(
         PlanChecker = "cad-plan-checker",
         Reviewer = "cad-reviewer",
         PageReviewer = "page-reviewer",
+        Judge = "judge",
         Builder = "cad-executor",
         Verifier = "cad-verifier",
         Outside = "outside"
@@ -25,10 +26,10 @@ named!(
 );
 
 impl Role {
-    /// Whose agent does the work. The page reviewer borrows the reviewer's.
+    /// Whose agent does the work. The page reviewer and the judge borrow the reviewer's.
     pub fn agent(self) -> Self {
         match self {
-            Self::PageReviewer => Self::Reviewer,
+            Self::PageReviewer | Self::Judge => Self::Reviewer,
             own => own,
         }
     }

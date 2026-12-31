@@ -103,7 +103,7 @@ impl Run<'_> {
                 Step::Judge => {
                     name_unavailable(look, round);
                     let line = judge_line(look);
-                    self.start(&project, reads, &[Role::Reviewer], line, round)?
+                    self.start(&project, reads, &[Role::Judge], line, round)?
                 }
                 Step::Build(job) => {
                     let line = self.build_line(&item, job)?;
