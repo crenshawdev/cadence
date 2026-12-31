@@ -90,7 +90,13 @@ fn nothing_typed(here: &Here, asked: &Asked) -> Outcome<Round> {
 /// Go on with a picked item. Claude sends every answer along, so a later call of a run can still hold the one
 /// about the release for a bug that has it saved, and then nothing may say that nothing was saved.
 fn start_item(here: &Here, asked: &Asked, project: &Project, number: &str) -> Outcome<Round> {
-    let (_, item) = open_item(project, number)?;
+    let Some((_, item)) = project.item_with_epic(number)? else {
+        // reading an answer starts nothing, so nothing about the pick is checked
+        return match project.answer_of(number)? {
+            Some(answer) => Ok(Round::saying(answer.shown_for(number))),
+            None => Err(Refusal::not_open(number, "item")),
+        };
+    };
     let given = asked.given.as_ref();
     let is_saved =
         item.goes_in.is_some() && given.is_some_and(|given| given.contains_key("Release"));

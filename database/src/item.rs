@@ -18,7 +18,10 @@ use crate::{
     planning::{Open, Planning, Step, Unsettled},
     settings::{Settings, named},
     task::Task,
-    text::{BranchName, Editable, OLD_TEXT_IS_GONE, Texts, Title, Version, in_one_line, one_line},
+    text::{
+        BranchName, Editable, OLD_TEXT_IS_GONE, SpikeAnswer, Texts, Title, Version, in_one_line,
+        one_line,
+    },
 };
 use rusqlite::{
     Connection,
@@ -175,6 +178,8 @@ pub struct Item {
     pub unsettled: Option<Unsettled>,
     /// None until you've said so.
     pub goes_in: Option<GoesIn>,
+    /// None until a spike is closed with one.
+    pub answer: Option<SpikeAnswer>,
     /// As it was when it was read, without its tasks. None for a new one.
     was: Option<Box<Self>>,
 }
@@ -195,6 +200,7 @@ impl Item {
             order: None,
             unsettled: None,
             goes_in: None,
+            answer: None,
             was: None,
         }
     }
@@ -584,7 +590,7 @@ impl Listed for Item {
     const SELECT: &'static str =
         "SELECT b.id, b.epic_id, t.name, b.title, b.description, b.acceptance_criteria, b.\"order\",
            EXISTS (SELECT 1 FROM task WHERE backlog_id = b.id), b.unsettled, s.name = 'closed',
-           b.released_in, b.goes_in
+           b.released_in, b.goes_in, b.answer
          FROM backlog b JOIN type t ON t.id = b.type_id
          JOIN state s ON s.id = b.state_id";
     const ORDER: &'static str = "b.\"order\", b.id";
@@ -608,6 +614,7 @@ impl Listed for Item {
             order: row.get(6)?,
             unsettled: row.get::<_, Option<Json<_>>>(8)?.map(|json| json.0),
             goes_in: row.get::<_, Option<Json<_>>>(11)?.map(|json| json.0),
+            answer: row.get(12)?,
             was: None,
         };
         Ok(item.remembered())
@@ -648,12 +655,12 @@ impl Row for Item {
         self.check_epic(db)?;
         let state = if self.is_finished { "closed" } else { "open" };
         self.id = db.query_row(
-            "INSERT INTO backlog (id, epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, unsettled, released_in, goes_in, last_looked_at)
-             VALUES (?1, ?2, (SELECT id FROM type WHERE name = ?3), (SELECT id FROM state WHERE name = ?9), ?4, ?5, ?6, ?7, ?8, ?10, ?11, date('now', 'localtime'))
+            "INSERT INTO backlog (id, epic_id, type_id, state_id, \"order\", title, description, acceptance_criteria, unsettled, released_in, goes_in, answer, last_looked_at)
+             VALUES (?1, ?2, (SELECT id FROM type WHERE name = ?3), (SELECT id FROM state WHERE name = ?9), ?4, ?5, ?6, ?7, ?8, ?10, ?11, ?12, date('now', 'localtime'))
              ON CONFLICT (id) DO UPDATE SET epic_id = excluded.epic_id, type_id = excluded.type_id,
                state_id = excluded.state_id, \"order\" = excluded.\"order\", title = excluded.title, description = excluded.description,
                acceptance_criteria = excluded.acceptance_criteria, unsettled = excluded.unsettled,
-               released_in = excluded.released_in, goes_in = excluded.goes_in
+               released_in = excluded.released_in, goes_in = excluded.goes_in, answer = excluded.answer
              RETURNING id",
             (
                 self.id,
@@ -667,6 +674,7 @@ impl Row for Item {
                 state,
                 &self.released_in,
                 self.goes_in.as_ref().map(Json),
+                &self.answer,
             ),
             |row| row.get(0),
         )?;

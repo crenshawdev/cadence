@@ -15,7 +15,7 @@ use crate::{
     release::Release,
     repository::{GitError, git, if_inside, said, unless},
     settings::Settings,
-    text::{BranchName, Version},
+    text::{BranchName, SpikeAnswer, Version},
 };
 
 #[derive(Clone, PartialEq, Debug)]
@@ -177,8 +177,23 @@ impl Project {
 
     /// The item with this number and the epic it's in. The others aren't read for it.
     pub fn item_with_epic(&self, number: &str) -> Result<Option<(&Epic, Item)>, DatabaseError> {
+        self.one_in(number, |epic| &epic.items)
+    }
+
+    /// What the closed spike with this number found out. None when no closed item with it has an answer.
+    pub fn answer_of(&self, number: &str) -> Result<Option<SpikeAnswer>, DatabaseError> {
+        let closed = self.one_in(number, |epic| &epic.finished)?;
+        Ok(closed.and_then(|(_, item)| item.answer))
+    }
+
+    /// The item with this number in this list of one of the epics, with that epic.
+    fn one_in(
+        &self,
+        number: &str,
+        list: fn(&Epic) -> &List<Item>,
+    ) -> Result<Option<(&Epic, Item)>, DatabaseError> {
         for epic in self.epics.all()? {
-            if let Some(item) = epic.items.one(number)? {
+            if let Some(item) = list(epic).one(number)? {
                 return Ok(Some((epic, item)));
             }
         }

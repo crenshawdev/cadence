@@ -49,6 +49,24 @@ impl Title {
     }
 }
 
+/// What a spike found out. It can have line breaks.
+#[derive(Clone, PartialEq, Debug)]
+pub struct SpikeAnswer(String);
+
+checked_text!(SpikeAnswer);
+
+impl SpikeAnswer {
+    /// None when it's blank.
+    pub fn new(text: &str) -> Option<Self> {
+        filled(text).map(Self)
+    }
+
+    /// What you read once its item is closed.
+    pub fn shown_for(&self, number: &str) -> String {
+        format!("Item {number} is closed. This is the answer:\n\n{self}")
+    }
+}
+
 /// A day that exists, written like 2026-12-24.
 #[derive(Clone, PartialEq, Debug)]
 pub struct ReviewDate(String);
