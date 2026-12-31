@@ -29,11 +29,18 @@ export type Reply = {
 // An agent in one of these is still at work.
 const WORKING = ['pending', 'running', 'waiting']
 
+// The backlog's window.
+export const BOARD = 'backlog'
+
+export async function areAgentsWorking($: EngineInterface): Promise<boolean> {
+  return (await $.agent.list()).some(agent => agent.type.startsWith('cadence:') && WORKING.includes(agent.status))
+}
+
 // What the program has to know about this session before it changes anything.
 async function ofSession($: EngineInterface) {
   return {
     session: await $.session.id(),
-    agentsWorking: (await $.agent.list()).some(agent => agent.type.startsWith('cadence:') && WORKING.includes(agent.status)),
+    agentsWorking: await areAgentsWorking($),
   }
 }
 
@@ -56,6 +63,20 @@ export async function program($: EngineInterface, name: string, call: 'panel' | 
     if (path && !(await $.fs.exists(path))) return { ok: false, detail: path + " isn't there", hint: 'run cargo build --release in ' + database + ', then try again' }
     return { ok: false, detail: error instanceof Error ? error.message : String(error) }
   }
+}
+
+// What typing /cad-next with this does: the program checks it first, and Claude gets it after that.
+export async function start($: EngineInterface, typed: string): Promise<Reply> {
+  const reply = await program($, 'cad-next', 'line', { typed })
+  if (!reply.ok) tell($, whyFailed(reply))
+  if (reply.needs === 'claude') {
+    // first, so you see a switched branch before Claude starts
+    tell($, reply.saved ?? '')
+    // closing a window that isn't open does nothing
+    await $.ui.close({ id: BOARD })
+    await $.command.run({ command: 'cadence:cad-next', args: typed })
+  }
+  return reply
 }
 
 // A prompt that code sends Claude. Claude Code refuses one from inside a command's hook, so it goes from a

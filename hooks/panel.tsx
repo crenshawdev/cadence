@@ -2,12 +2,11 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
-import { program, submit, tell, whyFailed, type Asked, type Reply } from './program'
+import { BOARD, program, start as startItem, submit, tell, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { height, shorten } from './text'
 
 const PANE = 'ask'
-const BOARD = 'backlog'
 const TOOL = 'mcp__cadence__ask'
 const RELEASE_TOOL = 'mcp__cadence__release'
 const LETTERS = 'abcdefghij'
@@ -330,16 +329,9 @@ async function changeFromBoard($: EngineInterface, request: object): Promise<voi
 
 // c starts what's selected. The window stays when it can't, and says why.
 async function startFromBoard($: EngineInterface, typed: string): Promise<void> {
-  const reply = await program($, 'cad-next', 'line', { typed })
-  if (reply.needs === 'claude') {
-    // first, so you see a switched branch before Claude starts
-    tell($, reply.saved ?? '')
-    await $.ui.close({ id: BOARD })
-    await $.command.run({ command: 'cadence:cad-next', args: typed })
-    return
-  }
+  const reply = await startItem($, typed)
+  if (reply.needs === 'claude') return
   // the window has one row for it, and git can take several
-  if (!reply.ok) tell($, whyFailed(reply))
   await hearBack($, reply, (reply.ok ? reply.saved : reply.detail) ?? '')
 }
 
