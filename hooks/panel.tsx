@@ -262,6 +262,13 @@ async function askAboutPatch($: EngineInterface, typed: string, reply: Reply): P
   return false
 }
 
+// A release that isn't on its way anymore: Claude hears how it stands, and a question that's left gets asked.
+// `again` is what runs it again after a failed check. True when the panel has the question.
+async function releaseOver($: EngineInterface, typed: string, reply: Reply, { again = typed, isHeard = false } = {}): Promise<boolean> {
+  await ended($, again, reply, isHeard)
+  return reply.follow ? askAboutPatch($, typed, reply) : false
+}
+
 // The looks are timed here, because release.tsx can't be handed a function that asks.
 async function follow($: EngineInterface, typed: string, startedAt: number, reply: Reply): Promise<void> {
   const run = await followRelease($, typed, startedAt, reply)
@@ -277,7 +284,7 @@ async function lookAgain($: EngineInterface, run: Following): Promise<void> {
   const reply = await look($, run)
   if (!reply) return
   if (isOnItsWay(reply)) return lookLater($, run)
-  if (reply.follow) await askAboutPatch($, run.typed, reply)
+  await releaseOver($, run.typed, reply, { again: run.version })
 }
 
 async function noteOrigin($: EngineInterface, from: string): Promise<void> {
@@ -453,10 +460,7 @@ export const register: Register = on => {
     const reply = await program($, 'cad-release', 'line', { typed })
     tell($, reply.saved ?? '')
     if (isOnItsWay(reply)) await follow($, typed, startedAt, reply)
-    else {
-      await ended($, typed, reply, true)
-      if (reply.follow) await askAboutPatch($, typed, reply)
-    }
+    else await releaseOver($, typed, reply, { isHeard: true })
     const failed = reply.failed && 'failed: ' + JSON.stringify(reply.failed)
     return { result: reply.ok ? [reply.saved, reply.text, failed].filter(Boolean).join('\n\n') : whyFailed(reply) }
   })
@@ -520,12 +524,11 @@ export const register: Register = on => {
       }
       // out, with a question left. It comes before the check for a busy panel, which says nothing was saved.
       if (isRelease && reply.follow) {
-        await ended($, e.args, reply)
-        const isAsked = await askAboutPatch($, e.args, reply)
+        const isAsked = await releaseOver($, e.args, reply)
         return shown([reply.saved, isAsked && 'The questions are in the panel.'].filter(Boolean).join('\n'))
       }
       // Claude doesn't see what's shown, so it has to be told how it ended
-      if (isRelease && !reply.needs) await ended($, e.args, reply)
+      if (isRelease && !reply.needs) await releaseOver($, e.args, reply)
       if (!reply.ok) return shown(whyFailed(reply))
       // Only the list itself comes with both a text and its items. /cad-next has a window for epics alone too.
       const canStart = name === 'cad-next'

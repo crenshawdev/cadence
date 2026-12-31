@@ -12,7 +12,7 @@ const panel = atom({ plugin: 'cadence', key: 'release' } as const, null)
 const ticked = atom({ plugin: 'cadence', key: 'ticked' } as const, 0)
 
 // The release that's on its way. `said` is what the chat heard when its panel opened.
-export type Following = { typed: string; said: string; looker?: Timer; ticker?: Timer }
+export type Following = { typed: string; version: string; said: string; looker?: Timer; ticker?: Timer }
 let following: Following | null = null
 
 // How it ended, which Claude gets with your next message.
@@ -103,7 +103,8 @@ export async function closeRelease($: EngineInterface): Promise<void> {
   await $.ui.close({ id: RELEASE })
 }
 
-// One look at a release that's on its way. Null when it isn't followed anymore.
+// One look at a release that's on its way. Null when it isn't followed anymore. Who calls this takes it from
+// there once it isn't on its way.
 export async function look($: EngineInterface, run: Following): Promise<Reply | null> {
   const shown = await read($, panel)
   if (following !== run || !shown?.follow) return null
@@ -119,7 +120,6 @@ export async function look($: EngineInterface, run: Following): Promise<Reply | 
   await tick($)
   $.ui.status(undefined)
   tell($, reply.ok ? reply.text ?? '' : whyFailed(reply))
-  await ended($, shown.version, reply)
   if (lines.every(line => line.mark === '✓')) await $.ui.close({ id: RELEASE })
   return reply
 }
@@ -130,7 +130,7 @@ export async function followRelease($: EngineInterface, typed: string, startedAt
   if (!follow) return null
   stop()
   again = null
-  const run: Following = { typed, said: text }
+  const run: Following = { typed, version: follow.version, said: text }
   following = run
   await update($, panel, () => ({ version: follow.version, lines, follow, started_at: startedAt }))
   await tick($)
