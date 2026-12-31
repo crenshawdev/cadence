@@ -211,6 +211,11 @@ impl Item {
         self.goes_in.as_ref().and_then(GoesIn::patch)
     }
 
+    /// Whether a release can hold it. All a spike leaves is its answer, so there's nothing to release.
+    pub fn ships(&self) -> bool {
+        self.item_type != ItemType::Spike
+    }
+
     pub fn stage(&self) -> Stage {
         if self.has_tasks || self.unsettled.is_some() {
             Stage::Started

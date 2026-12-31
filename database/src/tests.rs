@@ -2,6 +2,7 @@
 
 mod patch;
 mod rare;
+mod spike;
 
 use std::{
     cell::RefCell,

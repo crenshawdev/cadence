@@ -212,7 +212,7 @@ impl Project {
     pub fn finished_on(&self, branch: &BranchName) -> Result<Vec<(&Epic, &Item)>, DatabaseError> {
         let mut finished = self.finished()?;
         finished.retain(|(epic, item)| {
-            epic.branch_of(item) == Some(branch) && item.released_in.is_none()
+            item.ships() && epic.branch_of(item) == Some(branch) && item.released_in.is_none()
         });
         Ok(finished)
     }
@@ -321,7 +321,7 @@ impl Project {
                 continue;
             };
             let waiting = epic.finished.all()?.iter();
-            let waiting = waiting.filter(|item| item.released_in.is_none());
+            let waiting = waiting.filter(|item| item.ships() && item.released_in.is_none());
             let mut to_ship = epic.items.all()?.iter().chain(waiting);
             if to_ship.any(|item| epic.branch_of(item) == Some(branch))
                 && !branches.contains(&branch)
