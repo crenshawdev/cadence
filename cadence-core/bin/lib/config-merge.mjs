@@ -244,6 +244,14 @@ function schemaKeys() {
 }
 
 /**
+ * What a setting answers: the merged value, else the schema's default.
+ * @param {Record<string, any>} merged the merge as flat dotted keys @param {Record<string, any>} schema @param {string} key
+ */
+export function answerFor(merged, schema, key) {
+  return merged[key] !== undefined ? merged[key] : schema[key].default;
+}
+
+/**
  * What a leftover old file beside a section says: the two-yes keys its no keeps off, and every other setting whose value
  * there differs from the one in effect. `section` and `top` are the layers as the answer reads them, and `config` is
  * the merge with the no already applied.
@@ -274,8 +282,7 @@ function leftoverFindings(left, section, top, config) {
     const inSchema = Object.hasOwn(schema, key);
     // the global-only keys did nothing in a project file, whatever it held
     if (!inSchema || GLOBAL_ONLY_KEYS.includes(key)) continue;
-    const dflt = schema[key].default !== undefined ? schema[key].default : null;
-    const now = BOTH_YES_KEYS.includes(key) ? on[key] : here[key] !== undefined ? here[key] : dflt;
+    const now = BOTH_YES_KEYS.includes(key) ? on[key] : answerFor(here, schema, key);
     if (!isDeepStrictEqual(leaves[key], now)) differs.push({ key, there: leaves[key], here: now });
   }
   return { keptOff, differs };

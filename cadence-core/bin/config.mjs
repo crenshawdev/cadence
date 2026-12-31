@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { BOTH_YES_KEYS, GLOBAL_CONFIG, PROJECTS_KEY, bothLayers, layerIdentity, mergeLayers, isPlainObject, projectDirOf, projectNames, sharesGlobal } from './lib/config-merge.mjs';
+import { BOTH_YES_KEYS, GLOBAL_CONFIG, PROJECTS_KEY, answerFor, bothLayers, layerIdentity, mergeLayers, isPlainObject, projectDirOf, projectNames, sharesGlobal } from './lib/config-merge.mjs';
 import { locateProject, saveProjectSettings } from './lib/project-section.mjs';
 import { convertFor } from './lib/config-convert.mjs';
 import { RETIRED_KEYS, retiredKeyError, retiredKeysIn } from './lib/retired-keys.mjs';
@@ -406,12 +406,8 @@ function get(file, keys, asGlobal) {
   const unknown = wanted.filter((k) => !Object.hasOwn(SCHEMA, k));
   if (unknown.length) fail('unknown-key', unknown,
     'run `config.mjs keys` for the keys this schema carries, then ask for one of those');
-  for (const k of wanted) {
-    // redundant given the filter today, but a future path that builds wanted another way would inherit the hole
-    const spec = Object.hasOwn(SCHEMA, k) ? SCHEMA[k] : undefined;
-    values[k] = layered[k] !== undefined ? layered[k] : spec?.default;
-    // no special case for review.triggers or retired `stakes`: a layered value or a schema default always answers
-  }
+  // no special case for review.triggers or retired `stakes`: a layered value or a schema default always answers
+  for (const k of wanted) values[k] = answerFor(layered, SCHEMA, k);
   out({ ok: true, values, source, ...(section !== null ? { section } : {}), ...(tornLayers.length ? { unreadable: tornLayers } : {}),
     ...(allWarnings.length ? { warnings: allWarnings } : {}) });
 }

@@ -12,7 +12,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { BOTH_YES_KEYS, GLOBAL_CONFIG, PROJECTS_KEY, bothLayers, deepMerge, isPlainObject, layerIdentity, projectDirOf, projectNames, sharesGlobal, withoutProjects } from './config-merge.mjs';
+import { BOTH_YES_KEYS, GLOBAL_CONFIG, PROJECTS_KEY, answerFor, bothLayers, deepMerge, isPlainObject, layerIdentity, projectDirOf, projectNames, sharesGlobal, withoutProjects } from './config-merge.mjs';
 import { flatten } from './config-layers.mjs';
 import { GLOBAL_ONLY_KEYS, dottedKeyPaths, stripGlobalOnly, withoutDottedKeys } from './global-only-keys.mjs';
 import { atomicWrite, durableWrite, makeDir, unlinkFile, withPlanningFileLock } from './planning-store.mjs';
@@ -52,10 +52,7 @@ function valuesIn(top, layer, schema) {
   const merged = flatten(deepMerge(top, stripGlobalOnly(layer, 'x').layer), '', {});
   /** @type {Record<string, any>} */
   const out = {};
-  for (const key of Object.keys(schema)) {
-    const dflt = schema[key].default !== undefined ? schema[key].default : null;
-    out[key] = merged[key] !== undefined ? merged[key] : dflt;
-  }
+  for (const key of Object.keys(schema)) out[key] = answerFor(merged, schema, key);
   return out;
 }
 
