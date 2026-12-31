@@ -1,5 +1,7 @@
 //! An epic and what it knows.
 
+use serde::Serialize;
+
 use crate::{
     database::{
         Database, DatabaseError, EpicId, ItemId, List, Listed, ProjectId, Row, Save, SaveError,
@@ -7,8 +9,15 @@ use crate::{
     },
     initiative::Initiative,
     item::{CantStart, Item, ItemType},
-    text::{BranchName, Editable, ReviewDate, Texts, Title, in_one_line},
+    text::{BranchName, Editable, ReviewDate, SpikeAnswer, Texts, Title, in_one_line},
 };
+
+/// A closed spike, with its question because an answer says little without it.
+#[derive(Serialize)]
+pub struct AnsweredSpike {
+    pub question: Texts,
+    pub answer: SpikeAnswer,
+}
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum EpicKind {
@@ -102,6 +111,19 @@ impl Epic {
         let items = self.items.all()?.iter();
         let stories = items.filter(|item| item.item_type == ItemType::Story);
         Ok(stories.collect())
+    }
+
+    /// What its closed spikes found out.
+    pub fn answered_spikes(&self) -> Result<Vec<AnsweredSpike>, DatabaseError> {
+        let finished = self.finished.all()?.iter();
+        let answered = finished.filter_map(|item| {
+            let answer = item.answer.clone()?;
+            Some(AnsweredSpike {
+                question: item.texts(),
+                answer,
+            })
+        });
+        Ok(answered.collect())
     }
 
     /// The titles of its other open items, or of all of them without one to leave out.

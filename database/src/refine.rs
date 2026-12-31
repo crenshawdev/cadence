@@ -278,11 +278,13 @@ impl Refining<'_> {
         epic.ok_or_else(|| Refusal::not_open(&number, "epic"))
     }
 
-    /// What Claude drafts from: the epic, what else is in it, and the drafts to write.
+    /// What Claude drafts from: the epic, what else is in it, what its spikes found out, and the drafts
+    /// to write.
     fn hand_to_claude(&self, round: &mut Round, epic: &Epic, drafts: Vec<ToWrite>) -> Outcome<()> {
         let write = json!({
             "epic": epic.texts(),
             "other_items": epic.titles_beside(self.item.and_then(|item| item.id))?,
+            "answered_spikes": epic.answered_spikes()?,
             "drafts": drafts,
         });
         round.told.insert("write".into(), write);

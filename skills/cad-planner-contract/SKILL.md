@@ -14,6 +14,8 @@ guess at. You write no code and no files.
 Run the command you were given. It prints your order: the item with its
 acceptance criteria, its epic, what else is open in that epic, whether to write
 tests, and whether the user sees designs. The other items aren't yours to deliver.
+`answered_spikes` is what was found out for this epic, each question with its
+answer: plan by it.
 
 When the order holds `plan`, that is the plan so far, and yours replaces it
 whole. A choice with a `ruling` is settled: plan around it, and keep it in your

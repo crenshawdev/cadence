@@ -50,7 +50,7 @@ impl Title {
 }
 
 /// What a spike found out. It can have line breaks.
-#[derive(Clone, PartialEq, Debug, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct SpikeAnswer(String);
 

@@ -49,6 +49,15 @@ fn answer_with(test: &Test, hash: &Value, answer: &str) -> Value {
     send(test, &sent, hash, json!({"Try": "Yes"}))
 }
 
+/// Close the spike with this number with an answer, the way the last step of a run does.
+fn close(test: &Test, number: &str, answer: &str) {
+    test.here(|here| {
+        let answer = SpikeAnswer::new(answer).unwrap();
+        let closed = here.change_item(number, |item| Ok(item.close_with(answer).map(drop)?));
+        closed.unwrap();
+    });
+}
+
 /// Whether each item is open (1) or closed (2), and its answer.
 fn saved(test: &Test) -> Vec<Value> {
     test.rows("state_id, answer", "backlog")
@@ -317,18 +326,48 @@ fn what_claude_sends_about_a_spike_has_to_hold_something() {
 }
 
 #[test]
+fn claude_drafts_and_plans_with_what_the_epics_spikes_found_out() {
+    let test = Test::new();
+    ready(&test, &["Write CSV", "Try PDF", "Try ODS", "Old story"]);
+    let add = |typed: &str| test.panel(&backlog::COMMAND, json!({"typed": typed}));
+    add("add --story --epic 1 Pick columns");
+    test.epic("Logins");
+    add("add --spike --epic 2 Try SSO");
+    for number in ["2", "3"] {
+        turn_into(&test, number, ItemType::Spike);
+    }
+    close(&test, "2", ANSWER);
+    close(&test, "6", "Another epic's answer.");
+    finish(&test, &["4"]);
+
+    let pick = |number: &str| {
+        let request = json!({"typed": number, "isFirst": true});
+        test.panel(&next::COMMAND, request)
+    };
+    let answered = json!([{
+        "question": {"title": "Try PDF", "description": "", "acceptance_criteria": ["It works"]},
+        "answer": ANSWER,
+    }]);
+    let drafting = pick("5");
+    assert_eq!(drafting["write"]["answered_spikes"], answered, "{drafting}");
+
+    pick("1");
+    let planner = agent(&test, "cad-planner", None);
+    assert_eq!(planner["answered_spikes"], answered, "{planner}");
+    let plan = json!({"tasks": ["Write the file"], "choices": []});
+    hand_in(&test, "cad-planner", plan);
+    test.panel(&next::COMMAND, json!({"typed": "1"}));
+    let checker = agent(&test, "cad-plan-checker", None);
+    assert_eq!(checker["item"]["id"], 1, "{checker}");
+    assert!(checker.get("answered_spikes").is_none(), "{checker}");
+}
+
+#[test]
 fn a_closed_spikes_answer_is_saved_with_it_and_shown_by_its_number() {
     let test = Test::new();
     let project = ready(&test, &["Try PDF", "Write CSV"]);
     turn_into(&test, "1", ItemType::Spike);
-    test.here(|here| {
-        let closed = here.change_item("1", |item| {
-            item.answer = SpikeAnswer::new(ANSWER);
-            item.finish();
-            Ok(())
-        });
-        closed.unwrap();
-    });
+    close(&test, "1", ANSWER);
     finish(&test, &["2"]);
     let read = test.here(|here| here.look().unwrap().answer_of("1").unwrap());
     assert_eq!(read, SpikeAnswer::new(ANSWER));

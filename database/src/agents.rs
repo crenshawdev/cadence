@@ -10,7 +10,7 @@ use crate::{
     building::{About, Building, Fix, Job, Report, ReportError, SentReport, WhatFor},
     case::Case,
     database::{DatabaseError, ItemId, number_of},
-    epic::Epic,
+    epic::{AnsweredSpike, Epic},
     item::{Criterion, Item, ItemType, NotTaken},
     item_design::{
         DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
@@ -285,6 +285,7 @@ struct ItemToRead<'a> {
 enum JobOrder<'a> {
     Plan {
         other_items: Vec<String>,
+        answered_spikes: Vec<AnsweredSpike>,
         write_tests: bool,
         show_designs: bool,
         #[serde(flatten)]
@@ -477,6 +478,7 @@ impl<'a> Order<'a> {
         let job = match errand {
             Errand::Plan => JobOrder::Plan {
                 other_items: epic.titles_beside(item.id)?,
+                answered_spikes: epic.answered_spikes()?,
                 write_tests,
                 show_designs: project.settings.shows_designs(),
                 change_design: design.and_then(ChangeDesign::of),

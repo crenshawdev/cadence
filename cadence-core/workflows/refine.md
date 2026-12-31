@@ -7,7 +7,9 @@ yes to.
 
 <step name="draft">
 `write.epic` is the epic the work belongs to, `write.other_items` names what else is open in it,
-and `write.drafts` holds what to draft. Read the code as far as drafting takes.
+and `write.drafts` holds what to draft. `write.answered_spikes` is what was found out for this epic,
+each question with its answer: draft by it, and don't ask what's answered there again. Read the code
+as far as drafting takes.
 
 The result has to be this:
 
