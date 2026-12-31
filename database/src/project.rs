@@ -226,9 +226,8 @@ impl Project {
     /// The finished items that go on this branch and haven't shipped.
     pub fn finished_on(&self, branch: &BranchName) -> Result<Vec<(&Epic, &Item)>, DatabaseError> {
         let mut finished = self.finished()?;
-        finished.retain(|(epic, item)| {
-            item.ships() && epic.branch_of(item) == Some(branch) && item.released_in.is_none()
-        });
+        finished
+            .retain(|(epic, item)| item.still_to_ship() && epic.branch_of(item) == Some(branch));
         Ok(finished)
     }
 
@@ -336,7 +335,7 @@ impl Project {
                 continue;
             };
             let waiting = epic.finished.all()?.iter();
-            let waiting = waiting.filter(|item| item.ships() && item.released_in.is_none());
+            let waiting = waiting.filter(|item| item.still_to_ship());
             let mut to_ship = epic.items.all()?.iter().chain(waiting);
             if to_ship.any(|item| epic.branch_of(item) == Some(branch))
                 && !branches.contains(&branch)

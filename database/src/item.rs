@@ -227,9 +227,10 @@ impl Item {
         self.goes_in.as_ref().and_then(GoesIn::patch)
     }
 
-    /// Whether a release can hold it. All a spike leaves is its answer, so there's nothing to release.
-    pub fn ships(&self) -> bool {
-        self.item_type != ItemType::Spike
+    /// Whether a release still has to take it, once it's finished. All a spike leaves is its answer, so
+    /// there's never anything of it to release.
+    pub fn still_to_ship(&self) -> bool {
+        self.item_type != ItemType::Spike && self.released_in.is_none()
     }
 
     pub fn stage(&self) -> Stage {
