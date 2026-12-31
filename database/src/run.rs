@@ -101,6 +101,13 @@ impl Run<'_> {
                     self.start(&project, reads, &[Role::Planner], line, round)?
                 }
                 Step::Look(roles) => {
+                    // built in this run and not reviewed yet. A pick didn't just build it
+                    let is_built = item.has_tasks && look.is_first() && !self.asked.is_pick;
+                    if is_built && round.reach(self.here.safe_point(Some(self.number))) {
+                        let line = format!("Item {} is built. The review comes next.", self.number);
+                        round.saved.push(line);
+                        return Ok(None);
+                    }
                     let what = if item.has_tasks {
                         "Reviewing and checking"
                     } else {

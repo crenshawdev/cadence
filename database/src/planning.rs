@@ -211,7 +211,7 @@ impl Planning {
         let left_out = checked.flat_map(|check| check.left_out.clone());
         let left_out: Vec<LeftOut> = left_out.collect();
         self.turn = Turn::You;
-        if done.number == 1 {
+        if done.is_first() {
             let mut choices = left_out.iter().map(|one| &one.choice);
             if !problems.is_empty() || !choices.all(Choice::takes_its_pick) {
                 self.turn = Turn::Planner;

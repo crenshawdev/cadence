@@ -122,3 +122,48 @@ fn from_20_percent_a_merged_item_and_an_answered_spike_give_their_report_and_cle
         assert_eq!(answer["safe_point"], json!({"clears": true}), "{answer}");
     }
 }
+
+/// Item 1 once its builder has handed in its task and the test suite, with the session this full.
+fn built(fill: &'static str) -> Test {
+    let mut test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    knows_who(&project);
+    with_a_task(&test);
+    go_on_with(&test, true);
+    commit(&project, "export.txt", "rows\n");
+    hand_in(&test, "cad-executor", json!({"task": 1}));
+    hand_in(&test, "cad-executor", json!({"suite": "passed"}));
+    test.fill = Some(fill);
+    test
+}
+
+const REVIEW: [&str; 3] = [
+    "cadence:cad-reviewer",
+    "cadence:cad-reviewer",
+    "cadence:cad-verifier",
+];
+
+#[test]
+fn from_20_percent_the_run_ends_between_the_build_and_its_review() {
+    let test = built("20");
+    let ended = go_on_with(&test, false);
+    assert_eq!(ended["saved"], "Item 1 is built. The review comes next.");
+    assert_eq!(ended["done"], true, "{ended}");
+    let point = json!({"clears": true, "item": "1"});
+    assert_eq!(ended["safe_point"], point, "{ended}");
+    assert!(starts(&ended).is_empty(), "{ended}");
+
+    // the next run didn't just build it, so it starts the review
+    let next_run = go_on_with(&test, true);
+    assert_eq!(starts(&next_run), REVIEW, "{next_run}");
+    assert_eq!(next_run["safe_point"], Value::Null, "{next_run}");
+}
+
+#[test]
+fn below_20_percent_the_review_starts_at_once() {
+    let looking = go_on_with(&built("19"), false);
+    assert_eq!(starts(&looking), REVIEW, "{looking}");
+    assert_eq!(looking["saved"], "Reviewing and checking item 1.");
+    let point = json!({"clears": false, "item": "1"});
+    assert_eq!(looking["safe_point"], point, "{looking}");
+}
