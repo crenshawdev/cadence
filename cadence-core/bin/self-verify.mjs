@@ -320,7 +320,7 @@ function makeLintProse(root, problems, v) {
     // 1. config keys, URLs masked first: a hostname like git.jcrenshaw.dev reads as a `git.*` key and matches nothing
     const scanText = text.replace(/https?:\/\/[^\s)\]}>'"`]*/g, ' ');
     for (const m of scanText.matchAll(/\b([a-z_]+(?:\.[a-z_0-9<>]+)+)/g)) {
-      // A closing placeholder bracket can trail the token (`<review.consult.effort>`).
+      // A closing placeholder bracket can trail the token (`<review.triggers.plan.effort>`).
       const raw = m[1].replace(/>+$/, '');
       const family = raw.split('.')[0];
       if (!FAMILIES.has(family)) continue;
@@ -891,8 +891,7 @@ function checkContractedScripts(root, problems) {
 
 // 15. no literal U+0000 under cadence-core/bin. A NUL makes GNU grep -rn print nothing for the
 // file without -a and rg skip it, so it drops out of every search, and git grep doesn't catch it.
-// Extension-blind, since grep doesn't care that a file is a test, and scoped to bin because the
-// phase records elsewhere carry the same bytes and nobody may rewrite them.
+// Extension-blind, since grep doesn't care that a file is a test, and scoped to bin.
 function checkNulBytes(root, problems) {
   for (const { file, unreadable } of binFiles(root, { every: true })) {
     const rel = relative(root, file);

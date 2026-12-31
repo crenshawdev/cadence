@@ -1,7 +1,8 @@
 // @ts-check
 // global-only-keys.mjs - the config keys honoured from the user-global layer alone, and the strip that enforces it.
 // .planning/config.json arrives with a clone, and these three pick what Cadence runs or where a key is read from.
-// Enforced at the merge, not in prose, so patching prose would leave the value live. agile.mjs's sprint landing-suite reads workflow.test_command from the merged config, which is why the strip matters.
+// Enforced at the merge, not in prose, so patching prose would leave the value live: an agent asks config.mjs for the
+// test command and runs what it answers.
 // Hand-maintained, not read off config.schema.json: this runs in git-guard's PreToolUse hook on every Bash call,
 // and a schema override would un-mark every protected key. self-verify cross-checks both ways.
 // Pure: no fs, no emit, no process, no Date, no randomness.
@@ -126,8 +127,7 @@ export const dottedKeyWarning = (path, file) => `config key "${path}" in ${file}
  * Strips every global-only key from a repo-layer object, and says which ones the file set. The halves are
  * asymmetric on purpose:
  * - the strip is value-agnostic. deepMerge returns the higher layer's value for a `null`, so a repo `null`
- *   would override the user-global value, and `cadence-core/templates/config.json` ships all three at `null`
- *   into every scaffolded repo.
+ *   would override the user-global value, and earlier scaffolds wrote all three at `null` into a repo.
  * - the warning fires only on a non-null value. Warning on presence would fire on three untouched keys at a
  *   new project's first command, which trains click-through.
  * @param {any} layer the PARSED repo layer (anything else is returned as-is)

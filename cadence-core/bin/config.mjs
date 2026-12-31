@@ -213,7 +213,7 @@ function underGlobalLock(file, body) {
   if (target === null) fail('invalid', [{ key: '(file)', error: 'no user config path to lock' }],
     'give CADENCE_GLOBAL_CONFIG an absolute path outside the project, then re-run');
   makeDir(dirname(target));
-  const locked = withPlanningFileLock(target, () => body(target), 'locked');
+  const locked = withPlanningFileLock(target, () => body(target));
   if (locked.ok === false) return fail(locked.reason, locked.detail, 'another save holds the lock on the user config; re-run in a moment');
   return locked.value;
 }
@@ -393,8 +393,8 @@ function get(file, keys, asGlobal) {
   const { config, source, warnings, scopeWarnings, tornLayers, section } = mergeLayers(file, { asGlobal });
   // A key the schema dropped resolves at its default and looks configured, so name it. Otherwise an upgraded
   // repo quietly routes on a value nothing reads. scopeWarnings rides in the same way: get is the read face,
-  // so folding it in once is the whole wiring. It stays off mergeLayers's own warnings, which git-publish reads
-  // as a refusal to mutate.
+  // so folding it in once is the whole wiring. It stays off mergeLayers's own warnings, which are about a layer
+  // that couldn't be read.
   const allWarnings = [...(warnings || []), ...retiredKeysIn(config), ...(scopeWarnings || [])];
   const layered = flatten(config, '', {});
   /** @type {Record<string, any>} */

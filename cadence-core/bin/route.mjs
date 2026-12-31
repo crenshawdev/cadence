@@ -203,7 +203,7 @@ function resolveModel(opts, roleEntry, reason, warnings) {
 
 // The outside reviewers' tier and effort for each trigger. A layer's value has to be one of the key's own values before
 // it can win: review-provider.mjs validates neither, and the OpenAI adapter sends `reasoning.effort` verbatim.
-// A repo layer arrives with a clone, so an out-of-vocabulary string or an object would reach the fire site unwarned.
+// A repo layer arrives with a clone, so an out-of-vocabulary string or an object would reach a provider unwarned.
 // Name it, schema default stands. Own maps, `reviewer_efforts` and never `efforts`, since `effort` is the agent rung.
 function resolveReviewerTiers(cfg, warnings) {
   /** @type {Record<string, any>} */
@@ -213,7 +213,7 @@ function resolveReviewerTiers(cfg, warnings) {
   const settle = (key, set) => {
     const names = schemaValues(key);
     const dflt = schemaRow(key).default;
-    // `null`, never a dropped key: the fire site indexes these maps, and absent must not look like unresolved.
+    // `null`, never a dropped key: the program indexes these maps, and absent must not look like unresolved.
     if (set === undefined || names.includes(set)) return set ?? dflt ?? null;
     warnings.push(`${key}=${JSON.stringify(set)} is not one of [${names.join(', ')}]; `
       + `the schema default ${JSON.stringify(dflt ?? null)} stands`);

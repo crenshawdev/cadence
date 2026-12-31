@@ -23,16 +23,12 @@ jobs:
         node: ['22', '24']
         group: [routing, git, planning, prose, review, other]
     steps:
-      # fetch-depth: 0 because why-record.test.mjs (the `other` group) reads this repo's own history
-      # and fails 23 arms on a depth-1 checkout. tests/ is a plain clone of cadence-tests at the
-      # .github/tests-pin commit, not a submodule: the plugin dir refuses one set to `update = none`,
-      # and without that setting a plugin install pulls the suite into the user's cache.
-      # docs/ is the same kind of clone, of cadence-docs at the .github/docs-pin commit, because the suite reads it.
-      # Only this job, coverage and windows-suite-end clone the suite, and only this job, coverage and self-verify clone the docs
-      # (self-verify clones nothing else); sonar, typecheck and plugin-validate read neither and keep the shallow default.
+      # tests/ is a plain clone of cadence-tests at the .github/tests-pin commit, not a submodule: the plugin
+      # dir refuses one set to `update = none`, and without that setting a plugin install pulls the suite into
+      # the user's cache. docs/ is the same kind of clone, of cadence-docs at the .github/docs-pin commit,
+      # because the suite reads it. Only this job and coverage clone the suite, and only this job, coverage and
+      # self-verify clone the docs (self-verify clones nothing else); sonar, typecheck and plugin-validate read neither.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
       - name: Clone the suite at the pinned commit
         run: |
           set -euo pipefail
@@ -59,44 +55,15 @@ jobs:
       # Zero-dep repo, so no install step.
       - run: node tests/test.mjs ${{ matrix.group }}
 
-  windows-suite-end:
-    # The landing suite's bound ends a Windows suite with taskkill /T over the shell's tree, and only a Windows runner can show that.
-    # One test file, cloned at the pin like node-test; it reads no docs and no history, so the checkout stays shallow.
-    # persist-credentials: false keeps the job token out of .git/config, which nothing in this job needs
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Clone the suite at the pinned commit
-        run: |
-          set -euo pipefail
-          PIN="$(cat .github/tests-pin)"
-          if ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::.github/tests-pin must hold one full 40-character commit SHA"
-            exit 1
-          fi
-          git clone --quiet https://github.com/crenshawdev/cadence-tests tests
-          git -C tests checkout --quiet --detach "$PIN"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-      - run: node --test tests/agile-suite-end.test.mjs
-
   coverage:
     # whole suite in one run with coverage, written as LCOV and uploaded as an artifact for the sonar job, which scans after this one
     # node --test runs the files directly (test.mjs passes no runner flags), so the env line does test.mjs's job
     # Node 26 because --test-coverage-include-all needs 26.7; the two guards catch empty scope and unloaded files
-    # fetch-depth: 0 for why-record.test.mjs
     # persist-credentials: false keeps the job token out of .git/config, which nothing in this job needs
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - name: Clone the suite at the pinned commit
         run: |
@@ -152,7 +119,7 @@ jobs:
 
   sonar:
     # The scan runs after coverage, not inside it: coverage is a required check, so the scan's 40 to 82 s held every merge.
-    # This job is not in testing.required_jobs. lcov.info comes from coverage as an artifact, where sonar-project.properties reads it.
+    # lcov.info comes from coverage as an artifact, where sonar-project.properties reads it.
     # fetch-depth: 0 for the scan's blame
     # persist-credentials: false keeps the job token out of .git/config, where the scan action could read it
     name: sonar

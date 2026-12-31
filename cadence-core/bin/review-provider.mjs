@@ -34,7 +34,7 @@ import { isModelId } from './lib/model-id.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
-// everything the caller reads is one JSON object on stdout, so the adjudicator parses one blob, never stderr
+// everything the caller reads is one JSON object on stdout, so the caller parses one blob, never stderr
 function ok(obj) { emit({ ok: true, ...obj }); throw DONE; }
 
 // hint rides as a conditional key, so an absent one adds no key
@@ -337,7 +337,7 @@ const HTTP_HINT = 'the provider refused the request: 401 or 403 means the key, '
 /**
  * The `body` of every `http` failure envelope: a sanitized, capped string.
  * A delegate to `redactAndCap` in lib/redact-url.mjs, where the design lives. Kept as an export because the test
- * reads it off the namespace and git-publish.mjs shares the helper.
+ * reads it off the namespace.
  * @param {unknown} raw @returns {string}
  */
 export function bodyExcerpt(raw) {

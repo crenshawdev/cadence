@@ -1,6 +1,5 @@
 // @ts-check
-// on-path.mjs - the one statement of "does this name resolve as an executable", shared by `issue-check.mjs` and
-// `detect-commands`, because two answers is how an advisory arm and an enforcing arm drift.
+// on-path.mjs - the one statement of "does this name resolve as an executable", for `detect-commands`.
 // Pure fs, no subprocess: `detect-commands` runs before every executor commit, so `command -v` would spawn each time.
 // No env override is read here, on purpose: tests prepend a directory to PATH so the production resolver runs.
 // Win32 is a different spelling, not a different answer: tools ship there as `.cmd` shims, so `PATHEXT` is tried too.

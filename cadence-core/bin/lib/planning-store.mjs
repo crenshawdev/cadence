@@ -139,17 +139,17 @@ function takeLock(lockPath) {
 
 /**
  * Run `fn` holding the lock on `file`, and release it whatever happens. A throw from `fn` propagates, lock released.
- * Refusing the lock is `ok:false` with `reason` (default `'locked'`), a value and not a throw: a throw inside a
+ * Refusing the lock is `ok:false` with `reason` `'locked'`, a value and not a throw: a throw inside a
  * call with no handler would lose what was being saved behind a stack trace.
  * The guard sits above atomicWrite on purpose: that promises crash-safety, not mutual exclusion.
  * @template T
- * @param {string} file @param {() => T} fn @param {string} [reason]
+ * @param {string} file @param {() => T} fn
  * @returns {{ok: true, value: T} | {ok: false, reason: string, detail: string}}
  */
-export function withPlanningFileLock(file, fn, reason = 'locked') {
+export function withPlanningFileLock(file, fn) {
   const lockPath = `${file}${LOCK_SUFFIX}`;
   const taken = takeLock(lockPath);
-  if (taken.ok === false) return { ok: false, reason, detail: taken.detail };
+  if (taken.ok === false) return { ok: false, reason: 'locked', detail: taken.detail };
   try {
     return { ok: true, value: fn() };
   } finally {

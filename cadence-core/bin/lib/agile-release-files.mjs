@@ -15,7 +15,7 @@ import { fenceScanner } from './text-util.mjs';
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
 
 /** @param {string} v */
-export function tagSafeVersion(v) {
+function tagSafeVersion(v) {
   return VERSION.test(v) && !v.includes('..') && !v.endsWith('.') && !v.endsWith('.lock');
 }
 

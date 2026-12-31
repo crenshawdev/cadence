@@ -96,7 +96,7 @@ export function saveProjectSettings(repoFile, edit) {
     Object.defineProperty(whole, PROJECTS_KEY, { value: kept, writable: true, enumerable: true, configurable: true });
     atomicWrite(target, JSON.stringify(whole, null, 2) + '\n');
     return { kind: 'section', file: GLOBAL_CONFIG, name: home, from, wrote: true };
-  }, 'locked');
+  });
   if (locked.ok === false) return { ok: false, reason: locked.reason, detail: locked.detail, hint: 'another save holds the lock on the user config; re-run in a moment' };
   /** @type {any} */
   const got = locked.value;

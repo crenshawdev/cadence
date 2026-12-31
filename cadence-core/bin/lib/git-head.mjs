@@ -1,7 +1,7 @@
 // @ts-check
 // git-head.mjs - the one reader of "what branch is this repo on", and of the config that picks where a push lands.
 // Node builtins only.
-// Consumers: git-guard.mjs, git-publish.mjs and branch-advice.mjs. Not land-cleanup.mjs, which takes --branch instead.
+// Used by git-guard.mjs.
 import { execFileSync } from 'node:child_process';
 
 /**
