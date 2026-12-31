@@ -320,6 +320,10 @@ impl Refusal {
         }
     }
 
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+
     pub fn ending_with(mut self, ending: impl Into<String>) -> Self {
         self.ending = Some(ending.into());
         self
@@ -1106,7 +1110,7 @@ fn shaped(call: &str, round: Round, unsaved: &str) -> Value {
         }
         _ => {
             // a release on its way isn't done, and nobody has anything to answer
-            if !round.is_done && !out.contains_key("follow") {
+            if !round.is_done && (!out.contains_key("follow") || !asks.is_empty()) {
                 let needs = if round.needs_claude {
                     "claude"
                 } else {

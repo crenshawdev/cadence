@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::{
-    branch::{Blocked, MainBranch, NotReleased, check_clean, main_of},
+    branch::{Blocked, MainBranch, NotReleased, OnClash, PatchBranch, WasOn, check_clean, main_of},
     epic::Epic,
     github::{GitHub, GitHubError, HostJob, JobState, MainRules, Workflow},
     item::Item,
@@ -14,16 +14,23 @@ use crate::{
     next::NO_PROJECT,
     progress::{Follow, Line, Progress, ReleaseJob, ReleaseStep},
     release::Release,
-    repository::{GitError, Pushed, RemoteError, Repository, tag_ref, whole_ref},
-    round::{Asked, Command, FIX_IT, Here, Outcome, Question, Refusal, Round, check_nobody_works},
-    text::{BranchName, Version, paragraphs},
+    repository::{GitError, Merged, Pushed, RemoteError, Repository, tag_ref, whole_ref},
+    round::{
+        Asked, Command, Doubts, FIX_IT, Here, Outcome, Question, Refusal, Round, answered,
+        check_nobody_works, choices, still_open,
+    },
+    text::{BranchName, Version, joined, paragraphs},
 };
 
 /// GitHub's words when it won't take a push to a branch that only gets requests.
 const NEEDS_REQUEST: &str = "Changes must be made through a pull request.";
 
+const NOT_NOW: &str = "Not now";
+const CLAUDE_SETTLES: &str = "Have Claude settle it";
+const YOU_SETTLE: &str = "I'll settle it myself";
+
 pub const COMMAND: Command = Command {
-    names: &[&["Version"]],
+    names: &[&["Version", "Bring in", "Clash"]],
     numbered: &[],
     takes_agents: false,
     takes_picks: false,
@@ -39,6 +46,7 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
         return Err(Stop::NoMain.refusal());
     };
     match &asked.follow {
+        Some(follow) if follow.is_out => releasing.after_release(&follow.version),
         Some(follow) => releasing.follow(follow),
         None => releasing.begin(),
     }
@@ -79,6 +87,51 @@ pub enum Ending {
         version: Version,
         job: HostJob,
     },
+    /// The working branches have the released patch now.
+    BroughtIn {
+        patch: BranchName,
+        branches: Vec<BranchName>,
+    },
+    /// These working branches don't have it.
+    NotBroughtIn {
+        patch: BranchName,
+        branches: Vec<BranchName>,
+        why: NotIn,
+    },
+    /// The merge is open for Claude to settle.
+    ClaudeSettles(Clash),
+    /// It's open for you to.
+    YouSettle(Clash),
+}
+
+/// Why a released patch isn't in a working branch.
+pub enum NotIn {
+    NotNow,
+    OpenMerge,
+    Uncommitted(Vec<String>),
+    /// Git's words.
+    GitRefused(String),
+}
+
+/// A merge of a released patch that stopped, and what Claude needs to settle it.
+#[derive(Clone, Serialize)]
+pub struct Clash {
+    pub patch: BranchName,
+    /// The working branch the merge is on.
+    pub branch: BranchName,
+    pub files: Vec<String>,
+    /// The branch you were on, or the commit when you were on none.
+    pub back: String,
+}
+
+/// Branches in a sentence, with "and" or "or" as the word.
+fn listed(branches: &[BranchName], word: &str) -> String {
+    let names: Vec<String> = branches.iter().map(BranchName::to_string).collect();
+    joined(&names, word)
+}
+
+fn not_in_yet(patch: &BranchName, branches: &[BranchName]) -> String {
+    format!("{patch} isn't in {} yet", listed(branches, "or"))
 }
 
 /// What keeps main from taking a release. Before there is one, it's a refusal.
@@ -161,22 +214,80 @@ impl Ending {
                     None => text,
                 }
             }
+            Self::BroughtIn { patch, branches } => {
+                format!("{patch} is in {} now.", listed(branches, "and"))
+            }
+            Self::NotBroughtIn {
+                patch,
+                branches,
+                why,
+            } => {
+                let not_in = not_in_yet(patch, branches);
+                match why {
+                    NotIn::NotNow => format!(
+                        "{not_in}. Merge it yourself, or run /cad-release on {patch} and it asks again."
+                    ),
+                    NotIn::OpenMerge => {
+                        format!("There's a merge open in the project, so {not_in}.")
+                    }
+                    NotIn::Uncommitted(files) => format!(
+                        "{not_in}, because you have uncommitted changes:\n{}\nCommit or stash them, then run /cad-release on {patch}.",
+                        files.join("\n")
+                    ),
+                    NotIn::GitRefused(words) => format!(
+                        "{not_in}. Git couldn't merge it, and this is what it said:\n{words}\nOnce that's sorted, run /cad-release on {patch}."
+                    ),
+                }
+            }
+            Self::ClaudeSettles(clash) => format!(
+                "{} and {} clash, and Claude is settling it now.",
+                clash.patch, clash.branch
+            ),
+            Self::YouSettle(clash) => format!(
+                "The merge of {} is open on {}, and these files clash:\n{}\nSettle them and commit, and it's in.",
+                clash.patch,
+                clash.branch,
+                clash.files.join("\n")
+            ),
         }
     }
 
     /// As an answer of its own, with the lines when a look got this far.
     pub fn round(self, lines: Vec<Line>) -> Round {
         let mut round = Round::saying(self.text());
-        if !lines.is_empty() {
-            round.told.insert("lines".into(), json!(lines));
-        }
-        if let Self::CheckFailed { branch, job, .. } = &self {
-            let log = job.log_command();
-            round
-                .told
-                .insert("failed".into(), json!(Failed { log, branch }));
-        }
+        add_lines(&mut round, lines);
+        self.add_to(&mut round);
         round
+    }
+
+    /// Several of one call, under each other in one answer.
+    fn all_in_one(endings: &[Self]) -> Round {
+        let texts: Vec<String> = endings.iter().map(Self::text).collect();
+        let mut round = Round::saying(texts.join("\n"));
+        endings.iter().for_each(|ending| ending.add_to(&mut round));
+        round
+    }
+
+    /// What Claude needs beside the text.
+    fn add_to(&self, round: &mut Round) {
+        match self {
+            Self::CheckFailed { branch, job, .. } => {
+                let log = job.log_command();
+                round
+                    .told
+                    .insert("failed".into(), json!(Failed { log, branch }));
+            }
+            Self::ClaudeSettles(clash) => {
+                round.told.insert("clash".into(), json!(clash));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn add_lines(round: &mut Round, lines: Vec<Line>) {
+    if !lines.is_empty() {
+        round.told.insert("lines".into(), json!(lines));
     }
 }
 
@@ -325,6 +436,15 @@ impl<'a> Releasing<'a> {
             Some(on) => self.asked.project.finished_on(on)?,
             None => Vec::new(),
         };
+        // a patch that shipped can still have to get into the working branch
+        if finished.is_empty()
+            && let Some(on) = &on
+            && let Some(patch) = self.asked.project.patch_called(on)?
+            && let Some(version) = self.last_shipped(on)?
+            && let Some(round) = self.bring_in(patch, &version)?
+        {
+            return Ok(round);
+        }
         let Some(on) = on.filter(|_| !finished.is_empty()) else {
             return Ok(Ending::NothingFinished.round(Vec::new()));
         };
@@ -510,6 +630,7 @@ impl<'a> Releasing<'a> {
             version: release.version.clone(),
             main: None,
             tag_pushed_at: None,
+            is_out: false,
         };
         self.look(release, follow, true)
     }
@@ -819,10 +940,7 @@ impl<'a> Releasing<'a> {
             None => {}
         }
         // new commits on the branch wait for the next run
-        let tagged = self.tagged(&release.version)?;
-        let commit = self.main.repository.commit_at(&format!("{tagged}^2"))?;
-        // without a second parent, main had the branch already and that's all there is
-        let commit = commit.unwrap_or(tagged);
+        let commit = self.shipped(&release.version)?;
         if let Err(why) = self.main.take(self.here, release, &commit) {
             return Err(Halt::over(Ending::Stopped(Stop::not_released(why)?)));
         }
@@ -832,12 +950,12 @@ impl<'a> Releasing<'a> {
 
     fn end(&self, release: Release, progress: &Progress) -> Round {
         let lines = progress.lines();
+        let (version, branch) = (release.version.clone(), release.branch.clone());
         if !progress.has_remote {
-            return Ending::NoRemote(release).round(lines);
+            return self.out(Ending::NoRemote(release), &version, &branch, lines);
         }
         if let Some(job) = progress.failed_check() {
             let job = job.clone();
-            let (version, branch) = (release.version, release.branch);
             return Ending::CheckFailed {
                 version,
                 branch,
@@ -855,7 +973,207 @@ impl<'a> Releasing<'a> {
             },
             None => Ending::Released(release),
         };
-        ending.round(lines)
+        self.out(ending, &version, &branch, lines)
+    }
+
+    /// The answer for a release that's out. A patch's comes with the question about the working branch.
+    fn out(
+        &self,
+        ending: Ending,
+        version: &Version,
+        branch: &BranchName,
+        lines: Vec<Line>,
+    ) -> Round {
+        let patch = self.asked.project.patch_called(branch);
+        let asked = patch.map_err(Refusal::from).and_then(|patch| match patch {
+            Some(patch) => self.bring_in(patch, version),
+            None => Ok(None),
+        });
+        match asked {
+            Ok(None) => ending.round(lines),
+            Ok(Some(mut round)) => {
+                round.saved.insert(0, ending.text());
+                add_lines(&mut round, lines);
+                round
+            }
+            // it's out all the same
+            Err(why) => {
+                let text = format!(
+                    "{}\n{}\nOnce that's sorted, run /cad-release on {branch}.",
+                    ending.text(),
+                    why.detail()
+                );
+                let mut round = Round::saying(text);
+                add_lines(&mut round, lines);
+                round
+            }
+        }
+    }
+
+    /// The commit of the released branch that went into this version.
+    fn shipped(&self, version: &Version) -> Outcome<String> {
+        let tagged = self.tagged(version)?;
+        let commit = self.main.repository.commit_at(&format!("{tagged}^2"))?;
+        // without a second parent, main had the branch already and that's all there is
+        Ok(commit.unwrap_or(tagged))
+    }
+
+    /// The newest version that shipped from this branch.
+    fn last_shipped(&self, branch: &BranchName) -> Outcome<Option<Version>> {
+        let shipped = self.asked.project.shipped_from(branch)?;
+        let tags = self.main.repository.tags()?;
+        let mut versions = tags.iter().filter_map(|tag| Version::new(tag));
+        Ok(versions.find(|version| shipped.contains(&version)))
+    }
+
+    /// Go on with the question that's left after a release. The remote isn't looked at.
+    fn after_release(&self, version: &Version) -> Outcome<Round> {
+        let project = &self.asked.project;
+        let Some(release) = project.release_in(version)? else {
+            return Ok(Round::done());
+        };
+        let Some(patch) = project.patch_called(&release.branch)? else {
+            return Ok(Round::done());
+        };
+        Ok(self.bring_in(patch, version)?.unwrap_or_else(Round::done))
+    }
+
+    /// Ask whether to bring a released patch into the working branches that don't have it, and carry out
+    /// the answers. None means there's nothing to ask.
+    fn bring_in(&self, patch: &PatchBranch, version: &Version) -> Outcome<Option<Round>> {
+        let (commit, lacking) = self
+            .lacking(version)
+            .map_err(|why| why.ending_with("nothing was merged"))?;
+        if lacking.is_empty() {
+            return Ok(None);
+        }
+        let round = self.ask_or_merge(patch, version, &commit, &lacking);
+        round
+            .map(Some)
+            .map_err(|why| why.ending_with(not_in_yet(&patch.name, &lacking)))
+    }
+
+    /// The commit that shipped in this version, and the working branches here that don't have it.
+    fn lacking(&self, version: &Version) -> Outcome<(String, Vec<BranchName>)> {
+        let repository = &self.main.repository;
+        let commit = self.shipped(version)?;
+        let mut lacking = Vec::new();
+        for branch in self.asked.project.working_branches()? {
+            if repository.has_here(branch)? && !repository.holds(&whole_ref(branch), &commit)? {
+                lacking.push(branch.clone());
+            }
+        }
+        Ok((commit, lacking))
+    }
+
+    fn ask_or_merge(
+        &self,
+        patch: &PatchBranch,
+        version: &Version,
+        commit: &str,
+        lacking: &[BranchName],
+    ) -> Outcome<Round> {
+        let answers = self.asked.given.clone().unwrap_or_default();
+        let name = &patch.name;
+        let left_to_ask = |questions: Vec<Question>, saved: Vec<String>| {
+            let follow = Follow {
+                version: version.clone(),
+                main: None,
+                tag_pushed_at: None,
+                is_out: true,
+            };
+            let mut round = Round {
+                title: "Release".into(),
+                questions,
+                saved,
+                is_done: false,
+                unsaved: Some(not_in_yet(name, lacking)),
+                ..Round::done()
+            };
+            round.told.insert("follow".into(), json!(follow));
+            round
+        };
+        let open = still_open(
+            vec![bring_in_question(name, lacking)],
+            &answers,
+            &Doubts::new(),
+        );
+        if !open.is_empty() {
+            return Ok(left_to_ask(open, Vec::new()));
+        }
+        let chosen = answered(&answers, "Clash");
+        let not_in = |branches: &[BranchName], why| Ending::NotBroughtIn {
+            patch: name.clone(),
+            branches: branches.to_vec(),
+            why,
+        };
+        if answered(&answers, "Bring in") == NOT_NOW || chosen == NOT_NOW {
+            return Ok(not_in(lacking, NotIn::NotNow).round(Vec::new()));
+        }
+
+        check_nobody_works(self.here, self.asked, &self.asked.project)?;
+        let repository = &self.main.repository;
+        let why = match check_clean(&[repository]) {
+            Ok(()) => None,
+            Err(Blocked::OpenMerge { .. }) => Some(NotIn::OpenMerge),
+            Err(Blocked::Uncommitted(files)) => Some(NotIn::Uncommitted(files)),
+            Err(Blocked::Git(error)) => return Err(error.into()),
+        };
+        if let Some(why) = why {
+            return Ok(not_in(lacking, why).round(Vec::new()));
+        }
+
+        let on_clash = if [CLAUDE_SETTLES, YOU_SETTLE].contains(&chosen) {
+            OnClash::LeaveOpen
+        } else {
+            OnClash::Undo
+        };
+        let back = WasOn::of(repository)?.to_string();
+        let (mut brought, mut endings, mut clash) = (Vec::new(), Vec::new(), None);
+        for branch in lacking {
+            match patch.bring_into(repository, commit, branch, on_clash) {
+                Ok(Merged::Done) => brought.push(branch.clone()),
+                Ok(Merged::Clashed(files)) => {
+                    clash.get_or_insert_with(|| Clash {
+                        patch: name.clone(),
+                        branch: branch.clone(),
+                        files,
+                        back: back.clone(),
+                    });
+                    // nothing gets merged on top of one that's open
+                    if on_clash == OnClash::LeaveOpen {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    let why = NotIn::GitRefused(error.to_string());
+                    endings.push(not_in(std::slice::from_ref(branch), why));
+                }
+            }
+        }
+        if !brought.is_empty() {
+            let patch = name.clone();
+            endings.insert(
+                0,
+                Ending::BroughtIn {
+                    patch,
+                    branches: brought,
+                },
+            );
+        }
+        match clash {
+            Some(clash) if chosen == CLAUDE_SETTLES => endings.push(Ending::ClaudeSettles(clash)),
+            Some(clash) if chosen == YOU_SETTLE => endings.push(Ending::YouSettle(clash)),
+            // it's undone by now, so closing the question leaves nothing open
+            Some(clash) => {
+                let question = clash_question(&clash);
+                let open = still_open(vec![question], &answers, &Doubts::new());
+                let saved = endings.iter().map(Ending::text).collect();
+                return Ok(left_to_ask(open, saved));
+            }
+            None => {}
+        }
+        Ok(Ending::all_in_one(&endings))
     }
 
     /// Bring your main up to date, unless it has commits of its own or you're on it with something
@@ -923,17 +1241,54 @@ fn unreachable_at_the_start(error: RemoteError) -> Refusal {
     }
 }
 
+fn bring_in_question(patch: &BranchName, lacking: &[BranchName]) -> Question {
+    let into = listed(lacking, "and");
+    let have = if lacking.len() == 1 {
+        "doesn't have"
+    } else {
+        "don't have"
+    };
+    Question {
+        choices: choices(&["Yes", NOT_NOW]),
+        reasons: Some(format!("{into} {have} these fixes yet.")),
+        downside: Some("The two can clash, and then you have that to settle first.".into()),
+        ..Question::new(
+            "Bring in",
+            format!("Do you want to bring {patch} into {into} now?"),
+        )
+    }
+}
+
+fn clash_question(clash: &Clash) -> Question {
+    let Clash {
+        patch,
+        branch,
+        files,
+        ..
+    } = clash;
+    let files = files.join("\n");
+    Question {
+        choices: choices(&[CLAUDE_SETTLES, YOU_SETTLE, NOT_NOW]),
+        reasons: Some("Claude keeps what both sides changed and commits the merge.".into()),
+        downside: Some("Nobody reviews that merge, so look it over yourself.".into()),
+        ..Question::new(
+            "Clash",
+            format!("{patch} and {branch} clash in these files:\n{files}\nWhat do you want to do?"),
+        )
+    }
+}
+
 /// Names the repositories inside the project, which aren't released with it.
 fn left_out(inside: &[Repository]) -> String {
     let names: Vec<String> = inside.iter().map(Repository::name).collect();
-    match names.split_last() {
-        None => String::new(),
-        Some((one, [])) => {
+    match &names[..] {
+        [] => String::new(),
+        [one] => {
             format!("{one} is its own repository, so its commits aren't part of this release.")
         }
-        Some((last, rest)) => format!(
-            "{} and {last} are their own repositories, so their commits aren't part of this release.",
-            rest.join(", ")
+        _ => format!(
+            "{} are their own repositories, so their commits aren't part of this release.",
+            joined(&names, "and")
         ),
     }
 }

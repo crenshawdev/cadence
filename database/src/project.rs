@@ -314,6 +314,25 @@ impl Project {
         Ok(None)
     }
 
+    /// The branch of each epic that still has something to ship from it, once.
+    pub fn working_branches(&self) -> Result<Vec<&BranchName>, DatabaseError> {
+        let mut branches = Vec::new();
+        for epic in self.epics.all()? {
+            let Some(branch) = &epic.branch else {
+                continue;
+            };
+            let waiting = epic.finished.all()?.iter();
+            let waiting = waiting.filter(|item| item.released_in.is_none());
+            let mut to_ship = epic.items.all()?.iter().chain(waiting);
+            if to_ship.any(|item| epic.branch_of(item) == Some(branch))
+                && !branches.contains(&branch)
+            {
+                branches.push(branch);
+            }
+        }
+        Ok(branches)
+    }
+
     /// Put an item at this place in the backlog, where 1 is the top. The others keep their order.
     pub fn move_item(&mut self, id: ItemId, place: usize) -> Result<(), MoveError> {
         let mut items = self.items_mut()?;

@@ -20,6 +20,9 @@ pub struct Follow {
     /// In seconds since 1970. None until it's pushed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_pushed_at: Option<u64>,
+    /// The release is out, and a question is left.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_out: bool,
 }
 
 /// Where the release stands with the remote and its host.

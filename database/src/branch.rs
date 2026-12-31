@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -16,7 +17,7 @@ use crate::{
     project::Project,
     project_code::{LookAlikes, ProjectCode, SearchError},
     release::Release,
-    repository::{GitError, RemoteError, Repository, is_released, tag_ref, whole_ref},
+    repository::{GitError, Merged, RemoteError, Repository, is_released, tag_ref, whole_ref},
     round::{
         Answers, Asked, Doubts, Here, NEW_ONE, Outcome, Outside, Question, Refusal, Round,
         answered, choices, still_open,
@@ -1146,6 +1147,38 @@ impl PatchBranch {
         .map_err(NotMade::Git)?;
         Ok(Self { name, came_from })
     }
+
+    /// Merge this commit of it into a working branch, and put you back where you were. Only a clash that's
+    /// left open keeps you on that branch.
+    pub fn bring_into(
+        &self,
+        repository: &Repository,
+        commit: &str,
+        branch: &BranchName,
+        on_clash: OnClash,
+    ) -> Result<Merged, GitError> {
+        let before = Before::of(repository, [])?;
+        // what git writes when it merges the branch itself
+        let message = format!("Merge branch '{}' into {branch}", self.name);
+        let merged = repository.switch_to(branch);
+        let merged = merged.and_then(|_| repository.merge_commit(commit, &message));
+        let merged = match merged {
+            Ok(Merged::Clashed(files)) => match on_clash {
+                OnClash::LeaveOpen => return Ok(Merged::Clashed(files)),
+                OnClash::Undo => repository.abort_merge().map(|()| Merged::Clashed(files)),
+            },
+            merged => merged,
+        };
+        before.put_back();
+        merged
+    }
+}
+
+/// What happens to a merge of a patch that clashes.
+#[derive(Clone, Copy, PartialEq)]
+pub enum OnClash {
+    Undo,
+    LeaveOpen,
 }
 
 // --- taking a release into main ---
@@ -1367,10 +1400,29 @@ impl MainBranch {
 }
 
 /// Where a repository was.
-enum WasOn {
+pub enum WasOn {
     Branch(BranchName),
     /// It was on no branch.
     Commit(String),
+}
+
+impl WasOn {
+    pub fn of(repository: &Repository) -> Result<Self, GitError> {
+        Ok(match repository.current()? {
+            Some(branch) => Self::Branch(branch),
+            None => Self::Commit(repository.commit()?),
+        })
+    }
+}
+
+/// The branch, or the commit.
+impl fmt::Display for WasOn {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Branch(branch) => branch.fmt(f),
+            Self::Commit(commit) => f.write_str(commit),
+        }
+    }
 }
 
 /// How a repository stood before it was touched.
@@ -1387,10 +1439,7 @@ impl<'a> Before<'a> {
         repository: &'a Repository,
         names: impl IntoIterator<Item = &'a BranchName>,
     ) -> Result<Self, GitError> {
-        let on = match repository.current()? {
-            Some(branch) => WasOn::Branch(branch),
-            None => WasOn::Commit(repository.commit()?),
-        };
+        let on = WasOn::of(repository)?;
         let mut missing = Vec::new();
         for name in names {
             if !repository.has_here(name)? {

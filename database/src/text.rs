@@ -205,6 +205,15 @@ pub fn in_one_line(whole: &str) -> String {
     line
 }
 
+/// Names in a sentence, with "and" or "or" as the word: v7, "v7 and v8" or "v7, v8 and v9".
+pub fn joined(names: &[String], word: &str) -> String {
+    match names.split_last() {
+        None => String::new(),
+        Some((one, [])) => one.clone(),
+        Some((last, rest)) => format!("{} {word} {last}", rest.join(", ")),
+    }
+}
+
 /// The ones that hold something, with a blank line between.
 pub fn paragraphs<S: AsRef<str>>(all: impl IntoIterator<Item = S>) -> String {
     let all = all.into_iter().filter(|one| !one.as_ref().is_empty());

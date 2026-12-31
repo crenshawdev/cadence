@@ -40,7 +40,7 @@ use crate::{
     project::{MoveError, Place, Places, Project},
     project_code::{LookAlikes, Pair, ProjectCode},
     release::Release,
-    releasing::{self, Ending, Stop},
+    releasing::{self, Clash, Ending, NotIn, Stop},
     repository::{self, GitError, Lines, Pushed, Repository, Who, WhoPart},
     round::{self, Here, Lookups},
     settings::{CodeHost, OutsideReviewer, Reviewer, Settings},
@@ -4380,6 +4380,77 @@ fn every_ending_says_what_was_agreed() {
         assert_eq!(ending.text(), text);
     }
 
+    // bringing a released patch into the working branch
+    let patch = || branch_name("patch-6.0.3");
+    let into = |names: &[&str]| {
+        names
+            .iter()
+            .map(|&name| branch_name(name))
+            .collect::<Vec<_>>()
+    };
+    let not_in = |why| Ending::NotBroughtIn {
+        patch: patch(),
+        branches: into(&["v7"]),
+        why,
+    };
+    let clash = || Clash {
+        patch: patch(),
+        branch: branch_name("v7"),
+        files: files(&["a.txt", "b.txt"]),
+        back: "patch-6.0.3".into(),
+    };
+    let said = [
+        (
+            Ending::BroughtIn {
+                patch: patch(),
+                branches: into(&["v7"]),
+            },
+            "patch-6.0.3 is in v7 now.",
+        ),
+        (
+            Ending::BroughtIn {
+                patch: patch(),
+                branches: into(&["v7", "v8", "v9"]),
+            },
+            "patch-6.0.3 is in v7, v8 and v9 now.",
+        ),
+        (
+            not_in(NotIn::NotNow),
+            "patch-6.0.3 isn't in v7 yet. Merge it yourself, or run /cad-release on patch-6.0.3 and it asks again.",
+        ),
+        (
+            Ending::NotBroughtIn {
+                patch: patch(),
+                branches: into(&["v7", "v8"]),
+                why: NotIn::NotNow,
+            },
+            "patch-6.0.3 isn't in v7 or v8 yet. Merge it yourself, or run /cad-release on patch-6.0.3 and it asks again.",
+        ),
+        (
+            not_in(NotIn::OpenMerge),
+            "There's a merge open in the project, so patch-6.0.3 isn't in v7 yet.",
+        ),
+        (
+            not_in(NotIn::Uncommitted(files(&["a.txt", "b.txt"]))),
+            "patch-6.0.3 isn't in v7 yet, because you have uncommitted changes:\na.txt\nb.txt\nCommit or stash them, then run /cad-release on patch-6.0.3.",
+        ),
+        (
+            not_in(NotIn::GitRefused("fatal: no".into())),
+            "patch-6.0.3 isn't in v7 yet. Git couldn't merge it, and this is what it said:\nfatal: no\nOnce that's sorted, run /cad-release on patch-6.0.3.",
+        ),
+        (
+            Ending::ClaudeSettles(clash()),
+            "patch-6.0.3 and v7 clash, and Claude is settling it now.",
+        ),
+        (
+            Ending::YouSettle(clash()),
+            "The merge of patch-6.0.3 is open on v7, and these files clash:\na.txt\nb.txt\nSettle them and commit, and it's in.",
+        ),
+    ];
+    for (ending, text) in said {
+        assert_eq!(ending.text(), text);
+    }
+
     // and nothing gets put behind one that stops a release
     let test = Test::new();
     let project = finished_project(&test);
@@ -6126,6 +6197,392 @@ fn a_patch_is_still_known_once_its_only_bug_is_a_story() {
     assert_eq!(
         pick_item(&test, "1")["saved"],
         "Switched tests to side\nPlanning item 1."
+    );
+}
+
+/// On patch-6.0.3: item 1, a bug that's fixed there and finished. On v7: item 2, a story still to build.
+/// Item 3 is a bug nobody has fixed yet.
+fn patch_to_ship(test: &Test) -> PathBuf {
+    let project = ready(test, &["Broken", "Wanted", "Also broken"]);
+    knows_who(&project);
+    commit(&project, "seven.txt", "only on v7");
+    git(&project, &["switch", "-q", "-c", "patch-6.0.3", "main"]);
+    in_patch(test, "1", "patch-6.0.3", &[]);
+    commit(&project, "fix.txt", "fixed");
+    finish(test, &["1"]);
+    project
+}
+
+/// What a call of /cad-release with these answers comes to, with `follow` when there is one.
+fn release_call(test: &Test, typed: &str, answers: Value, follow: &Value) -> Value {
+    let mut request = json!({"typed": typed, "answers": answers});
+    if !follow.is_null() {
+        request["follow"] = follow.clone();
+    }
+    let request = request.to_string();
+    test.send(&test.project(), &releasing::COMMAND, "panel", &request)
+}
+
+fn out(version: &str) -> Value {
+    json!({"version": version, "is_out": true})
+}
+
+/// How many commits of the patch branch another one doesn't have.
+fn lacks(project: &Path, branch: &str) -> String {
+    let range = format!("{branch}..patch-6.0.3");
+    git(project, &["rev-list", "--count", &range])
+}
+
+/// Every branch with its commit, the one you're on and what isn't committed.
+fn state_of(project: &Path) -> (Vec<(String, String)>, String) {
+    let status = git(project, &["status", "--porcelain"]);
+    (branches([project, project]), status)
+}
+
+fn has_open_merge(project: &Path) -> bool {
+    project.join(".git/MERGE_HEAD").exists()
+}
+
+const NOTHING_FINISHED: &str = "There's nothing finished on this branch to release yet. Switch to the branch you want to release, or run /cad-next to build the next item.";
+const NOT_NOW_IT_IS_NOT: &str = "patch-6.0.3 isn't in v7 yet. Merge it yourself, or run /cad-release on patch-6.0.3 and it asks again.";
+
+#[test]
+fn a_released_patch_is_asked_about_until_a_yes_brings_it_into_the_working_branch() {
+    let test = Test::new();
+    let project = patch_to_ship(&test);
+    let out = out("v6.0.3");
+
+    let line = release_line(&test, "v6.0.3");
+    assert_eq!(
+        (&line["needs"], &line["unsaved"], &line["follow"]),
+        (
+            &json!("questions"),
+            &json!("patch-6.0.3 isn't in v7 yet"),
+            &out
+        ),
+        "{line}"
+    );
+    let saved = line["saved"].as_str().unwrap();
+    assert!(
+        saved.starts_with("v6.0.3 has been released. This project doesn't have a remote")
+            && saved.ends_with("- Broken"),
+        "{saved}"
+    );
+    let asking = release_call(&test, "v6.0.3", json!({}), &out);
+    let shown = question(&asking, "Bring in");
+    assert_eq!(
+        (
+            &shown["ask"],
+            &shown["choices"],
+            &shown["reasons"],
+            &shown["downside"]
+        ),
+        (
+            &json!("Do you want to bring patch-6.0.3 into v7 now?"),
+            &json!(["Yes", "Not now"]),
+            &json!("v7 doesn't have these fixes yet."),
+            &json!("The two can clash, and then you have that to settle first.")
+        )
+    );
+    assert_eq!(asking["saved"], "");
+
+    let v7_was_at = git(&project, &["rev-parse", "v7"]);
+    let later = release_call(&test, "v6.0.3", json!({"Bring in": "Not now"}), &out);
+    assert_eq!(later["text"], NOT_NOW_IT_IS_NOT);
+    assert_eq!(git(&project, &["rev-parse", "v7"]), v7_was_at);
+
+    let again = release_call(&test, "", json!({}), &Value::Null);
+    assert_eq!(
+        (asked(&again), &again["follow"]),
+        (vec!["Bring in".to_owned()], &out)
+    );
+    let yes = release_call(&test, "", json!({"Bring in": "Yes"}), &out);
+    assert_eq!(
+        (&yes["text"], &yes["done"]),
+        (&json!("patch-6.0.3 is in v7 now."), &json!(true)),
+        "{yes}"
+    );
+    assert_eq!(lacks(&project, "v7"), "0");
+    assert_eq!(current_branch(&project), "patch-6.0.3");
+    let after = release_line(&test, "");
+    assert_eq!(after["text"], NOTHING_FINISHED);
+
+    finish(&test, &["2"]);
+    git(&project, &["switch", "-q", "v7"]);
+    let seven = release_line(&test, "v7.0.0");
+    assert_eq!(
+        (&seven["done"], &seven["follow"]),
+        (&json!(true), &Value::Null),
+        "{seven}"
+    );
+}
+
+#[test]
+fn the_answer_about_a_patch_works_from_another_branch_and_without_the_remote() {
+    let test = Test::new();
+    let project = patch_to_ship(&test);
+    let remote = with_remote(&test, &project, "remote.git");
+    let line = release_line(&test, "v6.0.3");
+    assert_eq!(line["follow"], out("v6.0.3"), "{line}");
+
+    git(&project, &["switch", "-q", "main"]);
+    fs::remove_dir_all(remote).unwrap();
+    let yes = release_call(&test, "v6.0.3", json!({"Bring in": "Yes"}), &out("v6.0.3"));
+    assert_eq!(yes["text"], "patch-6.0.3 is in v7 now.", "{yes}");
+    assert_eq!(current_branch(&project), "main");
+    assert_eq!(lacks(&project, "v7"), "0");
+}
+
+#[test]
+fn only_what_shipped_is_brought_in() {
+    let test = Test::new();
+    let project = patch_to_ship(&test);
+    release_line(&test, "v6.0.3");
+    // a second fix is merged while the question is open
+    in_patch(&test, "3", "patch-6.0.3", &[]);
+    commit(&project, "more.txt", "fixed too");
+    finish(&test, &["3"]);
+
+    release_call(&test, "v6.0.3", json!({"Bring in": "Yes"}), &out("v6.0.3"));
+    assert_eq!(git(&project, &["show", "v7:fix.txt"]), "fixed");
+    assert_eq!(lacks(&project, "v7"), "1");
+    assert_eq!(
+        git(&project, &["log", "-1", "--format=%s", "v7"]),
+        "Merge branch 'patch-6.0.3' into v7"
+    );
+
+    let line = release_line(&test, "v6.0.4");
+    assert_eq!(line["follow"], out("v6.0.4"), "{line}");
+    assert_eq!(line["needs"], "questions");
+}
+
+#[test]
+fn a_patch_that_shipped_twice_is_asked_about_for_its_newest_version() {
+    let test = Test::new();
+    let project = patch_to_ship(&test);
+    // item 1 is opened again, so it ships last, after item 3
+    behind(&test, "UPDATE backlog SET state_id = 1 WHERE id = 1");
+    in_patch(&test, "3", "patch-6.0.3", &[]);
+    finish(&test, &["3"]);
+    release_line(&test, "v6.0.3");
+    finish(&test, &["1"]);
+    commit(&project, "more.txt", "fixed too");
+    release_line(&test, "v6.0.4");
+
+    let line = release_line(&test, "");
+    assert_eq!(line["follow"], out("v6.0.4"), "{line}");
+}
+
+#[test]
+fn a_clash_is_undone_before_its_asked_about_and_each_answer_does_what_it_says() {
+    let clash = json!({"patch": "patch-6.0.3", "branch": "v7", "files": ["fix.txt"],
+        "back": "patch-6.0.3"});
+    for (answer, said, is_open) in [
+        (
+            "Have Claude settle it",
+            "patch-6.0.3 and v7 clash, and Claude is settling it now.",
+            true,
+        ),
+        (
+            "I'll settle it myself",
+            "The merge of patch-6.0.3 is open on v7, and these files clash:\nfix.txt\nSettle them and commit, and it's in.",
+            true,
+        ),
+        ("Not now", NOT_NOW_IT_IS_NOT, false),
+    ] {
+        let test = Test::new();
+        let project = patch_to_ship(&test);
+        commit_on(&project, "v7", "fix.txt", "theirs");
+        release_line(&test, "v6.0.3");
+        let v7_was_at = git(&project, &["rev-parse", "v7"]);
+        let out = out("v6.0.3");
+
+        let yes = json!({"Bring in": "Yes"});
+        let asking = release_call(&test, "v6.0.3", yes, &out);
+        let shown = question(&asking, "Clash");
+        assert_eq!(
+            (
+                &shown["ask"],
+                &shown["choices"],
+                &shown["reasons"],
+                &shown["downside"]
+            ),
+            (
+                &json!(
+                    "patch-6.0.3 and v7 clash in these files:\nfix.txt\nWhat do you want to do?"
+                ),
+                &json!(["Have Claude settle it", "I'll settle it myself", "Not now"]),
+                &json!("Claude keeps what both sides changed and commits the merge."),
+                &json!("Nobody reviews that merge, so look it over yourself.")
+            )
+        );
+        assert!(!has_open_merge(&project));
+        assert_eq!(current_branch(&project), "patch-6.0.3");
+
+        let other = json!({"Bring in": "Yes", "Clash": "Later"});
+        assert_eq!(
+            asked(&release_call(&test, "v6.0.3", other, &out)),
+            ["Clash"]
+        );
+        assert!(!has_open_merge(&project));
+
+        let chosen = json!({"Bring in": "Yes", "Clash": answer});
+        let done = release_call(&test, "v6.0.3", chosen, &out);
+        assert_eq!(
+            (&done["text"], &done["done"]),
+            (&json!(said), &json!(true)),
+            "{done}"
+        );
+        assert_eq!(has_open_merge(&project), is_open);
+        let on = if is_open { "v7" } else { "patch-6.0.3" };
+        assert_eq!(current_branch(&project), on);
+        assert_eq!(git(&project, &["rev-parse", "v7"]), v7_was_at);
+        let for_claude = if answer == "Have Claude settle it" {
+            clash.clone()
+        } else {
+            Value::Null
+        };
+        assert_eq!(done["clash"], for_claude);
+    }
+}
+
+#[test]
+fn a_patch_that_cant_be_merged_now_says_why_and_changes_nothing() {
+    let test = Test::new();
+    let project = patch_to_ship(&test);
+    release_line(&test, "v6.0.3");
+    git(&project, &["branch", "other", "main"]);
+    let out = out("v6.0.3");
+    let yes = json!({"Bring in": "Yes"});
+    let refused = || {
+        let was = state_of(&project);
+        let answer = release_call(&test, "v6.0.3", yes.clone(), &out);
+        assert_eq!(state_of(&project), was, "{answer}");
+        assert_eq!(answer["done"], true, "{answer}");
+        answer["text"].as_str().unwrap().to_owned()
+    };
+
+    let request = json!({"typed": "v6.0.3", "answers": yes, "follow": out, "agentsWorking": true});
+    let was = state_of(&project);
+    let busy = test.send(&project, &releasing::COMMAND, "panel", &request.to_string());
+    assert_eq!(
+        (&busy["detail"], &busy["hint"]),
+        (
+            &json!("A Cadence agent is still working in this session"),
+            &json!("wait for it to finish, then try again; patch-6.0.3 isn't in v7 yet")
+        )
+    );
+    assert_eq!(state_of(&project), was);
+
+    commit_on(&project, "other", "notes.txt", "theirs");
+    commit(&project, "notes.txt", "mine");
+    let _ = repository::git(&project, &["merge", "other"]).output();
+    assert_eq!(
+        refused(),
+        "There's a merge open in the project, so patch-6.0.3 isn't in v7 yet."
+    );
+    git(&project, &["merge", "--abort"]);
+
+    fs::write(project.join("notes.txt"), "half").unwrap();
+    assert_eq!(
+        refused(),
+        "patch-6.0.3 isn't in v7 yet, because you have uncommitted changes:\nnotes.txt\nCommit or stash them, then run /cad-release on patch-6.0.3."
+    );
+    git(&project, &["checkout", "-q", "notes.txt"]);
+
+    refusing_hook(&project, "pre-merge-commit");
+    let why = refused();
+    assert!(
+        why.starts_with(
+            "patch-6.0.3 isn't in v7 yet. Git couldn't merge it, and this is what it said:\n"
+        ) && why.contains("not today")
+            && why.ends_with("\nOnce that's sorted, run /cad-release on patch-6.0.3."),
+        "{why}"
+    );
+}
+
+/// The same patch, with a second working branch, v8.
+fn patch_and_two_branches(test: &Test) -> PathBuf {
+    let project = patch_to_ship(test);
+    test.epic("Reports");
+    let typed = "add --story --epic 2 Chart";
+    test.panel(&backlog::COMMAND, json!({"typed": typed}));
+    behind(test, "UPDATE epic SET branch = 'v8' WHERE id = 2");
+    git(&project, &["branch", "v8", "v7"]);
+    project
+}
+
+#[test]
+fn two_working_branches_are_both_named_and_a_yes_does_both() {
+    let test = Test::new();
+    let project = patch_and_two_branches(&test);
+    let line = release_line(&test, "v6.0.3");
+    assert_eq!(line["unsaved"], "patch-6.0.3 isn't in v7 or v8 yet");
+    let out = out("v6.0.3");
+    let asking = release_call(&test, "v6.0.3", json!({}), &out);
+    let shown = question(&asking, "Bring in");
+    assert_eq!(
+        (&shown["ask"], &shown["reasons"]),
+        (
+            &json!("Do you want to bring patch-6.0.3 into v7 and v8 now?"),
+            &json!("v7 and v8 don't have these fixes yet.")
+        )
+    );
+    let yes = release_call(&test, "v6.0.3", json!({"Bring in": "Yes"}), &out);
+    assert_eq!(yes["text"], "patch-6.0.3 is in v7 and v8 now.", "{yes}");
+    for branch in ["v7", "v8"] {
+        assert_eq!(lacks(&project, branch), "0");
+    }
+    assert_eq!(current_branch(&project), "patch-6.0.3");
+}
+
+#[test]
+fn a_branch_git_refuses_stays_as_it_was_and_the_other_keeps_the_patch() {
+    let test = Test::new();
+    let project = patch_and_two_branches(&test);
+    release_line(&test, "v6.0.3");
+    let eight = test.base.join("eight");
+    git(
+        &project,
+        &["worktree", "add", "-q", eight.to_str().unwrap(), "v8"],
+    );
+    let v8_was_at = git(&project, &["rev-parse", "v8"]);
+
+    let yes = release_call(&test, "v6.0.3", json!({"Bring in": "Yes"}), &out("v6.0.3"));
+    let text = yes["text"].as_str().unwrap();
+    assert!(
+        text.starts_with(
+            "patch-6.0.3 is in v7 now.\npatch-6.0.3 isn't in v8 yet. Git couldn't merge it, and this is what it said:\n"
+        ) && text.ends_with("\nOnce that's sorted, run /cad-release on patch-6.0.3."),
+        "{text}"
+    );
+    assert_eq!(lacks(&project, "v7"), "0");
+    assert_eq!(git(&project, &["rev-parse", "v8"]), v8_was_at);
+    assert!(!has_open_merge(&project));
+    assert_eq!(current_branch(&project), "patch-6.0.3");
+}
+
+#[test]
+fn a_release_is_still_out_when_git_fails_looking_for_the_working_branch() {
+    let test = Test::new();
+    let project = patch_to_ship(&test);
+    // v7 names a commit that isn't there
+    let nowhere = format!("{}\n", "1".repeat(40));
+    fs::write(project.join(".git/refs/heads/v7"), nowhere).unwrap();
+
+    let line = release_line(&test, "v6.0.3");
+    assert_eq!(
+        (&line["ok"], &line["done"], &line["follow"]),
+        (&json!(true), &json!(true), &Value::Null),
+        "{line}"
+    );
+    let text = line["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("v6.0.3 has been released.")
+            && text.contains("refs/heads/v7")
+            && text.ends_with("\nOnce that's sorted, run /cad-release on patch-6.0.3.")
+            && !text.contains("nothing was released"),
+        "{text}"
     );
 }
 

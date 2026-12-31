@@ -213,11 +213,11 @@ pub fn since_left(back: &BranchName, branch: &BranchName) -> String {
 }
 
 /// How a merge git started ended up.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Merged {
     Done,
-    /// It stopped, and it's still open.
-    Clashed,
+    /// It stopped on these files, and it's still open.
+    Clashed(Vec<String>),
 }
 
 /// What main is usually called.
@@ -488,16 +488,26 @@ impl Repository {
     pub fn merge(&self, branch: &BranchName) -> Result<Merged, GitError> {
         // git puts what it's handed into the merge message, so no refs/heads/ here
         let from = branch.to_string();
-        let args = ["merge", "--no-edit", "--no-overwrite-ignore", &from];
-        match run(&mut git(&self.folder, &args)) {
-            Ok(_) => Ok(Merged::Done),
-            Err(_) if !self.clashing()?.is_empty() => Ok(Merged::Clashed),
-            Err(error) => {
-                // why it was refused matters more than an abort that fails, or has nothing to undo
-                let _ = self.abort_merge();
-                Err(error.without_hints())
-            }
+        self.start_merge(&["merge", "--no-edit", "--no-overwrite-ignore", &from])
+    }
+
+    /// The same for a commit, which needs to be told what the merge is called.
+    pub fn merge_commit(&self, commit: &str, message: &str) -> Result<Merged, GitError> {
+        let args = ["merge", "--no-overwrite-ignore", "-m", message, commit];
+        self.start_merge(&args)
+    }
+
+    fn start_merge(&self, args: &[&str]) -> Result<Merged, GitError> {
+        let Err(error) = run(&mut git(&self.folder, args)) else {
+            return Ok(Merged::Done);
+        };
+        let clashing = self.clashing()?;
+        if !clashing.is_empty() {
+            return Ok(Merged::Clashed(clashing));
         }
+        // why it was refused matters more than an abort that fails, or has nothing to undo
+        let _ = self.abort_merge();
+        Err(error.without_hints())
     }
 
     /// Merge a whole ref or a commit into what you're on, always with a commit of its own. Unlike `merge`,
