@@ -573,7 +573,12 @@ fn an_item_is_saved_as_typed_and_only_what_is_missing_is_asked() {
     );
 
     assert_eq!(asked(&add("add --bug Slow page")), ["Epic"]);
-    assert_eq!(asked(&add("add --epic 1 Slow page")), ["Type"]);
+    let typeless = add("add --epic 1 Slow page");
+    assert_eq!(asked(&typeless), ["Type"]);
+    assert_eq!(
+        question(&typeless, "Type")["reasons"],
+        "Most items are stories. A bug whose cause you don't know yet can go in as a spike, and the answer is then the cause."
+    );
     let foreign = question(&add("add --bug --epic 9 Slow page"), "Epic");
     assert_eq!(
         foreign["reasons"],

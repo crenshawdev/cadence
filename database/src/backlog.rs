@@ -554,7 +554,7 @@ fn type_question() -> Question {
     let labels = ItemType::ALL.iter().map(|one| one.label().to_owned());
     Question {
         choices: Some(labels.collect()),
-        reasons: Some("Most items are stories.".into()),
+        reasons: Some("Most items are stories. A bug whose cause you don't know yet can go in as a spike, and the answer is then the cause.".into()),
         downside: Some("If it's a bug or a spike, you have to change it later.".into()),
         ..Question::new("Type", "Is it a story, a bug or a spike?")
     }
