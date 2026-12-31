@@ -61,7 +61,7 @@ The first run asks the setup questions, then adds an epic from your answers. `/c
 | Add an epic | `/cadence:cad-agile` | What it should achieve, whether it needs a review date, and whether it's part of an initiative. |
 | Fill and order the backlog | `/cadence:cad-backlog` | What's in it and what comes first. You add, move, drop and change items, in a full window or with one line. |
 | Pick what's next and refine it | `/cadence:cad-next` | What to start, whether a bug goes in this release or in a patch release, which branch its epic's work goes on or what a new patch branch is called, and whether each drafted story is right. |
-| Plan and build it | `/cadence:cad-next` | Whether the design is how you'd do it, and every choice the plan leaves open, before anything is built. |
+| Plan and build it | `/cadence:cad-next` | Whether the design is how you'd do it, and the choices the plan leaves open, before anything is built. For a rare case that puts no work and no security at risk, the planner's pick counts. |
 | Review, check and merge it | `/cadence:cad-next` | What's still wrong after one round of fixes. |
 | Cut a release | `/cadence:cad-release` | When, which version, and after a patch release whether to bring it into the working branch. |
 | Publish other work | `/cadence:cad-land` | How. |
