@@ -24,13 +24,13 @@ import { appendEvent } from '../lib/trace.mjs';
 
 function startRecord(dir, opts) {
   const kind = opts.start;
-  if (!['debug', 'spike', 'task'].includes(kind) || !fittedSlug(opts.slug)
+  if (!['debug', 'task'].includes(kind) || !fittedSlug(opts.slug)
       || ['base', 'head', 'text', 'text-file'].some((k) => k in opts)) {
     return fail('bad-args', 'invalid record kind, slug or extra flags',
-      'use task-record --start task|debug|spike --slug <kebab-name> before writing the record');
+      'use task-record --start task|debug --slug <kebab-name> before writing the record');
   }
   const tasks = tasksHome(dir).path;
-  const home = kind === 'task' ? tasks : join(dirname(tasks), kind === 'debug' ? 'debug' : 'spikes');
+  const home = kind === 'task' ? tasks : join(dirname(tasks), 'debug');
   const missing = missingRelease(dir);
   if (missing) return fail('no-record', missing, 'open a release before reserving the record');
   if (!lstatSync(dir, { throwIfNoEntry: false }) && kind === 'task') {

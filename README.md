@@ -76,7 +76,6 @@ Cadence 7 starts fresh. It doesn't bring over a project that was planned in phas
 |---|---|
 | `/cadence:cad-task` | An urgent fix. It branches off main, merges into main and is pulled into the open release. It pushes nothing. Work that isn't urgent goes to `/cadence:cad-backlog add`. |
 | `/cadence:cad-debug` | Finding a bug's cause before changing anything. What it learns survives a `/clear`. |
-| `/cadence:cad-spike` | Answering one question with a throwaway experiment, inside a limit you agree on first. |
 | `/cadence:cad-decision-review` | Trying to prove one decision wrong before you build on it. |
 | `/cadence:cad-minimalism-review` | Listing code that works and doesn't need to exist. |
 | `/cadence:cad-docs-verify` | Checking what the docs claim against the code. |

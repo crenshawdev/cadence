@@ -33,7 +33,6 @@ These run on demand; the automatic reviews are under Capabilities.
 |---|---|
 | `/cad-config [--walk \| --review [redetect] \| --surfaces \| --testing \| --roles [--global] \| <key>=<value> ... \| a sentence]` | Shows and changes the settings. The menu is off by default, and `/cad-config workflow.config_menu=true` turns it on. With it on, no argument opens six groups with counts, and a sentence (`make reviews cheaper`) finds the matching settings and saves after a yes. With it off, no argument opens the walk. `--walk` goes through every setting. `--review` sets up outside review models, and `redetect` looks for newer ones. `--surfaces` picks the risky areas. `--testing` accepts or reopens the testing policy. `--roles` sets a model and effort for each role, for this project or with `--global` for every one. |
 | `/cad-help [command]` | This reference (a command name shows just that entry). |
-| `/cad-spike <question>` | Answers one question with a throwaway experiment, inside a limit you agree on. Keeps one SPIKE.md with the verdict. |
 | `/cad-why <path>[:<line>]` | Why is this code like this: the commits behind one file or line, with the story, task, decision and review each belongs to. Read-only. |
 
 ## Capabilities (not standalone skills)
