@@ -4,7 +4,7 @@ description: The `medium` rung of `cad-executor` (plan task execution). `cadence
 tools: Read, Write, Edit, Bash, Grep, Glob, LSP, REPL
 color: yellow
 effort: medium
-maxTurns: 200
+maxTurns: 1000
 skills:
   - cad-executor-contract
   - cad-shared-rules

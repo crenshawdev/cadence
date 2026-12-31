@@ -26,16 +26,17 @@ export const RUNG_ORDER = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max'
  *   color: string,
  *   gloss: string,
  *   skills: readonly string[],
+ *   maxTurns: number,
  * }>} RoleRow
  */
 
 /**
  * One frozen role row. The first skill is the role's contract, the one the body names.
  * @param {Record<string, string>} rungs
- * @param {{tools: string[], disallowedTools?: string[], color: string, gloss: string, skills: string[]}} rest
+ * @param {{tools: string[], disallowedTools?: string[], color: string, gloss: string, skills: string[], maxTurns?: number}} rest
  * @returns {RoleRow}
  */
-function roleRow(rungs, { tools, disallowedTools = [], color, gloss, skills }) {
+function roleRow(rungs, { tools, disallowedTools = [], color, gloss, skills, maxTurns = 200 }) {
   return Object.freeze({
     rungs: Object.freeze(rungs),
     tools: Object.freeze(tools),
@@ -43,6 +44,7 @@ function roleRow(rungs, { tools, disallowedTools = [], color, gloss, skills }) {
     color,
     gloss,
     skills: Object.freeze(skills),
+    maxTurns,
   });
 }
 
@@ -92,7 +94,8 @@ export const RUNG_FILES = Object.freeze({
     xhigh: 'cad-executor-xhigh',
     max: 'cad-executor-max',
   }, { tools: ['Read', 'Write', 'Edit', 'Bash', 'Grep', 'Glob', 'LSP', 'REPL'], color: 'yellow',
-    gloss: 'plan task execution', skills: ['cad-executor-contract', 'cad-shared-rules'] }),
+    gloss: 'plan task execution', skills: ['cad-executor-contract', 'cad-shared-rules'],
+    maxTurns: 1000 }), // one builder does the whole item
   'cad-plan-checker': roleRow({
     low: 'cad-plan-checker',
     medium: 'cad-plan-checker-medium',
@@ -225,7 +228,7 @@ export function agentFileText(stem) {
     ...(row.disallowedTools.length ? [`disallowedTools: ${row.disallowedTools.join(', ')}`] : []),
     `color: ${row.color}`,
     `effort: ${rung}`,
-    'maxTurns: 200',
+    `maxTurns: ${row.maxTurns}`,
     'skills:',
     ...row.skills.map((s) => `  - ${s}`),
     '---',
