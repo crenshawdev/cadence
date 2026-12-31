@@ -14,6 +14,7 @@ use crate::{
     },
     item_design::{DesignNotTaken, ItemDesign, NewDesign},
     look::{CriterionCheck, Look, Role},
+    plan::Plan,
     planning::{Open, Planning, Step, Unsettled},
     settings::{Settings, named},
     task::Task,
@@ -482,16 +483,15 @@ impl Item {
         }
     }
 
-    /// The plan's tasks become the item's own, each with your rulings under it. Gives back how many there are.
-    pub fn save_tasks(&mut self) -> Result<usize, DatabaseError> {
+    /// The plan's tasks become the item's own, each with its answers under it. Gives back the plan.
+    pub fn save_tasks(&mut self) -> Result<Option<Plan>, DatabaseError> {
         let planning = self.unsettled.as_mut().and_then(|one| one.planning.take());
         let plan = planning.and_then(|planning| planning.plan);
         for (order, planned) in (1..).zip(plan.iter().flat_map(|plan| &plan.tasks)) {
             self.tasks.add(Task::new(planned.with_rulings(), order))?;
         }
-        let count = self.tasks.all()?.len();
-        self.has_tasks = count > 0;
-        Ok(count)
+        self.has_tasks = !self.tasks.all()?.is_empty();
+        Ok(plan)
     }
 
     /// A plan only holds for the description and criteria it was made for.

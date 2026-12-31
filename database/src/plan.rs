@@ -4,6 +4,8 @@ use std::{iter, mem};
 
 use serde::{Deserialize, Serialize};
 
+use crate::case::Case;
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Plan {
     /// At least one.
@@ -26,6 +28,9 @@ pub struct Choice {
     pub pick: Option<Pick>,
     /// None until you've ruled on it.
     pub ruling: Option<String>,
+    /// How rare the case is that it's about.
+    #[serde(default)]
+    pub case: Case,
 }
 
 /// The answer Claude would take, and the others there are.
@@ -52,14 +57,27 @@ pub enum AddChoiceError {
 
 impl Choice {
     /// None when it has a pick and doesn't say why.
-    pub fn new(question: String, why: String, pick: Option<Pick>) -> Option<Self> {
+    pub fn new(question: String, why: String, pick: Option<Pick>, case: Case) -> Option<Self> {
         let is_whole = pick.is_none() || !why.trim().is_empty();
         is_whole.then_some(Self {
             question,
             why,
             pick,
             ruling: None,
+            case,
         })
+    }
+
+    /// The case is rare and there's a pick, so you aren't asked. Once you've ruled, your ruling counts.
+    pub fn takes_its_pick(&self) -> bool {
+        self.case == Case::Rare && self.pick.is_some() && self.ruling.is_none()
+    }
+
+    /// What gets built. None while it's still yours to rule on.
+    pub fn answer(&self) -> Option<&str> {
+        let pick = self.pick.as_ref().filter(|_| self.takes_its_pick());
+        let pick = pick.map(|pick| &pick.answer);
+        self.ruling.as_ref().or(pick).map(String::as_str)
     }
 
     /// Never true without a pick, so what only you can answer can't be "taken".
@@ -91,11 +109,11 @@ impl Pick {
 }
 
 impl PlannedTask {
-    /// As the builder reads it, with your rulings right under it.
+    /// As the builder reads it, with each answer right under it.
     pub fn with_rulings(&self) -> String {
         let ruled = self.choices.iter().filter_map(|choice| {
-            let ruling = choice.ruling.as_ref()?;
-            Some(format!("\n- {} {ruling}", choice.question))
+            let answer = choice.answer()?;
+            Some(format!("\n- {} {answer}", choice.question))
         });
         let ruled: String = ruled.collect();
         if ruled.is_empty() {
@@ -131,11 +149,17 @@ impl Plan {
         choices.find(|one| one.question == question)
     }
 
-    /// The choices without a ruling.
+    /// The choices without an answer.
     pub fn open(&self) -> Vec<Choice> {
         let choices = self.choices().map(|(_, choice)| choice);
-        let open = choices.filter(|choice| choice.ruling.is_none());
+        let open = choices.filter(|choice| choice.answer().is_none());
         open.cloned().collect()
+    }
+
+    /// The choices whose pick counts without asking you.
+    pub fn rare_picks(&self) -> impl Iterator<Item = &Choice> {
+        let choices = self.choices().map(|(_, choice)| choice);
+        choices.filter(|choice| choice.takes_its_pick())
     }
 
     /// Put a choice under a task. A ruling finds its choice by the question, so no two share one.

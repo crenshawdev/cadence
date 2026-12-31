@@ -860,6 +860,7 @@ struct SentChoice {
     task: usize,
     /// They see yours, and one that comes back with it doesn't count.
     ruling: Option<String>,
+    case: Case,
     /// The sentence of the design's text that has the pick in it.
     #[serde(skip_serializing_if = "Option::is_none")]
     sentence: Option<String>,
@@ -872,6 +873,7 @@ impl SentChoice {
             why: choice.why.clone(),
             task,
             ruling: choice.ruling.clone(),
+            case: choice.case,
             ..Self::default()
         };
         match choice.pick.clone() {
@@ -904,7 +906,7 @@ impl SentChoice {
             None if self.others.is_empty() => None,
             None => return Err(bad("has no pick, so it has no other answers either")),
         };
-        let choice = Choice::new(question.clone(), self.why, pick);
+        let choice = Choice::new(question.clone(), self.why, pick, self.case);
         choice.ok_or_else(|| bad(no_reasons))
     }
 

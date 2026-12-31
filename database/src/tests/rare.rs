@@ -321,8 +321,125 @@ fn what_is_dropped_from_the_plan_and_the_code_is_read_once_the_item_is_finished(
     assert_eq!(test.rows("id", "backlog").len(), 1);
 }
 
+/// A choice about a rare case.
+fn rare(question: &str) -> Choice {
+    Choice {
+        case: Case::Rare,
+        ..choice(question, "Yes", "No")
+    }
+}
+
+/// The same, as an agent hands it in.
+fn sent_rare(question: &str, pick: &str) -> Value {
+    json!({"question": question, "pick": pick, "others": ["Ask which"], "why": "It's less code.",
+        "downside": "It's harder to change.", "task": 1, "case": "rare"})
+}
+
+#[test]
+fn the_pick_of_a_rare_choice_counts_and_every_other_choice_is_still_yours() {
+    let taken = rare("Two at once?");
+    let serious = Choice {
+        case: Case::RareButSerious,
+        ..rare("Is a draft overwritten?")
+    };
+    let unpicked = Choice {
+        pick: None,
+        ..rare("Who gets the file?")
+    };
+    let everyday = choice("A header row?", "Yes", "No");
+    let ruled = Choice {
+        ruling: Some("No".into()),
+        ..rare("An empty export?")
+    };
+    let mut plan = plan(&["Write the file"]);
+    for one in [&taken, &serious, &unpicked, &everyday, &ruled] {
+        plan.add(1, one.clone()).unwrap();
+    }
+    assert_eq!(plan.open(), [serious, unpicked, everyday]);
+    assert_eq!(
+        plan.tasks[0].with_rulings(),
+        "Write the file\n\nRulings:\n- Two at once? Yes\n- An empty export? No"
+    );
+    assert_eq!(plan.rare_picks().collect::<Vec<_>>(), [&taken]);
+}
+
+#[test]
+fn rare_choices_alone_go_into_the_plan_without_another_turn_for_the_planner() {
+    let settings = Settings::default();
+    let first_look = |findings: Vec<Finding>, more: Option<Choice>| {
+        let mut planning = Planning::default();
+        planning.take_plan(plan(&["Write the file"]));
+        let choices = [Some(rare("Two at once?")), more].into_iter().flatten();
+        planning.look.plan_check = Some(PlanCheck {
+            left_out: choices.map(|choice| LeftOut { task: 1, choice }).collect(),
+            findings,
+        });
+        let found = planning.look.findings().count();
+        planning.look.judge(vec![holds_as(Case::Everyday); found]);
+        planning.close_look();
+        planning
+    };
+
+    let alone = first_look(Vec::new(), None);
+    assert_eq!(alone.next(&settings), Step::SaveTasks);
+    let choices = &alone.plan.unwrap().tasks[0].choices;
+    assert_eq!(*choices, [rare("Two at once?")]);
+
+    let everyday = choice("A header row?", "Yes", "No");
+    for (findings, more, count) in [
+        (vec![found("No header.")], None, 1),
+        (Vec::new(), Some(everyday), 2),
+    ] {
+        let planning = first_look(findings, more);
+        assert_eq!(planning.next(&settings), Step::Plan);
+        assert_eq!(planning.left_out.len(), count);
+        assert_eq!(planning.left_out[0].choice, rare("Two at once?"));
+    }
+}
+
+#[test]
+fn when_every_choice_is_rare_the_build_starts_by_itself_with_a_line_for_each() {
+    let test = Test::new();
+    ready(&test, &["Write CSV"]);
+    go_on_with(&test, true);
+    let planned = sent_rare("Two exports at once?", "The last one wins.");
+    hand_in_plan(&test, json!([planned]));
+    go_on_with(&test, false);
+    let added = sent_rare("An export with no rows?", "Only the header.");
+    let check = json!({"findings": [], "choices": [added]});
+    hand_in(&test, "cad-plan-checker", check);
+    hand_in(&test, "cad-reviewer", json!({"findings": []}));
+
+    let building = go_on_with(&test, false);
+    assert!(asked(&building).is_empty(), "{building}");
+    let said = "Saved 1 task for item 1.\n\
+        Rare case, so the planner's pick counts: Two exports at once? The last one wins.\n\
+        Rare case, so the planner's pick counts: An export with no rows? Only the header.\n\
+        Made cadence/1 and switched to it\n\
+        Building item 1: 0 of 1 tasks are done.";
+    assert_eq!(building["saved"], said);
+    assert_eq!(starts(&building), ["cadence:cad-executor"]);
+}
+
+#[test]
+fn a_rare_question_of_a_design_is_still_asked() {
+    let mut test = Test::new();
+    open_windows(&mut test);
+    ready(&test, &["Write CSV"]);
+    go_on_with(&test, true);
+    let mut question = sent_rare("A header row?", "Yes");
+    question["sentence"] = "It writes a header row.".into();
+    let design = json!({"text": DESIGNED, "questions": [question], "wrong": ""});
+    hand_in(&test, "cad-planner", json!({"design": design}));
+
+    let asking = go_on_with(&test, false);
+    assert_eq!(asked(&asking), ["Choice 1", "Design"], "{asking}");
+}
+
 #[test]
 fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
+    let choice = json!({"question": "A header row?", "why": "It's less code.", "ruling": null,
+        "pick": {"answer": "Yes", "others": ["No"], "downside": "It's harder to change."}});
     let finding = json!({"place": "Task 1", "what": "No header.", "fails": "No names.",
         "rule": null, "verdict": {"Holds": {"fix": "Write the header.",
             "downside": "One more line."}}});
@@ -330,7 +447,8 @@ fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
         "criteria": null, "reviews": [{"by": "claude", "findings": [finding]}],
         "unavailable": [], "page_review": null});
     let saved = json!({"waiting_for": [], "left_as_it_is": [], "building": null, "design": null,
-        "planning": {"turn": "Lookers", "plan": {"tasks": [{"text": "Write the file", "choices": []}]},
+        "planning": {"turn": "Lookers",
+            "plan": {"tasks": [{"text": "Write the file", "choices": [choice]}]},
             "too_big": null, "as_one": false, "to_fix": [], "left_out": [], "still_wrong": [],
             "look": look}});
     let unsettled: Unsettled = serde_json::from_value(saved).unwrap();
@@ -339,7 +457,11 @@ fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
         Step::Look(vec![Role::PlanChecker])
     );
     assert!(unsettled.dropped.is_empty());
-    let review = &unsettled.planning.unwrap().look.reviews[0];
+    let planning = unsettled.planning.unwrap();
+    assert_eq!(
+        planning.plan.unwrap().tasks[0].choices[0].case,
+        Case::Everyday
+    );
     let everyday = holds_as(Case::Everyday);
-    assert_eq!(review.findings[0].verdict, Some(everyday));
+    assert_eq!(planning.look.reviews[0].findings[0].verdict, Some(everyday));
 }

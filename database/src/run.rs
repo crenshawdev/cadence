@@ -12,6 +12,7 @@ use crate::{
     item::Item,
     item_design::{ItemDesign, WaitingDesign},
     look::{Look, Problem, Role},
+    plan::Plan,
     planning::{Open, Ruled, Step},
     project::Project,
     repository::GitError,
@@ -20,7 +21,7 @@ use crate::{
         open_item,
     },
     settings::Settings,
-    text::{Editable, paragraphs},
+    text::{Editable, in_one_line, paragraphs},
 };
 
 /// Whether a pick may start anything. `is_planned` says that it goes to the planner, and not to be refined.
@@ -520,12 +521,20 @@ impl Run<'_> {
     /// False when Headroom gets to clear here.
     fn save_tasks(&self, round: &mut Round) -> Outcome<bool> {
         let number = self.number;
-        let count = self
+        let plan = self
             .here
             .change_item(number, |item| Ok(item.save_tasks()?))?;
+        let count = plan.as_ref().map_or(0, |plan| plan.tasks.len());
         let tasks = if count == 1 { "task" } else { "tasks" };
         let line = format!("Saved {count} {tasks} for item {number}.");
         round.saved.push(line);
+        let picks = plan.iter().flat_map(Plan::rare_picks);
+        round.saved.extend(picks.map(|choice| {
+            let question = &choice.question;
+            let answer = choice.answer().unwrap_or_default();
+            let line = format!("Rare case, so the planner's pick counts: {question} {answer}");
+            in_one_line(&line)
+        }));
         let is_marked = self.here.mark(&format!("/cadence:cad-next {number}"))?;
         if is_marked {
             round.end();

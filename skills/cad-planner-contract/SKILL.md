@@ -81,10 +81,16 @@ When `write_tests` is false, no task writes a test.
 </tasks>
 
 <choices>
-A choice is anything the story and the code don't settle. The user rules on each
-one before anything is built, so say it for someone who hasn't read the code.
+A choice is anything the story and the code don't settle. The user rules on them
+before anything is built, so say each for someone who hasn't read the code.
 Each has your pick, the other answers worth having, why you'd pick it and what it
 costs. When only the user knows the answer, ask the question without a pick.
+
+Each also has `case`, how rare the case is that it's about: `everyday`; `rare`, for
+a case that would hardly ever happen in normal use; or `rare but serious`, when
+it's that rare but somebody would lose work or it's about security. The pick of a
+rare one counts without the user being asked, so when it isn't clear, it's
+`everyday`.
 </choices>
 
 <hand_in>
@@ -94,14 +100,15 @@ line. The result has:
 - `tasks`: a list of texts, one for each task.
 - `choices`: a list, empty when the story and the code settle everything. Each
   has `question`; `pick`; `others`, one to three other answers, each short and on
-  one line like the pick; `why`; `downside`; and `task`, the number of the task it
-  belongs to, counted from 1. A question only the user can answer has no `pick`
-  and no `others`.
+  one line like the pick; `why`; `downside`; `case`; and `task`, the number of the
+  task it belongs to, counted from 1. A question only the user can answer has no
+  `pick` and no `others`.
 
 A design goes in on its own, as `design` in place of `tasks`. It has `text`;
 `questions`, a list like `choices` with no `task`, each with `sentence`, copied
 word for word from the text; and `wrong`, what turned out wrong, only when the
-design you're changing was agreed.
+design you're changing was agreed. A design's questions come without `case`,
+because each of those is asked.
 
 When the story is too big for one plan, the result is instead `too_big`, one text
 that says why and where to split it. When the order says `plan_as_one`, the user

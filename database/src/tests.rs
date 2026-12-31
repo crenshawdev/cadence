@@ -1339,7 +1339,8 @@ fn plan(tasks: &[&str]) -> Plan {
 
 fn choice(question: &str, pick: &str, other: &str) -> Choice {
     let pick = Pick::new(pick, &[other.into()], "It's harder to change.".into()).unwrap();
-    Choice::new(question.into(), "It's less code.".into(), Some(pick)).unwrap()
+    let why = "It's less code.".into();
+    Choice::new(question.into(), why, Some(pick), Case::Everyday).unwrap()
 }
 
 fn problem(what: &str) -> Problem {
@@ -1376,7 +1377,10 @@ fn a_pick_has_one_to_three_other_answers_and_says_why_and_what_it_costs() {
     }
     assert_eq!(pick(&["A tab"], " "), Err(PickError::NoDownside));
     let pick = pick(&["A tab"], "Commas get quoted.").unwrap();
-    let with = |why: &str, pick| Choice::new("Which separator?".into(), why.into(), pick);
+    let with = |why: &str, pick| {
+        let question = "Which separator?".into();
+        Choice::new(question, why.into(), pick, Case::Everyday)
+    };
     assert!(with("It's the default.", Some(pick.clone())).is_some());
     assert!(with(" ", Some(pick)).is_none());
     assert!(with("", None).is_some());
@@ -1795,7 +1799,8 @@ fn a_question_only_you_can_answer_says_why_it_is_asked() {
     ready(&test, &["Write CSV"]);
     let why = "The story doesn't say who gets it.";
     let mut plan = plan(&["Write the file"]);
-    let only_you = Choice::new("Who gets the file?".into(), why.into(), None);
+    let who = "Who gets the file?".into();
+    let only_you = Choice::new(who, why.into(), None, Case::Everyday);
     plan.add(1, only_you.unwrap()).unwrap();
     test.here(|here| {
         here.change_item("1", |item| {
@@ -3262,9 +3267,12 @@ fn a_yes_with_every_pick_agrees_a_design_and_anything_else_is_kept_for_the_plann
         (DesignState::Agreed, DESIGNED)
     );
 
-    let only_you = || DesignQuestion {
-        choice: Choice::new("Who gets the file?".into(), String::new(), None).unwrap(),
-        sentence: None,
+    let only_you = || {
+        let question = "Who gets the file?".into();
+        DesignQuestion {
+            choice: Choice::new(question, String::new(), None, Case::Everyday).unwrap(),
+            sentence: None,
+        }
     };
     for (question, answer, words) in [
         (about_the_header(), "No", None),

@@ -203,7 +203,7 @@ impl Planning {
     }
 
     /// What the first look finds goes to the planner without asking you. What a later one finds, you get asked.
-    /// Gives back the look it closed.
+    /// Choices that take their pick don't send it back by themselves. Gives back the look it closed.
     pub fn close_look(&mut self) -> Look {
         let done = self.look.close();
         let problems = done.problems();
@@ -212,17 +212,19 @@ impl Planning {
         let left_out: Vec<LeftOut> = left_out.collect();
         self.turn = Turn::You;
         if done.number == 1 {
-            if !problems.is_empty() || !left_out.is_empty() {
+            let mut choices = left_out.iter().map(|one| &one.choice);
+            if !problems.is_empty() || !choices.all(Choice::takes_its_pick) {
                 self.turn = Turn::Planner;
+                self.to_fix = problems;
+                self.left_out = left_out;
+                return done;
             }
-            self.to_fix = problems;
-            self.left_out = left_out;
-            return done;
-        }
-        for problem in problems {
-            let mut asked = self.still_wrong.iter();
-            if !asked.any(|one| one.what == problem.what) {
-                self.still_wrong.push(problem);
+        } else {
+            for problem in problems {
+                let mut asked = self.still_wrong.iter();
+                if !asked.any(|one| one.what == problem.what) {
+                    self.still_wrong.push(problem);
+                }
             }
         }
         if let Some(plan) = &mut self.plan {

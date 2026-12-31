@@ -176,7 +176,10 @@ These are always `everyday`, however rare the case is:
 - A finding that something the user decided wasn't carried out: a ruling under a
   task or with a choice of the plan, an entry under `settled`, or a fix under
   `asked_for`. What counts is that it was decided, not how rare the case is that
-  it's about.
+  it's about. The pick of a rare choice counts the same as a ruling, so a finding
+  that the plan or the code does something else than that pick is `everyday`. The
+  user has read that the pick counts, so it has to be what's built.
+- A choice with the wrong `case`.
 - What goes against the page on how to write code, also when the finding doesn't
   name the line, which an outside model's never does. So read the page first for
   every order that holds `findings`, and not only for a finding with `rule`.

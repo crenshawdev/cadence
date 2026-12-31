@@ -42,7 +42,8 @@ With `design` in the order, the user has agreed to it, and a task that goes
 against it is wrong.
 
 A choice is anything the story and the code don't settle. One the plan makes or
-leaves open without listing it among its choices is left out.
+leaves open without listing it among its choices is left out. A choice in the plan
+with the wrong `case` is something wrong with the plan.
 </what_is_wrong>
 
 <hand_in>
@@ -56,9 +57,13 @@ line. The result has:
 - `choices`: the choices left out, an empty list when there are none. Each has
   `question`, said for someone who hasn't read the code; `pick`, the answer you
   would take; `others`, one to three other answers, each short and on one line
-  like the pick; `why`; `downside`; and `task`, the number of the task it belongs
-  to, counted from 1. A question only the user can answer has no `pick` and no
-  `others`.
+  like the pick; `why`; `downside`; `case`; and `task`, the number of the task it
+  belongs to, counted from 1. A question only the user can answer has no `pick`
+  and no `others`. `case` is how rare the case is that the choice is about:
+  `everyday`; `rare`, for a case that would hardly ever happen in normal use; or
+  `rare but serious`, when it's that rare but somebody would lose work or it's
+  about security. The pick of a rare one counts without the user being asked, so
+  when it isn't clear, it's `everyday`.
 
 When the program refuses the result, correct what it names and hand it in again.
 </hand_in>
