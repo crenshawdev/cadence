@@ -1,5 +1,6 @@
 //! One test for each acceptance criterion.
 
+mod in_project;
 mod patch;
 mod rare;
 mod spike;
@@ -42,7 +43,7 @@ use crate::{
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
     planning::{Open, Planning, Ruled, Step, Unsettled},
     progress::{Line, Progress, ReleaseJob, ReleaseStep},
-    project::{MoveError, Place, Places, Project},
+    project::{MoveError, Places, Project},
     project_code::{LookAlikes, Pair, ProjectCode},
     release::Release,
     releasing::{self, Clash, Ending, NotIn, Stop, Unclean},
@@ -678,14 +679,7 @@ fn title(text: &str) -> Title {
 
 /// One that isn't saved, for what needs no database.
 fn new_project() -> Project {
-    let new = Place {
-        repository: None,
-        folder: String::new(),
-    };
-    Project::new(&Places {
-        from_here_up: Vec::new(),
-        new,
-    })
+    Project::new(&Places::default())
 }
 
 #[test]
@@ -4158,7 +4152,7 @@ fn a_window_that_cant_open_is_refused_with_eframes_words() {
 fn the_usage_answer_names_design_with_the_other_commands() {
     assert_eq!(
         answer("cad-nothing", "").unwrap()["detail"],
-        "the commands are cad-agile, cad-backlog, cad-next, cad-release, design"
+        "the commands are cad-agile, cad-backlog, cad-next, cad-release, design, project"
     );
 }
 

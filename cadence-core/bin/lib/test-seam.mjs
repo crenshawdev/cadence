@@ -1,5 +1,5 @@
 // @ts-check
-// the one sentinel that opens the test-only overrides (schema, plugin manifest, detect-commands reachability)
+// the one sentinel that opens the test-only overrides (schema, plugin manifest, detect-commands reachability, the guard's program)
 // each one changes an enforced answer, so a repo's .envrc can't set one without this
 // read by presence, never ||: an empty CADENCE_DETECT_REACHABLE means nothing is on PATH, not "probe for real"
 // not a privilege boundary, just a named surface; CADENCE_GLOBAL_CONFIG stays ungated, it's a documented relocation
@@ -34,4 +34,14 @@ export function schemaPath(shipped) {
  */
 export function manifestPath(shipped) {
   return (testSeamOpen() && process.env.CADENCE_PLUGIN_MANIFEST) || shipped;
+}
+
+/**
+ * The program git-guard.mjs asks about a folder: `CADENCE_PROGRAM` when the seam is open and it is set, else the
+ * caller's shipped path.
+ * @param {string} shipped
+ * @returns {string}
+ */
+export function programPath(shipped) {
+  return (testSeamOpen() && process.env.CADENCE_PROGRAM) || shipped;
 }

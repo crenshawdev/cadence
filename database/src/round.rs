@@ -256,6 +256,23 @@ impl<'a> Here<'a> {
         project::above(self.outside.folder, up.unwrap_or_default())
     }
 
+    /// The project the folder is in, and whether that's its own repository. None when there's no project.
+    pub fn in_project(&self) -> Result<Option<InProject>, DatabaseError> {
+        let project = self.look()?;
+        // `look` makes a new one when it finds none, and a new one has no number
+        if project.id.is_none() {
+            return Ok(None);
+        }
+        let folder = self.project_folder(&project);
+        // a repository below the project's folder is one inside it, not its own
+        let top = self.places.top.as_ref();
+        let is_inside = top.is_some_and(|top| *top != folder && top.starts_with(&folder));
+        Ok(Some(InProject {
+            folder: folder.to_string_lossy().into_owned(),
+            is_own_repository: !is_inside,
+        }))
+    }
+
     /// Mark a safe point for Headroom to clear at, with the command that carries on. True means the run ends here.
     pub fn mark(&self, next: &str) -> Outcome<bool> {
         let Some(file) = &self.outside.clear_point else {
@@ -301,6 +318,22 @@ impl<'a> Here<'a> {
     pub fn forget_design(&self, number: &str) {
         // the item is finished or dropped by now, so a leftover file isn't worth a fuss
         let _ = fs::remove_file(self.design_file(number));
+    }
+}
+
+/// Where a folder is in a project. The guard reads these names.
+#[derive(Serialize, PartialEq, Debug)]
+pub struct InProject {
+    pub folder: String,
+    pub is_own_repository: bool,
+}
+
+/// What `cadence-database project` prints for the folder in `outside`. It saves nothing.
+pub fn which_project(outside: &Outside) -> Value {
+    let found = || -> Outcome<_> { Ok(Here::new(outside, false)?.in_project()?) };
+    match found() {
+        Ok(project) => json!({"ok": true, "project": project}),
+        Err(refusal) => refusal.to_json(),
     }
 }
 

@@ -455,6 +455,7 @@ fn real(folder: &Path) -> PathBuf {
 }
 
 /// The repository name and folder a project can be saved under. These are in people's databases already.
+#[derive(Default)]
 pub struct Place {
     /// None without a remote.
     pub repository: Option<String>,
@@ -462,9 +463,12 @@ pub struct Place {
 }
 
 /// Where the database looks for this project, from the folder up, and where it makes a new one.
+#[derive(Default)]
 pub struct Places {
     pub from_here_up: Vec<Place>,
     pub new: Place,
+    /// The top of the repository the folder is in. None when it isn't in one.
+    pub top: Option<PathBuf>,
 }
 
 fn place(folder: &Path, local: &[String]) -> Result<Place, GitError> {
@@ -521,14 +525,15 @@ pub fn places(folder: &Path) -> Result<Places, GitError> {
     let local = local_variables()?;
     let here = real(folder);
     let top = if_inside(said(&mut git(&here, &["rev-parse", "--show-toplevel"])))?;
-    let top = top.map_or_else(|| here.clone(), PathBuf::from);
+    let top = top.map(|top| real(Path::new(&top)));
     let from_here_up: Result<_, _> = here
         .ancestors()
         .map(|folder| place(folder, &local))
         .collect();
     Ok(Places {
         from_here_up: from_here_up?,
-        new: place(&top, &local)?,
+        new: place(top.as_deref().unwrap_or(&here), &local)?,
+        top,
     })
 }
 
