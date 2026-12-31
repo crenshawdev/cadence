@@ -13,6 +13,9 @@ a timeout of 600000, which is ten minutes. Start them all before you call the pr
 until then only says that it's waiting for them. Then end the turn. When all of them are back, make
 the call again.
 
+Every agent runs in the user's own session, where they can see it. Never start one through a shell
+command, a script or another session.
+
 With the `print` call, which is `claude -p`, wait for the agents in the same turn instead, and
 don't end it before they're all back.
 </step>
