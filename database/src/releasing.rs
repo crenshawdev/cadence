@@ -284,7 +284,7 @@ impl Ending {
     /// As an answer of its own, with the lines when a look got this far.
     pub fn round(self, lines: Vec<Line>) -> Round {
         let mut round = Round::saying(self.text());
-        add_lines(&mut round, lines);
+        add_lines(&mut round, &lines);
         self.add_to(&mut round);
         round
     }
@@ -314,7 +314,7 @@ impl Ending {
     }
 }
 
-fn add_lines(round: &mut Round, lines: Vec<Line>) {
+fn add_lines(round: &mut Round, lines: &[Line]) {
     if !lines.is_empty() {
         round.told.insert("lines".into(), json!(lines));
     }
@@ -1030,7 +1030,7 @@ impl<'a> Releasing<'a> {
             Ok(None) => ending.round(lines),
             Ok(Some(mut round)) => {
                 round.saved.insert(0, ending.text());
-                add_lines(&mut round, lines);
+                add_lines(&mut round, &lines);
                 round
             }
             // it's out all the same
@@ -1041,7 +1041,7 @@ impl<'a> Releasing<'a> {
                     why.detail()
                 );
                 let mut round = Round::saying(text);
-                add_lines(&mut round, lines);
+                add_lines(&mut round, &lines);
                 round
             }
         }
@@ -1252,9 +1252,7 @@ impl<'a> Releasing<'a> {
         if !text.is_empty() {
             round.told.insert("text".into(), text.into());
         }
-        if !lines.is_empty() {
-            round.told.insert("lines".into(), json!(lines));
-        }
+        add_lines(&mut round, lines);
         round.told.insert("follow".into(), json!(follow));
         round
     }
