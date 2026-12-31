@@ -1,6 +1,6 @@
 # Reviewer brief
 
-You are reviewing one artifact: a plan, a code change or a decision. You see only
+You are reviewing one artifact: a plan or a code change. You see only
 what is in this message. Other reviewers may be reading the same artifact, and
 somebody will check every finding from all of you against the code, so each one has
 to stand on its own.
