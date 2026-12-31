@@ -224,10 +224,8 @@ impl PickedBug<'_> {
             .and_then(|name| BranchName::new(name));
         // looked up here, because a question's own check can't say that the database failed
         let taken = match &name {
-            Some(name) if self.project.patch_called(name)?.is_some() => Some(format!(
-                "There was a patch on {name} already, so pick another name."
-            )),
-            _ => None,
+            Some(name) => self.why_taken(name)?,
+            None => None,
         };
         let reasons = format!(
             "It comes off {main}, and bug fixes collect there until you release it. Don't give it the name of the version, because git would mix the two up."
@@ -254,6 +252,21 @@ impl PickedBug<'_> {
             }
             Err(NotMade::Refused(why)) => Err(why),
         }
+    }
+
+    /// Why a new patch can't have this name. An epic's branch counts even when it's gone, because it can be
+    /// made again.
+    fn why_taken(&self, name: &BranchName) -> Outcome<Option<String>> {
+        if self.project.patch_called(name)?.is_some() {
+            let why = format!("There was a patch on {name} already, so pick another name.");
+            return Ok(Some(why));
+        }
+        let mut epics = self.project.epics.all()?.iter();
+        let epic = epics.find(|epic| epic.branch.as_ref() == Some(name));
+        Ok(epic.map(|epic| {
+            let epic = epic.in_a_sentence();
+            format!("{name} is the branch of {epic}, so pick another name.")
+        }))
     }
 
     fn save(&self, goes_in: GoesIn) -> Outcome<()> {

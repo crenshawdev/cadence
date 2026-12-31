@@ -23,7 +23,7 @@ use crate::{
         answered, choices, still_open,
     },
     setup::base_branch,
-    text::{BranchName, Version, in_one_line},
+    text::{BranchName, Version},
 };
 
 pub const BRANCH_NAMES: [&str; 2] = ["Branch", "New branch"];
@@ -375,7 +375,7 @@ impl<'a> EpicBranch<'a> {
     fn new_branch_question(&self, main: Option<BranchName>, gone: Option<String>) -> Question {
         let mut ask = format!(
             "What should the branch for {}, be called?",
-            self.epic_name()
+            self.epic.in_a_sentence()
         );
         // only true while you're standing on a released one
         let current = self.current.as_ref();
@@ -391,12 +391,6 @@ impl<'a> EpicBranch<'a> {
             why_not: Some(Rc::new(why_not)),
             ..Question::new("New branch", ask)
         }
-    }
-
-    /// The epic the way a sentence names it: epic 3, Reports.
-    fn epic_name(&self) -> String {
-        let id = number_of(self.epic.id);
-        in_one_line(&format!("epic {id}, {}", self.epic.title))
     }
 
     /// Where a new branch comes off: your main, else `back`, else where you are. With it, what to call that.
@@ -487,7 +481,7 @@ impl<'a> EpicBranch<'a> {
             );
             return Refusal::complete("git-refused", text);
         }
-        let name = self.epic_name();
+        let name = self.epic.in_a_sentence();
         git_refused(&format!("switch to {branch}, the branch for {name}"), error)
     }
 

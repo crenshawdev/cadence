@@ -7,7 +7,7 @@ use crate::{
     },
     initiative::Initiative,
     item::{CantStart, Item, ItemType},
-    text::{BranchName, Editable, ReviewDate, Texts, Title},
+    text::{BranchName, Editable, ReviewDate, Texts, Title, in_one_line},
 };
 
 #[derive(Clone, PartialEq, Debug)]
@@ -84,6 +84,11 @@ impl Epic {
             return Err(CantStart::HasStories(self.id));
         }
         Ok(())
+    }
+
+    /// The way a sentence names it: epic 3, Reports.
+    pub fn in_a_sentence(&self) -> String {
+        in_one_line(&format!("epic {}, {}", number_of(self.id), self.title))
     }
 
     /// The branch this item's work goes on: its patch's, or else the epic's own.

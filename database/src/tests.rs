@@ -5930,6 +5930,26 @@ fn a_new_patch_never_has_the_name_of_an_earlier_one() {
 }
 
 #[test]
+fn a_patch_never_has_the_name_of_an_epics_branch_even_one_thats_gone() {
+    let test = Test::new();
+    let (project, inner) = bugs(&test, 1);
+    git(&project, &["switch", "-q", "main"]);
+    git(&project, &["branch", "-q", "-D", "v7"]);
+    let was = branches([&project, &inner]);
+
+    let again = name_patch(&test, "1", "v7");
+    assert_eq!(asked(&again), ["Patch branch"], "{again}");
+    let reasons = question(&again, "Patch branch")["reasons"].clone();
+    let reasons = reasons.as_str().unwrap();
+    assert!(
+        reasons.starts_with("v7 is the branch of epic 1, Exports, so pick another name."),
+        "{reasons}"
+    );
+    assert_eq!(branches([&project, &inner]), was);
+    assert_eq!(test.rows("goes_in", "backlog"), [json!([null])]);
+}
+
+#[test]
 fn once_the_answer_is_saved_no_refusal_says_that_nothing_was_saved() {
     let test = Test::new();
     let (project, _) = bugs(&test, 1);
