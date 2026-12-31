@@ -59,7 +59,7 @@ and isn't checked. Backticks and extra spaces don't count, and `Universal.` read
 | `parallelization.enabled` | universal | nothing reads it now |
 | `parallelization.max_concurrent_agents` | universal | nothing reads it now |
 | `parallelization.use_worktrees` | universal | `workflows/config.md`, which looks at the host's `worktree.baseRef` when it is on. Nothing builds side by side now |
-| `git.protected_branches` | universal | `bin/lib/protected-branches.mjs`, for every script that guards, names or returns to a branch. The first one is the main branch when `git.base_branch` is unset |
+| `git.protected_branches` | universal | `bin/git-guard.mjs`, which guards those branches |
 | `git.on_protected` | universal | `bin/git-guard.mjs`: ask, refuse or allow on a protected branch |
 | `git.base_branch` | universal | `database/src/branch.rs` (where `/cad-release` merges, the branch `/cad-next` keeps work off, and the one a patch branch comes off) |
 | `git.guard_bypass` | only when both config layers set it | `bin/git-guard.mjs`, its push and commit checks, read from the project's section and the top of the user's file by `bin/lib/config-merge.mjs`. Opening and merging a request never read it. A leftover old project file that says `false`, or that is there but can't be read, keeps it off in that checkout |

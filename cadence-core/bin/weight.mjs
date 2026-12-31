@@ -2,7 +2,7 @@
 // @ts-check
 // weight.mjs - the context-weight seam: bytes and estimated tokens of the plugin's own prose (`agents/*.md`,
 // `skills/**/SKILL.md`, `cadence-core/workflows/*.md`, `cadence-core/references/`) as one
-// JSON line. planning.mjs measures the .planning state; this measures what ships.
+// JSON line.
 // It uses the lib self-verify.mjs enforces the budget with, so reported and enforced weight can't diverge.
 // `resident` answers what one command carries into the main thread and one dispatch into a subagent.
 // `paths` weighs each ordinary path path-baselines.json registers, beside its report baseline; the hold is the tests'.

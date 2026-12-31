@@ -191,7 +191,7 @@ function maxPromptTokens() {
 
 // the repo's chars/4 proxy: zero deps rules out a real tokenizer
 // only the payload is measured: the adapters' schema bytes are a small per-provider constant
-// a safety net, not the type gate: both callers refuse non-strings as bad-payload first, or a blob would clear the cap
+// a safety net, not the type gate: its caller refuses non-strings as bad-payload first, or a blob would clear the cap
 export function estimatePromptTokens(...parts) {
   return measure(parts.filter((p) => typeof p === 'string').join('')).estTokens;
 }

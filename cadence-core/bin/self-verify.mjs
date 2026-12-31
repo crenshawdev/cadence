@@ -777,7 +777,7 @@ function checkSchemaRules(schema, problems) {
   for (const issues of [
     // 8b. the shipped roles.<role>.effort enums against RUNG_FILES, filed against the schema a maintainer edits
     effortEnumIssues(schema, RUNG_ORDER),
-    // 18. each review.triggers.<t> gate, tier and effort default is a member of its own values and named in its purpose
+    // 18. each review.triggers.<t> tier and effort default is a member of its own values and named in its purpose
     gateAgreementIssues(schema),
     // 28. each key's explain entries against the key: a value it refuses, or a walk key's value left unexplained
     settingExplanationIssues(schema),

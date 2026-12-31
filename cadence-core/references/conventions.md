@@ -46,6 +46,6 @@ need each other's answers go out together in one message.
 ## Reporting
 
 - Say what changed, the commit hashes and the files.
-- When everything the command produced is saved, and committed where the config says
-  so, say in one line that it is safe to `/clear` and what survives it.
+- When everything the command produced is saved, say in one line that it is safe to
+  `/clear` and what survives it.
 - Suggest at most one next step, unless the work really forks.
