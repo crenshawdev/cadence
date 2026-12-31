@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // @ts-check
 // PreToolUse hook: the inviolable git rails, enforced by the harness instead of prose, for Bash tool calls
-// acts only inside a Cadence project (a .planning/ dir in the cwd or above) and stays silent elsewhere
-// the push rail's walk climbs past a .git file (linked worktree, submodule), so a push from one under the project counts
+// acts only inside a Cadence project (a .planning/ dir in the folder or above) and stays silent elsewhere
+// how far up it looks goes by the command: a commit or merge stops at the first .git, a request climbs past a .git file
+// (linked worktree, submodule), and a push climbs past any .git, so one from a repository inside a project counts
 // git push asks when it can reach a protected branch or the rail can't rule that out
 // a pull or merge request opened or merged with gh, glab or tea always asks
 // git commit or git merge on a protected branch follows git.on_protected: ask (default), refuse (alias "deny") or allow
@@ -164,15 +165,37 @@ function branchDecision(root, cwd, verb) {
 
 const has = (dir, name) => existsSync(join(dir, name));
 
+/** The push rail's probe: only .planning counts, so no .git stops the climb. */
+const hasPastGit = (dir, name) => name === '.planning' && has(dir, name);
+
+/** The request rail's probe: .git counts only as a directory; a worktree's or submodule's is a file, so climb on. */
+const hasForRequest = (dir, name) => {
+  if (name !== '.git') return has(dir, name);
+  try { return statSync(join(dir, name)).isDirectory(); } catch { return false; }
+};
+
+const PROBES = { push: hasPastGit, commit: has, request: hasForRequest };
+
+/**
+ * Which project a folder is in, for a push, a commit (a merge too) or a request.
+ * @param {string} folder
+ * @param {keyof typeof PROBES} kind
+ * @returns {{kind: 'project', root: string} | {kind: 'none'}}
+ */
+function projectFor(folder, kind) {
+  const root = planningRoot(folder, PROBES[kind]);
+  return root ? { kind: 'project', root } : { kind: 'none' };
+}
+
 // the push decision, in the repository a plain -C names or the session directory; the bypass turns it off
 // it stays quiet only when what it read is what git will run, so the shell, an earlier command or a global option
 // that could change where the push lands makes it ask
 function pushFor({ dirs, opts, args, at }, calls, cwd) {
   const plainDirs = dirs.every((d) => PLAIN_WORD.test(d));
   const target = plainDirs ? dirs.reduce((dir, d) => resolve(dir, d), cwd) : cwd;
-  const root = planningRoot(target, hasForPush);
-  if (!root || bypassed(root)) return null;
-  const { config, warnings, tornLayers } = readLayers(root);
+  const project = projectFor(target, 'push');
+  if (project.kind === 'none' || bypassed(project.root)) return null;
+  const { config, warnings, tornLayers } = readLayers(project.root);
   const publishing = 'Of Cadence, only /cad-release pushes. Approve only if you are deliberately publishing.';
   // a lost protected list can't say which branch is safe, so a torn layer asks on every push
   if (tornLayers.length) {
@@ -194,12 +217,6 @@ function pushFor({ dirs, opts, args, at }, calls, cwd) {
   const redirect = configRedirect(readPushConfig(target));
   return redirect && ask(`lands where ${redirect} says, ${unclear}`);
 }
-
-/** The push rail's probe: .git counts only as a directory; a worktree's or submodule's is a file, so climb on. */
-const hasForPush = (dir, name) => {
-  if (name !== '.git') return has(dir, name);
-  try { return statSync(join(dir, name)).isDirectory(); } catch { return false; }
-};
 
 // a -C argument as a path, or null when it can't be known: empty, $ or backtick, ~, or quoting that isn't one pair.
 // the command text arrives before the shell expands it, so -C "$S" is the literal "$S" here
@@ -250,24 +267,29 @@ function landsFrom(segs, calls, at, cwd) {
 // a commit or merge after a command the rail can't follow asks in the project it lands in, unless its rail is off there
 function movedDecision(verb, dirs, dir) {
   const lits = dirs.map(literalDir);
-  const root = planningRoot(lits.includes(null) ? dir : lits.reduce((t, d) => resolve(t, /** @type {string} */ (d)), dir), has);
-  if (!root || (verb === 'commit' && bypassed(root))) return null;
-  if (readLayers(root).config.git?.on_protected === 'allow') return null;
+  const project = projectFor(lits.includes(null) ? dir : lits.reduce((t, d) => resolve(t, /** @type {string} */ (d)), dir), 'commit');
+  if (project.kind === 'none' || (verb === 'commit' && bypassed(project.root))) return null;
+  if (readLayers(project.root).config.git?.on_protected === 'allow') return null;
   return { decision: 'ask', reason: `Cadence rail: this ${verb} comes after a command that can change its branch or `
     + `its repository, so it may land on a protected branch (git.protected_branches). Approve only if it lands where you mean.` };
+}
+
+// what branchDecision says in the project a folder is in, or null without one
+function decisionFor(folder, verb) {
+  const project = projectFor(folder, 'commit');
+  return project.kind === 'project' ? branchDecision(project.root, folder, verb) : null;
 }
 
 // the protected-branch decision for one git commit or merge, in the repository it lands in
 // no -C means the session directory; a literal -C is followed cumulatively and policed only if it's a Cadence project
 // a -C it can't resolve falls back to the session directory and says which value it couldn't follow
-function branchFor(verb, dirs, cwd, cwdRoot) {
-  if (!dirs.length) return cwdRoot ? branchDecision(cwdRoot, cwd, verb) : null;
+function branchFor(verb, dirs, cwd) {
+  if (!dirs.length) return decisionFor(cwd, verb);
   let target = cwd;
   for (const raw of dirs) {
     const dir = literalDir(raw);
     if (dir === null) {
-      if (!cwdRoot) return null;
-      const d = branchDecision(cwdRoot, cwd, verb);
+      const d = decisionFor(cwd, verb);
       return d && {
         decision: d.decision,
         reason: `Cadence rail: cannot tell which repository \`git -C ${raw || '(no path)'}\` ${verb}s in, `
@@ -276,8 +298,7 @@ function branchFor(verb, dirs, cwd, cwdRoot) {
     }
     target = resolve(target, dir);
   }
-  const root = planningRoot(target, has);
-  return root ? branchDecision(root, target, verb) : null;
+  return decisionFor(target, verb);
 }
 
 // no process.exit below: exiting right after a stdout write can truncate it on a pipe
@@ -286,39 +307,38 @@ async function main() {
   const command = String(input?.tool_input?.command || '');
   const cwd = input?.cwd || process.cwd();
 
-  // walk up from cwd, since the hook can run below the root (a session in src/)
-  const root = planningRoot(cwd, has);
   const calls = gitInvocations(command);
   const segs = segments(command);
-  const verbs = calls.map((c) => c.verb);
+  // a project is looked for only when there's something to judge; --abort and --quit back a merge out and land
+  // nothing, but --continue makes the merge commit
+  const judged = calls.filter((c) => c.verb === 'push' || c.verb === 'commit'
+    || (c.verb === 'merge' && !c.args.some((w) => w === '--abort' || w === '--quit')));
+  const requests = forgeRequests(command);
 
   /** @type {{decision: string, reason: string}[]} */
   const picks = [];
 
-  // a request opened or merged asks, bypass or not; hasForPush's lookup so a worktree counts as the project's
-  const requests = forgeRequests(command);
-  if (requests.length && planningRoot(cwd, hasForPush)) {
+  // a request opened or merged asks, bypass or not; its lookup climbs past a .git file, so a worktree counts as the
+  // project's
+  if (requests.length && projectFor(cwd, 'request').kind === 'project') {
     const merges = requests.some((r) => r.verb === 'merge');
     picks.push({ decision: 'ask', reason: `Cadence rail: this ${merges ? 'merges' : 'opens'} a pull or merge request `
       + `(${requests[0].cli}). Approve only if you mean to ${merges ? 'merge' : 'open'} it yourself now.` });
   }
 
-  if (verbs.some((v) => v === 'push' || v === 'commit' || v === 'merge')) {
+  if (judged.length) {
     ({ mergeLayers, bothLayers } = await import('./lib/config-merge.mjs'));
     ({ resolveProtectedBranches } = await import('./lib/protected-branches.mjs'));
     ({ readCurrentBranch, readPushConfig } = await import('./lib/git-head.mjs'));
     // each push, commit or merge is judged in its own repo
-    for (const call of calls) {
+    for (const call of judged) {
       if (call.verb === 'push') {
         const d = pushFor(call, calls, cwd);
         if (d) picks.push(d);
         continue;
       }
-      if (call.verb !== 'commit' && call.verb !== 'merge') continue;
-      // --abort and --quit back a merge out and land nothing; --continue makes the merge commit, so it's judged
-      if (call.verb === 'merge' && call.args.some((w) => w === '--abort' || w === '--quit')) continue;
       const { dir, moved } = landsFrom(segs, calls, call.at, cwd);
-      let d = branchFor(call.verb, call.dirs, dir, dir === cwd ? root : planningRoot(dir, has));
+      let d = branchFor(call.verb, call.dirs, dir);
       // the moved-branch ask only adds one: a deny the branch checked out earns stays a deny
       if (moved && d?.decision !== 'deny') d = movedDecision(call.verb, call.dirs, dir) ?? d;
       if (d) picks.push(d);
