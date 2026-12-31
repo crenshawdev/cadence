@@ -1,5 +1,5 @@
 // @ts-check
-// retired-keys.mjs - the one record of retired config keys and what replaced them; config.mjs and route.mjs import it.
+// retired-keys.mjs - the one record of retired config keys and what replaced them.
 // Hand-kept on purpose: the schema no longer holds a retired key, so a list derived from it would name nothing.
 // Pure: no fs, no emit, no process, no Date, no randomness. Callers wrap the strings in their own envelopes.
 'use strict';

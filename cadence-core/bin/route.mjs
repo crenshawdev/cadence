@@ -11,7 +11,6 @@ import { dirname, join } from 'node:path';
 import { mergeLayers } from './lib/config-merge.mjs';
 import { rungFile, RUNG_FILES } from './lib/rung-agent.mjs';
 import { reviewTriggers } from './lib/gate-agreement.mjs';
-import { retiredKeysIn } from './lib/retired-keys.mjs';
 import { emit as out, DONE } from './lib/seam-io.mjs';
 import { convertFor } from './lib/config-convert.mjs';
 import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
@@ -71,7 +70,7 @@ const schemaValues = (key) => {
   return Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : [];
 };
 
-// Repo over global over the schema's defaults. `_warnings` carries parse failures and retired keys without blocking.
+// Repo over global over the schema's defaults. `_warnings` is only broken config files; dead keys are /cad-config's nag.
 function readConfig(file) {
   const { config: c, source, warnings } = mergeLayers(file);
   return {
@@ -83,7 +82,7 @@ function readConfig(file) {
     // Cross-model effort, same layers-only read. Not the envelope's `effort`, which is the agent rung.
     triggerEfforts: triggerFieldIn(c, 'effort'),
     _source: source,
-    _warnings: [...(warnings || []), ...retiredKeysIn(c)],
+    _warnings: warnings || [],
   };
 }
 
@@ -230,7 +229,7 @@ function resolveReviewerTiers(cfg, warnings) {
 // `agent_type` is plugin.json's name, `:`, then the final `agent`: a bare stem could be a user's own `cad-reviewer`.
 // `agent` stays the bare stem because the rung files name it that way.
 function resolve(opts) {
-  // Read before the role check so a mistyped role still reports a retired key that is redirecting every other dispatch.
+  // Read before the role check, so even a mistyped role hears that a config file can't be read.
   const cfg = readConfig(opts.file);
 
   // Routable roles are the ones lib/rung-agent.mjs files rungs for; a second list could say ok:true about an impossible
