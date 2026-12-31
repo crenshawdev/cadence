@@ -14,18 +14,16 @@
  * @property {unknown} [quietAt] a value the read face lets pass without a warning, the one an old template wrote
  */
 
-/**
- * The row all four legacy test switches share. Only the key differs, and the detail names that key's own unset commands.
- * @param {string} key
- * @returns {RetiredKey}
- */
-const legacyTestSwitch = (key) => Object.freeze({
+// A config file that still holds one of these gets a warning, and a write is refused. Both name the unset commands.
+const warnedRetirement = (/** @type {string} */ detail, since = 'v7.0.0') => (/** @type {string} */ key) => Object.freeze({
   replacement: null,
-  since: 'v3.11.1',
-  detail: 'the four legacy test switches went with their evidence, inspection '
-    + 'and re-run steps, and nothing reads this key; '
-    + `\`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
+  since,
+  detail: `${detail} \`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
 });
+
+// The row all four legacy test switches share.
+const legacyTestSwitch = warnedRetirement('the four legacy test switches went with their evidence, inspection '
+  + 'and re-run steps, and nothing reads this key;', 'v3.11.1');
 
 /**
  * The row all ten per-role `model.*` fallbacks share. Only the key and its `roles.<role>.*` replacement differ.
@@ -48,36 +46,12 @@ const retiredRiskOverride = Object.freeze({
   detail: 'removed with the dispatch-time risk floor, and the risky code review is gone too, so there is nothing to waive',
 });
 
-/**
- * The row the four workflow switches share. Only the key differs.
- * @param {string} key
- * @returns {RetiredKey}
- */
-const retiredWorkflowSwitch = (key) => Object.freeze({
-  replacement: null,
-  since: 'v4.4.0',
-  detail: 'Cadence runs no workflows anymore, so nothing reads this key; '
-    + `\`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
-});
+// The row the four workflow switches share.
+const retiredWorkflowSwitch = warnedRetirement('Cadence runs no workflows anymore, so nothing reads this key;', 'v4.4.0');
 
-/**
- * The row all six per-role dispatch-window ceilings share. Only the key differs.
- * @param {string} key
- * @returns {RetiredKey}
- */
-const retiredWindowCeiling = (key) => Object.freeze({
-  replacement: null,
-  since: 'v5.1.0',
-  detail: 'Cadence no longer records what each agent spent, so there is no dispatch window to bound and nothing '
-    + `reads this key; \`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
-});
-
-// A config file that still holds one of these gets a warning, and a write is refused. Both name the unset commands.
-const warnedRetirement = (/** @type {string} */ detail, since = 'v7.0.0') => (/** @type {string} */ key) => Object.freeze({
-  replacement: null,
-  since,
-  detail: `${detail} \`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
-});
+// The row all six per-role dispatch-window ceilings share.
+const retiredWindowCeiling = warnedRetirement('Cadence no longer records what each agent spent, so there is no '
+  + 'dispatch window to bound and nothing reads this key;', 'v5.1.0');
 
 // These keys read quietly and give unset instructions on write.
 const quietRetirement = (/** @type {string} */ detail, since = 'v6.0.0') => (/** @type {string} */ key) => Object.freeze({
@@ -86,12 +60,8 @@ const quietRetirement = (/** @type {string} */ detail, since = 'v6.0.0') => (/**
 });
 
 const retiredReviewerKey = warnedRetirement('/cad-next uses the outside models picked when the project was set up;');
-const retiredPreShipKey = (/** @type {string} */ key) => Object.freeze({
-  replacement: null,
-  since: 'v3.2.0',
-  detail: 'the pre-ship review was removed, and /cad-next reviews every plan and everything built, so there is nothing to set; '
-    + `\`config.mjs unset ${key}\` and \`config.mjs unset --global ${key}\` drop it`,
-});
+const retiredPreShipKey = warnedRetirement('the pre-ship review was removed, and /cad-next reviews every plan and '
+  + 'everything built, so there is nothing to set;', 'v3.2.0');
 
 const retiredPhaseKey = quietRetirement('it belonged to projects planned in phases, which Cadence no longer runs, and nothing reads it;');
 const retiredMapKey = quietRetirement('it belonged to the code map, which Cadence no longer builds.');
