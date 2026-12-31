@@ -192,9 +192,14 @@ impl Item {
 
     /// The patch it goes in. Only a bug goes in one.
     pub fn patch(&self) -> Option<&PatchBranch> {
-        let goes_in = self.goes_in.as_ref();
-        let goes_in = goes_in.filter(|_| self.item_type == ItemType::Bug);
-        goes_in.and_then(GoesIn::patch)
+        let patch = self.patch_put_in();
+        patch.filter(|_| self.item_type == ItemType::Bug)
+    }
+
+    /// The patch it was put in, whatever it has been turned into since. Unlike `patch`, this is for knowing
+    /// the patch itself, which a bug that's a story by now still keeps known.
+    pub fn patch_put_in(&self) -> Option<&PatchBranch> {
+        self.goes_in.as_ref().and_then(GoesIn::patch)
     }
 
     pub fn stage(&self) -> Stage {

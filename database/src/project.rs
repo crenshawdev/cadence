@@ -11,7 +11,7 @@ use crate::{
     },
     epic::Epic,
     initiative::Initiative,
-    item::{GoesIn, Item},
+    item::Item,
     release::Release,
     repository::{GitError, git, if_inside, said, unless},
     settings::Settings,
@@ -263,13 +263,12 @@ impl Project {
             .collect())
     }
 
-    /// Every item that goes in a patch, open or finished, with that patch. One that's been turned into
-    /// something else since counts too, so a patch is still known then.
+    /// Every item that was put in a patch, open or finished, with that patch.
     fn in_patches(&self) -> Result<Vec<(&Item, &PatchBranch)>, DatabaseError> {
         let mut items = self.with_epics(|epic| &epic.items)?;
         items.extend(self.with_epics(|epic| &epic.finished)?);
         let patched = items.into_iter().filter_map(|(_, item)| {
-            let patch = item.goes_in.as_ref().and_then(GoesIn::patch)?;
+            let patch = item.patch_put_in()?;
             Some((item, patch))
         });
         Ok(patched.collect())
@@ -283,7 +282,7 @@ impl Project {
 
     /// Whether it goes in a patch that no other item goes in.
     pub fn is_last_in_patch(&self, item: &Item) -> Result<bool, DatabaseError> {
-        let Some(patch) = item.goes_in.as_ref().and_then(GoesIn::patch) else {
+        let Some(patch) = item.patch_put_in() else {
             return Ok(false);
         };
         let mut others = self.in_patches()?.into_iter();

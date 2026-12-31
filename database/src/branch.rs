@@ -13,7 +13,7 @@ use crate::{
     building::{Building, Commits, Standing},
     database::{DatabaseError, Save, SaveError, number_of},
     epic::Epic,
-    item::{GoesIn, Item, Stage},
+    item::{Item, Stage},
     project::Project,
     project_code::{LookAlikes, ProjectCode, SearchError},
     release::Release,
@@ -845,8 +845,7 @@ impl ItemBranch {
             }
             is_here |= repository.has_here(&self.name)?;
         }
-        let patch = item.goes_in.as_ref().and_then(GoesIn::patch);
-        let patch = match patch {
+        let patch = match item.patch_put_in() {
             Some(patch) if project.is_last_in_patch(item)? => Some(patch),
             _ => None,
         };
