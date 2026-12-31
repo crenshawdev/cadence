@@ -295,16 +295,16 @@ enum JobOrder<'a> {
         change_design: Option<ChangeDesign<'a>>,
     },
     Check {
-        settled: Vec<&'a String>,
-        dropped: &'a [String],
+        #[serde(flatten)]
+        decided: Decided<'a>,
         #[serde(skip_serializing_if = "Option::is_none")]
         asked_for: Option<&'a [Problem]>,
     },
     Review {
         #[serde(skip_serializing_if = "Option::is_none")]
         tasks: Option<Vec<&'a str>>,
-        settled: Vec<&'a String>,
-        dropped: &'a [String],
+        #[serde(flatten)]
+        decided: Decided<'a>,
         #[serde(flatten)]
         code: Option<CodeToReview<'a>>,
     },
@@ -320,8 +320,8 @@ enum JobOrder<'a> {
     Judge {
         #[serde(skip_serializing_if = "Option::is_none")]
         tasks: Option<Vec<&'a str>>,
-        settled: Vec<&'a String>,
-        dropped: &'a [String],
+        #[serde(flatten)]
+        decided: Decided<'a>,
         #[serde(skip_serializing_if = "Option::is_none")]
         asked_for: Option<&'a [Problem]>,
         findings: Vec<ToJudge<'a>>,
@@ -343,6 +343,13 @@ enum JobOrder<'a> {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         commit_what_was_left: bool,
     },
+}
+
+/// What was already decided about earlier findings, for whoever could raise one again or judges it.
+#[derive(Serialize)]
+struct Decided<'a> {
+    settled: Vec<&'a String>,
+    dropped: &'a [String],
 }
 
 /// How the reviewer gets at what was built.
@@ -439,8 +446,10 @@ impl<'a> Order<'a> {
     ) -> Outcome<Self> {
         let unsettled = item.unsettled.as_ref();
         let left = unsettled.map_or(&[][..], |unsettled| &unsettled.left_as_it_is);
-        let settled: Vec<&String> = left.iter().chain(&building.decided).collect();
-        let dropped = unsettled.map_or(&[][..], |unsettled| &unsettled.dropped);
+        let decided = Decided {
+            settled: left.iter().chain(&building.decided).collect(),
+            dropped: unsettled.map_or(&[][..], |unsettled| &unsettled.dropped),
+        };
         let write_tests = project.settings.writes_tests != Some(false);
         // there are none while it's being planned
         let tasks = item.tasks.all()?.iter();
@@ -481,15 +490,10 @@ impl<'a> Order<'a> {
                 }),
                 plan_as_one: planning.as_one,
             },
-            Errand::Check => JobOrder::Check {
-                settled,
-                dropped,
-                asked_for,
-            },
+            Errand::Check => JobOrder::Check { decided, asked_for },
             Errand::ReviewPlan => JobOrder::Review {
                 tasks,
-                settled,
-                dropped,
+                decided,
                 code: None,
             },
             Errand::ReviewCode => {
@@ -502,14 +506,13 @@ impl<'a> Order<'a> {
                 };
                 JobOrder::Review {
                     tasks,
-                    settled,
-                    dropped,
+                    decided,
                     code: Some(code),
                 }
             }
             Errand::ReadAgainstPage => JobOrder::ReadAgainstPage {
                 tasks: tasks.unwrap_or_default(),
-                settled,
+                settled: decided.settled,
                 commands: commands(folder, item, building)?,
                 against_page: true,
                 write_tests,
@@ -527,7 +530,7 @@ impl<'a> Order<'a> {
                 numbered = Some(criteria.collect());
                 JobOrder::Verify {
                     tasks: tasks.unwrap_or_default(),
-                    settled,
+                    settled: decided.settled,
                 }
             }
             Errand::Judge => {
@@ -541,8 +544,7 @@ impl<'a> Order<'a> {
                 });
                 JobOrder::Judge {
                     tasks,
-                    settled,
-                    dropped,
+                    decided,
                     asked_for,
                     findings: findings.collect(),
                     write_tests,
@@ -552,7 +554,7 @@ impl<'a> Order<'a> {
                 tasks: to_build(item)?,
                 repositories: repositories(item, building),
                 write_tests,
-                settled,
+                settled: decided.settled,
                 fix: to_fix(building),
                 told: &building.told,
                 clash: ItemBranch::new(folder, item.branch(), Some(building))?.clashing()?,
