@@ -63,7 +63,7 @@ and isn't checked. Backticks and extra spaces don't count, and `Universal.` read
 | `git.protected_branches` | universal | `bin/lib/protected-branches.mjs`, for every script that guards, names or returns to a branch. The first one is the main branch when `git.base_branch` is unset |
 | `git.on_protected` | universal | `bin/git-guard.mjs` and `references/git-guard.md`: ask, refuse or allow on a protected branch |
 | `git.auto_branch` | universal | `bin/lib/branch-advice.mjs`: whether the release's branch is switched to without asking |
-| `git.base_branch` | universal | `database/src/branch.rs` (where `/cad-release` merges, and the branch `/cad-next` keeps work off), `bin/agile.mjs` (where a release branch and a fix start and merge), `bin/land-cleanup.mjs`, `bin/git-publish.mjs`, `bin/issue-check.mjs` and `references/git-guard.md` |
+| `git.base_branch` | universal | `database/src/branch.rs` (where `/cad-release` merges, the branch `/cad-next` keeps work off, and the one a patch branch comes off), `bin/agile.mjs` (where a release branch and a fix start and merge), `bin/land-cleanup.mjs`, `bin/git-publish.mjs`, `bin/issue-check.mjs` and `references/git-guard.md` |
 | `git.create_tag` | universal | `workflows/land-after.md`: the tag `/cad-land` makes after a merge. `/cad-release` always makes its own tag and doesn't read this |
 | `git.on_land_cleanup` | universal | `bin/land-cleanup.mjs` and `bin/git-publish.mjs`: return to the base, pull, and remove the branch after a merge |
 | `git.issue_check` | universal | `bin/issue-check.mjs`: the issues `/cad-land` lists |
