@@ -105,7 +105,7 @@ export function subcommandKey(words) {
 }
 
 /**
- * Applies a whole resolved row's value grammar to one argument list: the first refusal, or the accepted values.
+ * Applies a whole resolved row's value grammar to one argument list and answers with the first refusal.
  * A value door, not a presence door: it judges only the flags present and leaves a missing required one to the
  * bin that owns the wording, as review-provider.mjs does. So `required` is a fact the table states for bins that
  * read it, not a rule enforced here.
@@ -113,12 +113,9 @@ export function subcommandKey(words) {
  * @param {string[]} argv the whole argument list, subcommand words included
  * @param {Record<string, Record<string, any>>} table one script's table
  * @param {string} key the subcommand key `subcommandKey` resolved
- * @returns {{ok: boolean, detail: string, values: Record<string, any>}} `ok:false` refuses naming the flag;
- *   `values` are the accepted flags
+ * @returns {{ok: boolean, detail: string}} `ok:false` refuses naming the flag
  */
 export function evaluateRow(argv, table, key) {
-  /** @type {Record<string, any>} */
-  const values = {};
   const seen = new Set();
   for (const row of [table['*'], table[key]]) {
     for (const flag of flagNames(row)) {
@@ -126,11 +123,10 @@ export function evaluateRow(argv, table, key) {
       seen.add(flag);
       if (!argv.includes(flag)) continue;
       const r = evaluateFlag(argv, flag, row[flag]);
-      if (!r.ok) return { ok: false, detail: r.detail, values };
-      if (r.value !== undefined) values[flag] = r.value;
+      if (!r.ok) return { ok: false, detail: r.detail };
     }
   }
-  return { ok: true, detail: '', values };
+  return { ok: true, detail: '' };
 }
 
 // --- the contract table: script -> subcommand -> flag -> grammar ------------
