@@ -274,24 +274,22 @@ function set(file, tokens, create, explicit) {
   let changed = [];
   /** @type {any} */
   let saved = null;
+  const apply = (node) => {
+    const before = flatten(node, '', {});
+    const did = distinct(pairs).filter(({ key, value }) => !isDeepStrictEqual(before[key], value));
+    for (const { key, value } of did) setInto(node, key, value);
+    return did;
+  };
   if (inSection) {
     saved = saveProjectSettings(file, (layer) => {
       const bad = checkPaths(layer, pairs);
       if (bad.length) fail('invalid', bad, `edit the section of ${GLOBAL_CONFIG} by hand to free the path each error names, then re-run`);
-      const before = flatten(layer, '', {});
-      changed = distinct(pairs).filter(({ key, value }) => !isDeepStrictEqual(before[key], value));
-      for (const { key, value } of changed) setInto(layer, key, value);
+      changed = apply(layer);
       return changed.length ? layer : null;
     });
     if (saved.ok === false) fail(saved.reason, saved.detail, saved.hint);
     if (saved.where === 'file') fail('invalid', [{ key: '(file)', error: `${file} appeared while this was saving` }], 're-run the call: the project\'s settings are still in that file');
   } else {
-    const apply = (node) => {
-      const before = flatten(node, '', {});
-      const did = distinct(pairs).filter(({ key, value }) => !isDeepStrictEqual(before[key], value));
-      for (const { key, value } of did) setInto(node, key, value);
-      return did;
-    };
     changed = apply(cfg);
     if (changed.length && (create || sharesGlobal(file))) {
       // the read above may be stale by now: the file and the checks come again inside the lock
