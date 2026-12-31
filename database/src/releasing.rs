@@ -1075,7 +1075,8 @@ impl<'a> Releasing<'a> {
     ) -> Outcome<Round> {
         let answers = self.asked.given.clone().unwrap_or_default();
         let name = &patch.name;
-        let left_to_ask = |questions: Vec<Question>, saved: Vec<String>| {
+        // `still` are the branches that don't have it when this call is over
+        let left_to_ask = |questions: Vec<Question>, saved: Vec<String>, still: &[BranchName]| {
             let follow = Follow {
                 version: version.clone(),
                 main: None,
@@ -1087,7 +1088,7 @@ impl<'a> Releasing<'a> {
                 questions,
                 saved,
                 is_done: false,
-                unsaved: Some(not_in_yet(name, lacking)),
+                unsaved: Some(not_in_yet(name, still)),
                 ..Round::done()
             };
             round.told.insert("follow".into(), json!(follow));
@@ -1099,7 +1100,7 @@ impl<'a> Releasing<'a> {
             &Doubts::new(),
         );
         if !open.is_empty() {
-            return Ok(left_to_ask(open, Vec::new()));
+            return Ok(left_to_ask(open, Vec::new(), lacking));
         }
         let chosen = answered(&answers, "Clash");
         let not_in = |branches: &[BranchName], why| Ending::NotBroughtIn {
@@ -1151,6 +1152,11 @@ impl<'a> Releasing<'a> {
                 }
             }
         }
+        let still: Vec<BranchName> = lacking
+            .iter()
+            .filter(|branch| !brought.contains(branch))
+            .cloned()
+            .collect();
         if !brought.is_empty() {
             let patch = name.clone();
             endings.insert(
@@ -1169,7 +1175,7 @@ impl<'a> Releasing<'a> {
                 let question = clash_question(&clash);
                 let open = still_open(vec![question], &answers, &Doubts::new());
                 let saved = endings.iter().map(Ending::text).collect();
-                return Ok(left_to_ask(open, saved));
+                return Ok(left_to_ask(open, saved, &still));
             }
             None => {}
         }

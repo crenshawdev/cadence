@@ -6563,6 +6563,19 @@ fn a_branch_git_refuses_stays_as_it_was_and_the_other_keeps_the_patch() {
 }
 
 #[test]
+fn closing_on_a_clash_leaves_out_the_branch_that_took_the_patch_in_that_call() {
+    let test = Test::new();
+    let project = patch_and_two_branches(&test);
+    commit_on(&project, "v7", "fix.txt", "theirs");
+    release_line(&test, "v6.0.3");
+
+    let yes = release_call(&test, "v6.0.3", json!({"Bring in": "Yes"}), &out("v6.0.3"));
+    assert_eq!(asked(&yes), ["Clash"], "{yes}");
+    assert_eq!(yes["saved"], "patch-6.0.3 is in v8 now.");
+    assert_eq!(yes["unsaved"], "patch-6.0.3 isn't in v7 yet");
+}
+
+#[test]
 fn a_release_is_still_out_when_git_fails_looking_for_the_working_branch() {
     let test = Test::new();
     let project = patch_to_ship(&test);
