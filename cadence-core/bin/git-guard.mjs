@@ -294,6 +294,17 @@ function literalDir(raw) {
   return w;
 }
 
+// where the -C paths lead from a folder; one that can't be read leaves you where you started, and comes back as unread
+function followDirs(start, dirs) {
+  let folder = start;
+  for (const raw of dirs) {
+    const dir = literalDir(raw);
+    if (dir === null) return { folder: start, unread: raw };
+    folder = resolve(folder, dir);
+  }
+  return { folder, unread: null };
+}
+
 // a git switch or checkout inside (, {, a prefix or a quote: the segment's head isn't git, but the branch still moves
 const switchesInside = (words) => words.some((w, i) => /(^|[^\w-])git$/.test(w)
   && words.slice(i + 1).some((v) => /^["'(]?(switch|checkout)["')]*$/.test(v)));
@@ -333,8 +344,7 @@ function landsFrom(segs, calls, at, cwd) {
 
 // a commit or merge after a command the rail can't follow asks in the project it lands in, unless its rail is off there
 function movedDecision(verb, dirs, dir) {
-  const lits = dirs.map(literalDir);
-  const project = projectFor(lits.includes(null) ? dir : lits.reduce((t, d) => resolve(t, /** @type {string} */ (d)), dir), 'commit');
+  const project = projectFor(followDirs(dir, dirs).folder, 'commit');
   // unknown gets no ask either, so the line that it wasn't checked stays
   if (project.kind !== 'project' || (verb === 'commit' && bypassed(project.root))) return null;
   if (readLayers(project.root).config.git?.on_protected === 'allow') return null;
@@ -355,21 +365,14 @@ function decisionFor(folder, verb) {
 // no -C means the session directory; a literal -C is followed cumulatively and policed only if it's a Cadence project
 // a -C it can't resolve falls back to the session directory and says which value it couldn't follow
 function branchFor(verb, dirs, cwd) {
-  if (!dirs.length) return decisionFor(cwd, verb);
-  let target = cwd;
-  for (const raw of dirs) {
-    const dir = literalDir(raw);
-    if (dir === null) {
-      const d = decisionFor(cwd, verb);
-      return d && {
-        decision: d.decision,
-        reason: `Cadence rail: cannot tell which repository \`git -C ${raw || '(no path)'}\` ${verb}s in, `
-          + `so this read the session directory instead. ${d.reason.replace(/^Cadence rail: /, '')}`,
-      };
-    }
-    target = resolve(target, dir);
-  }
-  return decisionFor(target, verb);
+  const { folder, unread } = followDirs(cwd, dirs);
+  const d = decisionFor(folder, verb);
+  if (unread === null || !d) return d;
+  return {
+    decision: d.decision,
+    reason: `Cadence rail: cannot tell which repository \`git -C ${unread || '(no path)'}\` ${verb}s in, `
+      + `so this read the session directory instead. ${d.reason.replace(/^Cadence rail: /, '')}`,
+  };
 }
 
 // no process.exit below: exiting right after a stdout write can truncate it on a pipe
