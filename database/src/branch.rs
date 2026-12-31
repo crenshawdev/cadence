@@ -294,14 +294,20 @@ impl<'a> EpicBranch<'a> {
         }))
     }
 
-    /// The branch the work goes on, while it's still there.
+    /// Whether the work goes on a patch's branch.
+    fn is_patch(&self) -> bool {
+        self.item.and_then(Item::patch).is_some()
+    }
+
+    /// The branch the work goes on. A patch's is given even when it's gone, because it's never made again or
+    /// asked for. The epic's is only given while it's there, so None means it has to be asked for.
     fn find(&self) -> Result<Option<&'a BranchName>, GitError> {
         let branch = match self.item {
             Some(item) => self.epic.branch_of(item),
             None => self.epic.branch.as_ref(),
         };
         match branch {
-            Some(branch) if self.repository.has(branch)? => Ok(Some(branch)),
+            Some(branch) if self.is_patch() || self.repository.has(branch)? => Ok(Some(branch)),
             _ => Ok(None),
         }
     }
@@ -475,7 +481,7 @@ impl<'a> EpicBranch<'a> {
 
     /// Git wouldn't switch to the branch the work goes on.
     fn not_switched_to(&self, branch: &BranchName, error: GitError) -> Refusal {
-        if self.item.and_then(Item::patch).is_some() {
+        if self.is_patch() {
             let text = format!(
                 "Cadence couldn't switch to {branch}, the patch branch. Git said:\n{error}\nSort that out, then pick it again."
             );
@@ -485,7 +491,7 @@ impl<'a> EpicBranch<'a> {
         git_refused(&format!("switch to {branch}, the branch for {name}"), error)
     }
 
-    /// The epic's saved branch while it's there, else it's asked for. None means there's a question first.
+    /// What `find` gives, or else it's asked for. None means there's a question first.
     fn settle(&self, asked: &Asked, round: &mut Round) -> Outcome<Option<BranchName>> {
         match self.find()? {
             Some(branch) => Ok(Some(branch.clone())),
@@ -550,13 +556,7 @@ pub fn onto_epic(
     let Some(epics) = EpicBranch::new(here, &asked.project, epic, item, None)? else {
         return Ok(true);
     };
-    let patch = item.and_then(Item::patch);
-    // a patch branch that's gone is never made again or asked for
-    let saved = match patch {
-        Some(patch) => Some(&patch.name),
-        None => epics.find()?,
-    };
-    let branch = match saved {
+    let branch = match epics.find()? {
         Some(branch) => {
             round.saved.extend(epics.go_back_to(branch)?);
             branch.clone()
@@ -566,7 +566,7 @@ pub fn onto_epic(
             None => return Ok(false),
         },
     };
-    let is_patch = patch.is_some();
+    let is_patch = epics.is_patch();
     take_inside_along(&epics.repository, &asked.project, &branch, is_patch, round)?;
     Ok(true)
 }
@@ -595,18 +595,17 @@ pub fn settle_epic(
     let Some(epic_branch) = found else {
         return Ok(EpicSettled::NoRepository);
     };
-    if let Some(patch) = item.patch() {
-        let repository = &epic_branch.repository;
-        if !repository.has(&patch.name)? {
-            // it fails, and that's for git's words. What's uncommitted here can be the builder's, so
-            // nothing has to be clean.
-            let switched = repository.switch_to(&patch.name);
-            switched.map_err(|error| epic_branch.not_switched_to(&patch.name, error))?;
-        }
-        return Ok(EpicSettled::Branch(patch.name.clone()));
+    let Some(branch) = epic_branch.settle(asked, round)? else {
+        return Ok(EpicSettled::Asking);
+    };
+    let repository = &epic_branch.repository;
+    if !repository.has(&branch)? {
+        // only a patch's can be gone by now. The switch fails, and that's for git's words. What's
+        // uncommitted here can be the builder's, so nothing has to be clean.
+        let switched = repository.switch_to(&branch);
+        switched.map_err(|error| epic_branch.not_switched_to(&branch, error))?;
     }
-    let settled = epic_branch.settle(asked, round)?;
-    Ok(settled.map_or(EpicSettled::Asking, EpicSettled::Branch))
+    Ok(EpicSettled::Branch(branch))
 }
 
 /// Where a repository inside the project goes back to when it stands on an unfinished item's branch or on a
