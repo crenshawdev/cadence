@@ -22,10 +22,9 @@ export function settingExplanationIssues(schemaKeys) {
   for (const [key, spec] of Object.entries(schemaKeys)) {
     if (!isPlainObject(spec)) continue;
     const entries = Array.isArray(spec.explain) ? spec.explain.filter(isPlainObject) : [];
-    const isList = spec.type === 'array_enum' || spec.type === 'array_string';
+    const isList = spec.type === 'array_string';
 
     for (const { value } of entries) {
-      if (isList && value === null && spec.default === null) continue;
       const error = checkValue(/** @type {any} */ (spec), isList ? [value] : value);
       if (error !== null) {
         issues.push({ code: 'explained-value-refused',

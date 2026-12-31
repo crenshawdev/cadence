@@ -65,25 +65,10 @@ and isn't checked. Backticks and extra spaces don't count, and `Universal.` read
 | `git.guard_bypass` | only when both config layers set it | `bin/git-guard.mjs`, its push and commit checks, read from the project's section and the top of the user's file by `bin/lib/config-merge.mjs`. Opening and merging a request never read it. A leftover old project file that says `false`, or that is there but can't be read, keeps it off in that checkout |
 | `git.release_files` | universal | `bin/release-files.mjs`, which `/cad-release` runs before the merge: the version in the manifests and the date on the changelog, in the files git tracks. Only this repository's own file turns it on, and `config.mjs set --global` refuses it |
 | `workflow.config_menu` | /cad-config menu opening only | `workflows/config.md` section 2: with no argument, or with a sentence |
-| `review.reviewers` | universal | `bin/route.mjs`: who reviews. An outside model counts only when the user's own file names it too |
 | `review.key_file` | user-global config layer only | `bin/review-provider.mjs`: where the API keys are. `bin/lib/config-merge.mjs` drops a project's value, so a repository can't point at a file of keys |
 | `review.request_timeout_ms` | universal | `bin/review-provider.mjs`: when a request is given up |
 | `review.max_prompt_tokens` | cross-model provider calls only | `bin/review-provider.mjs`: a request over it is refused before anything is sent |
-| `review.providers.openai.tiers.flagship` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
-| `review.providers.openai.tiers.balanced` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
-| `review.providers.openai.tiers.cheap` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
-| `review.providers.gemini.tiers.flagship` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
-| `review.providers.gemini.tiers.balanced` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
-| `review.providers.gemini.tiers.cheap` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
-| `review.providers.deepseek.tiers.flagship` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
-| `review.providers.deepseek.tiers.balanced` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
-| `review.providers.deepseek.tiers.cheap` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
-| `review.providers.deepinfra.tiers.flagship` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
-| `review.providers.deepinfra.tiers.balanced` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
-| `review.providers.deepinfra.tiers.cheap` | universal | `bin/outside-review.mjs` and `references/consult.md`: the model used at that tier |
 | `review.triggers.plan.tier` | cross-model reviewers only | `bin/route.mjs`, for the outside reviews `database/src/outside.rs` runs. The local reviewer's model is `roles.cad-reviewer.model` |
 | `review.triggers.plan.effort` | cross-model reviewers only | `bin/route.mjs`, for the outside reviews `database/src/outside.rs` runs. The local reviewer's effort is `roles.cad-reviewer.effort` |
 | `review.triggers.diff.tier` | cross-model reviewers only | `bin/route.mjs`, for the outside reviews `database/src/outside.rs` runs. The local reviewer's model is `roles.cad-reviewer.model` |
 | `review.triggers.diff.effort` | cross-model reviewers only | `bin/route.mjs`, for the outside reviews `database/src/outside.rs` runs. The local reviewer's effort is `roles.cad-reviewer.effort` |
-| `review.triggers.risk_surface.surfaces` | universal | `bin/route.mjs` and `bin/planning/risk-check.mjs`: which areas count. Unset means all eight |
-| `review.triggers.risk_surface.waive_routing_floor` | universal | `bin/route.mjs`: the areas that don't make a plan review blocking. It turns off no review |

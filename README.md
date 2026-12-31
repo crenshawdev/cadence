@@ -28,7 +28,7 @@ Some of this still rests on a model's judgment. An agent writes the code, and an
 
 Cadence also does something a single session can't do well by itself:
 
-- **Another model can check the work.** Claude reviews in a fresh context by default. OpenAI, Gemini, DeepSeek and DeepInfra models can review too, on your own key, once you set one up with `/cadence:cad-config --review`.
+- **Another model can check the work.** Claude reviews in a fresh context by default. OpenAI, Gemini, DeepSeek and DeepInfra models review too, on your own key, once you pick them in the questions a project is asked at its start.
 
 ## Install
 
@@ -91,7 +91,7 @@ Cadence is one of the Claude Code plugins in Foundation, the marketplace you ins
 | [How it works](https://crenshawdev.github.io/cadence/how-it-works/roles.html) · [Controls and limits](https://crenshawdev.github.io/cadence/how-it-works/controls.html) | What the roles do and how the controls work. |
 | [Cost](https://crenshawdev.github.io/cadence/how-it-works/cost.html) | How to see where the spend went on your own runs. |
 
-Cadence adds no telemetry. Its records stay in your repository and go wherever you push them. It runs inside Claude Code, so your session is still subject to the host's data handling. An outside reviewer is sent project material only when your own configuration turns it on. [Permissions and data](https://crenshawdev.github.io/cadence/reference/permissions.html) lists exactly what it's sent.
+Cadence adds no telemetry. Its records stay in your repository and go wherever you push them. It runs inside Claude Code, so your session is still subject to the host's data handling. An outside reviewer is sent project material only once you've picked it in the questions a project is asked at its start. [Permissions and data](https://crenshawdev.github.io/cadence/reference/permissions.html) lists exactly what it's sent.
 
 ## Help
 

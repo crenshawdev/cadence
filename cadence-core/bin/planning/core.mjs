@@ -20,25 +20,15 @@ function read(file) {
   try { return readFileSync(file, 'utf8'); } catch { return null; }
 }
 
-// refusal wording for the flags this script's rows declare: arg-contract names the flag and nothing else
-// bad-args, never the missing-flag-value throw: this file has no e.seam catch arm, so that would read as internal
-// only the spellings that already ship are listed; the rest compose from the flag's name
-const FLAG_SENTENCES = {
-  '--root': 'needs a path after it: --root <project root>',
-};
-
-/** The sentence a refused flag carries, without its subcommand prefix. @param {string} flag @returns {string} */
-function flagSentence(flag) {
-  return FLAG_SENTENCES[flag] || `needs a value after it: ${flag} <value>`;
-}
-
 /**
- * Composes the whole refusal detail for the flag the door refused.
+ * The refusal detail for the flag the door refused, which is --root: it's the only one this script has.
+ * arg-contract names the flag and nothing else. bad-args, never the missing-flag-value throw: this file has no
+ * e.seam catch arm, so that would read as internal.
  * @param {string} key the subcommand key the words resolved to
  * @param {string} flag @returns {string}
  */
 function argRefusal(key, flag) {
-  return `${key} ${flag} ${flagSentence(flag)}`;
+  return `${key} ${flag} needs a path after it: --root <project root>`;
 }
 
 export { ARGV, argRefusal, fail, ok, read };

@@ -36,11 +36,6 @@ const COMMANDS = {
   'detect-commands': async (opts) =>
     (await import('./planning/detect-commands.mjs'))
       .cmdDetectCommands(typeof opts.root === 'string' ? opts.root : process.cwd()),
-  // same --root row and refusal; --answered carries what a config layer already holds, absent means nobody answered
-  'detect-surfaces': async (opts) =>
-    (await import('./planning/detect-surfaces.mjs'))
-      .cmdDetectSurfaces(typeof opts.root === 'string' ? opts.root : process.cwd(),
-        'answered' in opts ? opts.answered : undefined),
 };
 
 try {

@@ -144,11 +144,6 @@ export const CONTRACTS = {
       // an empty --root would read as the cwd, a tree nobody named, so it is refused
       '--root': { required: false, type: 'string' },
     },
-    // --answered carries the set a layer already holds, so /cad-config --surfaces reaches the same option rule
-    'detect-surfaces': {
-      '--root': { required: false, type: 'string' },
-      '--answered': { required: false, type: 'string' },
-    },
   },
   'config.mjs': {
     '*': {},

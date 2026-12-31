@@ -21,7 +21,6 @@ import {
 } from './lib/rung-agent.mjs';
 import { gateAgreementIssues } from './lib/gate-agreement.mjs';
 import { settingExplanationIssues } from './lib/setting-explanations.mjs';
-import { settingConditionIssues } from './lib/setting-conditions.mjs';
 import { plainWordsIssues } from './lib/plain-words.mjs';
 import { parseReachTable, reachIssues } from './lib/config-reach.mjs';
 import { globalOnlyMarkerIssues } from './lib/global-only-keys.mjs';
@@ -181,20 +180,18 @@ function* binFiles(root, opts = {}) {
 }
 
 /**
- * Expand <t>/<trigger>/<name>/<role> placeholders into every concrete key they stand for, across all of
+ * Expand <t>/<trigger>/<role> placeholders into every concrete key they stand for, across all of
  * them. `review.triggers.<t>.tier` covers every trigger's tier key, so one representative would under-cover
  * the reverse check. `<role>` is the only way to reach a role-named key: the tokenizer's segment class stops
  * at a hyphen, so `roles.cad-planner.model` reduces to `roles.cad` and matches no key.
- * @param {string} token @param {string[]} triggers @param {string[]} providers
+ * @param {string} token @param {string[]} triggers
  * @param {string[]} [roles]
  */
-function expand(token, triggers, providers, roles) {
+function expand(token, triggers, roles) {
   let out = [token];
   const subst = (list, re, values) =>
     list.flatMap((t) => re.test(t) ? values.map((v) => t.replace(re, v)) : [t]);
-  out = subst(out, /<tier>?/g, ['flagship', 'balanced', 'cheap']);
   out = subst(out, /<t(?:rigger)?>?/g, triggers);
-  out = subst(out, /<(?:name|provider)>?/g, providers);
   out = subst(out, /<role>?/g, Array.isArray(roles) ? roles : []);
   return out;
 }
@@ -291,8 +288,6 @@ function readVocabulary(root) {
   const FAMILIES = new Set(schemaKeys.map((k) => k.split('.')[0]));
   const TRIGGERS = [...new Set(schemaKeys
     .filter((k) => k.startsWith('review.triggers.')).map((k) => k.split('.')[2]))];
-  const PROVIDERS = [...new Set(schemaKeys
-    .filter((k) => k.startsWith('review.providers.')).map((k) => k.split('.')[2]))];
   // read off the schema like the lists above, so a seventh role is a schema edit and no rule moves
   const ROLES = [...new Set(schemaKeys
     .filter((k) => k.startsWith('roles.')).map((k) => k.split('.')[1]))];
@@ -300,7 +295,7 @@ function readVocabulary(root) {
   const BARE_KEYS = schemaKeys.filter((k) => !k.includes('.'));
 
   const seenTokens = new Set();
-  return { isFullTree, schema, schemaKeys, FAMILIES, TRIGGERS, PROVIDERS, ROLES, BARE_KEYS, seenTokens };
+  return { isFullTree, schema, schemaKeys, FAMILIES, TRIGGERS, ROLES, BARE_KEYS, seenTokens };
 }
 
   // 0. a full tree missing a core surface dir is a real break (#44), a fixture that omits one is not
@@ -317,7 +312,7 @@ function checkCoreDirs(root, isFullTree, problems) {
 
 // checks 1 to 3 over one text, bound to the schema's vocabulary and the run's problems
 function makeLintProse(root, problems, v) {
-  const { schemaKeys, FAMILIES, TRIGGERS, PROVIDERS, ROLES, seenTokens } = v;
+  const { schemaKeys, FAMILIES, TRIGGERS, ROLES, seenTokens } = v;
   const NON_KEY_SEGMENT = new Set(['md', 'json', 'mjs', 'test', 'schema']);
 
   // checks 1 to 3 over one text; feedSeen says whether its tokens count as a reader for 1b, tag prefixes each detail
@@ -330,7 +325,7 @@ function makeLintProse(root, problems, v) {
       const family = raw.split('.')[0];
       if (!FAMILIES.has(family)) continue;
       if (raw.split('.').some((seg) => NON_KEY_SEGMENT.has(seg))) continue;
-      const expansions = expand(raw, TRIGGERS, PROVIDERS, ROLES);
+      const expansions = expand(raw, TRIGGERS, ROLES);
       // the reach table names every key, so feeding seenTokens would make 1b's inert-config-key unreachable. It
       // still gets the forward scan below, or a dead token in its prose would be scanned by nothing.
       if (feedSeen) for (const t of expansions) seenTokens.add(t);
@@ -786,8 +781,6 @@ function checkSchemaRules(schema, problems) {
     gateAgreementIssues(schema),
     // 28. each key's explain entries against the key: a value it refuses, or a walk key's value left unexplained
     settingExplanationIssues(schema),
-    // 29. each key's applies_when against the keys it names: a key the schema doesn't hold, a value that key refuses
-    settingConditionIssues(schema),
     // 30. what a person reads in the schema: a walked key's label, option text, and a dotted key, backtick or internal term in a question or label
     plainWordsIssues(schema),
   ]) {
@@ -1003,7 +996,7 @@ try {
   if (!rooted.ok) throw { seam: MISSING_FLAG_VALUE, detail: rooted.detail };
   const root = rooted.value || join(HERE, '..', '..');
   const problems = run(root);
-  emit({ ok: problems.length === 0, checked: 'config-keys, invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, effort-enums, config-reach, dispatch-phrasing, merge-warnings, deferred-reads, script-contracts, nul-bytes, include-consumers, global-only-key-scope, gate-agreement, bulk-output, scratch-path, refusal-hints, hook-events, directory-limits, data-rule, setting-explanations, setting-conditions, plain-words, write-module', problems });
+  emit({ ok: problems.length === 0, checked: 'config-keys, invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, effort-enums, config-reach, dispatch-phrasing, merge-warnings, deferred-reads, script-contracts, nul-bytes, include-consumers, global-only-key-scope, gate-agreement, bulk-output, scratch-path, refusal-hints, hook-events, directory-limits, data-rule, setting-explanations, plain-words, write-module', problems });
 } catch (e) {
   emitCaught(e);
 }

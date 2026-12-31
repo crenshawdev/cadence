@@ -26,11 +26,10 @@ import { atomicWrite, makeDir, withPlanningFileLock } from './lib/planning-store
 import { DONE, emit } from './lib/seam-io.mjs';
 import { schemaPath } from './lib/test-seam.mjs';
 import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
-import { checkValue, checkGrammar } from './lib/config-value.mjs';
+import { checkValue } from './lib/config-value.mjs';
 import { flatten, layerRows } from './lib/config-layers.mjs';
-import { dependentsOf } from './lib/setting-conditions.mjs';
 import { GLOBAL_ONLY_KEYS, dottedKeyPaths, withoutDottedKeys } from './lib/global-only-keys.mjs';
-import { targetLayer, rolesFor, candidateKeys, buildPreview } from './lib/config-preview.mjs';
+import { targetLayer, rolesFor, buildPreview } from './lib/config-preview.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // loaded inside the dispatch try below, so a missing or broken schema answers {ok:false} instead of crashing at import
@@ -411,11 +410,6 @@ function get(file, keys, asGlobal) {
     // redundant given the filter today, but a future path that builds wanted another way would inherit the hole
     const spec = Object.hasOwn(SCHEMA, k) ? SCHEMA[k] : undefined;
     values[k] = layered[k] !== undefined ? layered[k] : spec?.default;
-    // a hand-edited layer never went through set's grammar, so a stored non-model-id answers null and the key is named
-    if (spec && spec.grammar === 'model_id' && checkGrammar(spec, values[k]) !== null) {
-      allWarnings.push(`${k}: the stored value is not a model id and was read as null`);
-      values[k] = null;
-    }
     // no special case for review.triggers or retired `stakes`: a layered value or a schema default always answers
   }
   out({ ok: true, values, source, ...(section !== null ? { section } : {}), ...(tornLayers.length ? { unreadable: tornLayers } : {}),
@@ -470,8 +464,7 @@ function layersRead(group, advanced, key, catalog) {
     const spec = SCHEMA[key];
     const row = read.rows.find((r) => r.key === key);
     const { type, question, explain, hint, purpose, src, repo_only, interacts } = spec;
-    const worksWith = dependentsOf(SCHEMA, key).map((k) => ({ key: k, value: read.rows.find((r) => r.key === k).value }));
-    out({ ...head, row: { ...plain(row), group: spec.section, type, question, explain, hint, purpose, src, repo_only, interacts, works_with: worksWith } });
+    out({ ...head, row: { ...plain(row), group: spec.section, type, question, explain, hint, purpose, src, repo_only, interacts } });
     return;
   }
   if (group === undefined) { out({ ...head, groups: read.groups, totals: read.totals }); return; }
@@ -579,22 +572,21 @@ async function previewRead(tokens) {
     const take = (answer) => (answer.bad === undefined ? answer.body : fail('internal', answer.bad));
     const run = async (script, args, where) => take(await start(script, args, where));
     const keys = pairs.map((p) => p.key);
-    const candidates = candidateKeys(SCHEMA, keys);
     const roles = rolesFor(keys);
     // every read of a side starts at once and is read back in key order, layer rows first and then the route decisions
     const readSide = async () => {
       const answers = await Promise.all([
-        ...candidates.map((key) => start('config.mjs', ['layers', '--key', key], scratch)),
+        ...keys.map((key) => start('config.mjs', ['layers', '--key', key], scratch)),
         ...roles.map((role) => start('route.mjs', ['resolve', '--role', role, '--file', scratchRepo], cwd)),
       ]);
       const rows = {};
-      candidates.forEach((key, i) => {
+      keys.forEach((key, i) => {
         const r = take(answers[i]);
         if (r.ok !== true) { out(r); throw DONE; }
         rows[key] = r.row;
       });
       const decisions = {};
-      roles.forEach((role, i) => { decisions[role] = take(answers[candidates.length + i]); });
+      roles.forEach((role, i) => { decisions[role] = take(answers[keys.length + i]); });
       return { rows, decisions };
     };
     const before = await readSide();
@@ -622,7 +614,7 @@ async function previewRead(tokens) {
       if (mine.length) files.push({ layer, ...home, pairs: mine });
     }
     const otherRepo = sectioned && place.kind !== 'refused' ? { repo: GLOBAL_CONFIG, section: place.name } : { repo: repoFile };
-    out({ ok: true, ...buildPreview({ files, otherFile: { ...otherRepo, global: GLOBAL_CONFIG }, before, after, candidates }) });
+    out({ ok: true, ...buildPreview({ files, otherFile: { ...otherRepo, global: GLOBAL_CONFIG }, before, after }) });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

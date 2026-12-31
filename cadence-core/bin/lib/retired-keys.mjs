@@ -85,6 +85,7 @@ const quietRetirement = (/** @type {string} */ detail, since = 'v6.0.0') => (/**
   quiet: true,
 });
 
+const retiredReviewerKey = warnedRetirement('/cad-next uses the outside models picked when the project was set up;');
 const retiredPreShipKey = (/** @type {string} */ key) => Object.freeze({
   replacement: null,
   since: 'v3.2.0',
@@ -273,6 +274,21 @@ export const RETIRED_KEYS = Object.freeze({
   'review.consult.attempt_threshold': warnedRetirement('It said when to offer a consult, and went with the consult;')('review.consult.attempt_threshold'),
   'review.decision_review.tier': warnedRetirement('It picked the model that reviewed a decision, and went with the decision review;')('review.decision_review.tier'),
   'review.decision_review.effort': warnedRetirement('It set the effort of a decision review, and went with the decision review;')('review.decision_review.effort'),
+  'review.triggers.risk_surface.surfaces': warnedRetirement('It said which areas the risky code review watched, and went with that review;')('review.triggers.risk_surface.surfaces'),
+  'review.triggers.risk_surface.waive_routing_floor': warnedRetirement('It kept a risky area from making a plan review stricter, and nothing does that anymore;')('review.triggers.risk_surface.waive_routing_floor'),
+  'review.reviewers': retiredReviewerKey('review.reviewers'),
+  'review.providers.openai.tiers.flagship': retiredReviewerKey('review.providers.openai.tiers.flagship'),
+  'review.providers.openai.tiers.balanced': retiredReviewerKey('review.providers.openai.tiers.balanced'),
+  'review.providers.openai.tiers.cheap': retiredReviewerKey('review.providers.openai.tiers.cheap'),
+  'review.providers.gemini.tiers.flagship': retiredReviewerKey('review.providers.gemini.tiers.flagship'),
+  'review.providers.gemini.tiers.balanced': retiredReviewerKey('review.providers.gemini.tiers.balanced'),
+  'review.providers.gemini.tiers.cheap': retiredReviewerKey('review.providers.gemini.tiers.cheap'),
+  'review.providers.deepseek.tiers.flagship': retiredReviewerKey('review.providers.deepseek.tiers.flagship'),
+  'review.providers.deepseek.tiers.balanced': retiredReviewerKey('review.providers.deepseek.tiers.balanced'),
+  'review.providers.deepseek.tiers.cheap': retiredReviewerKey('review.providers.deepseek.tiers.cheap'),
+  'review.providers.deepinfra.tiers.flagship': retiredReviewerKey('review.providers.deepinfra.tiers.flagship'),
+  'review.providers.deepinfra.tiers.balanced': retiredReviewerKey('review.providers.deepinfra.tiers.balanced'),
+  'review.providers.deepinfra.tiers.cheap': retiredReviewerKey('review.providers.deepinfra.tiers.cheap'),
   // The old template wrote 3 into every project, so that value is nobody's choice and warns no one; `set` still refuses it.
   'workflow.inline_plan_threshold': Object.freeze({
     replacement: null,

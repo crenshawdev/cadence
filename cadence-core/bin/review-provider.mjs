@@ -745,8 +745,7 @@ export function classify(provider, ids, hintsFile) {
 /** @param {string} provider @param {string[]} ids @param {string} [hintsFile] */
 export function detectEnvelope(provider, ids, hintsFile) {
   const { warning } = readModelHints(hintsFile);
-  // a non-conforming id is dropped and named before classify: config-review writes surviving ids into a single-quoted
-  // config.mjs set line, where a quote or space must never arrive
+  // a non-conforming id is dropped and named before classify, so a quote or a space never reaches setup or a request path
   const kept = ids.filter(isModelId);
   const warnings = ids.filter((id) => !isModelId(id))
     .map((id) => `dropped ${JSON.stringify(id)}: not a model id`);

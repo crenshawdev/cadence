@@ -26,8 +26,6 @@ first, then go on.
 
 | `$ARGUMENTS` | Go to |
 |---|---|
-| `--review`, with or without `redetect` | Review provider setup |
-| `--surfaces` | Risk surfaces |
 | `--roles`, with or without `--global` | Roles interview |
 | `--walk` | The walk |
 | starts with `<key>=` | Direct set |
@@ -40,11 +38,10 @@ In `<key>=<value>`, a value runs to the next `<key>=` or to the end, so it can h
 
 ## The walk
 
-Every setting in turn, for someone who wants to see them all. The outside reviewers
-aren't in it.
+Every setting in turn, for someone who wants to see them all.
 
 1. Show a one-screen summary of the values in force. When the user ran `/cad-config` alone,
-   end it with: `A menu of six settings groups is off. /cad-config workflow.config_menu=true
+   end it with: `A menu of five settings groups is off. /cad-config workflow.config_menu=true
    turns it on.`
 2. Read the settings with
    `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" keys --walk`, and the values in
@@ -61,12 +58,11 @@ aren't in it.
      is typed one entry a line, never split at commas, because a command or a path can
      hold one. Show a `hint` as text, not as an option.
    - Put the tiers and efforts of the plan and diff review behind one question, whether to
-     go through them. For the risk surfaces setting, go to **Risk surfaces** instead.
+     go through them.
    - The user can stop at any page.
 3. Only a value that differs from the one in force is a change. With none, say nothing
    changed and write nothing.
-4. Otherwise do **Saving**. Then offer **Review provider setup** once, and do **Where
-   worktrees start**.
+4. Otherwise do **Saving**. Then do **Where worktrees start**.
 
 ## Direct set
 
@@ -84,9 +80,8 @@ D="$(mktemp -d "${TMPDIR:-/tmp}/cad-XXXXXX")" && case "$D" in (*[!A-Za-z0-9._/-]
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" preview <key>="$(cat <D>/<file>)" ...
 ```
 
-`preview` writes nothing. Show what it answers: the file each change goes to, what is in
-force before and after, and what starts or stops applying. Ask for a yes, then save, one
-call for each file it named:
+`preview` writes nothing. Show what it answers: the file each change goes to, and what is
+in force before and after. Ask for a yes, then save, one call for each file it named:
 
 ```
 node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" set [--global] <key>="$(cat <D>/<file>)" ...
@@ -138,10 +133,6 @@ named:
 Read the file first and show its `worktree` part. Change that one key and nothing else,
 then run the call again and report what it answers.
 
-## Risk surfaces (`--surfaces`)
-
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-surfaces.md` and follow it.
-
 ## Roles interview (`--roles`)
 
 Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-roles.md` and follow its **Roles
@@ -151,14 +142,3 @@ interview**.
 
 Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-roles.md` and follow its **Stakes
 migration**.
-
-## Review provider setup
-
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/workflows/config-review.md` and follow it.
-
-## Before ending
-
-When a review setting changed, read `review.reviewers`, with and without `--global`, and
-the tier of each trigger. Say which outside models now review here. Name each one that
-won't, and why: the user's own file doesn't list it, or it has no model at the tier a
-trigger asks for. Those reviews go to Claude. Offer to fix it with `/cad-config --review`.

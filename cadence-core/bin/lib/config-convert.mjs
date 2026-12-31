@@ -25,7 +25,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = schemaPath(join(HERE, '..', '..', 'config.schema.json'));
 
 /** Code reads whether these were written at all, so a written value stays when the top has none, even the default. */
-const PRESENCE = Object.freeze(['review.reviewers', 'git.protected_branches']);
+const PRESENCE = Object.freeze(['git.protected_branches']);
 
 /** The value at a dotted path, or undefined. @param {any} from @param {string} path */
 const at = (from, path) => path.split('.').reduce((v, k) => (isPlainObject(v) && Object.hasOwn(v, k) ? v[k] : undefined), from);

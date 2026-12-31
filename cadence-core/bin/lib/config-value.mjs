@@ -1,14 +1,12 @@
 // @ts-check
 // config-value.mjs - the one answer to "does this key accept this value".
 // config.mjs runs its dispatch on import, so nothing else can import it, and self-verify's explanation check has
-// to answer exactly as validate and set do. The rules live here so both read one copy, moved over unchanged.
+// to answer exactly as validate and set do. The rules live here so both read one copy.
 // Pure: no fs, no emit, no process.
-import { isModelId } from './model-id.mjs';
 
-// Checks one parsed value's type against a schema spec: null if ok, else an error string. Callers reach
-// checkValue, which runs this first, so a wrong-typed value reports the type and not a grammar it could never meet.
+// A value against its spec: null if ok, else an error string. The one point set, check and validate all reach.
 /** @param {{type:string, min?:number, max?:number, values?:any[]}} spec @param {any} v */
-export function checkType(spec, v) {
+export function checkValue(spec, v) {
   switch (spec.type) {
     case 'bool':
       return typeof v === 'boolean' ? null : 'expected true or false';
@@ -28,44 +26,7 @@ export function checkType(spec, v) {
     case 'array_string':
       if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) return 'expected a list of strings';
       return null;
-    case 'array_enum':
-      if (!Array.isArray(v)) return 'expected a list';
-      { const bad = v.filter((x) => !spec.values.includes(x));
-        return bad.length ? `invalid entries [${bad.join(', ')}]; allowed: ${spec.values.join(', ')}` : null; }
     default:
       return `unknown schema type ${spec.type}`;
   }
-}
-
-// Named grammars a schema key may claim, one predicate each, so checkValue doesn't grow a branch per key.
-// The predicate comes from model-id, never restated: a second spelling enforces at two strengths.
-// Each entry carries its own sentence, so the user reads what's wrong with the value.
-export const GRAMMARS = Object.freeze({
-  model_id: Object.freeze({
-    ok: (v) => isModelId(v),
-    error: 'expected a model id - 1 to 128 characters of letters, digits, `.`, `_`, `:` '
-      + 'and `-`, starting with a letter or digit; no quotes, spaces, `/`, `?`, `#`, `$` or backticks',
-  }),
-});
-
-// Runs a spec's optional `grammar` once its type has passed. A null skips it: null is the default on every key
-// with a grammar and means the question was never asked, so failing it would refuse the scaffolded template.
-// An unknown grammar name is an error, never a no-op, same as checkType's unknown type. A marker quietly treated
-// as satisfied would let a key claim a grammar nothing enforces.
-/** @param {{grammar?:string}} spec @param {any} v */
-export function checkGrammar(spec, v) {
-  const name = spec.grammar;
-  if (name === undefined) return null;
-  if (v === null) return null;
-  const grammar = Object.hasOwn(GRAMMARS, name) ? GRAMMARS[name] : undefined;
-  if (!grammar) return `unknown schema grammar ${name}`;
-  return grammar.ok(v) ? null : grammar.error;
-}
-
-// A value against its spec: type first, then the per-key grammar. The one point set, check and validate all reach.
-/** @param {{type:string, min?:number, max?:number, values?:any[], grammar?:string}} spec @param {any} v */
-export function checkValue(spec, v) {
-  const typeError = checkType(spec, v);
-  if (typeError) return typeError;
-  return checkGrammar(spec, v);
 }

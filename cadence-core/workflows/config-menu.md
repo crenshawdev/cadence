@@ -37,27 +37,20 @@ List the `rows` in order, numbered, by `label`, with the value and who set it: `
 
 - no `winner`: it is on only when both the project's section and the top of the user's file set it. Say which one doesn't.
 - a cell whose state is `ignored`: that file's value isn't used there.
-- `dropped`: those reviewers aren't in force until the user's own file lists them too.
-- `applies: false`: `(no effect right now)`.
 
 Under the list, put `A. Advanced` when `advanced` isn't empty, the group's own setup when it
-has one (`--roles` for Models and effort, `--surfaces` for When reviews run, `--review` for
-Who reviews), and that `done` finishes the group.
+has one (`--roles` for Models and effort), and that `done` finishes the group.
 
 **A number** opens that setting, with `layers --key <key>`. Show its key, `Now:` with the
 value and who set it, the default, global and repo values, and what it does: its
 `question`, its `purpose`, and each `explain` text beside its value. Show
-`No effect right now:` with the `no_effect` sentences when it doesn't apply, and
-`Works with:` with `interacts` and `works_with` when there are any. Ask for the new value in
-the last line, and when it has no effect now, add "You can still set it now."
+`Works with:` with `interacts` when there is one. Ask for the new value in the last line.
 
 - A list is typed one entry a line, and an empty answer means unset.
-- The risk surfaces setting goes to **Risk surfaces** in `config.md`, and anything under
-  `review.providers` to **Review provider setup**. Neither is typed here.
-- A value equal to the one in force changes nothing: say so. For `git.guard_bypass` and
-  `review.reviewers` compare with what the file being written stores, because the value in
-  force comes from both places. When the project already turns `git.guard_bypass` on and the
-  user wants it on, the question about the second file is still asked.
+- A value equal to the one in force changes nothing: say so. For `git.guard_bypass` compare
+  with what the file being written stores, because the value in force comes from both places.
+  When the project already turns `git.guard_bypass` on and the user wants it on, the question
+  about the second file is still asked.
 
 Then do **Saving** in `config.md`. Print its preview like this, leaving out a line with
 nothing to say:
@@ -66,7 +59,6 @@ nothing to say:
 If you pick <value>:
              Writes <key>=<value> to <file>.
              <field>: <before> becomes <after>
-             <key> starts applying.   <key> stops applying: <why>.
              The setting stays off until <second file> turns it on too. A value there applies in every repo that also turns it on.
 ```
 
@@ -76,7 +68,7 @@ again.
 **`A`** reads `layers --group "<name>" --advanced` and works the same way.
 
 **`done`,** or anything that says the user has finished: do **Where worktrees start** in
-`config.md` when that group holds the worktree settings, then its **Before ending**.
+`config.md` when that group holds the worktree settings.
 
 ## A sentence
 
@@ -98,12 +90,9 @@ When this prints `scratch-` and a reason, nothing was read: say so and stop. Fro
 pick what the sentence asks to change and the value each should take. When nothing fits, say
 so and name the groups.
 
-Go by what is being changed, not by the words used. "Set up OpenAI reviews" is **Review
-provider setup**, and so is any pick that adds an outside reviewer. A pick that changes which
-risky areas are watched is **Risk surfaces**. "Make reviews cheaper"
-changes tiers, here. When a pick belongs to another part, do that part, and say which of
-the other picks weren't made.
+Go by what is being changed, not by the words used: "Make reviews cheaper" changes tiers,
+here. When a pick belongs to another part, do that part, and say which of the other picks
+weren't made.
 
-Show each pick with its key, `Now:`, `New:`, what it does, and `No effect right now:` when it has
-`no_effect` sentences. Then do **Saving** once for all
+Show each pick with its key, `Now:`, `New:` and what it does. Then do **Saving** once for all
 of them, and finish as `done` does.
