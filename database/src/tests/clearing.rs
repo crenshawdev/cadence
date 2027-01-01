@@ -1,4 +1,4 @@
-//! Safe points: from 20% on the run ends at one for a clear, and below that it goes straight on.
+//! Safe points: in a full session the run ends at one for a clear, and otherwise it goes straight on.
 
 use super::{
     spike::{ANSWER, ATTEMPT, answer_with, asked_about, closed_with, spike},
@@ -51,9 +51,16 @@ fn saving_the_tasks(fill: Option<&'static str>) -> Value {
 }
 
 #[test]
-fn from_20_percent_the_run_ends_after_the_stories_and_after_the_tasks() {
-    let (_test, stories) = after_the_stories(Some("20"));
-    let tasks = saving_the_tasks(Some("20"));
+fn a_session_is_full_enough_to_clear_from_20_percent() {
+    let is_enough = |text| Fill::read(text).map(|fill| fill.is_enough());
+    assert_eq!(is_enough("19"), Some(false));
+    assert_eq!(is_enough("20"), Some(true));
+}
+
+#[test]
+fn in_a_full_session_the_run_ends_after_the_stories_and_after_the_tasks() {
+    let (_test, stories) = after_the_stories(Some(FULL));
+    let tasks = saving_the_tasks(Some(FULL));
     for answer in [stories, tasks] {
         assert_eq!(answer["done"], true, "{answer}");
         let point = json!({"clears": true, "item": "1"});
@@ -63,8 +70,8 @@ fn from_20_percent_the_run_ends_after_the_stories_and_after_the_tasks() {
 }
 
 #[test]
-fn below_20_percent_the_run_goes_straight_on_at_both() {
-    for fill in [Some("19"), None] {
+fn otherwise_the_run_goes_straight_on_at_both() {
+    for fill in [Some(ROOMY), None] {
         let (_test, stories) = after_the_stories(fill);
         let tasks = saving_the_tasks(fill);
         for (answer, agent) in [
@@ -80,7 +87,7 @@ fn below_20_percent_the_run_goes_straight_on_at_both() {
 
 #[test]
 fn an_epics_run_is_never_cleared_in_the_middle_of_planning() {
-    let (mut test, started) = after_the_stories(Some("19"));
+    let (mut test, started) = after_the_stories(Some(ROOMY));
     assert_eq!(starts(&started), ["cadence:cad-planner"]);
     hand_in(
         &test,
@@ -88,7 +95,7 @@ fn an_epics_run_is_never_cleared_in_the_middle_of_planning() {
         json!({"tasks": ["Write the file"], "choices": []}),
     );
 
-    test.fill = Some("20");
+    test.fill = Some(FULL);
     let looking = start_it(&test);
     assert_eq!(
         starts(&looking),
@@ -99,13 +106,13 @@ fn an_epics_run_is_never_cleared_in_the_middle_of_planning() {
 }
 
 #[test]
-fn from_20_percent_a_merged_item_and_an_answered_spike_give_their_report_and_clear() {
+fn in_a_full_session_a_merged_item_and_an_answered_spike_give_their_report_and_clear() {
     let mut merged = Test::new();
     let project = ready(&merged, &["Write CSV"]);
     knows_who(&project);
     with_a_task(&merged);
     ready_to_merge(&merged, &project, "1");
-    merged.fill = Some("20");
+    merged.fill = Some(FULL);
     let finished = go_on_with(&merged, true);
     let report = "Item 1 is finished and merged into v7.\nMet: It works - It does.";
     assert_eq!(finished["saved"], report);
@@ -113,7 +120,7 @@ fn from_20_percent_a_merged_item_and_an_answered_spike_give_their_report_and_cle
     let mut closed = Test::new();
     spike(&closed);
     let hash = asked_about(&closed, ATTEMPT);
-    closed.fill = Some("20");
+    closed.fill = Some(FULL);
     let answered = answer_with(&closed, &hash, ANSWER);
     assert_eq!(answered["saved"], closed_with(ANSWER));
 
@@ -144,8 +151,8 @@ const REVIEW: [&str; 3] = [
 ];
 
 #[test]
-fn from_20_percent_the_run_ends_between_the_build_and_its_review() {
-    let test = built("20");
+fn in_a_full_session_the_run_ends_between_the_build_and_its_review() {
+    let test = built(FULL);
     let ended = go_on_with(&test, false);
     assert_eq!(ended["saved"], "Item 1 is built. The review comes next.");
     assert_eq!(ended["done"], true, "{ended}");
@@ -160,8 +167,8 @@ fn from_20_percent_the_run_ends_between_the_build_and_its_review() {
 }
 
 #[test]
-fn below_20_percent_the_review_starts_at_once() {
-    let looking = go_on_with(&built("19"), false);
+fn otherwise_the_review_starts_at_once() {
+    let looking = go_on_with(&built(ROOMY), false);
     assert_eq!(starts(&looking), REVIEW, "{looking}");
     assert_eq!(looking["saved"], "Reviewing and checking item 1.");
     let point = json!({"clears": false, "item": "1"});

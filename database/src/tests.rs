@@ -79,6 +79,10 @@ struct Test {
     window: Box<round::Window>,
 }
 
+/// A session clearly full enough to clear, and one clearly not. Where the line is belongs to `Fill`.
+const FULL: &str = "90";
+const ROOMY: &str = "1";
+
 /// A settings file with nothing set, which is all most tests ask about.
 fn unset(_: &Path, name: &str, args: &[&str], _: Option<&str>) -> Value {
     if name == "release-files.mjs" {
@@ -1337,7 +1341,7 @@ fn an_epic_is_broken_up_in_build_order_and_asks_which_story_to_start() {
     let mut test = Test::new();
     on_main(&test.project());
     git(&test.project(), &["switch", "-q", "-c", "v7"]);
-    test.fill = Some("20");
+    test.fill = Some(FULL);
     test.epic("Exports");
     let ask = |request: Value| test.panel(&next::COMMAND, request);
     let begun = ask(json!({"typed": "epic 1", "answers": {"Branch": "v7"}}));
