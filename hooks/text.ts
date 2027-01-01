@@ -1,3 +1,6 @@
+// A user's text on one row, so its line breaks and tabs become spaces.
+export const oneLine = (text: string) => text.replace(/\s+/g, ' ')
+
 export const shorten = (text: string, room: number) => (text.length <= room ? text : text.slice(0, Math.max(0, room - 1)) + '…')
 
 // The lines a text takes, broken at spaces, and inside a word only when it's longer than a line.

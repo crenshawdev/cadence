@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
+import { drawCall, drawResult, inWords, remember } from './answers'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { BOARD, isPerson, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
@@ -476,7 +477,7 @@ export const register: Register = on => {
     if (ours) return { result: notOpened('It is open with the questions of /' + ours.name + '.') }
     if (await isOpen($, BOARD)) return { result: notOpened('The backlog is open in a full window.') }
     if (await isOpen($)) return { deny: 'The panel is open with something else. Wait until it is closed, then ask again.' }
-    const input = e as unknown as { title: string; questions: Asked[]; unsaved?: string; drafted?: boolean; seal?: string }
+    const input = e as unknown as { tool_use_id: string; title: string; questions: Asked[]; unsaved?: string; drafted?: boolean; seal?: string }
     const bad = input.questions.find(problem)
     if (bad) return { deny: '"' + bad.ask + '" ' + problem(bad) + '. Fix it and ask again.' }
     // Claude fills these in for its own questions too, so they only count with the program's seal.
@@ -493,6 +494,7 @@ export const register: Register = on => {
       await $.ui.close({ id: PANE })
       return { result: notOpened(opened.reason) }
     }
+    await remember($, input.tool_use_id, all.questions)
     const closed = await $.ui.open({ ...pane(all), wait: true })
     const lines = latest.questions.map(q => '- ' + q.ask + '\n  ' + (q.status === 'done' ? 'Answer: ' + (q.answer || 'left empty') : 'Not answered.'))
     const talk = closed.isPlaced && typeof closed.value === 'number' ? all.questions[closed.value] : undefined
@@ -506,6 +508,8 @@ export const register: Register = on => {
         : latest.questions.some(q => q.status === 'open')
           ? 'The user closed the panel early. Bring up what is not answered in the chat.'
           : 'Every question is answered.'
+    // after you stopped Claude the answers go nowhere, so the chat keeps them as not answered
+    if (!(closed.isPlaced && closed.origin?.kind === 'unload')) await remember($, input.tool_use_id, latest.questions)
     return { result: ['The user answered in the panel:', ...lines, ending].join('\n') }
   })
 
@@ -698,6 +702,10 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: RELEASE }, ($, e) => drawRelease($, e))
 
+  on('ui.render', { component: 'ToolUse', props: { tool: TOOL } }, ($, e, next) => drawCall($, e, next))
+
+  on('ui.render', { component: 'ToolResult', props: { tool: TOOL } }, ($, e, next) => drawResult($, e, next))
+
   // The window draws a list of its own, so the wheel reaches it as a count.
   on('ui.scroll', { requestId: BOARD }, async ($, e, next) => {
     if (e.origin.kind !== 'person') return next(e)
@@ -786,7 +794,7 @@ export const register: Register = on => {
                 () => (question.several ? tick($, index, choice) : save($, index, choice)),
               ),
             )}
-            {!question.several && option('own', LETTERS[question.choices.length], isOwn, isOwn ? question.answer || 'Left empty' : 'Something else', isOwn && question.answer !== '' ? 'your words' : '', () => type($, index))}
+            {!question.several && option('own', LETTERS[question.choices.length], isOwn, isOwn ? inWords(question) : 'Something else', isOwn && question.answer !== '' ? 'your words' : '', () => type($, index))}
           </Box>
         )}
 

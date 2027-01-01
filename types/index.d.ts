@@ -1,7 +1,8 @@
-export type Question = {
+// The part of a question the chat shows.
+export type Exchange = { ask: string; status: 'open' | 'done'; answer: string }
+export type Question = Exchange & {
   name: string
   title?: string
-  ask: string
   reasons?: string
   downside?: string
   choices: string[]
@@ -10,8 +11,6 @@ export type Question = {
   none?: string
   required?: boolean
   picks: string[]
-  status: 'open' | 'done'
-  answer: string
 }
 export type Item = {
   id: number
@@ -57,6 +56,8 @@ declare module 'claude-code' {
       wheel: number
       release: ReleasePanel | null
       ticked: number
+      // under the tool_use_id of each call, the oldest first
+      exchanges: Record<string, Exchange[]>
     }
   }
 }
