@@ -113,7 +113,7 @@ fn the_judge_gets_the_plan_checkers_findings_and_the_planner_only_what_held() {
 }
 
 #[test]
-fn the_judge_gets_what_you_had_fixed_in_a_plan() {
+fn the_judge_gets_what_the_first_look_had_fixed_in_a_plan() {
     let test = Test::new();
     looking_at_a_plan(&test);
     let judge_order = || {
@@ -122,31 +122,19 @@ fn the_judge_gets_what_you_had_fixed_in_a_plan() {
         hand_in(&test, "judge", json!({"verdicts": [upheld(1, "everyday")]}));
         order
     };
-    let planned_again = || {
-        go_on_with(&test, false);
-        hand_in_plan(&test, json!([]));
-        go_on_with(&test, false);
-    };
 
     check_with(&test, json!([sent("No header.", None)]));
     hand_in(&test, "cad-reviewer", json!({"findings": []}));
     let first = judge_order();
     assert_eq!(first.get("asked_for"), None, "{first}");
 
-    planned_again();
-    check_with(&test, json!([sent("Still no header.", None)]));
-    judge_order();
-    let asking = go_on_with(&test, false);
-    let words = "Put the header in a function of its own.";
-    let answers = json!({"Choice 1": words});
-    let request = json!({"typed": "1", "hash": asking["hash"], "answers": answers});
-    test.panel(&next::COMMAND, request);
-
+    go_on_with(&test, false);
     hand_in_plan(&test, json!([]));
     go_on_with(&test, false);
-    check_with(&test, json!([sent("The function isn't there.", None)]));
-    let third = judge_order();
-    assert_eq!(third["asked_for"][0]["would"], words, "{third}");
+    check_with(&test, json!([sent("Still no header.", None)]));
+    let second = judge_order();
+    let what = "Task 1: No header. The file has no names.";
+    assert_eq!(second["asked_for"][0]["what"], what, "{second}");
 }
 
 #[test]

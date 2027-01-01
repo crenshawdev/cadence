@@ -3,6 +3,7 @@
 mod clearing;
 mod in_project;
 mod patch;
+mod planning;
 mod rare;
 mod spike;
 
@@ -1474,107 +1475,6 @@ fn everyone_looks_at_a_plan_first_and_without_choices_its_tasks_are_saved() {
     assert_eq!(planning.next(&settings), Step::CloseLook);
     planning.close_look();
     assert_eq!(planning.next(&settings), Step::SaveTasks);
-}
-
-#[test]
-fn what_the_first_look_finds_goes_to_the_planner_and_what_a_later_one_finds_to_you() {
-    let settings = Settings::default();
-    let mut planning = Planning::default();
-    planning.take_plan(plan(&["Write the file", "Add the button"]));
-    let header = choice("A header row?", "Yes", "No");
-    let finding = |what: &str| Finding {
-        place: "Task 1".into(),
-        what: what.into(),
-        fails: "The columns have no names.".into(),
-        rule: None,
-        verdict: None,
-    };
-    let no_check = Finding {
-        place: "Task 2".into(),
-        ..finding("No check.")
-    };
-    planning.look.plan_check = Some(PlanCheck {
-        findings: vec![no_check],
-        left_out: vec![LeftOut {
-            task: 2,
-            choice: header.clone(),
-        }],
-    });
-    planning.look.reviews.push(Review {
-        by: Reviewer::Claude,
-        findings: vec![finding("No rows."), finding("No\nheader.")],
-    });
-    assert_eq!(planning.next(&settings), Step::Judge);
-    let held = Verdict::Holds {
-        fix: "Write the header.".into(),
-        downside: "One more line.".into(),
-        case: Case::Everyday,
-    };
-    planning
-        .look
-        .judge(vec![Verdict::ProvedWrong, held.clone(), held.clone()]);
-    assert_eq!(planning.next(&settings), Step::CloseLook);
-    planning.close_look();
-    assert_eq!(planning.next(&settings), Step::Plan);
-    let to_fix = [
-        problem("Task 1: No header. The columns have no names."),
-        problem("Task 2: No check. The columns have no names."),
-    ];
-    assert_eq!(planning.to_fix, to_fix);
-
-    // the planner forgets the choice that was left out, and has one task now
-    planning.take_plan(plan(&["Write the file with a header"]));
-    assert_eq!(planning.look.asked_for, to_fix);
-    assert_eq!(
-        planning.next(&settings),
-        Step::Look(vec![Role::PlanChecker])
-    );
-    planning.look.plan_check = Some(PlanCheck {
-        findings: vec![finding("No check.")],
-        left_out: Vec::new(),
-    });
-    planning.look.judge(vec![held]);
-    planning.close_look();
-    let wrong = problem("Task 1: No check. The columns have no names.");
-    let open = vec![Open::Choice(header), Open::StillWrong(wrong.clone())];
-    assert_eq!(planning.next(&settings), Step::Ask(open));
-
-    let mut left = Vec::new();
-    let yes = Ruled::Choice {
-        question: "A header row?".into(),
-        ruling: "Yes".into(),
-    };
-    planning.rule(vec![yes, Ruled::LeaveIt(wrong)], &mut left);
-    assert_eq!(left, ["Task 1: No check. The columns have no names."]);
-    assert_eq!(planning.next(&settings), Step::SaveTasks);
-}
-
-#[test]
-fn a_ruling_that_is_not_the_pick_changes_the_plan_and_stays_ruled_in_the_new_one() {
-    let settings = Settings::default();
-    let header = || choice("A header row?", "Yes", "No");
-    let mut first = plan(&["Write the file"]);
-    first.add(1, header()).unwrap();
-    let mut planning = Planning::default();
-    planning.take_plan(first);
-    planning.close_look();
-    let ruled = Ruled::Choice {
-        question: "A header row?".into(),
-        ruling: "only when asked".into(),
-    };
-    planning.rule(vec![ruled], &mut Vec::new());
-    assert_eq!(planning.next(&settings), Step::Plan);
-
-    let mut second = plan(&["Add a tick box", "Write the file"]);
-    second.add(2, header()).unwrap();
-    planning.take_plan(second);
-    planning.close_look();
-    assert_eq!(planning.next(&settings), Step::SaveTasks);
-    let task = &planning.plan.unwrap().tasks[1];
-    assert_eq!(
-        task.with_rulings(),
-        "Write the file\n\nRulings:\n- A header row? only when asked"
-    );
 }
 
 #[test]
