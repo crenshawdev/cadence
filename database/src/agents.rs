@@ -310,8 +310,9 @@ enum JobOrder<'a> {
         tasks: Option<Vec<&'a str>>,
         #[serde(flatten)]
         decided: Decided<'a>,
-        #[serde(flatten)]
-        code: Option<CodeToReview<'a>>,
+        /// What shows the code. None for a plan.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        commands: Option<Vec<String>>,
     },
     ReadAgainstPage {
         tasks: Vec<&'a str>,
@@ -362,14 +363,6 @@ struct Decided<'a> {
     dropped: &'a [String],
 }
 
-/// How the reviewer gets at what was built.
-#[derive(Serialize)]
-struct CodeToReview<'a> {
-    commands: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    to_fix: Vec<ToFix<'a>>,
-}
-
 #[derive(Serialize)]
 struct Numbered<'a> {
     criterion: usize,
@@ -385,9 +378,8 @@ struct ToBuild<'a> {
 
 #[derive(Serialize)]
 struct ToFix<'a> {
-    /// Its number, which is how the builder reports it. The reviewer doesn't need one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fix: Option<usize>,
+    /// Its number, which is how the builder reports it.
+    fix: usize,
     what: &'a str,
     #[serde(rename = "do")]
     would: &'a str,
@@ -508,27 +500,20 @@ impl<'a> Order<'a> {
             Errand::ReviewPlan => JobOrder::Review {
                 tasks,
                 decided,
-                code: None,
+                commands: None,
             },
-            Errand::ReviewCode => {
-                let to_fix = building.to_fix.iter();
-                let code = CodeToReview {
-                    commands: commands(folder, item, building)?,
-                    to_fix: to_fix.map(|fix| ToFix::of(None, fix)).collect(),
-                };
-                JobOrder::Review {
-                    tasks,
-                    decided,
-                    code: Some(code),
-                }
-            }
+            Errand::ReviewCode => JobOrder::Review {
+                tasks,
+                decided,
+                commands: Some(commands(folder, item, building)?),
+            },
             Errand::ReadAgainstPage => JobOrder::ReadAgainstPage {
                 tasks: tasks.unwrap_or_default(),
                 settled: decided.settled,
                 commands: commands(folder, item, building)?,
                 against_page: true,
                 write_tests,
-                // only this order searches, and its reviewer doesn't come back after the fixes
+                // only this order searches for them
                 look_alikes: ItemBranch::new(folder, item.branch(), Some(building))?
                     .look_alikes()?,
             },
@@ -612,12 +597,11 @@ fn to_build(item: &Item) -> Result<Vec<ToBuild<'_>>, DatabaseError> {
 fn to_fix(building: &Building) -> Vec<ToFix<'_>> {
     let fixes = (1..).zip(&building.to_fix);
     let left = fixes.filter(|(_, fix)| !fix.is_done);
-    left.map(|(number, fix)| ToFix::of(Some(number), fix))
-        .collect()
+    left.map(|(number, fix)| ToFix::of(number, fix)).collect()
 }
 
 impl<'a> ToFix<'a> {
-    fn of(number: Option<usize>, fix: &'a Fix) -> Self {
+    fn of(number: usize, fix: &'a Fix) -> Self {
         Self {
             fix: number,
             what: &fix.problem.what,
@@ -626,22 +610,15 @@ impl<'a> ToFix<'a> {
     }
 }
 
-/// The git commands that show what was built, one for each repository with something to look at: all of
-/// it the first time, and what came after the last look from then on.
+/// The git commands that show everything that was built, one for each repository with something to look at.
 fn commands(folder: &Path, item: &Item, building: &Building) -> Result<Vec<String>, GitError> {
     let branch = item.branch();
     let mut commands = Vec::new();
     for (place, back) in &building.merges_into {
         let repository = Repository::placed(folder, place);
-        let at = repository.folder().display();
-        let last = building.last_look.as_ref();
-        match last.and_then(|last| last.at.get(place)) {
-            Some(since) if repository.head()? == *since => {}
-            Some(since) => commands.push(format!(
-                "git -C '{at}' log -p --cc --first-parent {since}..{branch}"
-            )),
-            None if repository.diff(back, &branch)?.is_empty() => {}
-            None => commands.push(format!("git -C '{at}' diff {}", since_left(back, &branch))),
+        if !repository.diff(back, &branch)?.is_empty() {
+            let at = repository.folder().display();
+            commands.push(format!("git -C '{at}' diff {}", since_left(back, &branch)));
         }
     }
     Ok(commands)

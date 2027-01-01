@@ -139,10 +139,9 @@ pub struct SuiteRun {
     pub failing: Vec<Problem>,
 }
 
-/// What the look at the code had in front of it, once it's closed.
+/// What the closed look at the code leaves for the report at the end.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct LastLook {
-    pub at: Commits,
     /// As they were worded.
     pub criteria: Vec<String>,
     /// What each check saw, in the same order.

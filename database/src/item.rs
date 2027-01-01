@@ -499,7 +499,6 @@ impl Item {
             })
             .collect();
         let last = LastLook {
-            at: building.looking_at.clone(),
             criteria: self.criteria.iter().map(|one| one.text.clone()).collect(),
             saw: checks.iter().map(|check| check.saw.clone()).collect(),
         };

@@ -2335,7 +2335,6 @@ fn finishing_an_item_closes_it_and_gives_back_what_it_came_to() {
     let commits = all_committed("abc").commits;
     let mut building = Building {
         last_look: Some(LastLook {
-            at: commits.clone(),
             criteria: files(&["It works", "It has a header", "It prints"]),
             saw: files(&[
                 "It wrote the rows.",
@@ -2821,7 +2820,6 @@ fn ready_to_merge(test: &Test, project: &Path, number: &str) {
                 failing: Vec::new(),
             });
             building.last_look = Some(LastLook {
-                at: at.clone(),
                 criteria: vec!["It works".into()],
                 saw: vec!["It does.".into()],
             });
