@@ -5,6 +5,7 @@ import type { Asking, Epic, Follow, Item, Question } from '../types'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { BOARD, isPerson, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
+import { pastFirst, remind } from './reminder'
 import { height, shorten } from './text'
 
 const PANE = 'ask'
@@ -14,6 +15,9 @@ const LETTERS = 'abcdefghij'
 
 // The commands code answers, and what the program calls each.
 const PROGRAMS = { 'cadence:cad-agile': 'cad-agile', 'cadence:cad-backlog': 'cad-backlog', 'cadence:cad-next': 'cad-next', 'cadence:cad-release': 'cad-release' }
+
+// Switched off when it's installed too: Cadence 7 does Headroom's job itself, and Headroom is for the older versions.
+const HEADROOM = 'headroom'
 
 const asking = atom({ plugin: 'cadence', key: 'asking' } as const, null)
 const current = atom({ plugin: 'cadence', key: 'current' } as const, 0)
@@ -505,6 +509,11 @@ export const register: Register = on => {
     return { result: ['The user answered in the panel:', ...lines, ending].join('\n') }
   })
 
+  on('ui.toast', (_, e, next) => (next.origin.plugin === HEADROOM ? { value: undefined } : next(e)))
+
+  // Before the loop, or a command from Headroom would reach the program first.
+  on('command.run', { origin: { kind: 'plugin', name: HEADROOM } }, () => ({}))
+
   // The program gets every typed line first, and Claude hears only of the ones it has to go on with.
   for (const [command, name] of Object.entries(PROGRAMS)) {
     on('command.run', { command }, async ($, e, next) => {
@@ -606,8 +615,18 @@ export const register: Register = on => {
     return entered
   })
 
-  on('turn.complete', ($, e, next) => {
-    if (!e.agentId) turnEnded($, e.reason)
+  on('turn.step', async function* ($, e, next) {
+    // a session that was compacted or rewound can be past 33% again by the end of the turn
+    if (!e.agentId) await pastFirst($)
+    return yield* next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (!e.agentId) {
+      // first, because turnEnded forgets that a clear is due and sets the timer for it
+      await remind($, e.reason)
+      turnEnded($, e.reason)
+    }
     return next(e)
   })
 

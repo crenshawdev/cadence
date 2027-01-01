@@ -65,6 +65,10 @@ export function hear({ origin, command }: PromptSubmitInput): void {
   else if (isPerson(origin.kind)) hasTyped = true
 }
 
+export function isAboutToClear(): boolean {
+  return due !== null
+}
+
 export function turnEnded($: EngineInterface, reason: TurnCompleteReason): void {
   const clear = due
   if (!clear) return
