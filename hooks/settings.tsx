@@ -45,6 +45,11 @@ export async function openSettings($: EngineInterface, window: SettingsWindow): 
   return openWindow($, SETTINGS, 'Settings')
 }
 
+// What was typed in the chat while the panel is open shows here too.
+export async function showChanged($: EngineInterface, window: SettingsWindow): Promise<void> {
+  await change($, { window })
+}
+
 async function save($: EngineInterface, request: object): Promise<void> {
   await change($, { isSaving: true, said: '' })
   const reply = await program($, 'cad-config', 'line', request)
@@ -122,8 +127,11 @@ export async function press($: EngineInterface, { key, ctrl, meta }: ClientKeyEv
   const line = now && hereIn(now)
   if (!now || !line || now.isSaving || ctrl || meta) return
   if (!now.open) return pressInList($, now, line, key)
-  // what you type goes to the field and not through here
-  if ('text' in now.open) return
+  if ('text' in now.open) {
+    if (key !== 'up' && key !== 'down') return
+    await leaveText($)
+    return focus($, 'keys')
+  }
   return pressInChoices($, now, line, now.open.choice, key)
 }
 
@@ -134,6 +142,18 @@ export function hearKeys($: EngineInterface, data: unknown): void {
     // a save can take longer than the hook has
     void press($, key)
   }
+}
+
+// A key outside the full window, and whether it's for the panel. Enter goes on to the button or the field, and
+// Escape to Claude Code, which closes the panel.
+export function takeKey($: EngineInterface, e: ClientKeyEvent): boolean {
+  const isArrow = ['left', 'right', 'up', 'down'].includes(e.key)
+  if (e.ctrl || e.meta || (!isArrow && e.key.length > 1)) return false
+  const isTyping = panel?.open && 'text' in panel.open
+  if (isTyping && e.key !== 'up' && e.key !== 'down') return false
+  // a key that isn't answered in 50 ms goes on, so don't wait here
+  void press($, e)
+  return true
 }
 
 // Only what works right now.
@@ -171,7 +191,7 @@ const aboutOf = (now: SettingsPanel, line: SettingLine, isCut: boolean) => {
 }
 
 export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>) {
-  const { Box, Text, Input } = $.ui.resolve(e)
+  const { Box, Text, Input, Button } = $.ui.resolve(e)
   const now = await read($, settings)
   const line = now && hereIn(now)
   if (!now || !line) return <Text dimColor>Loading the settings…</Text>
@@ -220,8 +240,9 @@ export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>) {
   }
 
   const place = (name: string, isOn: boolean) => <Text bold={isOn} dimColor={!isOn}>{(isOn ? '● ' : '○ ') + name}</Text>
-  let keys = <Text dimColor wrap="truncate-end">{keysOf(now, line)}</Text>
-  if (e.surface === 'terminal') {
+  // A Client gets no keys outside the full window until you click it, so there it's a button that does what Enter does.
+  let keys = <Button key="keys" plain dimColor label={keysOf(now, line)} autoFocus onPress={() => void press($, { key: 'return' })} />
+  if (e.surface === 'terminal' && e.props.placement === 'full') {
     const { Client } = $.ui.resolve(e)
     keys = <Client key="keys" module="./keys.tsx" props={{ text: keysOf(now, line), heard }} width={columns} height={1} autoFocus />
   }

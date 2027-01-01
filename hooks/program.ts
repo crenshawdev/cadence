@@ -38,7 +38,7 @@ export const BOARD = 'backlog'
 // The settings' panel.
 export const SETTINGS = 'settings'
 
-// Open it in the full window. False when there's no place for it, and then it's closed again.
+// Open it in the full window, or above the prompt in a terminal that isn't fullscreen. False when there's no place for it, and then it's closed again.
 export async function openWindow($: EngineInterface, id: string, title: string): Promise<boolean> {
   const opened = await $.ui.open({ id, title, focus: true, closeOnEscape: true, placement: 'full' })
   if (!opened.isPlaced) await $.ui.close({ id })

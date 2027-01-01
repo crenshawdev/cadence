@@ -7,7 +7,7 @@ import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnE
 import { BOARD, SETTINGS, isPerson, openWindow, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { pastFirst, remind } from './reminder'
-import { drawSettings, hearKeys, leaveText, openSettings } from './settings'
+import { drawSettings, hearKeys, leaveText, openSettings, showChanged, takeKey } from './settings'
 import { height, shorten } from './text'
 
 const PANE = 'ask'
@@ -111,8 +111,16 @@ const unanswered = (title: string, questions: Asked[]): Asking => ({
   })),
 })
 
-async function isOpen($: EngineInterface, id = PANE): Promise<boolean> {
-  return (await $.ui.panes()).some(open => open.id === id)
+// The windows that keep the question panel away while they're open, and what's said about each.
+const WINDOWS = { [BOARD]: 'The backlog is open in a full window.', [SETTINGS]: 'The settings are open in a panel.' }
+
+async function openWindows($: EngineInterface): Promise<(keyof typeof WINDOWS)[]> {
+  const open = (await $.ui.panes()).map(pane => pane.id)
+  return ([BOARD, SETTINGS] as const).filter(id => open.includes(id))
+}
+
+async function isOpen($: EngineInterface): Promise<boolean> {
+  return (await $.ui.panes()).some(open => open.id === PANE)
 }
 
 // The ui.focus hook hears the user's moves but not this one, so it's noted here too.
@@ -258,7 +266,7 @@ async function handOver($: EngineInterface, call: 'box' | 'print', why: string, 
 
 // A release is out with a question left. True when the panel has it, and otherwise Claude is asked to ask it.
 async function askAboutPatch($: EngineInterface, typed: string, reply: Reply): Promise<boolean> {
-  const isFree = !ours && !(await isOpen($)) && !(await isOpen($, BOARD))
+  const isFree = !ours && !(await isOpen($)) && (await openWindows($)).length === 0
   // a look's answer has the title only with its question
   if (isFree && (await start($, 'cad-release', typed, { ...reply, title: reply.title ?? reply.ask?.title }, 0))) return true
   const why = 'A release from /cad-release is out, and it has a question left that the panel can\'t take. Ask it by following this:'
@@ -294,7 +302,7 @@ async function lookAgain($: EngineInterface, run: Following): Promise<void> {
 
 async function noteOrigin($: EngineInterface, from: string): Promise<void> {
   if (isPerson(from)) isRemote = from === 'bridge'
-  if (from === 'bridge' && (await isOpen($, BOARD))) await $.ui.close({ id: BOARD })
+  if (from === 'bridge') for (const id of await openWindows($)) await $.ui.close({ id })
 }
 
 const shown = (text: string) => ({ text, isTextDisplayOnly: true as const })
@@ -474,7 +482,8 @@ export const register: Register = on => {
   // Answered here and not at tool.run, so nobody is asked for permission to be asked a question.
   on('tool.call', { tool: TOOL }, async ($, e) => {
     if (ours) return { result: notOpened('It is open with the questions of /' + ours.name + '.') }
-    if (await isOpen($, BOARD)) return { result: notOpened('The backlog is open in a full window.') }
+    const [window] = await openWindows($)
+    if (window) return { result: notOpened(WINDOWS[window]) }
     if (await isOpen($)) return { deny: 'The panel is open with something else. Wait until it is closed, then ask again.' }
     const input = e as unknown as { tool_use_id: string; title: string; questions: Asked[]; unsaved?: string; drafted?: boolean; seal?: string }
     const bad = input.questions.find(problem)
@@ -558,17 +567,18 @@ export const register: Register = on => {
       const rows = (reply.items?.length ?? 0) + (canStart ? reply.epics?.length ?? 0 : 0)
       if (from === 'composer' && reply.text && rows > 0 && e.presentation.isFullscreen) {
         if (isBusy) return shown(BUSY)
-        if (await openBoard($, reply, canStart)) return shown('The backlog is open in a full window.')
+        if (await openBoard($, reply, canStart)) return shown(WINDOWS[BOARD])
       }
+      if (reply.settings && !reply.needs) await showChanged($, reply.settings)
       if (!reply.needs) return shown([reply.saved, reply.text].filter(Boolean).join('\n'))
       if (isBusy) return shown(BUSY)
-      if (from === 'composer' && reply.settings && e.presentation.isFullscreen && (await openSettings($, reply.settings)))
-        return shown('The settings are open in a full window.')
+      if (from === 'composer' && reply.settings && (await openSettings($, reply.settings))) return shown(WINDOWS[SETTINGS])
       if (reply.needs === 'claude') {
         tellFirstLines($, reply)
         return next(e)
       }
-      if (from === 'composer' && (await start($, name, e.args, reply, startedAt))) return shown('The questions are in the panel.')
+      // the settings have their own panel, so without it their questions go to the question box
+      if (from === 'composer' && !reply.settings && (await start($, name, e.args, reply, startedAt))) return shown('The questions are in the panel.')
       // From the phone the message goes on even without a question box, because prompt.submit closes the panel.
       if (from === 'bridge' || (await hasBox($))) return next(e)
       const printed = await program($, name, 'print', { typed: e.args })
@@ -725,6 +735,9 @@ export const register: Register = on => {
     if (!moved.deny && e.origin.kind === 'person' && e.element !== 'value') await leaveText($)
     return moved
   })
+
+  // This never comes in the full window, so no key counts twice.
+  on('ui.key', { requestId: SETTINGS }, ($, e, next) => (takeKey($, e) ? {} : next(e)))
 
   on('ui.render', { component: 'Pane', requestId: SETTINGS }, ($, e) => drawSettings($, e))
 
