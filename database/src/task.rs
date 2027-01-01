@@ -1,7 +1,8 @@
 //! A task of an item, one step of building it.
 
 use crate::database::{
-    Database, ItemId, Listed, Row, Save, SaveError, TaskId, Transaction, is_number_of,
+    Database, DatabaseError, ItemId, List, Listed, Row, Save, SaveError, TaskId, Transaction,
+    is_number_of,
 };
 
 #[derive(Clone, PartialEq, Debug)]
@@ -57,6 +58,13 @@ impl Listed for Task {
 
     fn is_number(&self, number: &str) -> bool {
         is_number_of(self.id, number)
+    }
+}
+
+impl List<Task> {
+    /// Whether every task is done.
+    pub fn are_done(&self) -> Result<bool, DatabaseError> {
+        Ok(self.all()?.iter().all(|task| task.is_done))
     }
 }
 

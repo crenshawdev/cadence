@@ -8,6 +8,7 @@ use crate::{
         About, Answered, Building, Commits, Done, Fix, ItemChange, Job, LastLook, Report,
         ReportError, Standing, numbered,
     },
+    clearing::Fill,
     database::{
         Database, DatabaseError, EpicId, ItemId, Json, List, Listed, Row, Save, SaveError,
         Transaction, is_number_of, is_open, number_of,
@@ -61,6 +62,17 @@ pub enum Stage {
     Ready,
     /// It's being planned or built.
     Started,
+}
+
+/// What comes after a report of the builder's.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum AfterReport {
+    /// The same builder carries on by itself.
+    GoesOn,
+    /// It's too full for another task, so a fresh one builds the ones that are left.
+    FreshBuilder,
+    /// It's stuck, or there's nothing left for it to do.
+    IsDone,
 }
 
 /// Why something can't be started. The numbers are what it's about.
@@ -377,7 +389,7 @@ impl Item {
         }
         let job = if standing.uncommitted {
             Job::Leftovers
-        } else if self.tasks.all()?.iter().any(|task| !task.is_done) {
+        } else if !self.tasks.are_done()? {
             Job::Tasks
         } else if building.has_left_to_fix() {
             Job::Fixes
@@ -408,21 +420,23 @@ impl Item {
         failing.cloned().collect()
     }
 
-    /// Take what the builder reports, and stop waiting for it once it's done. One that's refused isn't
-    /// to be saved.
+    /// Take what the builder reports, and stop waiting for it once it's done or a fresh one takes over.
+    /// One that's refused isn't to be saved.
     pub fn take(
         &mut self,
         report: Report,
+        builder_fill: Option<&Fill>,
         commits: &Commits,
         untracked: &BTreeSet<String>,
         settings: &Settings,
-    ) -> Result<(), NotTaken> {
+    ) -> Result<AfterReport, NotTaken> {
         let stuck = report.stuck.as_ref();
         let design_stuck = stuck.filter(|stuck| stuck.about == About::Design);
         let design_stuck = design_stuck.map(|stuck| stuck.problem.clone());
         if design_stuck.is_some() && self.design(settings).is_none() {
             return Err(ReportError::NoDesign.into());
         }
+        let are_built = self.tasks.are_done()?;
         let tasks = self.tasks.all_mut()?;
         if let Some(About::Task(number)) = report.stuck.as_ref().map(|stuck| stuck.about)
             && numbered(tasks, number).is_none()
@@ -433,7 +447,6 @@ impl Item {
             Some(Done::Task(number)) => Some(number),
             _ => None,
         };
-        let are_built = tasks.iter().all(|task| task.is_done);
         let unsettled = self.unsettled.get_or_insert_default();
         let building = unsettled.building.get_or_insert_default();
         let is_done = building.take(report, are_built, commits, untracked)?;
@@ -442,7 +455,15 @@ impl Item {
             let task = numbered(tasks, number).ok_or(ReportError::NoSuchTask(number))?;
             task.is_done = true;
         }
-        if is_done {
+        let is_full = builder_fill.is_some_and(Fill::is_enough_for_a_fresh_builder);
+        let after = if is_done {
+            AfterReport::IsDone
+        } else if finished.is_some() && is_full && !self.tasks.are_done()? {
+            AfterReport::FreshBuilder
+        } else {
+            AfterReport::GoesOn
+        };
+        if after != AfterReport::GoesOn {
             unsettled.waiting_for.retain(|&role| role != Role::Builder);
         }
         // the whole report has been taken by now, so the item can go back to the planner
@@ -452,7 +473,7 @@ impl Item {
             design.turn_out_wrong(problem);
             self.start_over(Some(design));
         }
-        Ok(())
+        Ok(after)
     }
 
     /// Carry out what you said about everything you were asked about the build.

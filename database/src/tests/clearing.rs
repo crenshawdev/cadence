@@ -43,9 +43,16 @@ fn saving_the_tasks(fill: Option<&'static str>) -> Value {
 
 #[test]
 fn a_session_is_full_enough_to_clear_from_20_percent() {
-    let is_enough = |text| Fill::read(text).map(|fill| fill.is_enough());
+    let is_enough = |text| Fill::read(text).map(|fill| fill.is_enough_to_clear());
     assert_eq!(is_enough("19"), Some(false));
     assert_eq!(is_enough("20"), Some(true));
+}
+
+#[test]
+fn a_builder_is_full_enough_for_a_fresh_one_from_25_percent() {
+    let is_enough = |text| Fill::read(text).map(|fill| fill.is_enough_for_a_fresh_builder());
+    assert_eq!(is_enough("24"), Some(false));
+    assert_eq!(is_enough("25"), Some(true));
 }
 
 #[test]

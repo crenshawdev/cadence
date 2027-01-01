@@ -449,7 +449,8 @@ impl Building {
         };
         self.new_files.check(untracked)?;
         match done {
-            // same builder, on to the next one, unless it's stuck. The item closes the task.
+            // the same builder can go on, unless it's stuck. The item closes the task, and says when a fresh
+            // one takes over.
             Done::Task(_) => return Ok(is_stuck),
             Done::Fix(number) => {
                 let fix = self.finish_fix(number);

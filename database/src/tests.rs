@@ -35,7 +35,9 @@ use crate::{
     design::{BRIGHT, Block, CODE, Design, DesignError, Diagram, INK, shown_size, styled},
     epic::{Epic, EpicKind},
     github::{Gh, GitHub, GitHubError, HostJob, JobState, MainRules, PullRequest, Workflow},
-    item::{CantStart, Criterion, CriterionEnd, GoesIn, Item, ItemType, NotTaken, Stage},
+    item::{
+        AfterReport, CantStart, Criterion, CriterionEnd, GoesIn, Item, ItemType, NotTaken, Stage,
+    },
     item_design::{
         DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
     },
@@ -70,6 +72,8 @@ struct Test {
     script: Box<round::Script>,
     /// How full the session is.
     fill: Option<&'static str>,
+    /// How full the builder is.
+    builder_fill: Option<&'static str>,
     /// Whether Cadence started the run itself, after its own clear.
     is_after_clear: bool,
     /// What an outside model finds.
@@ -84,7 +88,7 @@ struct Test {
     window: Box<round::Window>,
 }
 
-/// A session clearly full enough to clear, and one clearly not. Where the line is belongs to `Fill`.
+/// A session or a builder clearly over its line, and one clearly under. Where the lines are belongs to `Fill`.
 const FULL: &str = "90";
 const ROOMY: &str = "1";
 
@@ -104,6 +108,7 @@ impl Test {
             reviewers: no_keys,
             script: Box::new(|_, name, args, _| panic!("no script was expected: {name} {args:?}")),
             fill: None,
+            builder_fill: None,
             is_after_clear: false,
             review: |_, _, _| panic!("no outside review was expected"),
             sessions: Vec::new(),
@@ -144,6 +149,7 @@ impl Test {
             sessions: &|| Some(self.sessions.clone()),
             session: None,
             fill: self.fill.and_then(Fill::read),
+            builder_fill: self.builder_fill.and_then(Fill::read),
             is_after_clear: self.is_after_clear,
             script: &self.script,
             wait: &self.wait,
@@ -2032,13 +2038,116 @@ fn take_report(
     untracked: &BTreeSet<String>,
 ) -> Result<bool, ReportError> {
     let (taken, unsettled) = with_building(item, building, |item| {
-        item.take(report, commits, untracked, &Settings::default())
+        item.take(report, None, commits, untracked, &Settings::default())
     });
     match taken {
-        Ok(()) => Ok(unsettled.waiting_for.is_empty()),
+        Ok(_) => Ok(unsettled.waiting_for.is_empty()),
         Err(NotTaken::Report(why)) => Err(why),
         Err(why) => panic!("{why:?}"),
     }
+}
+
+#[test]
+fn a_full_builder_hands_the_tasks_that_are_left_to_a_fresh_one() {
+    let after = |fill: Option<&str>, tasks_done: &[bool], sent: SentReport| {
+        let mut item = Item::new(ItemType::Story, title("Write CSV"));
+        for (order, &is_done) in (1..).zip(tasks_done) {
+            let mut task = Task::new("Write the file".into(), order);
+            task.is_done = is_done;
+            item.tasks.add(task).unwrap();
+        }
+        let mut building = Building {
+            to_fix: vec![fix("No header.", None)],
+            ..Building::default()
+        };
+        let fill = fill.and_then(Fill::read);
+        let report = read(sent).unwrap();
+        let (after, unsettled) = with_building(&mut item, &mut building, |item| {
+            let nothing = BTreeSet::new();
+            item.take(
+                report,
+                fill.as_ref(),
+                &Commits::new(),
+                &nothing,
+                &Settings::default(),
+            )
+        });
+        (after.unwrap(), !unsettled.waiting_for.is_empty())
+    };
+    let task = |number| SentReport {
+        task: Some(number),
+        ..SentReport::default()
+    };
+    let open = [false, false];
+    assert_eq!(
+        after(Some(FULL), &open, task(1)),
+        (AfterReport::FreshBuilder, false)
+    );
+    assert_eq!(
+        after(Some(ROOMY), &open, task(1)),
+        (AfterReport::GoesOn, true)
+    );
+    assert_eq!(after(None, &open, task(1)), (AfterReport::GoesOn, true));
+    assert_eq!(
+        after(Some(FULL), &[true, false], task(2)),
+        (AfterReport::GoesOn, true)
+    );
+    let a_fix = SentReport {
+        fix: Some(1),
+        ..SentReport::default()
+    };
+    assert_eq!(after(Some(FULL), &open, a_fix), (AfterReport::GoesOn, true));
+    let stuck = SentReport {
+        stuck: Some(SentStuck {
+            what: "No key.".into(),
+            would: "Skip it.".into(),
+            downside: "It isn't run.".into(),
+            ..SentStuck::default()
+        }),
+        ..task(1)
+    };
+    assert_eq!(
+        after(Some(FULL), &open, stuck),
+        (AfterReport::IsDone, false)
+    );
+}
+
+#[test]
+fn a_fresh_builder_starts_on_the_tasks_a_full_one_left() {
+    let after_task_1 = |builder_fill| {
+        let mut test = Test::new();
+        let project = ready(&test, &["Write CSV"]);
+        knows_who(&project);
+        with_a_plan(&test, plan(&["Write the file", "Write the header"]));
+        go_on_with(&test, false);
+        commit(&project, "export.txt", "rows\n");
+        test.builder_fill = Some(builder_fill);
+        let answer = agent(&test, "cad-executor", Some(json!({"task": 1})));
+        (test, answer["saved"].as_str().unwrap().to_owned())
+    };
+    let (test, saved) = after_task_1(ROOMY);
+    assert_eq!(saved, "Saved.");
+    let waiting = go_on_with(&test, false);
+    assert!(starts(&waiting).is_empty(), "{waiting}");
+    assert_eq!(waiting["saved"], "Waiting for cad-executor.");
+
+    let (test, saved) = after_task_1(FULL);
+    assert_eq!(
+        saved,
+        "Saved.\nA fresh builder builds the tasks that are left, so stop here."
+    );
+    let refused = agent(&test, "cad-executor", Some(json!({"task": 2})));
+    assert_eq!(refused["reason"], "not-waiting", "{refused}");
+
+    let fresh = go_on_with(&test, false);
+    assert_eq!(fresh["questions"], Value::Null, "{fresh}");
+    assert_eq!(starts(&fresh), ["cadence:cad-executor-medium"]);
+    assert_eq!(fresh["saved"], "Building item 1: 1 of 2 tasks are done.");
+    assert_eq!(
+        agent(&test, "cad-executor", None)["tasks"],
+        json!([{"task": 1, "text": "Write the file", "done": true},
+            {"task": 2, "text": "Write the header", "done": false}])
+    );
 }
 
 fn fix(what: &str, criterion: Option<&str>) -> Fix {
@@ -3534,7 +3643,7 @@ fn a_builder_stuck_on_the_design_sends_the_item_back_for_a_new_one() {
             stuck: Some(stuck),
             not_the_items: Vec::new(),
         };
-        item.take(report, &Commits::new(), &BTreeSet::new(), settings)
+        item.take(report, None, &Commits::new(), &BTreeSet::new(), settings)
     };
     for (design, settings) in [(None, &on), (Some(agreed.clone()), &off)] {
         let why = report(&mut item_with(design), settings).unwrap_err();
