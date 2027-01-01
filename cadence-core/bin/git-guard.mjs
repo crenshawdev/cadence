@@ -301,16 +301,18 @@ function landsFrom(segs, calls, at, cwd) {
     const [head, ...rest] = words;
     const name = head.slice(head.lastIndexOf('/') + 1);
     if (head === 'cd') {
-      // followed only when it surely ran here and && runs the rest after it: after || or | it may not have, ; runs on
-      // past a failed cd, & or | is a subshell, and a relative path goes wherever a CDPATH the hook can't see says
+      // followed only when it surely ran here: after || or | it may not have, ; and a new line run on past a failed cd,
+      // so the folder has to exist, & or | is a subshell, and a relative path goes wherever a CDPATH the hook can't see says
       const ran = ['', ';', '\n', '&&', '&'].includes(i ? segs[i - 1].join : '');
       const path = rest.length === 1 && rest[0].startsWith('/') && PLAIN_WORD.test(rest[0]);
-      if (ran && join === '&&' && path) dir = resolve(dir, rest[0]);
+      if (ran && path && (join === '&&' || ([';', '\n'].includes(join) && existsSync(rest[0])))) dir = resolve(dir, rest[0]);
       else moved = true;
     } else if (head === 'pushd' || head === 'popd' || name === 'gh' || name === 'glab' || name === 'tea') {
       moved = true;
     } else if (name === 'git') {
-      if (!STAGES_OR_READS.has(calls.find((c) => c.at === i)?.verb ?? '')) moved = true;
+      const verb = calls.find((c) => c.at === i)?.verb ?? '';
+      // a commit stays on its branch
+      if (verb !== 'commit' && !STAGES_OR_READS.has(verb)) moved = true;
     } else if (switchesInside(words)) {
       moved = true;
     }
