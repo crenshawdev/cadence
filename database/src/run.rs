@@ -25,7 +25,8 @@ use crate::{
 };
 
 /// Whether a pick may start anything. `is_planned` says that it goes to the planner, and not to be refined.
-/// `picked` is None for an epic.
+/// `picked` is None for an epic. After Cadence's own clear it's still the same run, and that was checked
+/// when it started, so nothing is checked again.
 pub fn check_pick(
     here: &Here,
     asked: &Asked,
@@ -33,6 +34,9 @@ pub fn check_pick(
     is_planned: bool,
     picked: Option<&Item>,
 ) -> Outcome<()> {
+    if here.outside.is_after_clear {
+        return Ok(());
+    }
     check_nobody_works(here, asked, project)?;
     branch::check_pick(here, project, is_planned, picked)
 }
