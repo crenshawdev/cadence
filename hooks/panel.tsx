@@ -4,9 +4,10 @@ import type { EngineInterface, Register, UiOpenResult } from 'claude-code'
 import type { Asking, Epic, Follow, Item, Question } from '../types'
 import { drawCall, drawResult, inWords, remember } from './answers'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
-import { BOARD, isPerson, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
+import { BOARD, SETTINGS, isPerson, openWindow, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { pastFirst, remind } from './reminder'
+import { drawSettings, hearKeys, openSettings } from './settings'
 import { height, shorten } from './text'
 
 const PANE = 'ask'
@@ -344,9 +345,7 @@ async function startFromBoard($: EngineInterface, typed: string): Promise<void> 
 async function openBoard($: EngineInterface, reply: Reply, canStart: boolean): Promise<boolean> {
   await update($, board, now => ({ ...now, canStart }))
   await hear($, reply, '', false)
-  const opened = await $.ui.open({ id: BOARD, title: 'Backlog', focus: true, closeOnEscape: true, placement: 'full' })
-  if (!opened.isPlaced) await $.ui.close({ id: BOARD })
-  return opened.isPlaced
+  return openWindow($, BOARD, 'Backlog')
 }
 
 // What closing the panel would throw away, in words, and '' when that's nothing.
@@ -563,6 +562,8 @@ export const register: Register = on => {
       }
       if (!reply.needs) return shown([reply.saved, reply.text].filter(Boolean).join('\n'))
       if (isBusy) return shown(BUSY)
+      if (from === 'composer' && reply.settings && e.presentation.isFullscreen && (await openSettings($, reply.settings)))
+        return shown('The settings are open in a full window.')
       if (reply.needs === 'claude') {
         tellFirstLines($, reply)
         return next(e)
@@ -712,6 +713,13 @@ export const register: Register = on => {
     void (start ? startFromBoard($, start) : changeFromBoard($, e.data as object))
     return {}
   })
+
+  on('ui.message', { element: 'keys' }, ($, e) => {
+    hearKeys($, e.data)
+    return {}
+  })
+
+  on('ui.render', { component: 'Pane', requestId: SETTINGS }, ($, e) => drawSettings($, e))
 
   on('ui.render', { component: 'Pane', requestId: RELEASE }, ($, e) => drawRelease($, e))
 
