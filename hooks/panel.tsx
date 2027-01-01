@@ -5,6 +5,7 @@ import type { Asking, Epic, Follow, Item, Question } from '../types'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { BOARD, isPerson, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
+import { remind } from './reminder'
 import { height, shorten } from './text'
 
 const PANE = 'ask'
@@ -606,8 +607,12 @@ export const register: Register = on => {
     return entered
   })
 
-  on('turn.complete', ($, e, next) => {
-    if (!e.agentId) turnEnded($, e.reason)
+  on('turn.complete', async ($, e, next) => {
+    if (!e.agentId) {
+      // first, because turnEnded forgets that a clear is due and sets the timer for it
+      await remind($, e.reason)
+      turnEnded($, e.reason)
+    }
     return next(e)
   })
 
