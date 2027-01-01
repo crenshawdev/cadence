@@ -3,7 +3,8 @@
 use super::*;
 use crate::{
     config::COMMAND,
-    settings::{Effort, Setting},
+    settings::{Effort, Setting, Tab},
+    text::joined,
 };
 
 /// What a line typed in the project says, whether it saved something or not.
@@ -12,6 +13,17 @@ fn typed(test: &Test, line: &str) -> String {
     let answer = test.send(&test.project(), &COMMAND, "line", &request);
     let part = |name: &str| answer[name].as_str().unwrap_or_default().to_owned();
     [part("saved"), part("text"), part("detail"), part("hint")].concat()
+}
+
+/// What the panel draws after this line.
+fn window(test: &Test, line: &str) -> Value {
+    let request = json!({"typed": line}).to_string();
+    test.send(&test.project(), &COMMAND, "line", &request)["settings"].take()
+}
+
+fn line_of<'a>(window: &'a Value, setting: &str) -> &'a Value {
+    let mut lines = window["lines"].as_array().unwrap().iter();
+    lines.find(|line| line["setting"] == setting).unwrap()
 }
 
 /// A project is there once it has an epic.
@@ -103,6 +115,87 @@ fn the_list_says_where_each_value_comes_from() {
 }
 
 #[test]
+fn the_tabs_hold_every_setting_once() {
+    let shown: Vec<Tab> = Tab::shown().collect();
+    assert_eq!(shown, [Tab::Plan, Tab::Build, Tab::Review, Tab::Git]);
+    let held: Vec<Setting> = shown
+        .iter()
+        .flat_map(|tab| tab.settings().iter().copied())
+        .collect();
+    assert_eq!(held, Setting::ALL);
+}
+
+#[test]
+fn a_setting_has_the_choices_it_takes_and_one_you_type_has_none() {
+    let typed = [
+        Setting::TestCommand,
+        Setting::LintCommand,
+        Setting::ReviewKeyFile,
+        Setting::RequestTimeout,
+        Setting::MaxPromptTokens,
+        Setting::ProtectedBranches,
+        Setting::BaseBranch,
+    ];
+    for &setting in Setting::ALL {
+        let choices = setting.choices();
+        let values: Vec<String> = choices.iter().map(|one| one.value.to_owned()).collect();
+        if typed.contains(&setting) {
+            assert!(values.is_empty(), "{}", setting.name());
+        } else {
+            assert_eq!(joined(&values, "or"), setting.takes());
+        }
+    }
+}
+
+#[test]
+fn the_window_has_each_value_for_this_project_and_for_all() {
+    let test = with_project();
+    typed(&test, "roles.cad-planner.effort=xhigh");
+    typed(&test, "--global git.on_protected=refuse");
+    let window = window(&test, "");
+    assert_eq!(window["opening"], json!({"tab": "Plan", "setting": null}));
+    assert_eq!(window["has_project"], true);
+    let from = |value: &str, from: &str| json!({"value": value, "from": from});
+    for (setting, here, for_all) in [
+        (
+            "roles.cad-planner.effort",
+            from("xhigh", "this project"),
+            from("high", "Cadence"),
+        ),
+        (
+            "git.on_protected",
+            from("refuse", "all projects"),
+            from("refuse", "all projects"),
+        ),
+        ("git.guard_bypass", from("false", "Cadence"), Value::Null),
+        ("git.release_files", from("false", "Cadence"), Value::Null),
+        (
+            "git.base_branch",
+            json!({"value": null, "from": "Cadence"}),
+            json!({"value": null, "from": "Cadence"}),
+        ),
+    ] {
+        let line = line_of(&window, setting);
+        assert_eq!((&line["here"], &line["for_all"]), (&here, &for_all));
+    }
+}
+
+#[test]
+fn a_change_answers_with_the_new_value_and_opens_on_its_setting() {
+    let test = with_project();
+    let window = window(&test, "git.base_branch=develop");
+    assert_eq!(
+        window["opening"],
+        json!({"tab": "Git", "setting": "git.base_branch"})
+    );
+    let line = line_of(&window, "git.base_branch");
+    assert_eq!(
+        line["here"],
+        json!({"value": "develop", "from": "this project"})
+    );
+}
+
+#[test]
 fn the_projects_own_value_counts_then_the_one_for_all_then_the_default() {
     let test = with_project();
     let now = || listed(&test, "review.request_timeout_ms");
@@ -141,7 +234,7 @@ fn what_cant_be_saved_isnt_and_you_see_what_can() {
         (
             "roles.cad-planner.model",
             "gpt",
-            "opus, sonnet, haiku, fable or session",
+            "session, opus, sonnet, haiku or fable",
         ),
         (
             "roles.cad-planner.effort",

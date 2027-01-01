@@ -1,5 +1,7 @@
 //! What belongs to /cad-config: one typed line, and every way it can end.
 
+use serde_json::json;
+
 use crate::{
     all_projects::{AllProjects, InForce, Source},
     database::{Save, SaveError},
@@ -7,6 +9,7 @@ use crate::{
     repository::GitError,
     round::{Asked, Command, Flags, Here, Outcome, Refusal, Round, read_flags},
     settings::{CantSet, Setting},
+    settings_window::{Opening, Window},
 };
 
 pub const COMMAND: Command = Command {
@@ -26,12 +29,17 @@ const LINES: &str = "Nothing was saved. These lines work:
 The last one takes the setting out again.";
 
 fn round(here: &Here, asked: Asked) -> Outcome<Round> {
-    if asked.typed.trim().is_empty() {
-        return list(here, &asked.project);
-    }
-    let change = Change::read(&asked.typed)?;
-    let saved = change.save(here, &asked.project)?;
-    Ok(change.told(&saved))
+    let (mut round, opening) = if asked.typed.trim().is_empty() {
+        (list(here, &asked.project)?, Opening::first())
+    } else {
+        let change = Change::read(&asked.typed)?;
+        let saved = change.save(here, &asked.project)?;
+        (change.told(&saved), Opening::at(change.setting))
+    };
+    // read again, because a change was just saved
+    let window = Window::new(&here.all_projects()?, &here.look()?, opening);
+    round.window = Some(json!({"settings": window}));
+    Ok(round)
 }
 
 /// Every setting with the value that counts here.
