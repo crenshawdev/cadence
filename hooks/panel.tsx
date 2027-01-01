@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, UiOpenResult } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
 import { drawCall, drawResult, inWords, remember } from './answers'
@@ -495,7 +495,14 @@ export const register: Register = on => {
       return { result: notOpened(opened.reason) }
     }
     await remember($, input.tool_use_id, all.questions)
-    const closed = await $.ui.open({ ...pane(all), wait: true })
+    let closed: UiOpenResult
+    // A message from your phone can arrive while the panel opens, and a close from back then is lost.
+    if (isRemote) {
+      await $.ui.close({ id: PANE })
+      closed = { isPlaced: true, value: 'phone' }
+    } else {
+      closed = await $.ui.open({ ...pane(all), wait: true })
+    }
     const lines = latest.questions.map(q => '- ' + q.ask + '\n  ' + (q.status === 'done' ? 'Answer: ' + (q.answer || 'left empty') : 'Not answered.'))
     const talk = closed.isPlaced && typeof closed.value === 'number' ? all.questions[closed.value] : undefined
     // The program's questions closed any other way than these end the run, and no answer goes over.
@@ -585,6 +592,15 @@ export const register: Register = on => {
     return closed
   })
 
+  // Not at prompt.submit: that waits for the open panel to close, because a message is queued while a tool runs.
+  on('session.receive', { origin: { kind: 'bridge' } }, async ($, e, next) => {
+    await noteOrigin($, e.origin.kind)
+    // The message goes in first, so Claude has it by the time the panel hands back.
+    const received = await next(e)
+    if (!ours && (await isOpen($))) await $.ui.close({ id: PANE, value: 'phone' })
+    return received
+  })
+
   on('prompt.submit', async ($, e, next) => {
     hearMessage(e)
     const from = e.origin.kind
@@ -613,10 +629,7 @@ export const register: Register = on => {
     }
     // In code mode Claude has to search for the tool, and sometimes it doesn't bother, so it's told.
     const isOurCommand = (from === 'composer' || from === 'plugin') && e.command?.name.startsWith('cadence:')
-    // The message goes in first, so Claude has it by the time the panel hands back.
-    const entered = await next(noted(isOurCommand ? 'This session has the tool ' + TOOL + '.' : ''))
-    if (from === 'bridge' && (await isOpen($))) await $.ui.close({ id: PANE, value: 'phone' })
-    return entered
+    return next(noted(isOurCommand ? 'This session has the tool ' + TOOL + '.' : ''))
   })
 
   on('turn.step', async function* ($, e, next) {
