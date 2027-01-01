@@ -150,10 +150,9 @@ export function hearKeys($: EngineInterface, data: unknown): void {
 // A key outside the full window, and whether it's for the panel. Enter goes on to the button or the field, and
 // Escape to Claude Code, which closes the panel.
 export function takeKey($: EngineInterface, e: ClientKeyEvent): boolean {
-  const isArrow = ['left', 'right', 'up', 'down'].includes(e.key)
-  if (e.ctrl || e.meta || (!isArrow && e.key.length > 1)) return false
   const isTyping = panel?.open && 'text' in panel.open
-  if (isTyping && !leavesText(e.key)) return false
+  const isOurs = isTyping ? leavesText(e.key) : e.key.length === 1 || ['left', 'right', 'up', 'down'].includes(e.key)
+  if (e.ctrl || e.meta || !isOurs) return false
   // a key that isn't answered in 50 ms goes on, so don't wait here
   void press($, e)
   return true
