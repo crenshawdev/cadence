@@ -78,6 +78,10 @@ no sentence.
 The tasks come in the order they're built. Each is one commit that leaves the
 project working, and together they meet every criterion and add nothing.
 
+A fresh builder may take over at any task. Keep each one small enough to build
+without reading much of the project, and put in its text what the builder needs to
+know from earlier tasks.
+
 Each task is one text that says what has to become true, in which files, with a
 lockfile when a dependency changes, which existing code to use, and how the
 builder can tell it's done. Name existing functions and files only after opening

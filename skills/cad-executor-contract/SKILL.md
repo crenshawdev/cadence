@@ -76,7 +76,8 @@ Build the tasks that aren't done, in order.
 
    An error on a line this task changed has to be fixed before the commit. Leave one on
    any other line. With neither command, say so once.
-4. **Commit it**, as below, then report `task`, its number.
+4. **Commit it**, as below, then report `task`, its number. When the answer says a
+   fresh builder builds the tasks that are left, stop there.
 </each_task>
 
 <commits>
