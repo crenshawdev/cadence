@@ -1,6 +1,6 @@
 // Running Cadence's program and saying what it said, for both panels.
 // Claude Code takes `$` from another file only in a function written with `function`.
-import type { EngineInterface } from 'claude-code'
+import type { EngineInterface, ToolCallResult } from 'claude-code'
 
 import type { Clash, Epic, FailedCheck, Follow, Item, Question, ReleaseLine, SafePoint, SettingsWindow } from '../types'
 
@@ -25,6 +25,8 @@ export type Reply = {
   failed?: FailedCheck
   clash?: Clash
   safe_point?: SafePoint
+  // What the builder is doing, as it goes on the line under the prompt. Null when there's no builder to wait for.
+  doing?: string | null
   // What /cad-config can change, which comes with every answer but a refusal.
   settings?: SettingsWindow
 }
@@ -89,6 +91,24 @@ export async function program($: EngineInterface, name: string, call: 'panel' | 
     // a program nobody built can't say so itself
     if (path && !(await $.fs.exists(path))) return { ok: false, detail: path + " isn't there", hint: 'run cargo build --release in ' + database + ', then try again' }
     return { ok: false, detail: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+// A Bash command in which the program gets one of these calls of cad-next.
+export function callPattern(...calls: string[]): RegExp {
+  return new RegExp('cadence-database(\\.exe)?["\']?\\s+cad-next\\s+(' + calls.join('|') + ')\\b')
+}
+
+// What the program said to a call in Bash. Null when the call was denied or failed, or has no answer in it.
+export function replyOf(ran: ToolCallResult<'Bash'>): Reply | null {
+  if (ran.deny !== undefined || ran.isError) return null
+  try {
+    // a builder often commits in the same command, and git prints before it
+    const reply: unknown = JSON.parse(ran.result.stdout.trimEnd().split('\n').at(-1) ?? '')
+    return typeof reply === 'object' ? (reply as Reply | null) : null
+  } catch {
+    // the program never ran, so there's nothing to hear
+    return null
   }
 }
 

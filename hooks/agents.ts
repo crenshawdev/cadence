@@ -4,7 +4,10 @@
 import type { EngineInterface, Timer, TurnUsage } from 'claude-code'
 
 import { put } from './line'
-import { agentsAtWork, isInTerminal } from './program'
+import { agentsAtWork, callPattern, isInTerminal, type Reply } from './program'
+
+// An agent's call of the program. Claude's own are NEXT_CALL in clear.ts.
+export const AGENT_CALL = callPattern('agent')
 
 // By the role the program gives each one. An agent's type starts with it too, but three of them run as cad-reviewer.
 const NAMES = new Map([
@@ -17,11 +20,14 @@ const NAMES = new Map([
   ['cad-verifier', 'Verifier'],
 ])
 
-// An agent on the line.
-type AtWork = { name: string; percent?: number }
+// An agent on the line. Only a builder has `doing`.
+type AtWork = { name: string; doing?: string; percent?: number }
 
 // What was heard of each agent, by its id. A reload empties it.
 const heard = new Map<string, Partial<AtWork>>()
+
+// What the builder is doing, in the program's words.
+let doing: string | null = null
 
 // Looks again every second while somebody is at work.
 let timer: Timer | null = null
@@ -30,19 +36,21 @@ function remember(agentId: string, news: Partial<AtWork>): void {
   heard.set(agentId, { ...heard.get(agentId), ...news })
 }
 
+const isBuilder = (type: string) => type.startsWith('cadence:cad-executor')
+
 const nameOfType = (type: string) => [...NAMES].find(([role]) => type.startsWith('cadence:' + role))?.[1] ?? type
 
 async function atWork($: EngineInterface): Promise<AtWork[]> {
   if (!(await isInTerminal($))) return []
   const agents = (await agentsAtWork($)).sort((a, b) => a.startTime - b.startTime)
-  return agents.map(({ id, type }) => ({ name: nameOfType(type), ...heard.get(id) }))
+  return agents.map(({ id, type }) => ({ name: nameOfType(type), ...(isBuilder(type) && doing && { doing }), ...heard.get(id) }))
 }
 
 // Each ten percent that has begun fills a block.
 const bar = (percent: number) => '█'.repeat(Math.ceil(percent / 10)).padEnd(10, '░')
 
-const inWords = ({ name, percent }: AtWork) =>
-  [name, percent !== undefined && 'ctx ' + bar(percent) + ' ' + percent + '%'].filter(Boolean).join('  ')
+const inWords = ({ name, doing, percent }: AtWork) =>
+  [name, doing, percent !== undefined && 'ctx ' + bar(percent) + ' ' + percent + '%'].filter(Boolean).join('  ')
 
 function startLooking($: EngineInterface): void {
   timer?.cancel()
@@ -72,6 +80,12 @@ export async function hearStart($: EngineInterface, agentId: string, prompt: str
   await show($)
 }
 
+// The line has it within a second, from the timer.
+export function hearDoing(reply: Reply): void {
+  // an answer that leaves it out, such as a refused report, changes nothing
+  if (reply.doing !== undefined) doing = reply.doing
+}
+
 export async function hearAnswer($: EngineInterface, agentId: string, usage: TurnUsage | null): Promise<void> {
   const agent = (await $.agent.list()).find(({ id }) => id === agentId)
   if (!agent?.type.startsWith('cadence:')) return
@@ -81,6 +95,6 @@ export async function hearAnswer($: EngineInterface, agentId: string, usage: Tur
   const percent = read === null || !size ? undefined : Math.floor((read * 100) / size)
   remember(agentId, { percent })
   // without a number it's taken away, or an earlier builder's would count for this one
-  if (agent.type.startsWith('cadence:cad-executor')) await $.env.set('CADENCE_BUILDER_FILL', percent === undefined ? undefined : String(percent))
+  if (isBuilder(agent.type)) await $.env.set('CADENCE_BUILDER_FILL', percent === undefined ? undefined : String(percent))
   await show($)
 }
