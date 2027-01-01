@@ -3766,6 +3766,16 @@ fn without_the_panel_the_designs_text_comes_with_the_question_and_no_window_open
     assert_eq!(call("print", pick())["saved"], without);
     assert_eq!(fs::read_to_string(&file).unwrap(), DESIGNED);
 
+    let headers = |answer: &Value| -> Vec<Value> {
+        let asked = answer["calls"][0]["questions"].as_array().unwrap();
+        asked.iter().map(|one| one["header"].clone()).collect()
+    };
+    let answers = json!({"Choice 1": "Yes"});
+    let request = json!({"typed": "1", "hash": boxed["hash"], "answers": answers});
+    let rest = call("box", request);
+    assert_eq!(rest["saved"], without);
+    assert_eq!(headers(&rest), ["Design"]);
+
     let second = ItemDesign {
         text: "It writes no header row.".into(),
         ..shown_design(2, vec![about_the_header()])
@@ -3776,9 +3786,7 @@ fn without_the_panel_the_designs_text_comes_with_the_question_and_no_window_open
         let request = json!({"typed": "1", "hash": boxed["hash"], "answers": answers});
         let again = call("box", request);
         assert_eq!(again["saved"], "It writes no header row.");
-        let asked = again["calls"][0]["questions"].as_array().unwrap();
-        let asked: Vec<&Value> = asked.iter().map(|one| &one["header"]).collect();
-        assert_eq!(asked, ["Choice 1", "Design"]);
+        assert_eq!(headers(&again), ["Choice 1", "Design"]);
         assert_eq!(again["text"], "", "{again}");
     }
     assert_eq!(design_of(&test), Some(second));
