@@ -121,6 +121,9 @@ async function pressInChoices($: EngineInterface, now: SettingsPanel, line: Sett
   if (key === 'return') return saveLine($, now, line, line.choices[choice]!.value)
 }
 
+// The keys that do something while the text field is open. Every other one is for the field.
+const leavesText = (key: string) => key === 'up' || key === 'down'
+
 // What each key does. What it changes is there before its first wait, so the next key already sees it.
 export async function press($: EngineInterface, { key, ctrl, meta }: ClientKeyEvent): Promise<void> {
   const now = panel
@@ -128,7 +131,7 @@ export async function press($: EngineInterface, { key, ctrl, meta }: ClientKeyEv
   if (!now || !line || now.isSaving || ctrl || meta) return
   if (!now.open) return pressInList($, now, line, key)
   if ('text' in now.open) {
-    if (key !== 'up' && key !== 'down') return
+    if (!leavesText(key)) return
     await leaveText($)
     return focus($, 'keys')
   }
@@ -150,7 +153,7 @@ export function takeKey($: EngineInterface, e: ClientKeyEvent): boolean {
   const isArrow = ['left', 'right', 'up', 'down'].includes(e.key)
   if (e.ctrl || e.meta || (!isArrow && e.key.length > 1)) return false
   const isTyping = panel?.open && 'text' in panel.open
-  if (isTyping && e.key !== 'up' && e.key !== 'down') return false
+  if (isTyping && !leavesText(e.key)) return false
   // a key that isn't answered in 50 ms goes on, so don't wait here
   void press($, e)
   return true
