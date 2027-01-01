@@ -478,7 +478,7 @@ impl Run<'_> {
         let replies = open.into_iter().zip(answers);
         let replies = replies.filter_map(|(one, answer)| match one {
             Open::Failing(problem) => {
-                let reply = read_reply(&problem, &Instead::LeaveIt, answer, &mut new_words);
+                let reply = read_reply(&problem, &FOR_A_TEST, answer, &mut new_words);
                 Some(Answered::Failing(problem, reply))
             }
             Open::Stuck(stuck, instead) => {
@@ -579,6 +579,9 @@ fn name_unavailable(look: &Look, round: &mut Round) {
     round.saved.extend(lines);
 }
 
+/// What you can do about a failing test beside Claude's fix. It's asked and read back from here.
+const FOR_A_TEST: Instead = Instead::LeaveIt;
+
 /// One for each, numbered in order.
 fn questions(open: &[Open]) -> Vec<Question> {
     let open = (1..).zip(open);
@@ -630,7 +633,7 @@ fn question(at: usize, open: &Open) -> Question {
         Open::Failing(problem) => offering(
             question,
             problem,
-            &Instead::LeaveIt,
+            &FOR_A_TEST,
             "This test still fails, so the item isn't merged yet.",
         ),
         Open::Stuck(stuck, instead) => offering(
