@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
-// self-verify.mjs - the prose kept naming flags, keys and paths the code didn't have, so CI checks all
-// three across the live prose surfaces (workflows, references, skills, agents, docs, README)
+// self-verify.mjs - the prose kept naming flags and paths the code didn't have, so CI checks
+// both across the live prose surfaces (workflows, references, skills, agents, docs, README)
 // and the registers behind the prose rules. docs/ is a clone of crenshawdev/cadence-docs at the commit
 // .github/docs-pin names; a full tree without it fails with one missing-input. docs/history/ and CHANGELOG
 // aren't read, they name cut keys on purpose. Each check keeps its reason at its own code.
@@ -16,18 +16,12 @@ import { fileURLToPath } from 'node:url';
 import { emit, emitCaught } from './lib/seam-io.mjs';
 import { weighAll } from './lib/surface-weight.mjs';
 import {
-  agentFileText, rungBodyIssue, rungEffortIssue, rungPrefixIssues, rungFile, effortEnumIssues,
+  agentFileText, rungBodyIssue, rungEffortIssue, rungPrefixIssues, rungFile,
   RUNG_FILES, RUNG_ORDER,
 } from './lib/rung-agent.mjs';
-import { gateAgreementIssues } from './lib/gate-agreement.mjs';
-import { settingExplanationIssues } from './lib/setting-explanations.mjs';
-import { plainWordsIssues } from './lib/plain-words.mjs';
-import { parseReachTable, reachIssues } from './lib/config-reach.mjs';
-import { globalOnlyMarkerIssues } from './lib/global-only-keys.mjs';
 import { dispatchPhrasingIssues } from './lib/dispatch-phrasing.mjs';
 import { dataRuleIssues } from './lib/data-rule.mjs';
 import { carriesSharedRule, roleTableIssues, SHARED_SKILL, CODE as SHARED_RULE_CODE } from './lib/shared-rule.mjs';
-import { mergeWarningIssues } from './lib/merge-warnings.mjs';
 import { FRONTMATTER_RE, parseSkillsField } from './lib/frontmatter.mjs';
 import { deferredReadIssues, DEFERRED_READS } from './lib/deferred-reads.mjs';
 import { includeConsumerIssues } from './lib/include-consumers.mjs';
@@ -42,8 +36,8 @@ import { CONTRACTS, flagNames, evaluateFlag, subcommandKey } from './lib/arg-con
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 /**
- * Check 13's register, or the file CADENCE_DEFERRED_READS points at. Ungated, unlike CADENCE_ROUTE_TABLE and
- * CADENCE_CONFIG_SCHEMA: it redirects what a linter reads, not data a gate decides from. The rule takes its
+ * Check 13's register, or the file CADENCE_DEFERRED_READS points at. Ungated, because it
+ * redirects what a linter reads, not data a gate decides from. The rule takes its
  * rows as a parameter so a test can anchor a synthetic row at a real workflow file. An unusable override is
  * reported, never swapped for the shipped rows, so a fixture whose seam missed fails loudly.
  * @param {{kind: string, file: string, detail: string}[]} problems
@@ -63,9 +57,6 @@ function deferredRows(problems) {
     return [];
   }
 }
-
-// check 9's reach table, root-relative and platform-separated to match a relative(root, file) result
-const REACH_DOC = join('cadence-core', 'references', 'config-reach.md');
 
 // check 10's surfaces; the appended separator keeps a sibling directory with the same prefix from matching
 const WORKFLOWS_DIR = join('cadence-core', 'workflows') + sep;
@@ -159,10 +150,9 @@ function* mdFiles(root) {
 }
 
 /**
- * Every `.mjs` source under cadence-core/bin, for check 12; mdFiles only walks `.md`. Skips tests, whose
- * fixtures hold any shape, including the ones this rule pins, and lib/config-merge.mjs, which defines
- * mergeLayers and has nothing upstream to surface warnings to. Guarded per entry like mdFiles, so one
- * unreadable descendant hides only its own children. `{ every: true }` drops both skips and the extension
+ * Every `.mjs` source under cadence-core/bin, for check 37; mdFiles only walks `.md`. Skips tests, whose
+ * fixtures hold any shape, including the ones this rule pins. Guarded per entry like mdFiles, so one
+ * unreadable descendant hides only its own children. `{ every: true }` drops that skip and the extension
  * filter for check 15: a NUL in a test or a JSON file hides it from grep as well as one in a seam does.
  * @param {string} root
  * @param {{ every?: boolean }} [opts]
@@ -171,29 +161,11 @@ function* mdFiles(root) {
 function* binFiles(root, opts = {}) {
   const every = opts.every === true;
   const binDir = join(root, 'cadence-core', 'bin');
-  const skip = join(binDir, 'lib', 'config-merge.mjs');
   const keep = every
     ? (/** @type {string} */ _f, /** @type {import('node:fs').Dirent} */ d) => d.isFile()
-    : (/** @type {string} */ f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs') && f !== skip;
+    : (/** @type {string} */ f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs');
   if (!existsSync(binDir)) return;
   yield* walkEntries(binDir, keep);
-}
-
-/**
- * Expand <t>/<trigger>/<role> placeholders into every concrete key they stand for, across all of
- * them. `review.triggers.<t>.tier` covers every trigger's tier key, so one representative would under-cover
- * the reverse check. `<role>` is the only way to reach a role-named key: the tokenizer's segment class stops
- * at a hyphen, so `roles.cad-planner.model` reduces to `roles.cad` and matches no key.
- * @param {string} token @param {string[]} triggers
- * @param {string[]} [roles]
- */
-function expand(token, triggers, roles) {
-  let out = [token];
-  const subst = (list, re, values) =>
-    list.flatMap((t) => re.test(t) ? values.map((v) => t.replace(re, v)) : [t]);
-  out = subst(out, /<t(?:rigger)?>?/g, triggers);
-  out = subst(out, /<role>?/g, Array.isArray(roles) ? roles : []);
-  return out;
 }
 
 // --- check 26: the directory's file limits ----------------------------------
@@ -278,26 +250,6 @@ function directoryLimitIssues(root) {
 
 // --- checks ------------------------------------------------------------------
 
-// the schema and the vocabulary read off it, shared by every prose check
-function readVocabulary(root) {
-  // plugin.json marks a real install; a fixture lacks it and stays lenient, a full tree missing an input fails (#44)
-  const isFullTree = existsSync(join(root, '.claude-plugin', 'plugin.json'));
-  const schema = JSON.parse(
-    readFileSync(join(root, 'cadence-core', 'config.schema.json'), 'utf8')).keys;
-  const schemaKeys = Object.keys(schema);
-  const FAMILIES = new Set(schemaKeys.map((k) => k.split('.')[0]));
-  const TRIGGERS = [...new Set(schemaKeys
-    .filter((k) => k.startsWith('review.triggers.')).map((k) => k.split('.')[2]))];
-  // read off the schema like the lists above, so a seventh role is a schema edit and no rule moves
-  const ROLES = [...new Set(schemaKeys
-    .filter((k) => k.startsWith('roles.')).map((k) => k.split('.')[1]))];
-  // keys with no dot never match the dotted-token regex, so a bare-word mention covers them
-  const BARE_KEYS = schemaKeys.filter((k) => !k.includes('.'));
-
-  const seenTokens = new Set();
-  return { isFullTree, schema, schemaKeys, FAMILIES, TRIGGERS, ROLES, BARE_KEYS, seenTokens };
-}
-
   // 0. a full tree missing a core surface dir is a real break (#44), a fixture that omits one is not
 function checkCoreDirs(root, isFullTree, problems) {
   if (isFullTree) {
@@ -310,77 +262,51 @@ function checkCoreDirs(root, isFullTree, problems) {
   }
 }
 
-// checks 1 to 3 over one text, bound to the schema's vocabulary and the run's problems
-function makeLintProse(root, problems, v) {
-  const { schemaKeys, FAMILIES, TRIGGERS, ROLES, seenTokens } = v;
-  const NON_KEY_SEGMENT = new Set(['md', 'json', 'mjs', 'test', 'schema']);
+// checks 2 and 3 over one text
+function lintProse(root, text, rel, problems) {
+  // 2. join backslash continuations so a multi-line command reads as one; `\r?` covers CRLF files. Only an odd run
+  // continues the line, an even run ends in a literal backslash, and [ \t]* not \s* so the newline survives.
+  const joined = text.replace(/(\\+)(\r?\n)[ \t]*/g, (_m, slashes, nl) => (slashes.length % 2
+    ? `${slashes.slice(0, -1)} `
+    : `${slashes}${nl}`));
+  for (const m of joined.matchAll(/([a-z-]+\.mjs)"?\s+([a-z-]+)(?:[ \t]+([a-z-]+))?([^\n]*)/g)) {
+    const [, script, w1, w2, restRaw] = m;
+    const contract = CONTRACTS[script];
+    // prose names third-party scripts too, and a deleted row looks the same, which is why check 14 exists
+    if (!contract) continue;
+    // a leading - is a flag (the bare form), not a subcommand, or `weight.mjs --root <path>` is unknown-subcommand
+    const bare = w1.startsWith('-');
+    const sub = subcommandKey([w1]);
+    if (!contract[sub]) {
+      problems.push({ kind: 'unknown-subcommand', file: rel,
+        detail: `${script} ${bare ? '(bare form)' : sub}` });
+      continue;
+    }
+    const allowed = new Set([...flagNames(contract[sub]), ...flagNames(contract['*'])]);
+    // the bare form's first word is a flag and needs scanning; subcommand forms scan from w2
+    const rest = bare
+      ? ` ${w1} ${w2 || ''}${restRaw}`
+      : ` ${w2 || ''}${restRaw}`;
+    for (const f of rest.matchAll(/--[a-z-]+/g)) {
+      if (!allowed.has(f[0])) {
+        problems.push({ kind: 'unknown-flag', file: rel, detail: `${script} ${sub} ${f[0]}` });
+      }
+    }
+  }
 
-  // checks 1 to 3 over one text; feedSeen says whether its tokens count as a reader for 1b, tag prefixes each detail
-  const lintProse = (text, rel, feedSeen, tag) => {
-    // 1. config keys, URLs masked first: a hostname like git.jcrenshaw.dev reads as a `git.*` key and matches nothing
-    const scanText = text.replace(/https?:\/\/[^\s)\]}>'"`]*/g, ' ');
-    for (const m of scanText.matchAll(/\b([a-z_]+(?:\.[a-z_0-9<>]+)+)/g)) {
-      // A closing placeholder bracket can trail the token (`<review.triggers.plan.effort>`).
-      const raw = m[1].replace(/>+$/, '');
-      const family = raw.split('.')[0];
-      if (!FAMILIES.has(family)) continue;
-      if (raw.split('.').some((seg) => NON_KEY_SEGMENT.has(seg))) continue;
-      const expansions = expand(raw, TRIGGERS, ROLES);
-      // the reach table names every key, so feeding seenTokens would make 1b's inert-config-key unreachable. It
-      // still gets the forward scan below, or a dead token in its prose would be scanned by nothing.
-      if (feedSeen) for (const t of expansions) seenTokens.add(t);
-      // . and - end a token (hyphenated keys tokenize short), _ doesn't, so `git.on` still fails `git.on_protected`
-      const known = expansions.some((t) =>
-        schemaKeys.some((k) => k === t
-          || (k.startsWith(t) && !/[a-z0-9_]/.test(k.charAt(t.length)))));
-      if (!known) problems.push({ kind: 'unknown-config-key', file: rel, detail: tag + raw });
+  // 3. plugin-root path references.
+  for (const m of text.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([A-Za-z0-9_\-./]+)/g)) {
+    const p = m[1].replace(/[.,;:]+$/, '');
+    if (p.includes('{')) continue; // templated path, not checkable
+    if (p.startsWith('database/target/')) continue; // nothing is built where CI runs this
+    if (!existsSync(join(root, p))) {
+      problems.push({ kind: 'missing-path', file: rel, detail: p });
     }
-    // 2. join backslash continuations so a multi-line command reads as one; `\r?` covers CRLF files. Only an odd run
-    // continues the line, an even run ends in a literal backslash, and [ \t]* not \s* so the newline survives.
-    const joined = text.replace(/(\\+)(\r?\n)[ \t]*/g, (_m, slashes, nl) => (slashes.length % 2
-      ? `${slashes.slice(0, -1)} `
-      : `${slashes}${nl}`));
-    for (const m of joined.matchAll(/([a-z-]+\.mjs)"?\s+([a-z-]+)(?:[ \t]+([a-z-]+))?([^\n]*)/g)) {
-      const [, script, w1, w2, restRaw] = m;
-      const contract = CONTRACTS[script];
-      // prose names third-party scripts too, and a deleted row looks the same, which is why check 14 exists
-      if (!contract) continue;
-      // a leading - is a flag (the bare form), not a subcommand, or `weight.mjs --root <path>` is unknown-subcommand
-      const bare = w1.startsWith('-');
-      const sub = subcommandKey([w1]);
-      if (!contract[sub]) {
-        problems.push({ kind: 'unknown-subcommand', file: rel,
-          detail: `${tag}${script} ${bare ? '(bare form)' : sub}` });
-        continue;
-      }
-      const allowed = new Set([...flagNames(contract[sub]), ...flagNames(contract['*'])]);
-      // the bare form's first word is a flag and needs scanning; subcommand forms scan from w2
-      const rest = bare
-        ? ` ${w1} ${w2 || ''}${restRaw}`
-        : ` ${w2 || ''}${restRaw}`;
-      for (const f of rest.matchAll(/--[a-z-]+/g)) {
-        if (!allowed.has(f[0])) {
-          problems.push({ kind: 'unknown-flag', file: rel, detail: `${tag}${script} ${sub} ${f[0]}` });
-        }
-      }
-    }
-
-    // 3. plugin-root path references.
-    for (const m of text.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([A-Za-z0-9_\-./]+)/g)) {
-      const p = m[1].replace(/[.,;:]+$/, '');
-      if (p.includes('{')) continue; // templated path, not checkable
-      if (p.startsWith('database/target/')) continue; // nothing is built where CI runs this
-      if (!existsSync(join(root, p))) {
-        problems.push({ kind: 'missing-path', file: rel, detail: tag + p });
-      }
-    }
-  };
-  return lintProse;
+  }
 }
 
-// every prose file: checks 1 to 3, the bare-word readers for 1b, then 10, 19, 20, 21 and 23
-function walkProse(root, problems, v, lintProse) {
-  const { BARE_KEYS, seenTokens } = v;
+// every prose file: checks 2 and 3, then 10, 20 and 21
+function walkProse(root, problems) {
   for (const { file, unreadable } of mdFiles(root)) {
     const rel = relative(root, file);
     // report the unreadable directory itself, with its own errno, before any read is tried on it
@@ -404,13 +330,7 @@ function walkProse(root, problems, v, lintProse) {
       continue;
     }
 
-    lintProse(text, rel, rel !== REACH_DOC, '');
-    if (rel !== REACH_DOC) {
-      for (const k of BARE_KEYS) {
-        if (new RegExp(`\\b${k}\\b`).test(text)) seenTokens.add(k);
-      }
-    }
-
+    lintProse(root, text, rel, problems);
 
     // 10. dispatch phrasing (rule in lib/dispatch-phrasing.mjs), scoped to where dispatch instructions are authored.
     // skills/ has one too, but widening to it is a separate call, and self-verify.test.mjs pins it out of scope.
@@ -448,27 +368,6 @@ function checkInternalsPaths(root, isFullTree, problems) {
   } else if (isFullTree && existsSync(join(root, 'docs'))) {
     // no docs/ at all is reported once, by run()
     problems.push({ kind: 'missing-input', file: 'docs/INTERNALS.md', detail: 'always-expected input absent' });
-  }
-}
-
-function checkSchemaProse(schema, schemaKeys, problems, lintProse) {
-  // 1 to 3 over the schema's walk text (question, explain text, hint, interacts); forward scan only, so it never feeds 1b
-  for (const key of schemaKeys) {
-    const spec = schema[key];
-    if (!spec || typeof spec !== 'object') continue;
-    const texts = [spec.question, ...(Array.isArray(spec.explain) ? spec.explain.map((e) => e && e.text) : []), spec.hint, spec.interacts];
-    for (const t of texts) {
-      if (typeof t === 'string') lintProse(t, 'cadence-core/config.schema.json', false, `${key}: `);
-    }
-  }
-}
-
-function checkInertKeys(schemaKeys, seenTokens, problems) {
-  // 1b. every schema key needs a prose reader, exactly or through a prefix of two segments or more
-  for (const key of schemaKeys) {
-    const covered = [...seenTokens].some((t) =>
-      key === t || (t.split('.').length >= 2 && key.startsWith(t + '.')));
-    if (!covered) problems.push({ kind: 'inert-config-key', file: 'cadence-core/config.schema.json', detail: key });
   }
 }
 
@@ -772,93 +671,6 @@ function checkRoleTable(problems) {
   }
 }
 
-// each of these reads the schema and files its issues against it, in this order; the comment says what it checks
-function checkSchemaRules(schema, problems) {
-  for (const issues of [
-    // 8b. the shipped roles.<role>.effort enums against RUNG_FILES, filed against the schema a maintainer edits
-    effortEnumIssues(schema, RUNG_ORDER),
-    // 18. each review.triggers.<t> tier and effort default is a member of its own values and named in its purpose
-    gateAgreementIssues(schema),
-    // 28. each key's explain entries against the key: a value it refuses, or a walk key's value left unexplained
-    settingExplanationIssues(schema),
-    // 30. what a person reads in the schema: a walked key's label, option text, and a dotted key, backtick or internal term in a question or label
-    plainWordsIssues(schema),
-  ]) {
-    for (const { code, detail } of issues) {
-      problems.push({ kind: code, file: 'cadence-core/config.schema.json', detail });
-    }
-  }
-}
-
-// 9. the reach table against config.schema.json both ways, plus the narrow-reach-must-be-stated rule. Root-relative,
-// so a fixture can supply its own doc, and a full tree missing it is a missing-input. Read and parse are guarded: a
-// malformed table is problems on the table, not an unwind to internal that drops the rest (#49.1).
-function checkReach(root, isFullTree, schema, problems) {
-  const reachPath = join(root, REACH_DOC);
-  if (existsSync(reachPath)) {
-    let reachText = null;
-    try {
-      reachText = readFileSync(reachPath, 'utf8');
-    } catch { /* already reported by the mdFiles read-guard */ }
-    if (reachText !== null) {
-      try {
-        const { rows, issues } = parseReachTable(reachText);
-        for (const { code, detail } of issues) {
-          problems.push({ kind: code, file: REACH_DOC, detail });
-        }
-        // rows === null means the heading is missing, already one problem; every key reported absent would bury it
-        if (rows) {
-          for (const { code, detail } of reachIssues(schema, rows)) {
-            problems.push({ kind: code, file: REACH_DOC, detail });
-          }
-        }
-      } catch (e) {
-        problems.push({ kind: 'unreadable-surface', file: REACH_DOC,
-          detail: e && e.message ? e.message : String(e) });
-      }
-    }
-  } else if (isFullTree) {
-    problems.push({ kind: 'missing-input', file: REACH_DOC,
-      detail: 'always-expected input absent' });
-  }
-}
-
-// 17. the global-only key set against the schema's src marker, both ways, each filed against the file a maintainer
-// opens to fix it: an unmarked enforced key is a schema edit, a marked key nothing enforces is a lib edit.
-function checkGlobalOnly(schema, problems) {
-  const GLOBAL_ONLY_FILE = {
-    'missing-global-only-marker': join('cadence-core', 'config.schema.json'),
-    'undeclared-global-only-key': join('cadence-core', 'bin', 'lib', 'global-only-keys.mjs'),
-  };
-  for (const { code, detail } of globalOnlyMarkerIssues(schema)) {
-    problems.push({ kind: code, file: GLOBAL_ONLY_FILE[code], detail });
-  }
-}
-
-// 12. mergeLayers callsites bind the warnings[] or say in the file header why the envelope
-// is the surfacing (lib/merge-warnings.mjs). An unreadable file is one problem naming it,
-// never an unwind (#49.1), and no second reporter exists here to defer to.
-function checkMergeWarnings(root, problems) {
-  for (const { file, unreadable } of binFiles(root)) {
-    const rel = relative(root, file);
-    if (unreadable) {
-      problems.push({ kind: 'unreadable-surface', file: rel, detail: unreadable });
-      continue;
-    }
-    let src = null;
-    try {
-      src = readFileSync(file, 'utf8');
-    } catch (e) {
-      problems.push({ kind: 'unreadable-surface', file: rel,
-        detail: e && e.code ? e.code : String(e) });
-      continue;
-    }
-    for (const { code, detail } of mergeWarningIssues(src)) {
-      problems.push({ kind: code, file: rel, detail });
-    }
-  }
-}
-
 function checkReadRouters(root, problems) {
   // 13. every de-preloaded reference is still Read by name at the step that needs it (lib/deferred-reads.mjs)
   for (const issue of deferredReadIssues(root, deferredRows(problems))) problems.push(issue);
@@ -952,34 +764,26 @@ function checkRegisters(root, problems) {
 
 function run(root) {
   const problems = [];
-  const v = readVocabulary(root);
-  checkCoreDirs(root, v.isFullTree, problems);
-  const docsMissing = v.isFullTree && !existsSync(join(root, 'docs'));
-  if (docsMissing) {
+  // plugin.json marks a real install; a fixture lacks it and stays lenient, a full tree missing an input fails (#44)
+  const isFullTree = existsSync(join(root, '.claude-plugin', 'plugin.json'));
+  checkCoreDirs(root, isFullTree, problems);
+  if (isFullTree && !existsSync(join(root, 'docs'))) {
     problems.push({ kind: 'missing-input', file: 'docs', detail: 'the docs are a clone of crenshawdev/cadence-docs at the commit .github/docs-pin names; clone it to docs/ (see .github/CONTRIBUTING.md)' });
   }
-  const lintProse = makeLintProse(root, problems, v);
-  walkProse(root, problems, v, lintProse);
-  checkInternalsPaths(root, v.isFullTree, problems);
-  checkSchemaProse(v.schema, v.schemaKeys, problems, lintProse);
-  // the docs are the only prose reader of some keys, so with no clone check 1b would send a maintainer to the schema
-  if (!docsMissing) checkInertKeys(v.schemaKeys, v.seenTokens, problems);
-  checkBudgets(root, v.isFullTree, problems);
+  walkProse(root, problems);
+  checkInternalsPaths(root, isFullTree, problems);
+  checkBudgets(root, isFullTree, problems);
   const { agentFiles, agentBodies } = walkAgents(root, problems);
   checkRungBodies(agentBodies, problems);
-  checkRungLadder(root, v.isFullTree, agentFiles, problems);
-  checkAgentFileRender(root, v.isFullTree, problems);
+  checkRungLadder(root, isFullTree, agentFiles, problems);
+  checkAgentFileRender(root, isFullTree, problems);
   checkSharedRule(root, problems);
   checkRoleTable(problems);
-  checkSchemaRules(v.schema, problems);
-  checkReach(root, v.isFullTree, v.schema, problems);
-  checkGlobalOnly(v.schema, problems);
-  checkMergeWarnings(root, problems);
   checkReadRouters(root, problems);
   checkContractedScripts(root, problems);
   checkNulBytes(root, problems);
   checkRegisters(root, problems);
-  checkWriteModule(root, v.isFullTree, problems);
+  checkWriteModule(root, isFullTree, problems);
   return problems;
 }
 // --- entry ---------------------------------------------------------------------
@@ -995,7 +799,7 @@ try {
   if (!rooted.ok) throw { seam: MISSING_FLAG_VALUE, detail: rooted.detail };
   const root = rooted.value || join(HERE, '..', '..');
   const problems = run(root);
-  emit({ ok: problems.length === 0, checked: 'config-keys, invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, effort-enums, config-reach, dispatch-phrasing, merge-warnings, deferred-reads, script-contracts, nul-bytes, include-consumers, global-only-key-scope, gate-agreement, bulk-output, scratch-path, refusal-hints, hook-events, directory-limits, data-rule, setting-explanations, plain-words, write-module', problems });
+  emit({ ok: problems.length === 0, checked: 'invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, dispatch-phrasing, deferred-reads, script-contracts, nul-bytes, include-consumers, bulk-output, scratch-path, refusal-hints, hook-events, directory-limits, data-rule, write-module', problems });
 } catch (e) {
   emitCaught(e);
 }

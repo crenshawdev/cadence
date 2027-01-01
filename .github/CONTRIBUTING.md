@@ -24,12 +24,12 @@ node cadence-core/bin/self-verify.mjs                         # the prose<->code
 npx tsc -p tsconfig.ci.json                                   # checkJs over cadence-core/bin, tests excluded
 ```
 
-The self-verify step is the one that catches most drift. It lints the prose against the code: every config key, script invocation, and file path named in the workflows has to actually exist, or the build fails. It also weighs every agent file, every SKILL.md, every workflow, and every file under `cadence-core/references/`, and fails when one EXCEEDS its recorded byte count in `cadence-core/bin/weight-budgets.json`, or when an agent's prose reaches for a tool its frontmatter never declared. A file with no entry there fails too. The budget is a ceiling, not an equality: a surface you shrank is green, and its entry can be re-pinned whenever it suits you. If you touch a command or a config key, run it before you push, because the build will run it for you either way.
+The self-verify step is the one that catches most drift. It lints the prose against the code: every script invocation and file path named in the workflows has to actually exist, or the build fails. It also weighs every agent file, every SKILL.md, every workflow, and every file under `cadence-core/references/`, and fails when one EXCEEDS its recorded byte count in `cadence-core/bin/weight-budgets.json`, or when an agent's prose reaches for a tool its frontmatter never declared. A file with no entry there fails too. The budget is a ceiling, not an equality: a surface you shrank is green, and its entry can be re-pinned whenever it suits you. If you touch a command, run it before you push, because the build will run it for you either way.
 
 Some things are kept in a register, and self-verify says which one when you miss it:
 
 - **The 25 agent files are generated.** Change `cadence-core/bin/lib/rung-agent.mjs` and run `node cadence-core/bin/agent-files.mjs`.
-- **A new setting** needs a row in `cadence-core/references/config-reach.md`, which says where its value is used.
+- **A new setting** goes in `Setting` in `database/src/settings.rs`, with its default and what it takes.
 - **A prompt that tells the session to read another file** has a row in `lib/deferred-reads.mjs`, so a deleted line can't leave a rule nobody reads.
 - **A call with more than about 10,000 bytes of output** goes to a file and reads back only what the step uses. `lib/bulk-output.mjs` lists those.
 - **A script that writes a planning file** does it through `lib/planning-store.mjs`. Any other write needs its reason in `lib/planning-writers.mjs`.
