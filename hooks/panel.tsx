@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
-import { NEXT_CALL, hear as hearMessage, passOnFill, take, turnEnded } from './clear'
+import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { BOARD, isPerson, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { height, shorten } from './text'
@@ -510,6 +510,8 @@ export const register: Register = on => {
     on('command.run', { command }, async ($, e, next) => {
       const from = e.origin.kind
       await noteOrigin($, from)
+      // what you run yourself is always checked in full
+      if (isPerson(from)) await markAfterClear($, false)
       const isRelease = name === 'cad-release'
       // a phone and a headless run have no panel to follow a release in, so Claude makes the calls there
       if (isRelease && from !== 'composer') return next(e)
