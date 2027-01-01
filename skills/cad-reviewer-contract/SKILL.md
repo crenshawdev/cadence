@@ -19,9 +19,7 @@ Run the command you were given. It prints your order, and you hand in by running
 same command with your result under `result` in its JSON, on one line. When the program
 refuses a result, correct what it names and hand it in again.
 
-The order shows a plan, or gives `commands` that show the code. With `to_fix`,
-the code was changed to fix those: return each one that is still open, and
-anything the fixes broke.
+The order shows a plan, or gives `commands` that show the code.
 
 When the order shows a plan, read
 `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md` too,

@@ -201,10 +201,7 @@ pub struct CriterionCheck {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Work {
     Plan,
-    Code {
-        /// New commits since the last look, or a bug was to be fixed.
-        has_changes: bool,
-    },
+    Code,
 }
 
 /// What a look comes to next.
@@ -318,35 +315,25 @@ impl Look {
         reviewed.any(|by| by == reviewer) || unavailable.any(|by| by == reviewer)
     }
 
-    /// Who hasn't handed in yet. After the first look a plan only gets its checker, and code gets the check,
-    /// with the reviewer when there's something new for it.
+    /// Who hasn't handed in yet. After the first look a plan only gets its checker, and code only ever
+    /// gets the one.
     fn still_to_look(&self, settings: &Settings, work: Work) -> Vec<Role> {
         let is_first = self.is_first();
-        let (is_plan, is_reviewed) = match work {
-            Work::Plan => (true, is_first),
-            Work::Code { has_changes } => (false, is_first || has_changes),
-        };
+        let is_plan = work == Work::Plan;
         let mut outside = settings.reviewers.iter().flatten();
         let is_outside_left = outside.any(|one| !self.has_heard_from(one.name));
         let all = [
             (Role::PlanChecker, is_plan && self.plan_check.is_none()),
             (
                 Role::Reviewer,
-                is_reviewed && !self.has_heard_from(Reviewer::Claude),
+                is_first && !self.has_heard_from(Reviewer::Claude),
             ),
-            (
-                Role::PageReviewer,
-                !is_plan && is_first && self.page_review.is_none(),
-            ),
+            (Role::PageReviewer, !is_plan && self.page_review.is_none()),
             (Role::Verifier, !is_plan && self.criteria.is_none()),
             (Role::Outside, is_first && is_outside_left),
         ];
         let left = all.into_iter().filter(|(_, is_left)| *is_left);
         left.map(|(role, _)| role).collect()
-    }
-
-    fn bugs(&self) -> impl Iterator<Item = &Finding> {
-        self.reviews.iter().flat_map(|review| &review.findings)
     }
 
     pub fn findings(&self) -> impl Iterator<Item = &Finding> {
@@ -370,18 +357,7 @@ impl Look {
         }
     }
 
-    /// What the bugs that held up come to.
-    pub fn held(&self) -> impl Iterator<Item = Problem> {
-        self.bugs().filter_map(Finding::problem)
-    }
-
-    /// The same for what the page look found.
-    pub fn held_against_page(&self) -> impl Iterator<Item = Problem> {
-        let found = self.page_review.iter().flatten();
-        found.filter_map(Finding::problem)
-    }
-
-    /// Everything that's wrong with a plan: what of all the findings held up.
+    /// What of all the findings held up, in their order.
     pub fn problems(&self) -> Vec<Problem> {
         self.findings().filter_map(Finding::problem).collect()
     }

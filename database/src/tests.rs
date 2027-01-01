@@ -27,7 +27,7 @@ use crate::{
     branch::{ItemBranch, MainBranch, PatchBranch},
     building::{
         About, Answered, Building, Commits, Done, Fix, Instead, Job, LastLook, Reply, Report,
-        ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun, WhatFor,
+        ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun,
     },
     case::Case,
     clearing::Fill,
@@ -35,7 +35,7 @@ use crate::{
     design::{BRIGHT, Block, CODE, Design, DesignError, Diagram, INK, shown_size, styled},
     epic::{Epic, EpicKind},
     github::{Gh, GitHub, GitHubError, HostJob, JobState, MainRules, PullRequest, Workflow},
-    item::{CantStart, Criterion, GoesIn, Item, ItemType, NotTaken, Stage},
+    item::{CantStart, Criterion, CriterionEnd, GoesIn, Item, ItemType, NotTaken, Stage},
     item_design::{
         DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
     },
@@ -2041,10 +2041,10 @@ fn take_report(
     }
 }
 
-fn fix(what: &str, what_for: WhatFor) -> Fix {
+fn fix(what: &str, criterion: Option<&str>) -> Fix {
     Fix {
         problem: problem(what),
-        what_for,
+        criterion: criterion.map(str::to_owned),
         is_done: false,
     }
 }
@@ -2080,43 +2080,11 @@ fn next_of(item: &mut Item, building: &Building, standing: &Standing) -> Step {
 }
 
 #[test]
-fn what_is_left_is_asked_one_thing_at_a_time_and_a_criterion_cannot_be_left() {
+fn a_stuck_builder_is_asked_about_and_a_criterion_cannot_be_left() {
     let mut item = built();
     let standing = all_committed("abc");
-    let header = fix("No header.", WhatFor::Finding);
-    let unmet = fix("Not met: It works", WhatFor::Criterion("It works".into()));
-    let slow = fix("It's slow.", WhatFor::Test);
-    let mut building = Building {
-        still_wrong: vec![header.clone(), unmet.clone(), slow.clone()],
-        ..Building::default()
-    };
     let reword = || Instead::Reword("It works".into());
-    let open = vec![
-        Open::Left(header.clone(), Instead::LeaveIt),
-        Open::Left(unmet.clone(), reword()),
-        Open::Left(slow.clone(), Instead::LeaveIt),
-    ];
-    assert_eq!(next_of(&mut item, &building, &standing), Step::Ask(open));
     assert_eq!(reword().choice(), "Change the criterion");
-
-    let answers = vec![
-        Answered::StillWrong(header.clone(), Reply::LeaveIt),
-        Answered::StillWrong(unmet.clone(), Reply::Reword("It writes a file".into())),
-        Answered::StillWrong(slow, Reply::Do("Cache it.".into())),
-    ];
-    let ((), ruled) = with_building(&mut item, &mut building, |item| item.rule(answers));
-    assert_eq!(ruled.left_as_it_is, ["No header."]);
-    assert_eq!(item.criteria[0].text, "It writes a file");
-    assert_eq!(building.decided, ["It's slow. Do this: Cache it."]);
-    assert_eq!(building.to_fix[0].problem.fix, "Cache it.");
-    assert!(building.still_wrong.is_empty());
-    assert_eq!(
-        next_of(&mut item, &building, &standing),
-        Step::Build(Job::Fixes)
-    );
-
-    // the builder says it's stuck, which comes before anything else
-    item.criteria[0].text = "It works".into();
     let stuck = |fix, task| {
         Some(SentStuck {
             what: "No key.".into(),
@@ -2135,9 +2103,10 @@ fn what_is_left_is_asked_one_thing_at_a_time_and_a_criterion_cannot_be_left() {
         },
         about,
     };
-    let long = fix("It does two jobs.", WhatFor::Page);
+    let unmet = fix("Not met: It works", Some("It works"));
+    let long = fix("It does two jobs.", None);
     let mut building = Building {
-        to_fix: vec![unmet.clone(), long],
+        to_fix: vec![unmet, long],
         job: Job::Fixes,
         ..Building::default()
     };
@@ -2270,11 +2239,10 @@ fn against_page(what: &str) -> Finding {
 }
 
 #[test]
-fn the_builder_goes_first_then_the_look_one_round_of_fixes_and_then_you() {
+fn after_the_one_look_come_the_fixes_and_the_suite_and_then_the_merge() {
     let mut item = built();
     item.tasks.all_mut().unwrap()[0].is_done = false;
     let mut building = Building::default();
-    let both = || Step::Look(vec![Role::Reviewer, Role::Verifier]);
     let build = |job| Step::Build(job);
     let cut_off = Standing {
         uncommitted: true,
@@ -2307,80 +2275,37 @@ fn the_builder_goes_first_then_the_look_one_round_of_fixes_and_then_you() {
     holds(&mut building.look);
     assert_eq!(next_of(&mut item, &building, &one), Step::CloseLook);
 
-    // the first look's findings go to the builder without asking
+    // what the look finds goes to the builder without asking
     with_building(&mut item, &mut building, Item::close_look);
-    assert_eq!(building.to_fix.len(), 3);
+    let fixes = building.to_fix.iter();
+    let criteria: Vec<Option<&str>> = fixes.map(|fix| fix.criterion.as_deref()).collect();
+    assert_eq!(criteria, [None, None, Some("It works")]);
     let page = &building.to_fix[1];
-    assert_eq!(page.what_for, WhatFor::Page);
     let line = "It goes against: A function does one job.";
     assert!(page.problem.what.ends_with(line), "{}", page.problem.what);
-    assert!(building.still_wrong.is_empty());
     assert_eq!(next_of(&mut item, &building, &one), build(Job::Fixes));
-    for fix in &mut building.to_fix {
-        fix.is_done = true;
+    for number in 1..=3 {
+        let report = read(SentReport {
+            fix: Some(number),
+            ..SentReport::default()
+        });
+        let commits = &one.commits;
+        let report = report.unwrap();
+        let taken = take_report(&mut item, &mut building, report, commits, &BTreeSet::new());
+        assert_eq!(taken, Ok(false));
     }
+
+    // the suite is all that's left, also without a new commit and with a criterion that wasn't met
+    assert_eq!(next_of(&mut item, &building, &one), build(Job::Suite));
+    suite(&mut item, &mut building, &one);
+    assert!(!item.criteria[0].is_met);
+    assert_eq!(next_of(&mut item, &building, &one), Step::Merge);
+
+    // and that goes for new commits too
     let two = all_committed("two");
     assert_eq!(next_of(&mut item, &building, &two), build(Job::Suite));
     suite(&mut item, &mut building, &two);
-    assert_eq!(next_of(&mut item, &building, &two), both());
-    look_at_code(&mut item, &mut building.look, &[], false);
-    assert_eq!(next_of(&mut item, &building, &two), Step::CloseLook);
-    with_building(&mut item, &mut building, Item::close_look);
-    let unmet = fix("Not met: It works", WhatFor::Criterion("It works".into()));
-    assert_eq!(building.still_wrong, std::slice::from_ref(&unmet));
-    let open = vec![Open::Left(
-        unmet.clone(),
-        Instead::Reword("It works".into()),
-    )];
-    assert_eq!(next_of(&mut item, &building, &two), Step::Ask(open));
-
-    // you have it fixed, and with no new commit and no finding, only the check looks again
-    let answer = Answered::StillWrong(unmet, Reply::Do("Write the rows.".into()));
-    with_building(&mut item, &mut building, |item| item.rule(vec![answer]));
-    assert_eq!(next_of(&mut item, &building, &two), build(Job::Fixes));
-    building.to_fix[0].is_done = true;
-    let check = Step::Look(vec![Role::Verifier]);
-    assert_eq!(next_of(&mut item, &building, &two), check);
-    building.look.criteria = Some(vec![CriterionCheck {
-        saw: "It wrote the rows.".into(),
-        problem: None,
-    }]);
-    item.criteria[0].is_met = true;
-    assert_eq!(next_of(&mut item, &building, &two), Step::CloseLook);
-    with_building(&mut item, &mut building, Item::close_look);
     assert_eq!(next_of(&mut item, &building, &two), Step::Merge);
-
-    // and new commits start a look again
-    let three = all_committed("three");
-    suite(&mut item, &mut building, &three);
-    assert_eq!(next_of(&mut item, &building, &three), both());
-}
-
-#[test]
-fn a_fix_for_the_page_with_no_new_commit_does_not_bring_the_reviewer_back() {
-    let mut item = built();
-    let standing = all_committed("abc");
-    let fixed = Fix {
-        is_done: true,
-        ..fix("It does two jobs.", WhatFor::Page)
-    };
-    let building = Building {
-        to_fix: vec![fixed],
-        suite_run: Some(SuiteRun {
-            at: standing.commits.clone(),
-            failing: Vec::new(),
-        }),
-        look: Look::numbered(2),
-        looking_at: standing.commits.clone(),
-        last_look: Some(LastLook {
-            at: standing.commits.clone(),
-            criteria: vec!["It works".into()],
-            saw: vec!["It wrote the rows.".into()],
-        }),
-        ..Building::default()
-    };
-    let check = Step::Look(vec![Role::Verifier]);
-    assert_eq!(next_of(&mut item, &building, &standing), check);
 }
 
 #[test]
@@ -2398,13 +2323,24 @@ fn new_commits_keep_what_is_against_the_page_without_its_verdict() {
 #[test]
 fn finishing_an_item_closes_it_and_gives_back_what_it_came_to() {
     let mut item = built();
-    item.criteria[0].is_met = true;
+    let criterion = |text: &str, is_met| Criterion {
+        text: text.into(),
+        is_met,
+    };
+    item.criteria = vec![
+        criterion("It works", true),
+        criterion("It has a header", false),
+        criterion("It writes a file", false),
+    ];
     let commits = all_committed("abc").commits;
     let mut building = Building {
         last_look: Some(LastLook {
-            at: commits.clone(),
-            criteria: vec!["It works".into()],
-            saw: vec!["It wrote the rows.".into()],
+            criteria: files(&["It works", "It has a header", "It prints"]),
+            saw: files(&[
+                "It wrote the rows.",
+                "There's no header.",
+                "Nothing came out.",
+            ]),
         }),
         ..Building::default()
     };
@@ -2429,8 +2365,26 @@ fn finishing_an_item_closes_it_and_gives_back_what_it_came_to() {
 
     let finished = item.finish();
     assert_eq!(
-        finished.met,
-        [("It works".to_owned(), "It wrote the rows.".to_owned())]
+        finished.criteria,
+        [
+            (
+                "It works".to_owned(),
+                CriterionEnd::Met("It wrote the rows.".into())
+            ),
+            ("It has a header".to_owned(), CriterionEnd::FixedAfterCheck),
+            (
+                "It writes a file".to_owned(),
+                CriterionEnd::ChangedAfterCheck
+            ),
+        ]
+    );
+    assert_eq!(
+        finished.lines()[1..4],
+        [
+            "Met: It works - It wrote the rows.",
+            "Fixed after the check: It has a header",
+            "Changed after the check: It writes a file",
+        ]
     );
     assert_eq!(finished.left_as_it_is, ["No header."]);
     assert_eq!(finished.new_files, ["notes.txt"]);
@@ -2699,24 +2653,6 @@ fn whoever_proves_findings_wrong_gets_the_line_of_the_page_with_them() {
     );
 }
 
-#[test]
-fn the_reviewer_after_the_fixes_is_not_told_about_the_ones_against_the_page() {
-    let test = Test::new();
-    let to_fix = vec![
-        fix("No header.", WhatFor::Finding),
-        fix("It does two jobs.", WhatFor::Page),
-    ];
-    let building = Building {
-        to_fix,
-        look: Look::numbered(2),
-        ..Building::default()
-    };
-    waiting_on(&test, Role::Reviewer, building);
-    let order = agent(&test, "cad-reviewer", None);
-    let bug = problem("No header.");
-    assert_eq!(order["to_fix"], json!([{"what": bug.what, "do": bug.fix}]));
-}
-
 /// A commit on another branch, and back to the one you were on.
 fn commit_on(folder: &Path, branch: &str, file: &str, text: &str) {
     git(folder, &["switch", "-q", branch]);
@@ -2884,7 +2820,6 @@ fn ready_to_merge(test: &Test, project: &Path, number: &str) {
                 failing: Vec::new(),
             });
             building.last_look = Some(LastLook {
-                at: at.clone(),
                 criteria: vec!["It works".into()],
                 saw: vec!["It does.".into()],
             });
@@ -2893,6 +2828,49 @@ fn ready_to_merge(test: &Test, project: &Path, number: &str) {
         })
         .unwrap();
     });
+}
+
+#[test]
+fn a_test_that_still_fails_after_the_fixes_is_asked_about_and_can_be_left() {
+    let test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    knows_who(&project);
+    with_a_task(&test);
+    ready_to_merge(&test, &project, "1");
+    let slow = problem("It's slow.");
+    test.here(|here| {
+        here.change_item("1", |item| {
+            let building = item.unsettled.as_mut().unwrap().building.as_mut();
+            let run = building.unwrap().suite_run.as_mut().unwrap();
+            run.failing = vec![slow.clone()];
+            Ok(())
+        })
+        .unwrap();
+    });
+    let first = go_on_with(&test, true);
+    assert_eq!(asked(&first), ["Left 1"]);
+    assert_eq!(standing_of(&project), ("cadence/1".into(), true));
+    let answer = |hash: &Value, answer: &str| {
+        let answers = json!({"Left 1": answer});
+        let request = json!({"typed": "1", "hash": hash, "answers": answers});
+        test.panel(&next::COMMAND, request)
+    };
+
+    let fixing = answer(&first["hash"], &slow.fix);
+    assert_eq!(fixing["saved"], "Fixing 1 thing in item 1.");
+    assert_eq!(starts(&fixing), ["cadence:cad-executor-medium"]);
+    hand_in(&test, "cad-executor", json!({"fix": 1}));
+    hand_in(&test, "cad-executor", json!({"failing": [slow]}));
+
+    // the old answer was about the last time it failed
+    let again = answer(&first["hash"], &slow.fix);
+    assert_eq!(asked(&again), ["Left 1"]);
+    assert_eq!(starts(&again), [""; 0]);
+    let merged = answer(&again["hash"], Instead::LeaveIt.choice());
+    assert_eq!(
+        merged["saved"],
+        "Item 1 is finished and merged into v7.\nMet: It works - It does.\nLeft as it is: It's slow."
+    );
 }
 
 /// A story that's ready, in an epic of its own with no branch yet.
@@ -3099,7 +3077,7 @@ fn new_text_starts_a_started_item_over_and_keeps_where_its_branch_goes() {
     };
     let mut built = fresh();
     built.job = Job::Fixes;
-    built.to_fix = vec![fix("No header.", WhatFor::Finding)];
+    built.to_fix = vec![fix("No header.", None)];
     built.decided = vec!["Use commas.".into()];
     built.looking_at = Commits::from([(String::new(), "abc".into())]);
     let mut item = Item::new(ItemType::Story, title("Write CSV"));

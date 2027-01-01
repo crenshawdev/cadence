@@ -20,9 +20,9 @@ You decide what you're building and the constraints it needs to respect. Cadence
 |---|---|
 | What comes next? | `/cadence:cad-next` shows what you can start, with code marking what's ready, and you pick. |
 | What can be built now? | The stories that build on nothing unfinished. Cadence builds them one at a time, each on a branch of its own. |
-| When is a story done? | When another agent has checked every acceptance line against the commits that were built, and all of them passed. The script that records that result is the only way a story gets marked done. |
-| What if it fails? | It gets one repair and a second check. If that fails too, the story is held for you and the others carry on. |
-| What has to be reviewed? | Every plan and everything built. Nothing turns that off. |
+| When is a story done? | When another agent has checked every acceptance line against the commits that were built, what was wrong has had its round of fixes, and the test suite has run again after them. The script that records that result is the only way a story gets marked done. |
+| What if it fails? | What's wrong gets one round of fixes, and then the test suite runs again. There's one check, so nobody reviews the fixes, and the report says which acceptance lines were fixed after it. When tests still fail, you're asked what to do about them. |
+| What has to be reviewed? | Every plan, and everything built, once. Fixes after that review aren't reviewed again. Nothing turns the review off. |
 
 Some of this still rests on a model's judgment. An agent writes the code, and another one rules on each acceptance line. Scripts control what happens with the answer, and they can't prove the answer is right. [Controls and limits](https://crenshawdev.github.io/cadence/how-it-works/controls.html) says which rules are code and which are instructions.
 
@@ -60,7 +60,7 @@ The first run asks the setup questions, then adds an epic from your answers. `/c
 | Pick what's next and refine it | `/cadence:cad-next` | What to start, whether a bug goes in this release or in a patch release, which branch its epic's work goes on or what a new patch branch is called, and whether each drafted story is right. |
 | Answer a spike | `/cadence:cad-next` | Whether Claude should try what it says it will, or what should be different. |
 | Plan and build it | `/cadence:cad-next` | Whether the design is how you'd do it, and the choices the plan leaves open, before anything is built. For a rare case that puts no work and no security at risk, the planner's pick counts. |
-| Review, check and merge it | `/cadence:cad-next` | What's still wrong after one round of fixes. |
+| Review, check and merge it | `/cadence:cad-next` | What to do about tests that still fail after the fixes. |
 | Cut a release | `/cadence:cad-release` | When, which version, and after a patch release whether to bring it into the working branch. |
 
 Each item is built on a branch of its own and merged into its epic's branch when it's finished, or into the patch branch for a bug that goes in a patch release. A spike is a question on the backlog and builds nothing: Claude finds out, the answer is saved with the item and the item is closed. `/cadence:cad-release` releases the branch you're on and publishes it by itself: the finished items go into main under a version, with a tag, and on to the remote. Where main only takes a request it opens and merges one, which works on GitHub only for now. Any other push is your own.

@@ -182,17 +182,6 @@ fn a_rare_finding_in_code_is_dropped_unless_its_serious_or_against_the_page() {
     let two_at_once = "Task 1: Two at once. The file has no names.";
     let dropped = |item: &Item| item.unsettled.as_ref().unwrap().dropped.clone();
     assert_eq!(dropped(&item), [two_at_once]);
-
-    // what a later look finds comes to you, and a rare one isn't part of that
-    let look = item.look_mut();
-    look.reviews
-        .push(review(["Two at once.", "No footer."].map(found).to_vec()));
-    look.judge([Case::Rare, Case::Everyday].map(holds_as).to_vec());
-    item.close_look();
-    let still = item.building().still_wrong;
-    let still: Vec<&str> = still.iter().map(|fix| &*fix.problem.what).collect();
-    assert_eq!(still, ["Task 1: No footer. The file has no names."]);
-    assert_eq!(dropped(&item), [two_at_once]);
 }
 
 #[test]

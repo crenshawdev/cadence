@@ -107,7 +107,7 @@ impl Run<'_> {
                 }
                 Step::Look(roles) => {
                     // built in this run and not reviewed yet. A pick didn't just build it
-                    let is_built = item.has_tasks && look.is_first() && !self.asked.is_pick;
+                    let is_built = item.has_tasks && !self.asked.is_pick;
                     if is_built && round.reach(self.here.safe_point(Some(self.number))) {
                         let line = format!("Item {} is built. The review comes next.", self.number);
                         round.saved.push(line);
@@ -210,7 +210,7 @@ impl Run<'_> {
     ) -> Outcome<Next> {
         // what you answered gets saved before a merge can clash and take the question away
         let is_answering = self.asked.given.is_some()
-            && (!building.still_wrong.is_empty() || building.stuck.is_some());
+            && (!item.still_failing().is_empty() || building.stuck.is_some());
         if !is_answering {
             branch.bring_in()?;
         }
@@ -375,7 +375,7 @@ impl Run<'_> {
             }),
             Open::StillWrong(problem) => Some(read_ruling(problem, answer)),
             // these are only open once it's being built
-            Open::Left(..) | Open::Stuck(..) => None,
+            Open::Failing(_) | Open::Stuck(..) => None,
         });
         let ruled: Vec<Ruled> = ruled.collect();
         self.here.change_item(self.number, |item| {
@@ -453,14 +453,16 @@ impl Run<'_> {
     fn ask_about_build(&self, item: &Item, open: Vec<Open>, round: &mut Round) -> Outcome<bool> {
         let number = self.number;
         let mut questions = questions(&open);
-        // an answer from an earlier round doesn't count for the same words later
-        let hash = hash_of(&json!([number, item.look().number, questions]));
+        // what you've answered on this build is in it, so an old answer doesn't count for the same words later
+        let decided = item.own_building().map(|building| &building.decided);
+        let left = item.unsettled.as_ref().map(|one| &one.left_as_it_is);
+        let hash = hash_of(&json!([number, decided, left, questions]));
         // a criterion's new words are asked once you've said you'd change it, under the same hash,
         // or your first answer would stop counting and you'd be asked forever
         if let Some(given) = self.asked.given_for(&hash) {
             let changed = (1..).zip(open.iter().zip(&questions));
             let changed = changed.filter_map(|(at, (one, first))| {
-                let instead @ Instead::Reword(old) = one.instead()? else {
+                let Open::Stuck(_, instead @ Instead::Reword(old)) = one else {
                     return None;
                 };
                 (given.get(&first.name)? == instead.choice()).then(|| reword_question(at, old))
@@ -475,9 +477,9 @@ impl Run<'_> {
         let mut new_words = new_words.iter();
         let replies = open.into_iter().zip(answers);
         let replies = replies.filter_map(|(one, answer)| match one {
-            Open::Left(fix, instead) => {
-                let reply = read_reply(&fix.problem, &instead, answer, &mut new_words);
-                Some(Answered::StillWrong(fix, reply))
+            Open::Failing(problem) => {
+                let reply = read_reply(&problem, &FOR_A_TEST, answer, &mut new_words);
+                Some(Answered::Failing(problem, reply))
             }
             Open::Stuck(stuck, instead) => {
                 let reply = read_reply(&stuck.problem, &instead, answer, &mut new_words);
@@ -577,6 +579,9 @@ fn name_unavailable(look: &Look, round: &mut Round) {
     round.saved.extend(lines);
 }
 
+/// What you can do about a failing test beside Claude's fix. It's asked and read back from here.
+const FOR_A_TEST: Instead = Instead::LeaveIt;
+
 /// One for each, numbered in order.
 fn questions(open: &[Open]) -> Vec<Question> {
     let open = (1..).zip(open);
@@ -588,7 +593,7 @@ fn question(at: usize, open: &Open) -> Question {
     let (name, ask) = match open {
         Open::Choice(choice) => ("Choice", &choice.question),
         Open::StillWrong(problem) => ("Choice", &problem.what),
-        Open::Left(fix, _) => ("Left", &fix.problem.what),
+        Open::Failing(problem) => ("Left", &problem.what),
         Open::Stuck(stuck, _) => ("Left", &stuck.problem.what),
     };
     let question = Question {
@@ -625,11 +630,11 @@ fn question(at: usize, open: &Open) -> Question {
             &Instead::LeaveIt,
             "The plan checker still finds this after the plan was changed.",
         ),
-        Open::Left(fix, instead) => offering(
+        Open::Failing(problem) => offering(
             question,
-            &fix.problem,
-            instead,
-            "It's still wrong after a round of fixes.",
+            problem,
+            &FOR_A_TEST,
+            "This test still fails, so the item isn't merged yet.",
         ),
         Open::Stuck(stuck, instead) => offering(
             question,

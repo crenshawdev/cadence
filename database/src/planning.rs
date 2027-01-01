@@ -5,7 +5,7 @@ use std::mem;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    building::{Building, Fix, Instead, Job, Stuck},
+    building::{Building, Instead, Job, Stuck},
     item_design::{DesignNotTaken, ItemDesign, WaitingDesign},
     look::{LeftOut, Look, LookStep, Problem, Role, Work},
     plan::{Choice, Plan},
@@ -61,10 +61,15 @@ impl Unsettled {
         self.keep_dropped(&done);
     }
 
+    /// Whether you left this problem as it is.
+    pub fn is_left(&self, what: &str) -> bool {
+        self.left_as_it_is.iter().any(|left| left == what)
+    }
+
     /// Save what a closed look dropped, without what's there or left as it is already.
     pub fn keep_dropped(&mut self, look: &Look) {
         for what in look.dropped() {
-            if !self.dropped.contains(&what) && !self.left_as_it_is.contains(&what) {
+            if !self.dropped.contains(&what) && !self.is_left(&what) {
                 self.dropped.push(what);
             }
         }
@@ -156,19 +161,9 @@ impl From<LookStep> for Step {
 pub enum Open {
     Choice(Choice),
     StillWrong(Problem),
-    /// Still wrong with what was built.
-    Left(Fix, Instead),
+    /// A test that still fails after the fixes.
+    Failing(Problem),
     Stuck(Stuck, Instead),
-}
-
-impl Open {
-    /// What it offers beside Claude's fix, when it's about the build.
-    pub fn instead(&self) -> Option<&Instead> {
-        match self {
-            Self::Choice(_) | Self::StillWrong(_) => None,
-            Self::Left(_, instead) | Self::Stuck(_, instead) => Some(instead),
-        }
-    }
 }
 
 /// What you said to it.
