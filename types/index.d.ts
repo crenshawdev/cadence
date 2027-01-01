@@ -62,7 +62,8 @@ export type SettingsPanel = {
   tab: string
   setting: string
   isForAll: boolean
-  open: { choice: number } | null
+  // what's open under it: its choices with the one you're on, or the field with the text it was drawn with
+  open: { choice: number } | { text: string } | null
   said: string
   isRefused: boolean
   isSaving: boolean

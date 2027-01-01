@@ -7,7 +7,7 @@ import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnE
 import { BOARD, SETTINGS, isPerson, openWindow, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { pastFirst, remind } from './reminder'
-import { drawSettings, hearKeys, openSettings } from './settings'
+import { drawSettings, hearKeys, leaveText, openSettings } from './settings'
 import { height, shorten } from './text'
 
 const PANE = 'ask'
@@ -717,6 +717,13 @@ export const register: Register = on => {
   on('ui.message', { element: 'keys' }, ($, e) => {
     hearKeys($, e.data)
     return {}
+  })
+
+  // In the full window no key gets here while the field has the keyboard, but up and down move the keyboard.
+  on('ui.focus', { requestId: SETTINGS }, async ($, e, next) => {
+    const moved = await next(e)
+    if (!moved.deny && e.origin.kind === 'person' && e.element !== 'value') await leaveText($)
+    return moved
   })
 
   on('ui.render', { component: 'Pane', requestId: SETTINGS }, ($, e) => drawSettings($, e))

@@ -5,7 +5,7 @@ import type { ClientKeyEvent, EngineInterface, RenderInput } from 'claude-code'
 import type { SettingLine, SettingsPanel, SettingsWindow } from '../types'
 import type { Pressed } from './keys'
 import { SETTINGS, openWindow, program, whyFailed } from './program'
-import { fit, height, oneLine, shorten } from './text'
+import { fit, height, shorten } from './text'
 
 const settings = atom({ plugin: 'cadence', key: 'settings' } as const, null)
 
@@ -24,6 +24,7 @@ const hereIn = (now: SettingsPanel) => now.window.lines.find(line => line.settin
 
 // The value where the switch is. One that's only for one project has none for all of them.
 const valueOf = ({ isForAll }: SettingsPanel, line: SettingLine) => (isForAll && line.for_all) || line.here
+const placeOf = ({ isForAll }: SettingsPanel) => (isForAll ? 'all projects' : 'this project')
 const isLocked = ({ isForAll }: SettingsPanel, line: SettingLine) => isForAll && line.for_all === null
 
 const clamp = (at: number, count: number) => Math.max(0, Math.min(count - 1, at))
@@ -56,6 +57,10 @@ async function save($: EngineInterface, request: object): Promise<void> {
   })
 }
 
+async function focus($: EngineInterface, key: 'keys' | 'value'): Promise<void> {
+  await $.ui.focus({ requestId: SETTINGS, key })
+}
+
 // A choice or the default goes as the line you'd type.
 async function saveLine($: EngineInterface, { isForAll }: SettingsPanel, line: SettingLine, value: string): Promise<void> {
   await save($, { typed: (isForAll ? '--global ' : '') + line.setting + '=' + value })
@@ -64,6 +69,23 @@ async function saveLine($: EngineInterface, { isForAll }: SettingsPanel, line: S
 async function putBack($: EngineInterface, now: SettingsPanel, line: SettingLine): Promise<void> {
   if (!now.isForAll && line.here.from === 'all projects') return change($, { said: FLIP_FIRST, isRefused: true })
   return saveLine($, now, line, '')
+}
+
+// It goes as answers, because a command can end in --global, and that means something on a typed line.
+async function saveText($: EngineInterface, text: string): Promise<void> {
+  const now = panel
+  const line = now && hereIn(now)
+  if (!now || !line || now.isSaving) return
+  // the field is drawn again with this, so it's still there when it can't be saved
+  void change($, { open: { text } })
+  if (text.trim() === '') await putBack($, now, line)
+  else await save($, { typed: '', answers: { Setting: line.setting, 'New value': text, Where: placeOf(now) } })
+  if (panel && !panel.open) await focus($, 'keys')
+}
+
+// Going from the field to anything else in the panel leaves it, and nothing is saved.
+export async function leaveText($: EngineInterface): Promise<void> {
+  if (panel?.open && 'text' in panel.open) await change($, { open: null, said: '' })
 }
 
 async function pressInList($: EngineInterface, now: SettingsPanel, line: SettingLine, key: string): Promise<void> {
@@ -79,9 +101,11 @@ async function pressInList($: EngineInterface, now: SettingsPanel, line: Setting
   }
   if (key === 's' && now.window.has_project) return change($, { said: '', isForAll: !now.isForAll })
   if (isLocked(now, line)) return
-  if (key === 'return' && line.choices.length > 0) {
-    const choice = line.choices.findIndex(one => one.value === valueOf(now, line).value)
-    return change($, { said: '', open: { choice: Math.max(0, choice) } })
+  if (key === 'return') {
+    const { value, from } = valueOf(now, line)
+    if (line.choices.length > 0) return change($, { said: '', open: { choice: Math.max(0, line.choices.findIndex(one => one.value === value)) } })
+    await change($, { said: '', open: { text: from === placeOf(now) ? value ?? '' : '' } })
+    return focus($, 'value')
   }
   if (key === 'd') return putBack($, now, line)
 }
@@ -97,7 +121,10 @@ export async function press($: EngineInterface, { key, ctrl, meta }: ClientKeyEv
   const now = panel
   const line = now && hereIn(now)
   if (!now || !line || now.isSaving || ctrl || meta) return
-  return now.open ? pressInChoices($, now, line, now.open.choice, key) : pressInList($, now, line, key)
+  if (!now.open) return pressInList($, now, line, key)
+  // what you type goes to the field and not through here
+  if ('text' in now.open) return
+  return pressInChoices($, now, line, now.open.choice, key)
 }
 
 export function hearKeys($: EngineInterface, data: unknown): void {
@@ -112,15 +139,16 @@ export function hearKeys($: EngineInterface, data: unknown): void {
 // Only what works right now.
 const keysOf = (now: SettingsPanel, line: SettingLine) => {
   if (now.isSaving) return 'Saving…'
+  if (now.open && 'text' in now.open) return 'Enter save   ↑↓ back to the list   Esc close'
   if (now.open) return '↑↓ pick   Enter save   ← back   Esc close'
-  const isOpen = !isLocked(now, line)
+  const canChange = !isLocked(now, line)
   return [
-    '←→ tabs', '↑↓ look', isOpen && line.choices.length > 0 && 'Enter change',
-    now.window.has_project && 's ' + (now.isForAll ? 'this project' : 'all projects'), isOpen && 'd default', 'Esc close',
+    '←→ tabs', '↑↓ look', canChange && 'Enter change',
+    now.window.has_project && 's ' + (now.isForAll ? 'this project' : 'all projects'), canChange && 'd default', 'Esc close',
   ].filter(Boolean).join('   ')
 }
 
-const shown = ({ value }: { value: string | null }) => (value === null ? 'not set' : oneLine(value))
+const shown = ({ value }: { value: string | null }) => value ?? 'not set'
 
 // Where a value is from. On all projects it also says what makes this project different.
 const fromOf = (now: SettingsPanel, line: SettingLine) => {
@@ -143,7 +171,7 @@ const aboutOf = (now: SettingsPanel, line: SettingLine, isCut: boolean) => {
 }
 
 export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>) {
-  const { Box, Text } = $.ui.resolve(e)
+  const { Box, Text, Input } = $.ui.resolve(e)
   const now = await read($, settings)
   const line = now && hereIn(now)
   if (!now || !line) return <Text dimColor>Loading the settings…</Text>
@@ -158,21 +186,23 @@ export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>) {
   const nameRoom = widest(lines.map(one => one.plain.name), columns * 0.5)
   const fromRoom = widest(lines.map(one => fromOf(now, one)), Math.max(12, columns * 0.3))
   const left = columns - nameRoom - fromRoom - 8
-  const valueRoom = widest(lines.map(one => shown(valueOf(now, one))), Math.max(12, left * 0.5))
+  const valueRoom = widest(lines.map(one => shown(valueOf(now, one))), Math.min(left, Math.max(12, left * 0.5)))
   const realRoom = widest(lines.map(one => one.setting), left - valueRoom)
   const cell = (text: string, room: number) => shorten(text, room).padEnd(room + 2)
 
-  // The setting you're on always fits, then its choices, then what it does, and then the settings around it.
+  // The setting you're on always fits, then its choices or its field, then what it does, and then the settings around it.
   const room = Math.max(2, e.props.scroll.bodyRows - 5 - (said ? height(said, columns) : 0))
-  const choice = now.open?.choice ?? 0
-  const choices = now.open ? line.choices : []
-  const choiceRows = Math.min(choices.length, room - 1)
-  const firstChoice = Math.max(0, Math.min(choices.length - choiceRows, choice - Math.floor(choiceRows / 2)))
-  const isCut = line.setting.length > realRoom || shown(valueOf(now, line)).length > valueRoom
   const aboutRoom = Math.max(1, columns - 4)
+  const text = now.open && 'text' in now.open ? now.open.text : null
+  const choice = now.open && 'choice' in now.open ? now.open.choice : null
+  const choices = choice === null ? [] : line.choices
+  // one row more than the text has, for what you type behind it
+  const openRows = Math.min(text === null ? choices.length : height(text || line.takes, aboutRoom) + 1, room - 1)
+  const firstChoice = Math.max(0, Math.min(choices.length - openRows, (choice ?? 0) - Math.floor(openRows / 2)))
+  const isCut = line.setting.length > realRoom || shown(valueOf(now, line)).length > valueRoom
   const about = aboutOf(now, line, isCut)
-  const aboutRows = Math.min(height(about, aboutRoom), room - 1 - choiceRows)
-  const around = room - 1 - choiceRows - aboutRows
+  const aboutRows = Math.min(height(about, aboutRoom), room - 1 - openRows)
+  const around = room - 1 - openRows - aboutRows
   const below = lines.length - at - 1
   const above = Math.min(at, Math.max(Math.floor(around / 2), around - below))
 
@@ -211,12 +241,17 @@ export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>) {
       {lines.slice(at - above, at).map(row)}
       {row(line)}
       {aboutRows > 0 && <Box paddingLeft={4}><Text dimColor>{fit(about, aboutRoom, aboutRows)}</Text></Box>}
-      {choices.slice(firstChoice, firstChoice + choiceRows).map((one, i) => (
+      {choices.slice(firstChoice, firstChoice + openRows).map((one, i) => (
         <Text inverse={firstChoice + i === choice} wrap="truncate-end">
           {'    ' + one.value.padEnd(Math.max(...choices.map(other => other.value.length)) + 2)}
           <Text dimColor>{one.about}</Text>
         </Text>
       ))}
+      {text !== null && (
+        <Box paddingLeft={4}>
+          <Input key="value" placeholder={line.takes} value={text} submitLabel="save" autoFocus onSubmit={typed => void saveText($, typed)} />
+        </Box>
+      )}
       {lines.slice(at + 1, at + 1 + around - above).map(row)}
       <Text> </Text>
       {said && <Text color={now.isRefused ? 'error' : 'success'}>{said}</Text>}
