@@ -909,10 +909,11 @@ fn unmarked(text: &str) -> &str {
     text.strip_suffix(RECOMMENDED).unwrap_or(text)
 }
 
-const OPTIONAL: [&str; 2] = ["Description", "New purpose"];
-const AS_TYPED: [&str; 6] = [
+const OPTIONAL: [&str; 3] = ["Description", "New purpose", "New value"];
+const AS_TYPED: [&str; 7] = [
     "Description",
     "New purpose",
+    "New value",
     "Title",
     "New title",
     "Item",
@@ -1083,7 +1084,7 @@ fn printed(question: &Question) -> String {
     paragraphs([ask, versions, listed, why(question)])
 }
 
-const MOST: usize = 4; // options in one question, and questions in one AskUserQuestion call
+pub(crate) const MOST: usize = 4; // options in one question, and questions in one AskUserQuestion call
 
 /// One question for the question box, in parts when its list is too long.
 fn boxed(question: &Question) -> Vec<Value> {

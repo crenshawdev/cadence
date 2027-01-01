@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     config::COMMAND,
     settings::{Effort, Setting, Tab},
+    settings_window::Opening,
     text::joined,
 };
 
@@ -33,12 +34,15 @@ fn with_project() -> Test {
     test
 }
 
-/// The one line the list has for this setting.
+/// A setting's value and where that comes from, as the window has it for this project.
 fn listed(test: &Test, setting: &str) -> String {
-    let start = format!("{setting}: ");
-    let list = typed(test, "");
-    let line = list.lines().find_map(|line| line.strip_prefix(&start));
-    line.unwrap().to_owned()
+    let window = window(test, "");
+    let here = &line_of(&window, setting)["here"];
+    format!(
+        "{} ({})",
+        here["value"].as_str().unwrap(),
+        here["from"].as_str().unwrap()
+    )
 }
 
 #[test]
@@ -89,32 +93,6 @@ fn a_typed_line_saves_and_an_empty_value_takes_it_out() {
 }
 
 #[test]
-fn the_list_says_where_each_value_comes_from() {
-    let test = with_project();
-    typed(&test, "roles.cad-planner.effort=xhigh");
-    typed(&test, "--global git.on_protected=refuse");
-    let list = typed(&test, "");
-    let names: Vec<&str> = list
-        .lines()
-        .map(|line| line.split_once(": ").unwrap().0)
-        .collect();
-    let all: Vec<&str> = Setting::ALL.iter().map(|one| one.name()).collect();
-    assert_eq!(names, all);
-    assert_eq!(names.len(), 24);
-    assert_eq!(
-        listed(&test, "roles.cad-planner.effort"),
-        "xhigh (this project)"
-    );
-    assert_eq!(listed(&test, "git.on_protected"), "refuse (all projects)");
-    assert_eq!(
-        listed(&test, "git.protected_branches"),
-        "main, master (Cadence)"
-    );
-    let from_cadence = list.lines().filter(|line| line.ends_with(" (Cadence)"));
-    assert_eq!(from_cadence.count(), 22);
-}
-
-#[test]
 fn the_tabs_hold_every_setting_once() {
     let shown: Vec<Tab> = Tab::shown().collect();
     assert_eq!(shown, [Tab::Plan, Tab::Build, Tab::Review, Tab::Git]);
@@ -155,6 +133,12 @@ fn the_window_has_each_value_for_this_project_and_for_all() {
     let window = window(&test, "");
     assert_eq!(window["opening"], json!({"tab": "Plan", "setting": null}));
     assert_eq!(window["has_project"], true);
+    let names = window["lines"].as_array().unwrap().iter();
+    let names: Vec<&str> = names
+        .map(|line| line["setting"].as_str().unwrap())
+        .collect();
+    let all: Vec<&str> = Setting::ALL.iter().map(|one| one.name()).collect();
+    assert_eq!(names, all);
     let from = |value: &str, from: &str| json!({"value": value, "from": from});
     for (setting, here, for_all) in [
         (
@@ -192,6 +176,101 @@ fn a_change_answers_with_the_new_value_and_opens_on_its_setting() {
     assert_eq!(
         line["here"],
         json!({"value": "develop", "from": "this project"})
+    );
+}
+
+#[test]
+fn a_word_opens_the_tab_or_the_setting_its_about() {
+    let on = |tab, setting| Some(Opening { tab, setting });
+    for (word, opening) in [
+        ("review", on(Tab::Review, None)),
+        ("reviewer", on(Tab::Review, Some(Setting::ReviewerModel))),
+        ("reviewers", on(Tab::Review, Some(Setting::ReviewKeyFile))),
+        ("plan", on(Tab::Plan, None)),
+        ("planner", on(Tab::Plan, Some(Setting::PlannerModel))),
+        ("git.base_branch", on(Tab::Git, Some(Setting::BaseBranch))),
+        ("timeout", on(Tab::Review, Some(Setting::RequestTimeout))),
+        ("Planner’s eff", on(Tab::Plan, Some(Setting::PlannerEffort))),
+        ("misc", None),
+        ("?", None),
+    ] {
+        assert_eq!(Opening::find(word), opening, "{word}");
+    }
+}
+
+/// One call for the question box, with these answers so far.
+fn boxed(test: &Test, answers: Value) -> Value {
+    let request = json!({"answers": answers}).to_string();
+    test.send(&test.project(), &COMMAND, "box", &request)
+}
+
+#[test]
+fn the_question_box_goes_from_a_tab_to_a_saved_value() {
+    let test = with_project();
+    let labels = |question: &Value| -> Vec<String> {
+        let options = question["options"].as_array().unwrap().iter();
+        options
+            .map(|option| option["label"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let first = boxed(&test, json!({}));
+    let question = &first["calls"][0]["questions"][0];
+    assert_eq!(question["header"], "Tab");
+    assert_eq!(labels(question), ["Plan", "Build", "Review", "Git"]);
+
+    let second = boxed(&test, json!({"Tab": "Review"}));
+    let question = &second["calls"][0]["questions"][0];
+    assert_eq!(question["header"], "Setting");
+    assert_eq!(labels(question).len(), 4);
+    let text = question["question"].as_str().unwrap();
+    assert!(text.contains("- Outside reviewers' time limit: 540000 (Cadence)"));
+
+    let again = boxed(&test, json!({"Tab": "Review", "Setting": "planner"}));
+    let question = &again["calls"][0]["questions"][0];
+    let text = question["question"].as_str().unwrap();
+    assert!(text.contains("\"planner\" isn't one of these."));
+
+    let third = boxed(&test, json!({"Tab": "Review", "Setting": "verifier"}));
+    let questions = &third["calls"][0]["questions"];
+    assert_eq!(questions[0]["header"], "New value");
+    assert_eq!(
+        labels(&questions[0]),
+        ["session", "opus", "sonnet", "haiku"]
+    );
+    let text = questions[0]["question"].as_str().unwrap();
+    assert!(text.contains("- fable: for the hardest and longest work"));
+    assert_eq!(questions[1]["header"], "Where");
+    assert_eq!(labels(&questions[1]), ["this project", "all projects"]);
+
+    let answers = json!({
+        "Tab": "Review", "Setting": "verifier", "New value": "Fable", "Where": "this project"
+    });
+    let last = boxed(&test, answers);
+    assert_eq!(last["done"], true);
+    assert_eq!(
+        last["saved"],
+        "Saved roles.cad-verifier.model: fable (this project)"
+    );
+}
+
+#[test]
+fn a_value_from_an_answer_is_saved_whole_and_an_empty_one_takes_it_out() {
+    let test = with_project();
+    let set = |value: &str| {
+        let answers = json!({
+            "Setting": "workflow.test_command", "New value": value, "Where": "this project"
+        });
+        boxed(&test, answers)["saved"].take()
+    };
+    assert_eq!(
+        set(" cargo test --global"),
+        "Saved workflow.test_command: cargo test --global (this project)"
+    );
+    assert_eq!(test.rows("id", "all_projects"), Vec::<Value>::new());
+    assert_eq!(
+        set(""),
+        "Took workflow.test_command out of this project. \
+         Now it's not set, so the project's own test script (Cadence)."
     );
 }
 
@@ -293,8 +372,8 @@ fn what_cant_be_saved_isnt_and_you_see_what_can() {
             )
         );
     }
-    let unreadable = typed(&test, "git.base_branch");
-    assert!(unreadable.starts_with("I can't read \"git.base_branch\"Nothing was saved."));
+    let unreadable = typed(&test, "misc");
+    assert!(unreadable.starts_with("I can't read \"misc\"Nothing was saved."));
     assert_eq!(test.rows("json(settings)", "project"), before);
     assert_eq!(test.rows("id", "all_projects"), Vec::<Value>::new());
 }

@@ -24,12 +24,58 @@ impl Opening {
         Self { tab, setting: None }
     }
 
+    /// Where these words are about: a tab first, then a setting.
+    pub fn find(typed: &str) -> Option<Self> {
+        let tab = tab_named(typed).map(|tab| Self { tab, setting: None });
+        tab.or_else(|| setting_named(Setting::ALL, typed).map(Self::at))
+    }
+
     pub fn at(setting: Setting) -> Self {
         Self {
             tab: setting.tab(),
             setting: Some(setting),
         }
     }
+}
+
+/// The words of a name in lower case, without the 's or ' at their end.
+fn words(text: &str) -> Vec<String> {
+    // a phone types a curly one
+    let text = text.to_lowercase().replace('’', "'");
+    let words = text.split(|c: char| !c.is_alphanumeric() && c != '\'');
+    words
+        .map(|word| word.strip_suffix("'s").unwrap_or(word).trim_matches('\''))
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn tab_named(typed: &str) -> Option<Tab> {
+    let typed = words(typed);
+    Tab::shown().find(|tab| words(tab.name()) == typed)
+}
+
+/// The first of these whose plain or real name is what was typed, then the first that has it in there,
+/// and then the first where the last word is only the start of one.
+pub fn setting_named(settings: &[Setting], typed: &str) -> Option<Setting> {
+    let typed = words(typed);
+    let (last, before) = typed.split_last()?;
+    let is_whole = |name: &[String]| name == typed;
+    let is_in = |name: &[String]| name.windows(typed.len()).any(|some| some == typed);
+    let is_begun = |name: &[String]| {
+        let mut parts = name.windows(typed.len());
+        parts.any(|some| some.starts_with(before) && some[before.len()].starts_with(last))
+    };
+    let first = |fits: &dyn Fn(&[String]) -> bool| {
+        let mut settings = settings.iter().copied();
+        settings.find(|setting| {
+            let names = [setting.plain().name, setting.name()];
+            names.iter().any(|name| fits(&words(name)))
+        })
+    };
+    first(&is_whole)
+        .or_else(|| first(&is_in))
+        .or_else(|| first(&is_begun))
 }
 
 /// Everything the panel draws.
