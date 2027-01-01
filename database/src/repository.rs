@@ -43,7 +43,8 @@ impl fmt::Display for GitError {
 const MERGE: [&str; 4] = ["merge", "--commit", "--no-squash", "--no-overwrite-ignore"];
 
 /// Keeps your git settings from changing what a patch says.
-const PLAIN_PATCH: [&str; 2] = [
+const PLAIN_PATCH: [&str; 3] = [
+    "--no-color",
     // your own diff program would print a deleted file whole
     "--no-ext-diff",
     // and a submodule would come with its own patch, deleted files and all
@@ -445,7 +446,6 @@ impl Repository {
         let own = [
             "--unified=0",
             "--inter-hunk-context=0",
-            "--no-color",
             "--no-textconv",
             "--text",
             &range,

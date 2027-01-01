@@ -6686,6 +6686,7 @@ fn the_diff_of_a_branch_has_a_deleted_file_by_name_only_and_names_files_from_the
     on_main(&project);
     let docs = inside(&project, "docs");
     commit(&docs, "old.md", "what was in it\n");
+    git(&docs, &["config", "color.diff", "always"]);
     git(&docs, &["config", "diff.external", "echo"]);
     git(&docs, &["config", "diff.submodule", "diff"]);
     git(&docs, &["switch", "-q", "-c", "cadence/1"]);
