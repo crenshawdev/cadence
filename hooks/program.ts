@@ -50,8 +50,17 @@ export function isPerson(from: string): boolean {
   return from === 'composer' || from === 'bridge'
 }
 
+export async function isInTerminal($: EngineInterface): Promise<boolean> {
+  return (await $.session.surfaces()).includes('terminal')
+}
+
+// Cadence's own.
+export async function agentsAtWork($: EngineInterface) {
+  return (await $.agent.list()).filter(agent => agent.type.startsWith('cadence:') && WORKING.includes(agent.status))
+}
+
 export async function areAgentsWorking($: EngineInterface): Promise<boolean> {
-  return (await $.agent.list()).some(agent => agent.type.startsWith('cadence:') && WORKING.includes(agent.status))
+  return (await agentsAtWork($)).length > 0
 }
 
 // What the program has to know about this session before it changes anything.

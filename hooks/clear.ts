@@ -1,7 +1,7 @@
 // Clearing the session at a safe point, once Claude's turn is over. panel.tsx holds its hooks, because `on` stays in one file.
 import type { EngineInterface, PromptSubmitInput, TurnCompleteReason } from 'claude-code'
 
-import { areAgentsWorking, isPerson, start, takeFirstLines, tell, type Reply } from './program'
+import { areAgentsWorking, isInTerminal, isPerson, start, takeFirstLines, tell, type Reply } from './program'
 import { isFollowing } from './release'
 
 // Claude's own calls of the program. An agent's say `agent`, so they don't match.
@@ -24,7 +24,7 @@ export async function passOnFill($: EngineInterface): Promise<void> {
   percent = context.percent ?? 0
   // without a number the program goes straight on. A claude -p run has no terminal.
   const isHeld = context.percent === undefined
-    || !(await $.session.surfaces()).includes('terminal')
+    || !(await isInTerminal($))
     || (await areAgentsWorking($))
     || (await $.ui.panes()).length > 0
     || isFollowing()

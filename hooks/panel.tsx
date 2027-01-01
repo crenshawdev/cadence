@@ -2,8 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, UiOpenResult } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
+import { hearAnswer, hearStart, show as showAgents } from './agents'
 import { drawCall, drawResult, inWords, remember } from './answers'
-import { passOnBuilderFill } from './builder'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { BOARD, SETTINGS, isPerson, openWindow, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
@@ -454,6 +454,8 @@ export const register: Register = on => {
         },
       })
     }
+    // last, so a failure here can't cost the tools. After a reload the old line is still there.
+    await showAgents($)
     return next(e)
   })
 
@@ -644,11 +646,16 @@ export const register: Register = on => {
     return next(noted(isOurCommand ? 'This session has the tool ' + TOOL + '.' : ''))
   })
 
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId) await hearStart($, e.agentId, e.text)
+    return next(e)
+  })
+
   on('turn.step', async function* ($, e, next) {
     // a session that was compacted or rewound can be past 33% again by the end of the turn
     if (!e.agentId) await pastFirst($)
     const answered = yield* next(e)
-    if (e.agentId) await passOnBuilderFill($, e.agentId, answered.usage)
+    if (e.agentId) await hearAnswer($, e.agentId, answered.usage)
     return answered
   })
 
