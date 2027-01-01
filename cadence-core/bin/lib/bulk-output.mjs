@@ -20,39 +20,20 @@ export const CODES = Object.freeze({
 /**
  * The watched call shapes: measured over the byte threshold in
  * references/conventions.md or, for git diff, unbounded by construction.
- * seam is the token that must also be on the line for an occurrence to be an invocation and not a
- * sentence about one (null needs none); bounded are the flags that make the form unable to break the
- * rule; forms are the argument shapes that keep it watched, and empty watches every shape.
- * @type {ReadonlyArray<{shape: string, token: RegExp, seam: string|null,
+ * bounded are the flags that make the form unable to break the rule; forms are the argument shapes
+ * that keep it watched, and empty watches every shape.
+ * @type {ReadonlyArray<{shape: string, token: RegExp,
  *   bounded: ReadonlyArray<string>, forms: ReadonlyArray<RegExp>, why: string}>}
  */
 export const BULK_SHAPES = Object.freeze([
   Object.freeze({
-    shape: 'config catalog',
-    token: /\bcatalog\b/g,
-    seam: 'config.mjs',
-    bounded: Object.freeze([]),
-    forms: Object.freeze([]),
-    why: 'measured 60,763 B on a template repository, 2026-11-08 - every setting\'s label, text and value in force, which the sentence match reads from a file',
-  }),
-  Object.freeze({
     shape: 'git diff',
     token: /\bgit diff\b/g,
-    seam: null,
     bounded: Object.freeze(['--stat', '--shortstat', '--numstat', '--quiet', '--name-only', '--name-status']),
     forms: Object.freeze([/\.\./, /--cached\b/]),
     why: 'the size of the response depends on the range, so callers write it to a file',
   }),
 ]);
-
-/**
- * One frozen register row. A row with no reason has no reason key at all, not one set undefined.
- * @param {string} surface @param {string} shape @param {string} call @param {number|'unbounded'} bytes
- * @param {string} measured @param {'redirect'|'file'|'none'} transport @param {string} [reason]
- */
-function site(surface, shape, call, bytes, measured, transport, reason) {
-  return Object.freeze({ surface, shape, call, bytes, measured, transport, ...(reason === undefined ? {} : { reason }) });
-}
 
 /**
  * The register: one row per examined site. surface is a root-relative POSIX path, shape the watched shape's id, call
@@ -65,9 +46,7 @@ function site(surface, shape, call, bytes, measured, transport, reason) {
  *   bytes: number|'unbounded', measured: string,
  *   transport: 'redirect'|'file'|'none', reason?: string}>}
  */
-export const BULK_OUTPUT = Object.freeze([
-  site('cadence-core/workflows/config-menu.md', 'config catalog', 'catalog', 60763, '2026-11-08', 'redirect'),
-]);
+export const BULK_OUTPUT = Object.freeze([]);
 
 /** Whitespace, then `>` or `>>`, then something: a redirect, not a placeholder. */
 const REDIRECT_RE = /\s>>?\s*\S/;
@@ -108,7 +87,6 @@ export function bulkOutputIssues(surface, text, rows = BULK_OUTPUT) {
   const issues = [];
   for (const line of text.split('\n')) {
     for (const shape of BULK_SHAPES) {
-      if (shape.seam && !line.includes(shape.seam)) continue;
       for (const m of line.matchAll(shape.token)) {
       const seen = following(line.slice(m.index + m[0].length));
       if (seen.form === 'named') continue;

@@ -6,7 +6,7 @@
       "variant": "no args or key=value",
       "files": [
         "skills/cad-config/SKILL.md",
-        "cadence-core/workflows/config.md"
+        "cadence-core/workflows/agile.md"
       ],
       "baseline": 41900
     }

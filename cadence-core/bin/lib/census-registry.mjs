@@ -63,7 +63,7 @@ export const CENSUSES = Object.freeze([
   entry({
     id: 'bulk-output-register',
     holder: 'tests/bulk-output.test.mjs',
-    counts: "the register's row count and its transport splits, redirect and file",
+    counts: "the register's row count",
     asserted_by: 'the test named `the register pins its row count`',
     subjects: ['cadence-core/bin/lib/bulk-output.mjs'],
   }),

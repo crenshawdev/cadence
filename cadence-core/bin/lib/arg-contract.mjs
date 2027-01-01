@@ -194,12 +194,6 @@ export const CONTRACTS = {
       '--file': { required: false, type: 'string' },
     },
   },
-  'worktree-base.mjs': {
-    '*': {
-      '--dir': { required: false, type: 'string' },
-    },
-    resolve: {},
-  },
   'review-provider.mjs': {
     '*': {
       '--key-file': { required: false, type: 'string' },
