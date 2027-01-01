@@ -2,18 +2,7 @@
 
 use super::*;
 
-/// Something the plan checker finds in a task.
-fn found(what: &str) -> Finding {
-    Finding {
-        place: "Task 1".into(),
-        what: what.into(),
-        fails: "The file has no names.".into(),
-        rule: None,
-        verdict: None,
-    }
-}
-
-/// The same, as an agent hands it in.
+/// What `found` gives, as an agent hands it in.
 fn sent(what: &str, rule: Option<&str>) -> Value {
     let mut finding = json!({"where": "Task 1", "what": what, "fails": "The file has no names."});
     if let Some(line) = rule {
@@ -22,19 +11,10 @@ fn sent(what: &str, rule: Option<&str>) -> Value {
     finding
 }
 
-/// The judge's word that the finding under this number holds.
+/// What `holds_as` gives, as the judge hands it in for the finding under this number.
 fn upheld(finding: usize, case: &str) -> Value {
     json!({"finding": finding, "wrong": false, "would": "Write the header.",
         "downside": "One more line.", "case": case})
-}
-
-/// The same, once it's taken.
-fn holds_as(case: Case) -> Verdict {
-    Verdict::Holds {
-        fix: "Write the header.".into(),
-        downside: "One more line.".into(),
-        case,
-    }
 }
 
 /// The planner hands in a plan of one task with these choices.
@@ -108,12 +88,13 @@ fn the_judge_gets_the_plan_checkers_findings_and_the_planner_only_what_held() {
     let what = format!("Task 1: No header. The file has no names. It goes against: {line}");
     assert_eq!(
         agent(&test, "cad-planner", None)["fix"],
-        json!([{"what": what, "would": "Write the header.", "downside": "One more line."}])
+        json!([{"what": what, "would": "Write the header.", "downside": "One more line.",
+            "decided_by": "check"}])
     );
 }
 
 #[test]
-fn the_judge_gets_what_you_had_fixed_in_a_plan() {
+fn the_judge_gets_what_the_first_look_had_fixed_in_a_plan() {
     let test = Test::new();
     looking_at_a_plan(&test);
     let judge_order = || {
@@ -122,31 +103,19 @@ fn the_judge_gets_what_you_had_fixed_in_a_plan() {
         hand_in(&test, "judge", json!({"verdicts": [upheld(1, "everyday")]}));
         order
     };
-    let planned_again = || {
-        go_on_with(&test, false);
-        hand_in_plan(&test, json!([]));
-        go_on_with(&test, false);
-    };
 
     check_with(&test, json!([sent("No header.", None)]));
     hand_in(&test, "cad-reviewer", json!({"findings": []}));
     let first = judge_order();
     assert_eq!(first.get("asked_for"), None, "{first}");
 
-    planned_again();
-    check_with(&test, json!([sent("Still no header.", None)]));
-    judge_order();
-    let asking = go_on_with(&test, false);
-    let words = "Put the header in a function of its own.";
-    let answers = json!({"Choice 1": words});
-    let request = json!({"typed": "1", "hash": asking["hash"], "answers": answers});
-    test.panel(&next::COMMAND, request);
-
+    go_on_with(&test, false);
     hand_in_plan(&test, json!([]));
     go_on_with(&test, false);
-    check_with(&test, json!([sent("The function isn't there.", None)]));
-    let third = judge_order();
-    assert_eq!(third["asked_for"][0]["would"], words, "{third}");
+    check_with(&test, json!([sent("Still no header.", None)]));
+    let second = judge_order();
+    let what = "Task 1: No header. The file has no names.";
+    assert_eq!(second["asked_for"][0]["what"], what, "{second}");
 }
 
 #[test]
@@ -472,13 +441,15 @@ fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
     let finding = json!({"place": "Task 1", "what": "No header.", "fails": "No names.",
         "rule": null, "verdict": {"Holds": {"fix": "Write the header.",
             "downside": "One more line."}}});
+    let fix =
+        json!({"what": "No rows.", "would": "Write the header.", "downside": "One more line."});
     let look = json!({"number": 1, "asked_for": [], "check": {"wrong": [], "left_out": []},
         "criteria": null, "reviews": [{"by": "claude", "findings": [finding]}],
         "unavailable": [], "page_review": null});
     let saved = json!({"waiting_for": [], "left_as_it_is": [], "building": null, "design": null,
         "planning": {"turn": "Lookers",
             "plan": {"tasks": [{"text": "Write the file", "choices": [choice]}]},
-            "too_big": null, "as_one": false, "to_fix": [], "left_out": [], "still_wrong": [],
+            "too_big": null, "as_one": false, "to_fix": [fix], "left_out": [], "still_wrong": [],
             "look": look}});
     let unsettled: Unsettled = serde_json::from_value(saved).unwrap();
     assert_eq!(
@@ -487,6 +458,10 @@ fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
     );
     assert!(unsettled.dropped.is_empty());
     let planning = unsettled.planning.unwrap();
+    assert_eq!(
+        planning.to_fix,
+        [to_fix(problem("No rows."), DecidedBy::Check)]
+    );
     assert_eq!(
         planning.plan.unwrap().tasks[0].choices[0].case,
         Case::Everyday

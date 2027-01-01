@@ -20,8 +20,20 @@ answer: plan by it.
 When the order holds `plan`, that is the plan so far, and yours replaces it
 whole. A choice with a `ruling` is settled: plan around it, and keep it in your
 choices under the same question. Fix everything under `fix`, and add each choice
-under `left_out` to your choices under its own question. When a fix has a `downside`
-you aren't certain the user would accept, make that a choice too.
+under `left_out` to your choices under its own question.
+
+Each fix says in `decided_by` who decided it. One with `user` is what the user
+decided about it, so do it and never ask it again, also when it goes against a
+`ruling`. One with `check` comes straight from the check, and the user hasn't read
+it. When it has a `downside` you aren't certain the user would accept, make that a
+choice too. When it goes against a `ruling`, it's always a choice too, with
+`everyday` as its `case`, because the user gave that answer before anybody had
+checked it. Its question is a new one that names the old answer and says what's
+wrong with it, and the tasks follow its pick.
+
+Whenever a fix goes against a `ruling`, the old choice stays in the plan with that
+ruling, and the builder reads it under its task. So have that task say that the old
+answer no longer counts, and what does.
 
 With `change_design`, hand in the design again, changed. Its `answers` and `words`
 are what the user wants different: work them into its text, and what was answered

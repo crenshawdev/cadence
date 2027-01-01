@@ -21,7 +21,7 @@ use crate::{
     },
     outside::{NoRoute, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
-    planning::Planning,
+    planning::{PlanFix, Planning},
     program::at_once,
     project::Project,
     project_code::LookAlikes,
@@ -296,8 +296,7 @@ enum JobOrder<'a> {
         change_design: Option<ChangeDesign<'a>>,
     },
     Check {
-        #[serde(flatten)]
-        decided: Decided<'a>,
+        dropped: &'a [String],
         #[serde(skip_serializing_if = "Option::is_none")]
         asked_for: Option<&'a [Problem]>,
     },
@@ -420,7 +419,7 @@ impl<'a> ChangeDesign<'a> {
 /// What the planner has to change in the plan there is.
 #[derive(Serialize)]
 struct Changes<'a> {
-    fix: &'a [Problem],
+    fix: &'a [PlanFix],
     left_out: Vec<SentChoice>,
 }
 
@@ -457,7 +456,7 @@ impl<'a> Order<'a> {
         let tasks: Vec<&str> = tasks.map(|task| task.description.as_str()).collect();
         let tasks = Some(tasks).filter(|tasks| !tasks.is_empty());
         let look = item.look();
-        // what you had fixed while planning is never in `settled`
+        // what the first look at a plan had fixed, for whoever looks at it the second time
         let is_replanned = !item.has_tasks && look.number > 1;
         let asked_for = is_replanned.then_some(&look.asked_for[..]);
         let mut texts = item.texts();
@@ -492,7 +491,10 @@ impl<'a> Order<'a> {
                 }),
                 plan_as_one: planning.as_one,
             },
-            Errand::Check => JobOrder::Check { decided, asked_for },
+            Errand::Check => JobOrder::Check {
+                dropped: decided.dropped,
+                asked_for,
+            },
             Errand::ReviewPlan => JobOrder::Review {
                 tasks,
                 decided,
@@ -1218,11 +1220,18 @@ fn code_text(folder: &Path, item: &Item, building: &Building) -> Outcome<String>
 
 fn plan_text(plan: &Plan) -> String {
     let tasks = numbered(plan.tasks.iter().map(|task| task.text.as_str()));
-    let choices = plan.choices().map(|(task, choice)| {
-        let pick = choice.pick.as_ref().map(|pick| &pick.answer);
-        let answer = choice.ruling.as_ref().or(pick);
-        let answer = answer.map_or("not answered yet", String::as_str);
-        format!("Choice in task {task}: {} {answer}", choice.question)
+    let choices = plan.choices().filter_map(|(task, choice)| {
+        let answer = choice.answer()?;
+        let is_yours = choice.ruling.is_some();
+        let by = if is_yours {
+            ", decided by the user"
+        } else {
+            ""
+        };
+        Some(format!(
+            "Choice in task {task}{by}: {} {answer}",
+            choice.question
+        ))
     });
     tasks.chain(choices).collect::<Vec<_>>().join("\n\n")
 }

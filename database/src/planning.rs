@@ -71,6 +71,9 @@ impl Unsettled {
     }
 }
 
+/// How often a plan gets checked. What's still open after that is yours to settle.
+const MOST_CHECKS: u32 = 2;
+
 /// Whose turn it is.
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum Turn {
@@ -78,6 +81,27 @@ pub enum Turn {
     Planner,
     Lookers,
     You,
+}
+
+/// Who decided how something wrong with the plan gets fixed.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum DecidedBy {
+    /// It comes straight from the check, so you haven't read it.
+    #[default]
+    #[serde(rename = "check")]
+    Check,
+    #[serde(rename = "user")]
+    You,
+}
+
+/// Something the planner has to fix in the plan.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct PlanFix {
+    #[serde(flatten)]
+    pub problem: Problem,
+    /// Left out in what was saved before it was kept.
+    #[serde(default)]
+    pub decided_by: DecidedBy,
 }
 
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -90,7 +114,7 @@ pub struct Planning {
     /// You said no to splitting it.
     pub as_one: bool,
     /// What the planner is sent back with: what to fix, and the choices to add.
-    pub to_fix: Vec<Problem>,
+    pub to_fix: Vec<PlanFix>,
     pub left_out: Vec<LeftOut>,
     /// What's wrong after the planner has had its turn to fix it, so you get asked.
     pub still_wrong: Vec<Problem>,
@@ -192,8 +216,24 @@ impl Planning {
             plan.keep(task, choice);
         }
         self.plan = Some(plan);
-        self.look.asked_for = mem::take(&mut self.to_fix);
-        self.turn = Turn::Lookers;
+        let fixes = mem::take(&mut self.to_fix).into_iter();
+        self.look.asked_for = fixes.map(|fix| fix.problem).collect();
+        self.pass_on();
+    }
+
+    /// Give the turn to whoever's next with a plan that nobody has to change first.
+    fn pass_on(&mut self) {
+        let has_open = self
+            .plan
+            .as_ref()
+            .is_some_and(|plan| !plan.open().is_empty());
+        let is_asked_first = self.look.is_first() && has_open;
+        let is_checked_enough = self.look.number > MOST_CHECKS;
+        self.turn = if is_asked_first || is_checked_enough {
+            Turn::You
+        } else {
+            Turn::Lookers
+        };
     }
 
     /// You said whether the story gets split.
@@ -202,7 +242,7 @@ impl Planning {
         self.as_one = !is_split;
     }
 
-    /// What the first look finds goes to the planner without asking you. What a later one finds, you get asked.
+    /// What the first look finds goes to the planner without asking you. What the second one finds, you get asked.
     /// Choices that take their pick don't send it back by themselves. Gives back the look it closed.
     pub fn close_look(&mut self) -> Look {
         let done = self.look.close();
@@ -215,7 +255,11 @@ impl Planning {
             let mut choices = left_out.iter().map(|one| &one.choice);
             if !problems.is_empty() || !choices.all(Choice::takes_its_pick) {
                 self.turn = Turn::Planner;
-                self.to_fix = problems;
+                let fixes = problems.into_iter().map(|problem| PlanFix {
+                    problem,
+                    decided_by: DecidedBy::Check,
+                });
+                self.to_fix = fixes.collect();
                 self.left_out = left_out;
                 return done;
             }
@@ -235,9 +279,11 @@ impl Planning {
         done
     }
 
-    /// Take what you said to everything that was open. The planner gets another turn when the plan has to change.
+    /// Take what you said to everything that was open. The planner gets another turn when the plan has to change,
+    /// and otherwise it's passed on as it is.
     pub fn rule(&mut self, ruled: Vec<Ruled>, left_as_it_is: &mut Vec<String>) {
         self.still_wrong.clear();
+        let mut has_to_change = false;
         for one in ruled {
             match one {
                 Ruled::Choice { question, ruling } => {
@@ -245,17 +291,23 @@ impl Planning {
                     let Some(choice) = plan.and_then(|plan| plan.choice_mut(&question)) else {
                         continue;
                     };
-                    if !choice.is_pick(&ruling) {
-                        self.turn = Turn::Planner;
-                    }
+                    has_to_change |= !choice.is_pick(&ruling);
                     choice.ruling = Some(ruling);
                 }
                 Ruled::Fix(problem) => {
-                    self.turn = Turn::Planner;
-                    self.to_fix.push(problem);
+                    has_to_change = true;
+                    self.to_fix.push(PlanFix {
+                        problem,
+                        decided_by: DecidedBy::You,
+                    });
                 }
                 Ruled::LeaveIt(problem) => left_as_it_is.push(problem.what),
             }
+        }
+        if has_to_change {
+            self.turn = Turn::Planner;
+        } else {
+            self.pass_on();
         }
     }
 }
