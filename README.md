@@ -19,7 +19,7 @@ You decide what you're building and the constraints it needs to respect. Cadence
 | Question | How it's settled |
 |---|---|
 | What comes next? | `/cadence:cad-next` shows what you can start, with code marking what's ready, and you pick. |
-| What can be built now? | The stories that build on nothing unfinished and share no file with each other. Two or more can be built side by side, each in its own worktree. That needs Claude Code's `worktree.baseRef` set to `head`, which `/cadence:cad-config` offers to do. When a condition isn't met, Cadence says which and builds them one at a time. |
+| What can be built now? | The stories that build on nothing unfinished. Cadence builds them one at a time, each on a branch of its own. |
 | When is a story done? | When another agent has checked every acceptance line against the commits that were built, and all of them passed. The script that records that result is the only way a story gets marked done. |
 | What if it fails? | It gets one repair and a second check. If that fails too, the story is held for you and the others carry on. |
 | What has to be reviewed? | Every plan and everything built. Nothing turns that off. |
@@ -86,7 +86,7 @@ Cadence is one of the Claude Code plugins in Foundation, the marketplace you ins
 |---|---|
 | [Getting started](https://crenshawdev.github.io/cadence/getting-started/install.html) · [The agile path](https://crenshawdev.github.io/cadence/agile/start.html) | Installation and your first sprint. |
 | [Commands](https://crenshawdev.github.io/cadence/reference/commands.html) | The full command reference. |
-| [Configuration](https://crenshawdev.github.io/cadence/configuration/index.html) | Options, defaults, types and configuration scopes. Use `/cadence:cad-config` to change them. |
+| [Configuration](https://crenshawdev.github.io/cadence/configuration/index.html) | Every setting: its default, what it takes, and whether you can set it for one project or for all of them. Use `/cadence:cad-config` to change them. |
 | [Permissions and data](https://crenshawdev.github.io/cadence/reference/permissions.html) | Provider calls, credentials, local records, shell permissions and publishing. |
 | [How it works](https://crenshawdev.github.io/cadence/how-it-works/roles.html) · [Controls and limits](https://crenshawdev.github.io/cadence/how-it-works/controls.html) | What the roles do and how the controls work. |
 | [Cost](https://crenshawdev.github.io/cadence/how-it-works/cost.html) | How to see where the spend went on your own runs. |
