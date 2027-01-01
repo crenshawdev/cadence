@@ -2140,7 +2140,7 @@ fn a_fresh_builder_starts_on_the_tasks_a_full_one_left() {
     assert_eq!(refused["reason"], "not-waiting", "{refused}");
 
     let fresh = go_on_with(&test, false);
-    assert_eq!(fresh["questions"], Value::Null, "{fresh}");
+    assert_eq!(fresh["ask"], Value::Null, "{fresh}");
     assert_eq!(starts(&fresh), ["cadence:cad-executor-medium"]);
     assert_eq!(fresh["saved"], "Building item 1: 1 of 2 tasks are done.");
     assert_eq!(
