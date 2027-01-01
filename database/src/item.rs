@@ -403,9 +403,8 @@ impl Item {
             building.filter(|building| building.last_look.is_some() && !building.has_left_to_fix());
         let failing = fixed.into_iter().flat_map(Building::failing);
         let unsettled = self.unsettled.as_ref();
-        let failing = failing.filter(|problem| {
-            unsettled.is_none_or(|one| !one.left_as_it_is.contains(&problem.what))
-        });
+        let failing =
+            failing.filter(|problem| unsettled.is_none_or(|one| !one.is_left(&problem.what)));
         failing.cloned().collect()
     }
 
@@ -480,17 +479,17 @@ impl Item {
     /// Close the look at the code, and sort out what's wrong with it. What you left as it is doesn't count.
     pub fn close_look(&mut self) {
         let unsettled = self.unsettled.get_or_insert_default();
-        let building = unsettled.building.get_or_insert_default();
-        let done = building.look.close();
+        let done = unsettled.building.get_or_insert_default().look.close();
         let checks = done.criteria.as_deref().unwrap_or_default();
         let found = done.problems().into_iter().map(|problem| (problem, None));
         let unmet = self.criteria.iter().zip(checks).filter_map(|(one, check)| {
             let problem = check.problem.clone()?;
             Some((problem, Some(one.text.clone())))
         });
-        let failing = building.failing().map(|problem| (problem.clone(), None));
+        let failing = unsettled.building.iter().flat_map(Building::failing);
+        let failing = failing.map(|problem| (problem.clone(), None));
         let wrong = found.chain(unmet).chain(failing);
-        let wrong = wrong.filter(|(problem, _)| !unsettled.left_as_it_is.contains(&problem.what));
+        let wrong = wrong.filter(|(problem, _)| !unsettled.is_left(&problem.what));
         let wrong: Vec<Fix> = wrong
             .map(|(problem, criterion)| Fix {
                 problem,
@@ -502,6 +501,7 @@ impl Item {
             criteria: self.criteria.iter().map(|one| one.text.clone()).collect(),
             saw: checks.iter().map(|check| check.saw.clone()).collect(),
         };
+        let building = unsettled.building.get_or_insert_default();
         building.keep_look(last, wrong);
         unsettled.keep_dropped(&done);
     }

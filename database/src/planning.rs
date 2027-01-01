@@ -61,10 +61,15 @@ impl Unsettled {
         self.keep_dropped(&done);
     }
 
+    /// Whether you left this problem as it is.
+    pub fn is_left(&self, what: &str) -> bool {
+        self.left_as_it_is.iter().any(|left| left == what)
+    }
+
     /// Save what a closed look dropped, without what's there or left as it is already.
     pub fn keep_dropped(&mut self, look: &Look) {
         for what in look.dropped() {
-            if !self.dropped.contains(&what) && !self.left_as_it_is.contains(&what) {
+            if !self.dropped.contains(&what) && !self.is_left(&what) {
                 self.dropped.push(what);
             }
         }
