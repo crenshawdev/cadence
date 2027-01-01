@@ -5,7 +5,7 @@ import type { Asking, Epic, Follow, Item, Question } from '../types'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { BOARD, isPerson, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
-import { remind } from './reminder'
+import { pastFirst, remind } from './reminder'
 import { height, shorten } from './text'
 
 const PANE = 'ask'
@@ -613,6 +613,12 @@ export const register: Register = on => {
     const entered = await next(noted(isOurCommand ? 'This session has the tool ' + TOOL + '.' : ''))
     if (from === 'bridge' && (await isOpen($))) await $.ui.close({ id: PANE, value: 'phone' })
     return entered
+  })
+
+  on('turn.step', async function* ($, e, next) {
+    // a session that was compacted or rewound can be past 33% again by the end of the turn
+    if (!e.agentId) await pastFirst($)
+    return yield* next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
