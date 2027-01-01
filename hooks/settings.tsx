@@ -27,6 +27,9 @@ const valueOf = ({ isForAll }: SettingsPanel, line: SettingLine) => (isForAll &&
 const placeOf = ({ isForAll }: SettingsPanel) => (isForAll ? 'all projects' : 'this project')
 const isLocked = ({ isForAll }: SettingsPanel, line: SettingLine) => isForAll && line.for_all === null
 
+// Whether this project goes by a value of its own while the switch is on all projects.
+const isOverruled = (now: SettingsPanel, line: SettingLine) => now.isForAll && !isLocked(now, line) && line.here.from === 'this project'
+
 const clamp = (at: number, count: number) => Math.max(0, Math.min(count - 1, at))
 
 async function change($: EngineInterface, next: Partial<SettingsPanel>): Promise<void> {
@@ -176,7 +179,7 @@ const shown = ({ value }: { value: string | null }) => value ?? 'not set'
 const fromOf = (now: SettingsPanel, line: SettingLine) => {
   const { from } = valueOf(now, line)
   if (isLocked(now, line)) return from + ', only for one project'
-  return now.isForAll && line.here.from === 'this project' ? from + ', but this project has ' + shown(line.here) : from
+  return isOverruled(now, line) ? from + ', but this project has ' + shown(line.here) : from
 }
 
 // What the setting you're on does, and what its value means.
@@ -188,7 +191,7 @@ const aboutOf = (now: SettingsPanel, line: SettingLine, isCut: boolean) => {
     line.plain.about,
     value === null ? line.instead && 'Not set, so ' + line.instead : meaning && value + ': ' + meaning,
     isLocked(now, line) && "It's only for one project, so it can't be changed from here.",
-    now.isForAll && !isLocked(now, line) && line.here.from === 'this project' && 'This project has its own, ' + shown(line.here) + ', and that one counts here.',
+    isOverruled(now, line) && 'This project has its own, ' + shown(line.here) + ', and that one counts here.',
   ].filter(Boolean).join('\n')
 }
 
