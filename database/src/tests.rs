@@ -1607,14 +1607,19 @@ fn starts(answer: &Value) -> Vec<&str> {
     agents.map(|one| one["type"].as_str().unwrap()).collect()
 }
 
+/// What an outside model gets to read.
+fn artifact_of(ask: &ToReview) -> String {
+    let work: Value = serde_json::from_str(&ask.piece.work).unwrap();
+    work["artifact"].as_str().unwrap().to_owned()
+}
+
 /// OpenAI finds one thing in the plan.
 fn no_header(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
     assert_eq!(
         (ask.model.as_str(), ask.effort),
         ("mid-1", ReviewEffort::High)
     );
-    let work: Value = serde_json::from_str(&ask.piece.work).unwrap();
-    assert_eq!(work["artifact"], "Task 1:\nWrite the file");
+    assert_eq!(artifact_of(ask), "Task 1:\nWrite the file");
     let finding = Finding {
         place: "plan:1".into(),
         what: "No header.".into(),
@@ -2435,8 +2440,7 @@ fn finishing_an_item_closes_it_and_gives_back_what_it_came_to() {
 
 /// The outside model reads what was built, each repository by itself, and finds nothing.
 fn reads_the_code(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
-    let work: Value = serde_json::from_str(&ask.piece.work).unwrap();
-    let artifact = work["artifact"].as_str().unwrap();
+    let artifact = artifact_of(ask);
     let project = ["+++ b/export.txt\n", "+rows"];
     let tests = ["+++ b/tests/export.test\n", "+a test"];
     let (own, others, other) = match ask.piece.repository.as_deref() {
@@ -3445,8 +3449,7 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
 
 /// OpenAI is shown the design in front of the plan, and finds nothing.
 fn reads_the_design(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
-    let work: Value = serde_json::from_str(&ask.piece.work).unwrap();
-    let artifact = work["artifact"].as_str().unwrap();
+    let artifact = artifact_of(ask);
     assert_eq!(
         artifact,
         format!("The design the user agreed to:\n\n{DESIGNED}\n\nTask 1:\nWrite the file")

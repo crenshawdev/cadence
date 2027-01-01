@@ -2,9 +2,9 @@
 
 use std::{collections::BTreeSet, path::Path};
 
-use serde_json::Value;
-
-use super::{Test, agent, branch_name, commit, found, git, inside, save_openai, waiting_on};
+use super::{
+    Test, agent, artifact_of, branch_name, commit, found, git, inside, save_openai, waiting_on,
+};
 use crate::{
     building::Building,
     look::{Finding, Review, Role, Unavailable},
@@ -22,8 +22,7 @@ fn too_big_for_one(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Una
             why: TOO_BIG.to_owned(),
         });
     }
-    let work: Value = serde_json::from_str(&ask.piece.work).unwrap();
-    let artifact = work["artifact"].as_str().unwrap();
+    let artifact = artifact_of(ask);
     let file = artifact
         .lines()
         .find_map(|line| line.strip_prefix("+++ b/"));
