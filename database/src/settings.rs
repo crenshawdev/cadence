@@ -1,6 +1,6 @@
 //! What a project is asked once and what you can set, as it's saved with the project or for all projects.
 
-use std::{fmt, num::NonZeroU64, path::Path};
+use std::{fmt, num::NonZeroU64, path::Path, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
@@ -215,6 +215,15 @@ trait SettingValue: Sized {
     fn shown(&self) -> String;
 }
 
+fn parsed<T: FromStr>(text: &str) -> Result<T, CantSet> {
+    text.parse().map_err(|_| CantSet::NotAllowed)
+}
+
+/// Its type knows which values it takes.
+fn checked<V, T: TryFrom<V>>(value: V) -> Result<T, CantSet> {
+    T::try_from(value).map_err(|_| CantSet::NotAllowed)
+}
+
 /// A setting's place in `Settings`, whatever it holds.
 trait Field {
     fn takes(&self) -> String;
@@ -302,7 +311,7 @@ impl SettingValue for bool {
     }
 
     fn read(text: &str, _: &Path) -> Result<Self, CantSet> {
-        text.parse().map_err(|_| CantSet::NotAllowed)
+        parsed(text)
     }
 
     fn shown(&self) -> String {
@@ -329,7 +338,7 @@ impl SettingValue for CommandLine {
     }
 
     fn read(text: &str, _: &Path) -> Result<Self, CantSet> {
-        Self::try_from(text.to_owned()).map_err(|_| CantSet::NotAllowed)
+        checked(text.to_owned())
     }
 
     fn shown(&self) -> String {
@@ -366,7 +375,7 @@ impl SettingValue for KeyFile {
     }
 
     fn read(text: &str, _: &Path) -> Result<Self, CantSet> {
-        Self::try_from(text.to_owned()).map_err(|_| CantSet::NotAllowed)
+        checked(text.to_owned())
     }
 
     fn shown(&self) -> String {
@@ -443,8 +452,7 @@ impl SettingValue for TimeLimit {
     }
 
     fn read(text: &str, _: &Path) -> Result<Self, CantSet> {
-        let limit = text.parse::<u32>().map_err(|_| CantSet::NotAllowed)?;
-        Self::try_from(limit).map_err(|_| CantSet::NotAllowed)
+        checked(parsed::<u32>(text)?)
     }
 
     fn shown(&self) -> String {
@@ -459,7 +467,7 @@ impl SettingValue for NonZeroU64 {
     }
 
     fn read(text: &str, _: &Path) -> Result<Self, CantSet> {
-        text.parse().map_err(|_| CantSet::NotAllowed)
+        parsed(text)
     }
 
     fn shown(&self) -> String {

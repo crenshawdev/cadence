@@ -555,7 +555,7 @@ function adapterFor(provider) {
 function keyFor(provider, keyFile) {
   const { key, where, warnings } = resolveKey(provider, keyFile);
   if (!key) fail('no-key', `set ${where}`,
-    'write the key into that env file as NAME=value, or export it in this shell, then re-run - the key is never read from a repo config');
+    'write the key into that env file as NAME=value, or export it in this shell, then re-run - the key is never read from the repository');
   return { key, warnings };
 }
 
@@ -679,7 +679,7 @@ export function readModelHints(hintsFile) {
 }
 
 // tag each detected id with a tier hint, after dropping what the table excludes (embeddings, audio, image, healthcare)
-// an unknown text id gets tier:null so cad-config asks the user to place it; a missing hint file means all-unknown
+// an unknown text id gets tier:null, and setup doesn't offer it; a missing hint file means all-unknown
 /** @param {string} provider @param {string[]} ids @param {string} [hintsFile] */
 export function classify(provider, ids, hintsFile) {
   const { hints } = readModelHints(hintsFile);

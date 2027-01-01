@@ -6,14 +6,6 @@ Rules a command points to when it needs one. Nothing loads this page by itself.
 
 - Cadence's own files: `${CLAUDE_PLUGIN_ROOT}/cadence-core/`.
 
-## Config resolution
-
-Read settings with one call that names every key you need:
-`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get <key> ...`. It puts the
-project's file over the user's file over the defaults, which reading one file by
-hand doesn't. A key the schema doesn't have fails the whole call, so fix the name
-and run it again.
-
 ## Bulk tool output
 
 When a call's output is over about 10,000 bytes, its output rides a file, not the

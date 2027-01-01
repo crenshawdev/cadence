@@ -7,11 +7,6 @@ export function escapeRe(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** @param {unknown} v @returns {string} `v` as JSON, an undefined written as null */
-export function show(v) {
-  return JSON.stringify(v === undefined ? null : v);
-}
-
 /**
  * A non-null, non-array object. It's a predicate so a guard on an `unknown` narrows under checkJs.
  * @param {unknown} v
@@ -19,11 +14,6 @@ export function show(v) {
  */
 export function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
-
-/** Blocks on purpose, the seams are one-shot processes and not servers. @param {number} ms */
-export function sleep(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 /**

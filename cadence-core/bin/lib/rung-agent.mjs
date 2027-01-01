@@ -1,6 +1,6 @@
 // @ts-check
-// rung-agent.mjs - the one statement of which agent file carries which rung of which role. route.mjs resolves a rung
-// to an agent name from it, and self-verify proves every name exists. Spelling the map twice is the
+// rung-agent.mjs - the one statement of which agent file carries which rung of which role. Cadence's program names
+// the same files, and self-verify proves every name exists. Spelling the map twice is the
 // resolved-then-silently-wrong class (#39, #43, #64).
 // RUNG_FILES names each file because the unsuffixed rung varies by role.
 // Pure lib: no fs, no emit, no process, no Date, no randomness. It returns names and problem codes.
@@ -223,7 +223,7 @@ export function agentFileText(stem) {
   const lines = [
     '---',
     `name: ${stem}`,
-    `description: The \`${rung}\` rung of \`${role}\` (${row.gloss}). \`cadence-core/bin/route.mjs\` picks it.`,
+    `description: The \`${rung}\` rung of \`${role}\` (${row.gloss}). Cadence's program picks it.`,
     `tools: ${row.tools.join(', ')}`,
     ...(row.disallowedTools.length ? [`disallowedTools: ${row.disallowedTools.join(', ')}`] : []),
     `color: ${row.color}`,
@@ -270,7 +270,7 @@ export function rungBodyIssue(body, skills) {
 /**
  * Whether the file a rung is filed under carries a different effort than that rung. The dispatch carries only the file
  * name, so the depth that runs is the `effort` in that file's frontmatter, and nothing else reads that field.
- * Without this a config can name `xhigh`, resolve to a file carrying `effort: high`, and every report says `xhigh`
+ * Without this a setting can name `xhigh`, resolve to a file carrying `effort: high`, and every report says `xhigh`
  * while nothing ran at it. A stem the map doesn't name returns null.
  *
  * @param {string} stem the agent file's basename without `.md`

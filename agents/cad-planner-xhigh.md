@@ -1,6 +1,6 @@
 ---
 name: cad-planner-xhigh
-description: The `xhigh` rung of `cad-planner` (plan authoring). `cadence-core/bin/route.mjs` picks it.
+description: The `xhigh` rung of `cad-planner` (plan authoring). Cadence's program picks it.
 tools: Read, Write, Edit, Bash, Grep, Glob, LSP, REPL, mcp__plugin_context7_context7__*, mcp__context7__*
 color: green
 effort: xhigh

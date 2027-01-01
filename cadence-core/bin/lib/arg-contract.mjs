@@ -70,8 +70,7 @@ export function evaluateFlag(argv, flag, spec) {
 /**
  * The same classification raised, not returned, for the seven bins whose dispatch ends in an `e.seam` catch arm.
  * They already read `--dir` through `flagValue`, so a declared row adds no control flow and no reason code.
- * planning.mjs, route.mjs and config.mjs hold no such arm: a throw there would surface as reason "internal", so
- * they use `evaluateFlag`.
+ * planning.mjs holds no such arm: a throw there would surface as reason "internal", so it uses `evaluateFlag`.
  * @param {string[]} argv
  * @param {string} flag
  * @param {{required: boolean, type: string}} spec
@@ -143,57 +142,11 @@ export const CONTRACTS = {
       '--root': { required: false, type: 'string' },
     },
   },
-  'config.mjs': {
-    '*': {},
-    validate: {
-      '--file': { required: false, type: 'string' },
-      '--global': { required: false, type: 'boolean' },
-    },
-    // check takes --global to inspect the write-time refusal; no --file row, since the question is the global layer
-    check: {
-      '--global': { required: false, type: 'boolean' },
-    },
-    set: {
-      '--file': { required: false, type: 'string' },
-      '--global': { required: false, type: 'boolean' },
-    },
-    // unset picks its layer as set does and needs a row because optFile reads it; its keys are positional words
-    unset: {
-      '--file': { required: false, type: 'string' },
-      '--global': { required: false, type: 'boolean' },
-    },
-    // --global is on every face that takes a file; it was live on get but undeclared, and no prose spelled it
-    get: {
-      '--file': { required: false, type: 'string' },
-      '--global': { required: false, type: 'boolean' },
-    },
-    // --walk narrows the read to the keys that hold a `question`; bare `keys` still returns the whole map
-    keys: {
-      '--walk': { required: false, type: 'boolean' },
-    },
-    // read-only: takes the key=value tokens `set` takes and no flag, since each key's own target decides the file
-    preview: {},
-    // the sentence match's read of every setting's text and value in force; no flag, the repo is the cwd
-    catalog: {},
-    // the menu's read of where each setting's value comes from; the repo is the cwd, a group name or a dotted key narrows it
-    layers: {
-      '--group': { required: false, type: 'string' },
-      '--advanced': { required: false, type: 'boolean' },
-      '--key': { required: false, type: 'string' },
-    },
-  },
   // the version in the project's files and the date on its changelog, for /cad-release
   'release-files.mjs': {
     '*': {},
     '': {
       '--version': { required: true, type: 'string' },
-    },
-  },
-  'route.mjs': {
-    '*': {},
-    resolve: {
-      '--role': { required: true, type: 'string' },
-      '--file': { required: false, type: 'string' },
     },
   },
   'review-provider.mjs': {
