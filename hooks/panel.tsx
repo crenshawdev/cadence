@@ -116,7 +116,7 @@ const WINDOWS = { [BOARD]: 'The backlog is open in a full window.', [SETTINGS]: 
 
 async function openWindows($: EngineInterface): Promise<(keyof typeof WINDOWS)[]> {
   const open = (await $.ui.panes()).map(pane => pane.id)
-  return ([BOARD, SETTINGS] as const).filter(id => open.includes(id))
+  return (Object.keys(WINDOWS) as (keyof typeof WINDOWS)[]).filter(id => open.includes(id))
 }
 
 async function isOpen($: EngineInterface): Promise<boolean> {
