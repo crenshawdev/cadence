@@ -1,7 +1,7 @@
 import type { ClientModule } from 'claude-code'
 
 import type { Board as Props, Epic, Item } from '../types'
-import { fit, height, shorten } from './text'
+import { fit, height, oneLine, shorten } from './text'
 
 // An epic can have the same number as an item, so a number alone never names a row.
 type Row = Item | Epic
@@ -25,8 +25,6 @@ type State = {
 }
 
 const STEPS: Record<string, number> = { up: -1, down: 1, pageup: -10, pagedown: 10, home: -Infinity, end: Infinity }
-
-const oneLine = (text: string) => text.replace(/[\r\n]+/g, ' ')
 
 const Board: ClientModule<Props, State> = (props, surface) => {
   const { Box, Text } = surface.elements

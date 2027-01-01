@@ -3,6 +3,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Next, RenderInput } from 'claude-code'
 
 import type { Exchange } from '../types'
+import { oneLine } from './text'
 
 // Claude Code throws when a value it keeps with the conversation is longer than this as JSON.
 const MOST = 100_000
@@ -23,8 +24,6 @@ export async function remember($: EngineInterface, call: string, questions: Exch
   await update($, exchanges, calls => thatFit({ ...calls, [call]: asked }), { lasts: 'transcript' })
 }
 
-const onOneLine = (text: string) => text.replace(/\s+/g, ' ')
-
 export async function drawCall($: EngineInterface, e: RenderInput<'ToolUse'>, next: Next<'ui.render', RenderInput<'ToolUse'>>) {
   const asked = (await read($, exchanges))[e.props.tool_use_id]
   if (e.props.isExpanded || !asked) return next(e)
@@ -39,11 +38,11 @@ export async function drawCall($: EngineInterface, e: RenderInput<'ToolUse'>, ne
           {/* Each space is in the text after it, so a long answer gets the whole row and is cut with its …. */}
           <Box flexDirection="row" flexShrink={1} minWidth={0}>
             <Box flexShrink={1} minWidth={0}>
-              <Text dimColor wrap="truncate-end" maxLines={1}>{' ' + onOneLine(exchange.ask)}</Text>
+              <Text dimColor wrap="truncate-end" maxLines={1}>{' ' + oneLine(exchange.ask)}</Text>
             </Box>
             {!(e.props.isRunning && exchange.status === 'open') && (
               <Box flexShrink={0}>
-                <Text wrap="truncate-end" maxLines={1}>{' ' + onOneLine(inWords(exchange))}</Text>
+                <Text wrap="truncate-end" maxLines={1}>{' ' + oneLine(inWords(exchange))}</Text>
               </Box>
             )}
           </Box>
