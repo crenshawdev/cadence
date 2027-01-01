@@ -186,7 +186,14 @@ fn reviewers_from(lookups: &Lookups) -> (Option<Question>, Vec<String>) {
                 }
                 .to_string(),
             ),
-            Err(why) => missing.push(format!("{} can't review: {why}", name.name())),
+            Err(why) => missing.push(
+                Unavailable {
+                    by: *name,
+                    repository: None,
+                    why,
+                }
+                .to_string(),
+            ),
         }
     }
     let question = (!listed.is_empty()).then(|| {
