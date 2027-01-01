@@ -2,6 +2,7 @@
 
 mod clearing;
 mod config;
+mod doing;
 mod in_project;
 mod outside;
 mod patch;

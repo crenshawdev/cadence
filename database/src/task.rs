@@ -61,10 +61,27 @@ impl Listed for Task {
     }
 }
 
+/// The task that's being built, by its place in the list.
+pub struct OnTask {
+    /// Counted from 1, the number a builder reports it under.
+    pub task: usize,
+    pub of: usize,
+}
+
 impl List<Task> {
     /// Whether every task is done.
     pub fn are_done(&self) -> Result<bool, DatabaseError> {
         Ok(self.all()?.iter().all(|task| task.is_done))
+    }
+
+    /// The first one that isn't done. None when they all are.
+    pub fn on_task(&self) -> Result<Option<OnTask>, DatabaseError> {
+        let tasks = self.all()?;
+        let first = tasks.iter().position(|task| !task.is_done);
+        Ok(first.map(|at| OnTask {
+            task: at + 1,
+            of: tasks.len(),
+        }))
     }
 }
 
