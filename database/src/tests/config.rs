@@ -129,7 +129,7 @@ fn a_setting_has_the_choices_it_takes_and_one_you_type_has_none() {
 fn the_window_has_each_value_for_this_project_and_for_all() {
     let test = with_project();
     typed(&test, "roles.cad-planner.effort=xhigh");
-    typed(&test, "--global git.on_protected=refuse");
+    typed(&test, "--global git.protected_branches=trunk");
     let window = window(&test, "");
     assert_eq!(window["opening"], json!({"tab": "Plan", "setting": null}));
     assert_eq!(window["has_project"], true);
@@ -147,9 +147,9 @@ fn the_window_has_each_value_for_this_project_and_for_all() {
             from("high", "Cadence"),
         ),
         (
-            "git.on_protected",
-            from("refuse", "all projects"),
-            from("refuse", "all projects"),
+            "git.protected_branches",
+            from("trunk", "all projects"),
+            from("trunk", "all projects"),
         ),
         ("git.guard_bypass", from("false", "Cadence"), Value::Null),
         ("git.release_files", from("false", "Cadence"), Value::Null),
@@ -328,7 +328,7 @@ fn what_cant_be_saved_isnt_and_you_see_what_can() {
         first,
         "Cadence has no setting called \"git.base\", so nothing was saved. These are the settings:"
     );
-    assert_eq!(names.lines().count(), 24);
+    assert_eq!(names.lines().count(), 23);
 
     for (setting, value, takes) in [
         (
@@ -351,7 +351,6 @@ fn what_cant_be_saved_isnt_and_you_see_what_can() {
             "main, main..master",
             "one or more branch names with commas between them",
         ),
-        ("git.on_protected", "maybe", "ask, refuse or allow"),
         ("git.base_branch", "main..master", "a branch name"),
         ("git.guard_bypass", "yes", "true or false"),
         (

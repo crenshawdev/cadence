@@ -188,14 +188,12 @@ settings! {
     Git = "Git" {
         "git.protected_branches" ProtectedBranches protected_branches: Vec<BranchName> = main_and_master(),
             "Protected branches": "The branches Cadence guards. A push to one asks first, unless you skip the check";
-        "git.on_protected" OnProtectedBranch on_protected: OnProtected = OnProtected::Ask,
-            "Commit or merge on a protected branch": "What happens when Claude commits on a protected branch or merges into one";
         "git.base_branch" BaseBranch base_branch: BranchName,
             "Base branch": "Your main branch. Releases go into it and patch branches come off it";
         "git.guard_bypass" GuardBypass guard_bypass: bool = false,
-            "Skip the check before a push or commit": "Whether pushes and commits go through unchecked",
-            true: "pushes and commits go through without the check",
-            false: "every push and commit is checked";
+            "Skip the check before a push": "Whether pushes go through unchecked",
+            true: "pushes go through without the check",
+            false: "every push is checked";
         "git.release_files" ReleaseFiles release_files: bool = false,
             "Set the version number at a release": "Whether /cad-release does that for you",
             true: "a release sets the version in its files and dates the changelog",
@@ -420,11 +418,6 @@ named!(
     }
 );
 
-named!(
-    /// What the push and commit check does about a protected branch.
-    OnProtected { Ask = "ask", Refuse = "refuse", Allow = "allow" }
-);
-
 picked! {
     AgentModel {
         Session: "the model your session runs on",
@@ -446,11 +439,6 @@ picked! {
         Medium: "thinks longer than low",
         High: "thinks longer than medium and costs more",
         XHigh: "thinks the longest and costs the most",
-    }
-    OnProtected {
-        Ask: "asks you each time",
-        Refuse: "blocks it",
-        Allow: "lets it through",
     }
     Tier {
         Flagship: "the provider's strongest",

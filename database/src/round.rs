@@ -25,7 +25,7 @@ use crate::{
     progress::Follow,
     project::{self, Places, Project},
     repository::{GitError, Repository, Who},
-    settings::{ALONE, OnProtected, Reviewer, Settings},
+    settings::{ALONE, Reviewer, Settings},
     text::{BranchName, SpikeAnswer, Texts, not_blank, paragraphs, some},
 };
 
@@ -270,14 +270,13 @@ impl<'a> Here<'a> {
         project::above(self.outside.folder, up.unwrap_or_default())
     }
 
-    /// What the push and commit check has to know about the folder.
+    /// What the push check has to know about the folder.
     pub fn guard_answer(&self) -> Result<GuardAnswer, DatabaseError> {
         let project = self.look()?;
         let settings = self.all_projects()?.settings_for(&project);
         Ok(GuardAnswer {
             project: self.in_project(&project),
             protected_branches: settings.protected_branches(),
-            on_protected: settings.on_protected(),
             guard_bypass: settings.guard_bypass(),
         })
     }
@@ -339,7 +338,6 @@ pub struct InProject {
 pub struct GuardAnswer {
     pub project: Option<InProject>,
     pub protected_branches: Vec<BranchName>,
-    pub on_protected: OnProtected,
     pub guard_bypass: bool,
 }
 

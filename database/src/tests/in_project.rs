@@ -1,10 +1,7 @@
 //! Which project the guard is told a folder is in, and which settings count there.
 
 use super::*;
-use crate::{
-    round::{GuardAnswer, InProject},
-    settings::OnProtected,
-};
+use crate::round::{GuardAnswer, InProject};
 
 #[test]
 fn a_folder_is_in_the_projects_own_repository_in_one_inside_it_or_in_no_project() {
@@ -50,7 +47,6 @@ fn the_projects_settings_count_in_it_and_the_ones_for_all_projects_outside_one()
     let inner = inside(&project, "tests");
     let beside = test.base.join("beside");
     fs::create_dir_all(&beside).unwrap();
-    test.set("--global git.on_protected=refuse");
     test.set("--global git.protected_branches=main");
     test.set("git.protected_branches=main, trunk");
     test.set("git.guard_bypass=true");
@@ -61,11 +57,11 @@ fn the_projects_settings_count_in_it_and_the_ones_for_all_projects_outside_one()
         });
         let branches = answer.protected_branches.iter();
         let branches: Vec<String> = branches.map(BranchName::to_string).collect();
-        (branches.join(" "), answer.on_protected, answer.guard_bypass)
+        (branches.join(" "), answer.guard_bypass)
     };
-    let own = ("main trunk".to_owned(), OnProtected::Refuse, true);
+    let own = ("main trunk".to_owned(), true);
     assert_eq!(settings(&project), own);
     assert_eq!(settings(&inner), own);
-    let for_all = ("main".to_owned(), OnProtected::Refuse, false);
+    let for_all = ("main".to_owned(), false);
     assert_eq!(settings(&beside), for_all);
 }
