@@ -28,7 +28,7 @@ The self-verify step is the one that catches most drift. It lints the prose agai
 
 Some things are kept in a register, and self-verify says which one when you miss it:
 
-- **The 25 agent files are generated.** Change `cadence-core/bin/lib/rung-agent.mjs` and run `node cadence-core/bin/agent-files.mjs`.
+- **The 25 agent files are generated.** Change `cadence-core/bin/lib/rung-agent.mjs` and run `node cadence-core/bin/agent-files.mjs`. When you change which file has which effort, change `Role::agent_file` in `database/src/look.rs` too, because the program picks the file to start with it.
 - **A new setting** goes in `Setting` in `database/src/settings.rs`, with its default and what it takes.
 - **A prompt that tells the session to read another file** has a row in `lib/deferred-reads.mjs`, so a deleted line can't leave a rule nobody reads.
 - **A call with more than about 10,000 bytes of output** goes to a file and reads back only what the step uses. `lib/bulk-output.mjs` lists those.

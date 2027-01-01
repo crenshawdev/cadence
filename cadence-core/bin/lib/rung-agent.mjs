@@ -1,7 +1,7 @@
 // @ts-check
-// rung-agent.mjs - the one statement of which agent file carries which rung of which role. Cadence's program names
-// the same files, and self-verify proves every name exists. Spelling the map twice is the
-// resolved-then-silently-wrong class (#39, #43, #64).
+// rung-agent.mjs - which agent file carries which rung of which role, for writing the files.
+// Cadence's program starts them, and Role::agent_file in database/src/look.rs works out the same names there. Change
+// both, or an agent runs at another effort than the one you set; only the program's own tests notice.
 // RUNG_FILES names each file because the unsuffixed rung varies by role.
 // Pure lib: no fs, no emit, no process, no Date, no randomness. It returns names and problem codes.
 'use strict';
