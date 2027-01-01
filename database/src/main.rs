@@ -67,6 +67,13 @@ fn main() -> ExitCode {
     }
 }
 
+/// How full something is, by this environment variable. None when it isn't set.
+fn fill_in(variable: &str) -> Option<Fill> {
+    env::var(variable)
+        .ok()
+        .and_then(|percent| Fill::read(&percent))
+}
+
 /// One call of one command, such as cad-backlog panel, design with its file, or project with a folder.
 /// None means a design's window already said its piece.
 fn answer(command: &str, call: &str) -> Option<Value> {
@@ -138,9 +145,9 @@ fn answer(command: &str, call: &str) -> Option<Value> {
             setup::run_script(project, name, args, input, setup::LOOKUP)
         },
         // panel.tsx sets it before each of Claude's calls
-        fill: env::var("CADENCE_SESSION_FILL")
-            .ok()
-            .and_then(|percent| Fill::read(&percent)),
+        fill: fill_in("CADENCE_SESSION_FILL"),
+        // hooks/builder.ts sets it after each of a builder's answers
+        builder_fill: fill_in("CADENCE_BUILDER_FILL"),
         // clear.ts sets it before it starts the item again
         is_after_clear: env::var_os("CADENCE_AFTER_CLEAR").is_some(),
     };

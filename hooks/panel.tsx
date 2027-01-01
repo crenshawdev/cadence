@@ -3,6 +3,7 @@ import type { EngineInterface, Register, UiOpenResult } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
 import { drawCall, drawResult, inWords, remember } from './answers'
+import { passOnBuilderFill } from './builder'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { BOARD, SETTINGS, isPerson, openWindow, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
@@ -646,7 +647,9 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     // a session that was compacted or rewound can be past 33% again by the end of the turn
     if (!e.agentId) await pastFirst($)
-    return yield* next(e)
+    const answered = yield* next(e)
+    if (e.agentId) await passOnBuilderFill($, e.agentId, answered.usage)
+    return answered
   })
 
   on('turn.complete', async ($, e, next) => {

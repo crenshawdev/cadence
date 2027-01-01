@@ -11,7 +11,7 @@ use crate::{
     case::Case,
     database::{DatabaseError, ItemId, number_of},
     epic::{AnsweredSpike, Epic},
-    item::{Criterion, Item, ItemType, NotTaken},
+    item::{AfterReport, Criterion, Item, ItemType, NotTaken},
     item_design::{
         DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
     },
@@ -168,7 +168,10 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
         saved.extend(unavailable.map(ToString::to_string));
     }
     if let HandedIn::Report(report) = handed_in {
-        take_report(here, &asked.project, &settings, &item, report)?;
+        let after = take_report(here, &asked.project, &settings, &item, report)?;
+        if after == AfterReport::FreshBuilder {
+            saved.push("A fresh builder builds the tasks that are left, so stop here.".into());
+        }
     } else {
         here.change_item(number, |item| {
             // new text can have thrown the plan away while it was at work
@@ -192,7 +195,7 @@ fn take_report(
     settings: &Settings,
     item: &Item,
     report: Report,
-) -> Outcome<()> {
+) -> Outcome<AfterReport> {
     let folder = here.project_folder(project);
     let branch = ItemBranch::new(&folder, item.branch(), Some(&item.building()))?;
     let stuck = report.stuck.as_ref();
@@ -206,11 +209,12 @@ fn take_report(
     let commits = branch.standing()?.commits;
     let untracked = branch.untracked()?;
     let number = number_of(item.id);
+    let fill = here.outside.builder_fill.as_ref();
     here.change_item(&number, |item| {
         if !item.waits_for(Role::Builder) {
             return Err(not_waiting(&number, Role::Builder.name()));
         }
-        Ok(item.take(report, &commits, &untracked, settings)?)
+        Ok(item.take(report, fill, &commits, &untracked, settings)?)
     })
 }
 

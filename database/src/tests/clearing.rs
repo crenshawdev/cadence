@@ -43,9 +43,16 @@ fn saving_the_tasks(fill: Option<&'static str>) -> Value {
 
 #[test]
 fn a_session_is_full_enough_to_clear_from_20_percent() {
-    let is_enough = |text| Fill::read(text).map(|fill| fill.is_enough());
+    let is_enough = |text| Fill::read(text).map(|fill| fill.is_enough_to_clear());
     assert_eq!(is_enough("19"), Some(false));
     assert_eq!(is_enough("20"), Some(true));
+}
+
+#[test]
+fn a_builder_is_full_enough_for_a_fresh_one_from_25_percent() {
+    let is_enough = |text| Fill::read(text).map(|fill| fill.is_enough_for_a_fresh_builder());
+    assert_eq!(is_enough("24"), Some(false));
+    assert_eq!(is_enough("25"), Some(true));
 }
 
 #[test]
@@ -179,4 +186,42 @@ fn otherwise_the_review_starts_at_once() {
     assert_eq!(looking["saved"], "Reviewing and checking item 1.");
     let point = json!({"clears": false, "item": "1"});
     assert_eq!(looking["safe_point"], point, "{looking}");
+}
+
+#[test]
+fn a_fresh_builder_starts_on_the_tasks_a_full_one_left() {
+    let after_task_1 = |builder_fill| {
+        let mut test = Test::new();
+        let project = ready(&test, &["Write CSV"]);
+        knows_who(&project);
+        with_a_plan(&test, plan(&["Write the file", "Write the header"]));
+        go_on_with(&test, false);
+        commit(&project, "export.txt", "rows\n");
+        test.builder_fill = Some(builder_fill);
+        let answer = agent(&test, "cad-executor", Some(json!({"task": 1})));
+        (test, answer["saved"].as_str().unwrap().to_owned())
+    };
+    let (test, saved) = after_task_1(ROOMY);
+    assert_eq!(saved, "Saved.");
+    let waiting = go_on_with(&test, false);
+    assert!(starts(&waiting).is_empty(), "{waiting}");
+    assert_eq!(waiting["saved"], "Waiting for cad-executor.");
+
+    let (test, saved) = after_task_1(FULL);
+    assert_eq!(
+        saved,
+        "Saved.\nA fresh builder builds the tasks that are left, so stop here."
+    );
+    let refused = agent(&test, "cad-executor", Some(json!({"task": 2})));
+    assert_eq!(refused["reason"], "not-waiting", "{refused}");
+
+    let fresh = go_on_with(&test, false);
+    assert_eq!(fresh["ask"], Value::Null, "{fresh}");
+    assert_eq!(starts(&fresh), ["cadence:cad-executor-medium"]);
+    assert_eq!(fresh["saved"], "Building item 1: 1 of 2 tasks are done.");
+    assert_eq!(
+        agent(&test, "cad-executor", None)["tasks"],
+        json!([{"task": 1, "text": "Write the file", "done": true},
+            {"task": 2, "text": "Write the header", "done": false}])
+    );
 }
