@@ -31,6 +31,12 @@ export async function passOnFill($: EngineInterface): Promise<void> {
   await $.env.set('CADENCE_SESSION_FILL', isHeld ? undefined : String(percent))
 }
 
+// A new step: everything it remembers starts over here and nowhere else.
+function begin(first = ''): void {
+  hasTyped = false
+  lines = [first].filter(Boolean)
+}
+
 export function take(printed: string): void {
   let reply: Reply
   try {
@@ -43,22 +49,15 @@ export function take(printed: string): void {
   // most calls say nothing, and that mustn't come back as a blank line
   if (saved) lines.push(saved)
   if (!point) return
-  if (point.clears) {
-    due = { item: point.item, percent, lines }
-    lines = []
-  } else {
-    // a new step, and this answer already has its first lines
-    hasTyped = false
-    lines = [saved].filter(Boolean)
-  }
+  if (point.clears) due = { item: point.item, percent, lines }
+  // this answer already has the new step's first lines
+  else begin(saved)
 }
 
 export function hear({ origin, command }: PromptSubmitInput): void {
   // it starts a run, whoever sent it
-  if (command?.name === 'cadence:cad-next') {
-    hasTyped = false
-    lines = [takeFirstLines()].filter(Boolean)
-  } else if (isPerson(origin.kind)) hasTyped = true
+  if (command?.name === 'cadence:cad-next') begin(takeFirstLines())
+  else if (isPerson(origin.kind)) hasTyped = true
 }
 
 export function turnEnded($: EngineInterface, reason: TurnCompleteReason): void {
@@ -66,7 +65,7 @@ export function turnEnded($: EngineInterface, reason: TurnCompleteReason): void 
   if (!clear) return
   const isTyped = hasTyped
   due = null
-  hasTyped = false
+  begin()
   // a session only clears between turns, and this one isn't quite over
   $.clock.after(0, () => void carryOut($, clear, reason, isTyped))
 }
