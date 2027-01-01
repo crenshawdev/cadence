@@ -125,13 +125,23 @@ impl From<DatabaseError> for NotTaken {
     }
 }
 
+/// How a criterion stands once the item is finished.
+#[derive(Debug, PartialEq)]
+pub enum CriterionEnd {
+    /// With what the check saw.
+    Met(String),
+    FixedAfterCheck,
+    /// You gave it other words, so nobody has checked these.
+    ChangedAfterCheck,
+}
+
 /// What an item came to. Finishing empties the item, so this is where it all goes.
 pub struct Finished {
     pub item: Option<ItemId>,
     /// The branch it went into in the project. None when it was never built.
     pub into: Option<BranchName>,
-    /// Each criterion with what the check saw of it.
-    pub met: Vec<(String, String)>,
+    /// In the words they have now.
+    pub criteria: Vec<(String, CriterionEnd)>,
     pub left_as_it_is: Vec<String>,
     /// What held up and was dropped as rare.
     pub dropped: Vec<String>,
@@ -150,8 +160,14 @@ impl Finished {
             (None, Some(into)) => format!("Item {number} is finished and merged into {into}."),
             (None, None) => format!("Item {number} is finished."),
         }];
-        let met = self.met.iter();
-        lines.extend(met.map(|(criterion, saw)| in_one_line(&format!("Met: {criterion} - {saw}"))));
+        let criteria = self.criteria.iter().map(|(criterion, end)| {
+            in_one_line(&match end {
+                CriterionEnd::Met(saw) => format!("Met: {criterion} - {saw}"),
+                CriterionEnd::FixedAfterCheck => format!("Fixed after the check: {criterion}"),
+                CriterionEnd::ChangedAfterCheck => format!("Changed after the check: {criterion}"),
+            })
+        });
+        lines.extend(criteria);
         let left = self.left_as_it_is.iter();
         lines.extend(left.map(|what| in_one_line(&format!("Left as it is: {what}"))));
         let dropped = self.dropped.iter().map(|what| {
@@ -503,12 +519,22 @@ impl Item {
         self.is_finished = true;
         let unsettled = self.unsettled.take().unwrap_or_default();
         let mut building = unsettled.building.unwrap_or_default();
-        let criteria = self.criteria.iter().map(|one| one.text.clone());
-        let saw = building.last_look.into_iter().flat_map(|last| last.saw);
+        let last = building.last_look.into_iter();
+        let checked = last.flat_map(|last| last.criteria.into_iter().zip(last.saw));
+        let criteria = self.criteria.iter().zip(checked).map(|(one, (old, saw))| {
+            let end = if one.text != old {
+                CriterionEnd::ChangedAfterCheck
+            } else if one.is_met {
+                CriterionEnd::Met(saw)
+            } else {
+                CriterionEnd::FixedAfterCheck
+            };
+            (one.text.clone(), end)
+        });
         Finished {
             item: self.id,
             into: building.merges_into.remove(""),
-            met: criteria.zip(saw).collect(),
+            criteria: criteria.collect(),
             left_as_it_is: unsettled.left_as_it_is,
             dropped: unsettled.dropped,
             new_files: building.new_files.named(),

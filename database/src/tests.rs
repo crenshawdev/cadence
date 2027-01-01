@@ -35,7 +35,7 @@ use crate::{
     design::{BRIGHT, Block, CODE, Design, DesignError, Diagram, INK, shown_size, styled},
     epic::{Epic, EpicKind},
     github::{Gh, GitHub, GitHubError, HostJob, JobState, MainRules, PullRequest, Workflow},
-    item::{CantStart, Criterion, GoesIn, Item, ItemType, NotTaken, Stage},
+    item::{CantStart, Criterion, CriterionEnd, GoesIn, Item, ItemType, NotTaken, Stage},
     item_design::{
         DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
     },
@@ -2398,13 +2398,25 @@ fn new_commits_keep_what_is_against_the_page_without_its_verdict() {
 #[test]
 fn finishing_an_item_closes_it_and_gives_back_what_it_came_to() {
     let mut item = built();
-    item.criteria[0].is_met = true;
+    let criterion = |text: &str, is_met| Criterion {
+        text: text.into(),
+        is_met,
+    };
+    item.criteria = vec![
+        criterion("It works", true),
+        criterion("It has a header", false),
+        criterion("It writes a file", false),
+    ];
     let commits = all_committed("abc").commits;
     let mut building = Building {
         last_look: Some(LastLook {
             at: commits.clone(),
-            criteria: vec!["It works".into()],
-            saw: vec!["It wrote the rows.".into()],
+            criteria: files(&["It works", "It has a header", "It prints"]),
+            saw: files(&[
+                "It wrote the rows.",
+                "There's no header.",
+                "Nothing came out.",
+            ]),
         }),
         ..Building::default()
     };
@@ -2429,8 +2441,26 @@ fn finishing_an_item_closes_it_and_gives_back_what_it_came_to() {
 
     let finished = item.finish();
     assert_eq!(
-        finished.met,
-        [("It works".to_owned(), "It wrote the rows.".to_owned())]
+        finished.criteria,
+        [
+            (
+                "It works".to_owned(),
+                CriterionEnd::Met("It wrote the rows.".into())
+            ),
+            ("It has a header".to_owned(), CriterionEnd::FixedAfterCheck),
+            (
+                "It writes a file".to_owned(),
+                CriterionEnd::ChangedAfterCheck
+            ),
+        ]
+    );
+    assert_eq!(
+        finished.lines()[1..4],
+        [
+            "Met: It works - It wrote the rows.",
+            "Fixed after the check: It has a header",
+            "Changed after the check: It writes a file",
+        ]
     );
     assert_eq!(finished.left_as_it_is, ["No header."]);
     assert_eq!(finished.new_files, ["notes.txt"]);
