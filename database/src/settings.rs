@@ -5,6 +5,7 @@ use std::{fmt, num::NonZeroU64, path::Path, str::FromStr};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    program::CLAUDES_LIMIT,
     repository::{GitError, is_branch_name},
     text::{BranchName, is_word, joined, one_line},
 };
@@ -424,8 +425,7 @@ impl SettingValue for Vec<BranchName> {
 pub struct TimeLimit(u32);
 
 impl TimeLimit {
-    /// Claude's ten minutes for the whole command.
-    const MOST: u32 = 600_000;
+    const MOST: u32 = CLAUDES_LIMIT.as_millis() as u32;
 }
 
 impl fmt::Display for TimeLimit {

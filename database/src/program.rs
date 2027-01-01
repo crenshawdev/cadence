@@ -8,6 +8,9 @@ use std::{
     time::Duration,
 };
 
+/// The longest Claude lets one command run.
+pub const CLAUDES_LIMIT: Duration = Duration::from_mins(10);
+
 /// Ask something about each of these at the same time. The answers come in the order they're in.
 pub fn at_once<T: Sync, A: Send>(all: &[T], ask: impl Fn(&T) -> A + Sync) -> Vec<A> {
     let ask = &ask;

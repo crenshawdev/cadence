@@ -10,7 +10,7 @@ use crate::{
     database::{Save, SaveError},
     look::{Finding, Review, Unavailable},
     outside::ToReview,
-    program::{at_once, within},
+    program::{CLAUDES_LIMIT, at_once, within},
     project::{self, Project},
     repository::{Repository, Who, WhoPart},
     round::{Answers, Here, Lookups, Outcome, Question, SETUP_NAMES, Setup, choices},
@@ -22,8 +22,8 @@ const HOSTS: [&str; 4] = ["GitHub", "GitLab", "Forgejo", "None"];
 
 pub const LOOKUP: Duration = Duration::from_secs(30);
 
-/// Longer than this and Claude's ten minutes for the whole command run out.
-pub const REVIEW: Duration = Duration::from_secs(570);
+/// Leaves the program time to answer before Claude ends the whole command.
+pub const REVIEW: Duration = CLAUDES_LIMIT.saturating_sub(Duration::from_secs(30));
 
 /// Run one of the plugin's scripts and read the JSON it prints.
 pub fn run_script(
