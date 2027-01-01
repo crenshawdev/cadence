@@ -133,15 +133,16 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
     assert_eq!(planning.next(&settings), Step::CloseLook);
     planning.close_look();
     assert_eq!(planning.next(&settings), Step::Plan);
-    let to_fix = [
+    let wrong = [
         problem("Task 1: No header. The columns have no names."),
         problem("Task 2: No check. The columns have no names."),
     ];
-    assert_eq!(planning.to_fix, to_fix);
+    let from_check = wrong.clone().map(|one| to_fix(one, DecidedBy::Check));
+    assert_eq!(planning.to_fix, from_check);
 
     // the planner forgets the choice that was left out, and has one task now
     planning.take_plan(plan(&["Write the file with a header"]));
-    assert_eq!(planning.look.asked_for, to_fix);
+    assert_eq!(planning.look.asked_for, wrong);
     assert_eq!(
         planning.next(&settings),
         Step::Look(vec![Role::PlanChecker])
@@ -161,6 +162,7 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
     let mut fixed = planning.clone();
     fixed.rule(vec![yes(), Ruled::Fix(wrong.clone())], &mut Vec::new());
     assert_eq!(fixed.next(&settings), Step::Plan);
+    assert_eq!(fixed.to_fix, [to_fix(wrong.clone(), DecidedBy::You)]);
     fixed.take_plan(plan(&["Write the file and check it"]));
     assert_eq!(fixed.next(&settings), Step::SaveTasks);
     let choices = &fixed.plan.unwrap().tasks[0].choices;

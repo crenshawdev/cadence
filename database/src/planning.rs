@@ -83,6 +83,27 @@ pub enum Turn {
     You,
 }
 
+/// Who decided how something wrong with the plan gets fixed.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum DecidedBy {
+    /// It comes straight from the check, so you haven't read it.
+    #[default]
+    #[serde(rename = "check")]
+    Check,
+    #[serde(rename = "user")]
+    You,
+}
+
+/// Something the planner has to fix in the plan.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct PlanFix {
+    #[serde(flatten)]
+    pub problem: Problem,
+    /// Left out in what was saved before it was kept.
+    #[serde(default)]
+    pub decided_by: DecidedBy,
+}
+
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Planning {
     pub turn: Turn,
@@ -93,7 +114,7 @@ pub struct Planning {
     /// You said no to splitting it.
     pub as_one: bool,
     /// What the planner is sent back with: what to fix, and the choices to add.
-    pub to_fix: Vec<Problem>,
+    pub to_fix: Vec<PlanFix>,
     pub left_out: Vec<LeftOut>,
     /// What's wrong after the planner has had its turn to fix it, so you get asked.
     pub still_wrong: Vec<Problem>,
@@ -195,7 +216,8 @@ impl Planning {
             plan.keep(task, choice);
         }
         self.plan = Some(plan);
-        self.look.asked_for = mem::take(&mut self.to_fix);
+        let fixes = mem::take(&mut self.to_fix).into_iter();
+        self.look.asked_for = fixes.map(|fix| fix.problem).collect();
         self.pass_on();
     }
 
@@ -233,7 +255,11 @@ impl Planning {
             let mut choices = left_out.iter().map(|one| &one.choice);
             if !problems.is_empty() || !choices.all(Choice::takes_its_pick) {
                 self.turn = Turn::Planner;
-                self.to_fix = problems;
+                let fixes = problems.into_iter().map(|problem| PlanFix {
+                    problem,
+                    decided_by: DecidedBy::Check,
+                });
+                self.to_fix = fixes.collect();
                 self.left_out = left_out;
                 return done;
             }
@@ -270,7 +296,10 @@ impl Planning {
                 }
                 Ruled::Fix(problem) => {
                     has_to_change = true;
-                    self.to_fix.push(problem);
+                    self.to_fix.push(PlanFix {
+                        problem,
+                        decided_by: DecidedBy::You,
+                    });
                 }
                 Ruled::LeaveIt(problem) => left_as_it_is.push(problem.what),
             }

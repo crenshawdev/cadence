@@ -21,7 +21,7 @@ use crate::{
     },
     outside::{NoRoute, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
-    planning::Planning,
+    planning::{PlanFix, Planning},
     program::at_once,
     project::Project,
     project_code::LookAlikes,
@@ -419,7 +419,7 @@ impl<'a> ChangeDesign<'a> {
 /// What the planner has to change in the plan there is.
 #[derive(Serialize)]
 struct Changes<'a> {
-    fix: &'a [Problem],
+    fix: &'a [PlanFix],
     left_out: Vec<SentChoice>,
 }
 

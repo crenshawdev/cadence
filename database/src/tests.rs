@@ -44,7 +44,7 @@ use crate::{
     next,
     outside::{NoRoute, Route, Session, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
-    planning::{Open, Planning, Ruled, Step, Unsettled},
+    planning::{DecidedBy, Open, PlanFix, Planning, Ruled, Step, Unsettled},
     progress::{Line, Progress, ReleaseJob, ReleaseStep},
     project::{MoveError, Places, Project},
     project_code::{LookAlikes, Pair, ProjectCode},
@@ -1403,6 +1403,13 @@ fn problem(what: &str) -> Problem {
         what: what.into(),
         fix: "Write the header.".into(),
         downside: "One more line.".into(),
+    }
+}
+
+fn to_fix(problem: Problem, decided_by: DecidedBy) -> PlanFix {
+    PlanFix {
+        problem,
+        decided_by,
     }
 }
 

@@ -108,7 +108,8 @@ fn the_judge_gets_the_plan_checkers_findings_and_the_planner_only_what_held() {
     let what = format!("Task 1: No header. The file has no names. It goes against: {line}");
     assert_eq!(
         agent(&test, "cad-planner", None)["fix"],
-        json!([{"what": what, "would": "Write the header.", "downside": "One more line."}])
+        json!([{"what": what, "would": "Write the header.", "downside": "One more line.",
+            "decided_by": "check"}])
     );
 }
 
@@ -460,13 +461,15 @@ fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
     let finding = json!({"place": "Task 1", "what": "No header.", "fails": "No names.",
         "rule": null, "verdict": {"Holds": {"fix": "Write the header.",
             "downside": "One more line."}}});
+    let fix =
+        json!({"what": "No rows.", "would": "Write the header.", "downside": "One more line."});
     let look = json!({"number": 1, "asked_for": [], "check": {"wrong": [], "left_out": []},
         "criteria": null, "reviews": [{"by": "claude", "findings": [finding]}],
         "unavailable": [], "page_review": null});
     let saved = json!({"waiting_for": [], "left_as_it_is": [], "building": null, "design": null,
         "planning": {"turn": "Lookers",
             "plan": {"tasks": [{"text": "Write the file", "choices": [choice]}]},
-            "too_big": null, "as_one": false, "to_fix": [], "left_out": [], "still_wrong": [],
+            "too_big": null, "as_one": false, "to_fix": [fix], "left_out": [], "still_wrong": [],
             "look": look}});
     let unsettled: Unsettled = serde_json::from_value(saved).unwrap();
     assert_eq!(
@@ -475,6 +478,10 @@ fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
     );
     assert!(unsettled.dropped.is_empty());
     let planning = unsettled.planning.unwrap();
+    assert_eq!(
+        planning.to_fix,
+        [to_fix(problem("No rows."), DecidedBy::Check)]
+    );
     assert_eq!(
         planning.plan.unwrap().tasks[0].choices[0].case,
         Case::Everyday
