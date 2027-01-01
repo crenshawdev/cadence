@@ -6,18 +6,19 @@
 //
 // Usage:
 //   review-provider.mjs review  --provider <openai|gemini|deepseek|deepinfra> --model <id>
+//                               --timeout-ms <n> --max-prompt-tokens <n>
 //                               [--effort <level>] [--payload <file>|-]
 //                               [--key-file <path>]
 //       payload (stdin/file): {instruction, artifact} -> {ok, findings[]}
 //   review-provider.mjs key-check --provider <name> [--key-file <path>] -> {ok, has_key}
-//   review-provider.mjs detect-models --provider <openai|gemini|deepseek|deepinfra> [--key-file <path>]
-// --key-file overrides the shared env-file path (config review.key_file); an
-// env-set key still wins over it. Omitted -> the XDG default.
+//   review-provider.mjs detect-models --provider <openai|gemini|deepseek|deepinfra> --timeout-ms <n>
+//                               [--key-file <path>]
+// --key-file overrides the shared env-file path; an env-set key still wins over
+// it. Omitted -> the XDG default. Cadence's program passes it, and both limits,
+// from the settings in its database.
 // The review payload (JSON, from --payload file or stdin) is:
 //   { "instruction": "<what to critique and how>",
 //     "artifact": "<the plan / diff / files to review>" }
-//
-// mergeLayers warnings[]: a torn layer uses the default caps, timeout and key path.
 'use strict';
 
 import fs from 'node:fs';
@@ -26,7 +27,6 @@ import path from 'node:path';
 import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { DONE, emit } from './lib/seam-io.mjs';
-import { mergeLayers } from './lib/config-merge.mjs';
 import { measure } from './lib/surface-weight.mjs';
 import { redactOutbound, redactAndCap, REDACTION_MARK } from './lib/redact-url.mjs';
 import { evaluateFlag, CONTRACTS } from './lib/arg-contract.mjs';
@@ -54,6 +54,8 @@ const NEEDS = {
   '--effort': 'a reasoning effort after it: --effort <name>',
   '--payload': 'a payload file after it: --payload <file> (or omit it for stdin)',
   '--key-file': 'a path after it: --key-file <env file>',
+  '--timeout-ms': 'a whole number from 1 up after it: --timeout-ms <milliseconds>',
+  '--max-prompt-tokens': 'a whole number from 1 up after it: --max-prompt-tokens <tokens>',
 };
 
 export function parseArgs(argv) {
@@ -72,7 +74,7 @@ export function parseArgs(argv) {
   return { cmd, opts, ...(badArg ? { badArg } : {}) };
 }
 
-// env var first, then one shared env file at ${XDG_CONFIG_HOME:-~/.config}/cadence/providers.env; config holds the path
+// env var first, then one shared env file at ${XDG_CONFIG_HOME:-~/.config}/cadence/providers.env; review.key_file holds the path
 const ENV_VAR = { openai: 'OPENAI_API_KEY', gemini: 'GEMINI_API_KEY', deepseek: 'DEEPSEEK_API_KEY',
   deepinfra: 'DEEPINFRA_API_KEY' };
 
@@ -125,69 +127,13 @@ function resolveKey(provider, keyFile) {
   return { key: null, where: `env $${name} or ${file}`, warnings: [] };
 }
 
-// node's timeout is a socket inactivity timeout and responses aren't streamed, so this caps total thinking time
-// the old 120000 was too low for a high-effort review (292s) and silently dropped reviewers from blocking gates
-// Bash caps a command at 600000ms, so that's the max and the default sits a minute under: a host kill prints nothing
-// callers must pass an explicit Bash timeout, since the host default is 120000
-const DEFAULT_REQUEST_TIMEOUT_MS = 540000;
-const MAX_REQUEST_TIMEOUT_MS = 600000;
-
-// the prompt-token cap for a review; the free claude-subagent reviewer never runs this script
-// 120000 because DeepSeek's ~128k window is the tightest, and chars/4 is an estimate, so the margin is deliberate
-const DEFAULT_MAX_PROMPT_TOKENS = 120000;
-
 // the response byte ceiling: a proxy error page or runaway answer used to be held whole until the host timed out
 // 4 MiB is ~8x the largest payload we send or response we accept; a body past it is something else wearing a 200
-// not a config key: a knob nothing needs is just surface to maintain
+// not a setting: a knob nothing needs is just surface to maintain
 const MAX_RESPONSE_BYTES = 4194304;
 
 // tags a ceiling crossing so the catch arms can tell it from a socket error: a symbol, never a match on the message
 const OVER_RESPONSE = Symbol('cadence-over-response');
-
-// pure so tests can call it without config or network; anything unusable falls back to the default and never throws
-// oversized is clamped, not rejected: past 2147483647 node's 32-bit timer truncates and never fires (a ~24.8 day hang)
-// the schema only enforces min, so the upper bound has to live here
-export function resolveTimeoutMs(configured) {
-  if (!Number.isInteger(configured) || configured <= 0) return DEFAULT_REQUEST_TIMEOUT_MS;
-  return Math.min(configured, MAX_REQUEST_TIMEOUT_MS);
-}
-
-// lazy and memoized so unit tests importing the pure helpers do no config I/O; a broken layer degrades to the default
-let timeoutCache = null;
-function providerConfig() {
-  const { config } = mergeLayers('.planning/config.json');
-  return config?.review;
-}
-
-function requestTimeoutMs() {
-  if (timeoutCache === null) {
-    let configured;
-    try {
-      configured = providerConfig()?.request_timeout_ms;
-    } catch { configured = undefined; }
-    timeoutCache = resolveTimeoutMs(configured);
-  }
-  return timeoutCache;
-}
-
-// same lazy, pure, degrade-never-crash rule as the timeout, but no upper clamp: raising the cap is the user's call
-export function resolveMaxPromptTokens(configured) {
-  if (!Number.isInteger(configured) || configured <= 0) return DEFAULT_MAX_PROMPT_TOKENS;
-  return configured;
-}
-
-let maxPromptCache = null;
-function maxPromptTokens() {
-  if (maxPromptCache === null) {
-    let configured;
-    try {
-      const { config } = mergeLayers('.planning/config.json');
-      configured = config && config.review ? config.review.max_prompt_tokens : undefined;
-    } catch { configured = undefined; }
-    maxPromptCache = resolveMaxPromptTokens(configured);
-  }
-  return maxPromptCache;
-}
 
 // the repo's chars/4 proxy: zero deps rules out a real tokenizer
 // only the payload is measured: the adapters' schema bytes are a small per-provider constant
@@ -223,17 +169,16 @@ function occurrences(hay, needle) {
 
 // the refusal of an oversized review, before any request: truncating still pays and reviews a fragment as if whole
 // callers already handle {ok:false}: name the reason, drop the reviewer, fall back
-function assertUnderCap(...parts) {
+function assertUnderCap(cap, ...parts) {
   const est = estimatePromptTokens(...parts);
-  const cap = maxPromptTokens();
   if (est > cap) {
     fail('over-cap', `payload is ~${est} estimated tokens, over review.max_prompt_tokens (${cap})`,
-      'send this reviewer less - a narrower diff or one file rather than the whole range - or raise review.max_prompt_tokens for this repo, then re-run');
+      'send this reviewer less - a narrower diff or one file rather than the whole range - or raise review.max_prompt_tokens with /cad-config, then re-run');
   }
 }
 
 // the transport reference and its one test seam: every failure we degrade on is past the call, so tests stub the wire
-// deliberately no env var, flag or config key redirects it: the request carries the provider key, so an
+// deliberately no env var, flag or setting redirects it: the request carries the provider key, so an
 // attacker-settable destination (a cloned .envrc, a devcontainer env) would hand the real key to their listener
 // untouched, it's HTTPS_TRANSPORT for the process lifetime and the adapter bases stay hardcoded https: URLs
 
@@ -264,11 +209,11 @@ export function __setTransportForTests(fn) {
   return () => { transport = HTTPS_TRANSPORT; };
 }
 
-function request(urlStr, { method = 'GET', headers = {}, body = null } = {}) {
+// node's timeout is a socket inactivity timeout and responses aren't streamed, so timeoutMs caps total thinking time
+function request(urlStr, { method = 'GET', headers = {}, body = null, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const url = new URL(urlStr);
     const payload = body == null ? null : JSON.stringify(body);
-    const timeoutMs = requestTimeoutMs();
     const req = transport(url, {
       method,
       timeout: timeoutMs,
@@ -325,7 +270,7 @@ function failRequest(e) {
   // one reason is retryable, the other means this provider returns something that isn't a review, so the hints differ
   fail(reason, e.message, over
     ? 'this provider sent back more than the seam will read - ask it for less (a smaller artifact, or a lower effort), or name a different model for this reviewer, then re-run'
-    : 'check the network reaches this provider and re-run - a transport failure is worth one retry, and one that repeats on a slow model wants review.request_timeout_ms raised');
+    : 'check the network reaches this provider and re-run - a transport failure is worth one retry, and one that repeats on a slow model wants review.request_timeout_ms raised with /cad-config');
 }
 
 /**
@@ -614,7 +559,15 @@ function keyFor(provider, keyFile) {
   return { key, warnings };
 }
 
-// What a review needs before its payload: the adapter, the key and the effort.
+// a limit the caller has to pass, because only the program knows what it's set to
+function limitFor(cmd, opts, flag, setting) {
+  const limit = opts[flag.slice(2)];
+  if (limit === undefined) fail('bad-args', `${cmd} needs ${flag}`,
+    `pass ${flag} with the value of ${setting}, which /cad-config shows`);
+  return limit;
+}
+
+// What a review needs before its payload: the adapter, the limits, the key and the effort.
 function resolveProvider(opts) {
   const provider = opts.provider;
   const adapter = adapterFor(provider);
@@ -624,22 +577,24 @@ function resolveProvider(opts) {
   if (!isModelId(opts.model)) fail('bad-args',
     `review --model ${JSON.stringify(opts.model)} is not a model id`,
     'pass --model with an id this provider serves - `review-provider.mjs detect-models --provider <name>` lists them');
+  const timeoutMs = limitFor('review', opts, '--timeout-ms', 'review.request_timeout_ms');
+  const cap = limitFor('review', opts, '--max-prompt-tokens', 'review.max_prompt_tokens');
   const { key, warnings } = keyFor(provider, opts['key-file']);
   let effort = opts.effort;
   if (effort && classify(provider, [opts.model])[0]?.high_effort === false) {
     warnings.push(`The API rejects the effort setting for ${opts.model}. Omitted --effort ${effort}.`);
     effort = undefined;
   }
-  return { provider, adapter, key, effort, warnings };
+  return { provider, adapter, key, timeoutMs, cap, effort, warnings };
 }
 
 // one request through the transport, or a degrading exit: a transport throw and a non-2xx both unwind here
 // the one sender for review and detect-models; reqSpec carries no body for a GET
-async function send(adapter, key, reqSpec) {
+async function send(adapter, key, timeoutMs, reqSpec) {
   const { path: p, method, body } = reqSpec;
   let res;
   try {
-    res = await request(adapter.base + p, { method, headers: adapter.authHeaders(key), body });
+    res = await request(adapter.base + p, { method, headers: adapter.authHeaders(key), body, timeoutMs });
   } catch (e) {
     failRequest(e);
   }
@@ -652,8 +607,8 @@ async function send(adapter, key, reqSpec) {
 
 // run a structured-output request through the transport, extract and parse, or degrade via fail()
 // schema validation is the caller's
-async function callStructured(adapter, key, reqSpec) {
-  const res = await send(adapter, key, reqSpec);
+async function callStructured(adapter, key, timeoutMs, reqSpec) {
+  const res = await send(adapter, key, timeoutMs, reqSpec);
   const text = adapter.extractText(res.json);
   if (typeof text !== 'string') {
     fail('no-output', 'no text in provider response',
@@ -668,7 +623,7 @@ async function callStructured(adapter, key, reqSpec) {
 }
 
 async function reviewProvider(opts) {
-  const { provider, adapter, key, effort, warnings } = resolveProvider(opts);
+  const { provider, adapter, key, timeoutMs, cap, effort, warnings } = resolveProvider(opts);
   const payload = await readPayload(opts);
   if (!payload || typeof payload.instruction !== 'string' || typeof payload.artifact !== 'string') {
     fail('bad-payload', 'payload needs {instruction, artifact}, both strings',
@@ -679,8 +634,8 @@ async function reviewProvider(opts) {
   const instruction = fence(payload.instruction);
   const artifact = fence(payload.artifact);
   const redactions = instruction.redactions + artifact.redactions;
-  assertUnderCap(instruction.text, artifact.text);
-  const parsed = await callStructured(adapter, key, adapter.structuredRequest({
+  assertUnderCap(cap, instruction.text, artifact.text);
+  const parsed = await callStructured(adapter, key, timeoutMs, adapter.structuredRequest({
     model: opts.model, effort,
     system: instruction.text, user: artifact.text,
     schema: FINDING_SCHEMA, schemaName: 'cadence_review',
@@ -700,8 +655,9 @@ async function reviewProvider(opts) {
 async function cmdDetect(opts) {
   const provider = opts.provider;
   const adapter = adapterFor(provider);
+  const timeoutMs = limitFor('detect-models', opts, '--timeout-ms', 'review.request_timeout_ms');
   const { key, warnings: keyWarnings } = keyFor(provider, opts['key-file']);
-  const res = await send(adapter, key, adapter.detectRequest());
+  const res = await send(adapter, key, timeoutMs, adapter.detectRequest());
   const ids = adapter.extractModels(res.json);
   const env = detectEnvelope(provider, ids);
   const warnings = [...keyWarnings, ...(env.warnings || [])];
@@ -762,9 +718,7 @@ async function main(argv) {
     'the detail names the flag and the form it takes - supply it and re-run the command');
   else if (cmd === 'key-check') {
     adapterFor(opts.provider);
-    const configured = providerConfig()?.key_file;
-    const file = opts['key-file'] || (typeof configured === 'string' ? configured : undefined);
-    ok({ has_key: Boolean(resolveKey(opts.provider, file).key) });
+    ok({ has_key: Boolean(resolveKey(opts.provider, opts['key-file']).key) });
   }
   else if (cmd === 'review') ok(await reviewProvider(opts));
   else if (cmd === 'detect-models') await cmdDetect(opts);

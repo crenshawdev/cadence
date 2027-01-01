@@ -344,6 +344,12 @@ impl SettingValue for CommandLine {
 #[serde(try_from = "String")]
 pub struct KeyFile(String);
 
+impl KeyFile {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl TryFrom<String> for KeyFile {
     type Error = String;
 
@@ -415,6 +421,12 @@ impl TimeLimit {
     const MOST: u32 = 600_000;
 }
 
+impl fmt::Display for TimeLimit {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 impl TryFrom<u32> for TimeLimit {
     type Error = String;
 
@@ -438,7 +450,7 @@ impl SettingValue for TimeLimit {
     }
 
     fn shown(&self) -> String {
-        self.0.to_string()
+        self.to_string()
     }
 }
 

@@ -59,7 +59,7 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
 /// Every answer so far. A typed line is the title.
 fn add_epic(here: &Here, asked: Asked) -> Outcome<Round> {
     let initiatives = asked.project.initiatives.all()?;
-    let setup = set_up(here, &asked.project.settings, asked.given.as_ref())?;
+    let setup = set_up(here, &asked.project, asked.given.as_ref())?;
     let mut answers = Answers::new();
     if !asked.typed.trim().is_empty() {
         answers.insert("Title".into(), asked.typed);

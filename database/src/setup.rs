@@ -1,18 +1,17 @@
 //! The questions a project is asked once, and saving their answers.
 
-use std::{
-    collections::BTreeMap, env, fmt, fs, io, mem, path::Path, process::Command, time::Duration,
-};
+use std::{collections::BTreeMap, env, fmt, mem, path::Path, process::Command, time::Duration};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    all_projects::AllProjects,
     database::{Save, SaveError},
     look::{Finding, Review, Unavailable},
     outside::ToReview,
     program::{at_once, within},
-    project,
+    project::{self, Project},
     repository::{Repository, Who, WhoPart},
     round::{
         Answers, FIX_IT, Here, Lookups, Outcome, Outside, Question, Refusal, SETUP_NAMES, Setup,
@@ -98,21 +97,23 @@ pub fn base_branch(
     Ok(found["values"][key].as_str().and_then(BranchName::new))
 }
 
-/// One call of review-provider.mjs, with the key file the config file names.
-pub fn provider(folder: &Path, config: &Path, args: &[&str], input: Option<&str>) -> Value {
-    // a config file nobody can read is told with the setup questions, and the keys can still be elsewhere
-    let key_file = key_file(config).ok().flatten();
+/// One call of review-provider.mjs, with the key file and the limits that count.
+fn provider(folder: &Path, settings: &Settings, args: &[&str], input: Option<&str>) -> Value {
+    let time_limit = settings.request_timeout().to_string();
+    let size_limit = settings.max_prompt_tokens().to_string();
     let mut args = args.to_vec();
-    if let Some(file) = &key_file {
-        args.extend(["--key-file", file]);
+    args.extend(["--timeout-ms", &time_limit]);
+    args.extend(["--max-prompt-tokens", &size_limit]);
+    if let Some(file) = &settings.key_file {
+        args.extend(["--key-file", file.as_str()]);
     }
     let limit = if input.is_some() { REVIEW } else { LOOKUP };
     run_script(folder, "review-provider.mjs", &args, input, limit)
 }
 
 /// Ask review-provider.mjs one thing about every reviewer at once.
-pub fn ask_providers(folder: &Path, config: &Path, call: &str) -> Lookups {
-    let ask = |name: &str| provider(folder, config, &[call, "--provider", name], None);
+pub fn ask_providers(folder: &Path, settings: &Settings, call: &str) -> Lookups {
+    let ask = |name: &str| provider(folder, settings, &[call, "--provider", name], None);
     at_once(&Reviewer::OUTSIDE, |&reviewer| {
         (reviewer, ask(reviewer.name()))
     })
@@ -128,7 +129,7 @@ struct Printed {
 }
 
 /// Have an outside model review something.
-pub fn review(folder: &Path, config: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
+pub fn review(folder: &Path, settings: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
     let (by, model) = (ask.by, ask.model.as_str());
     let args = [
         "review",
@@ -139,7 +140,7 @@ pub fn review(folder: &Path, config: &Path, ask: &ToReview) -> Result<Review, Un
         "--effort",
         ask.effort.name(),
     ];
-    let answer = provider(folder, config, &args, Some(ask.work));
+    let answer = provider(folder, settings, &args, Some(ask.work));
     let unavailable = |why| Unavailable { by, why };
     if answer["ok"] != true {
         return Err(unavailable(why_missing(&answer)));
@@ -157,22 +158,6 @@ pub fn review(folder: &Path, config: &Path, ask: &ToReview) -> Result<Review, Un
         by,
         findings: findings.collect(),
     })
-}
-
-/// The key file Cadence's config file names, if it does, or why that file can't be read.
-fn key_file(config: &Path) -> Result<Option<String>, String> {
-    let why = |error: String| {
-        let config = config.display();
-        format!("config layer {config} failed to parse and was skipped: {error}")
-    };
-    let text = match fs::read(config) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(why(error.to_string())),
-    };
-    let config: Value = serde_json::from_slice(&text).map_err(|error| why(error.to_string()))?;
-    let file = config["review"]["key_file"].as_str();
-    Ok(file.filter(|file| !file.is_empty()).map(str::to_owned))
 }
 
 /// Why a reviewer gave nothing back, in a few words.
@@ -276,10 +261,9 @@ fn read_reviewers(answer: &str) -> Result<Vec<OutsideReviewer>, String> {
     picks.into_iter().map(OutsideReviewer::read).collect()
 }
 
-/// A config file that can't be read can hide where the keys are.
-fn has_no_keys(here: &Here) -> bool {
-    let keys = (here.outside.reviewers)("key-check");
-    key_file(here.outside.settings).is_ok() && keys.iter().all(|(_, key)| key["has_key"] == false)
+fn has_no_keys(here: &Here, settings: &Settings) -> bool {
+    let keys = (here.outside.reviewers)(settings, "key-check");
+    keys.iter().all(|(_, key)| key["has_key"] == false)
 }
 
 /// Why a refused answer was refused, by the question's name.
@@ -312,7 +296,9 @@ impl Saving {
 }
 
 /// Save the setup answers, then work out which setup questions are left.
-pub fn set_up(here: &Here, settings: &Settings, given: Option<&Answers>) -> Outcome<Setup> {
+pub fn set_up(here: &Here, project: &Project, given: Option<&Answers>) -> Outcome<Setup> {
+    let all = here.all_projects()?;
+    let settings = all.settings_for(project);
     let repository = Repository::at(here.outside.folder)?;
     let address = match &repository {
         Some(repository) => repository.address()?,
@@ -325,13 +311,13 @@ pub fn set_up(here: &Here, settings: &Settings, given: Option<&Answers>) -> Outc
     };
     let Some(answers) = given else {
         let (answers, refused) = (Answers::new(), Refused::new());
-        return Ok(open(here, settings, &answers, &refused, &address, who()?));
+        return Ok(open(here, &settings, &answers, &refused, &address, who()?));
     };
     let mut saving = Saving {
-        was: settings.clone(),
+        was: settings,
         ..Saving::default()
     };
-    let settings = save(here, &mut saving, answers, &address)?;
+    let settings = save(here, &all, &mut saving, answers, &address)?;
     if let Some(repository) = &repository {
         save_who(repository, &mut saving, answers);
     }
@@ -345,6 +331,7 @@ pub fn set_up(here: &Here, settings: &Settings, given: Option<&Answers>) -> Outc
 /// Save the answers and what needs no question. A refused answer doesn't stop the rest.
 fn save(
     here: &Here,
+    all: &AllProjects,
     saving: &mut Saving,
     answers: &Answers,
     address: &str,
@@ -360,7 +347,7 @@ fn save(
             }
         }
     }
-    if saving.now().reviewers.is_none() && has_no_keys(here) {
+    if saving.now().reviewers.is_none() && has_no_keys(here, &saving.was) {
         let alone = Settings {
             reviewers: Some(Vec::new()),
             ..Settings::default()
@@ -380,7 +367,7 @@ fn save(
     here.change(|project, db| {
         project.settings = answered.over(project.settings.clone());
         project.save(db)?;
-        Ok(project.settings.clone())
+        Ok(all.settings_for(project))
     })
 }
 
@@ -602,7 +589,7 @@ fn open(
     let is_address_open = matches!(settings.host, Some(CodeHost::Forgejo { address: None, .. }));
     let mut lookups = Vec::new();
     if can_ask("Reviewers", settings.reviewers.is_none()) && !here.is_line {
-        lookups = (here.outside.reviewers)("detect-models");
+        lookups = (here.outside.reviewers)(settings, "detect-models");
     }
     let (reviewers, mut missing) = reviewers_from(&lookups);
     let mut questions: Vec<Question> = reviewers.into_iter().collect();
@@ -634,7 +621,6 @@ fn open(
             None => question,
         })
         .collect();
-    missing.extend(key_file(here.outside.settings).err());
     if let Some(who) = who.filter(|who| who.missing.is_empty()) {
         missing.push(format!("Git can't say who commits here: {}", who.problem));
     }

@@ -25,7 +25,7 @@ use crate::{
     progress::Follow,
     project::{self, Places, Project},
     repository::{GitError, Repository, Who},
-    settings::{ALONE, Reviewer},
+    settings::{ALONE, Reviewer, Settings},
     text::{SpikeAnswer, Texts, not_blank, paragraphs, some},
 };
 
@@ -145,12 +145,10 @@ pub struct Outside<'a> {
     pub cadence: &'a Path,
     /// What git says about who commits in a folder.
     pub who: &'a dyn Fn(&Repository) -> Result<Option<Who>, GitError>,
-    /// Cadence's config file.
-    pub settings: &'a Path,
-    /// What review-provider.mjs says for one of its calls.
-    pub reviewers: &'a dyn Fn(&str) -> Lookups,
+    /// What review-provider.mjs says for one of its calls, by these settings.
+    pub reviewers: &'a dyn Fn(&Settings, &str) -> Lookups,
     /// What an outside model finds, in the project's folder.
-    pub review: &'a (dyn Fn(&Path, &ToReview) -> Result<Review, Unavailable> + Sync),
+    pub review: &'a (dyn Fn(&Path, &Settings, &ToReview) -> Result<Review, Unavailable> + Sync),
     /// The Claude Code sessions there are, when that can be read.
     pub sessions: &'a dyn Fn() -> Option<Vec<Session>>,
     /// The ID of the session Claude runs this in, when it does.

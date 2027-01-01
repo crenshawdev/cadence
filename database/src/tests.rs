@@ -64,7 +64,7 @@ struct Test {
     /// What git says about who commits.
     who: fn(&Repository) -> Result<Option<Who>, GitError>,
     /// What the reviewers answer.
-    reviewers: fn(&str) -> Lookups,
+    reviewers: fn(&Settings, &str) -> Lookups,
     /// What the plugin's scripts print.
     script: Box<round::Script>,
     /// How full the session is.
@@ -72,7 +72,7 @@ struct Test {
     /// Whether Cadence started the run itself, after its own clear.
     is_after_clear: bool,
     /// What an outside model finds.
-    review: fn(&Path, &ToReview) -> Result<Review, Unavailable>,
+    review: fn(&Path, &Settings, &ToReview) -> Result<Review, Unavailable>,
     /// The Claude Code sessions there are.
     sessions: Vec<Session>,
     /// What a look that has to wait does in place of waiting.
@@ -113,7 +113,7 @@ impl Test {
             script: Box::new(unset),
             fill: None,
             is_after_clear: false,
-            review: |_, _| panic!("no outside review was expected"),
+            review: |_, _, _| panic!("no outside review was expected"),
             sessions: Vec::new(),
             wait: Box::new(|| false),
             gh: Box::new(|_, args| panic!("no gh call was expected: {args:?}")),
@@ -147,7 +147,6 @@ impl Test {
             folder,
             cadence: &cadence,
             who: &self.who,
-            settings: &self.base.join("config.json"),
             reviewers: &self.reviewers,
             review: &self.review,
             sessions: &|| Some(self.sessions.clone()),
@@ -219,7 +218,7 @@ fn every_reviewer(answer: impl Fn(Reviewer) -> Value) -> Lookups {
 }
 
 /// No reviewer has a key.
-fn no_keys(call: &str) -> Lookups {
+fn no_keys(_: &Settings, call: &str) -> Lookups {
     every_reviewer(|_| match call {
         "key-check" => json!({"ok": true, "has_key": false}),
         _ => failed("no-key", json!(null)),
@@ -253,7 +252,7 @@ fn saved_reviewer(name: &str) -> Value {
 }
 
 /// One reviewer answers, and each of the others fails in its own way.
-fn one_answers(_call: &str) -> Lookups {
+fn one_answers(_: &Settings, _: &str) -> Lookups {
     every_reviewer(|name| match name {
         Reviewer::OpenAI => openai_models(),
         Reviewer::Gemini => failed(
@@ -266,15 +265,15 @@ fn one_answers(_call: &str) -> Lookups {
     })
 }
 
-fn none_answers(call: &str) -> Lookups {
-    let mut lookups = one_answers(call);
+fn none_answers(settings: &Settings, call: &str) -> Lookups {
+    let mut lookups = one_answers(settings, call);
     lookups[0].1 = failed("http", json!({"status": 401, "body": "bad key"}));
     lookups[3].1 = failed("transport", json!("getaddrinfo ENOTFOUND"));
     lookups
 }
 
 /// OpenAI has a key, and it can't be reached.
-fn offline(call: &str) -> Lookups {
+fn offline(_: &Settings, call: &str) -> Lookups {
     every_reviewer(|name| match call {
         "key-check" => json!({"ok": true, "has_key": name == Reviewer::OpenAI}),
         _ => failed("transport", json!("getaddrinfo ENOTFOUND")),
@@ -545,7 +544,7 @@ fn reviewers_picked_in_the_question_box_are_saved_though_it_quotes_their_names()
     let saved = |first: &str, second: &str| {
         let mut test = Test::new();
         // DeepSeek has just the one model, so its pick has no comma and gets no quotes
-        test.reviewers = |_| {
+        test.reviewers = |_, _| {
             every_reviewer(|name| match name {
                 Reviewer::DeepSeek => json!({"ok": true, "models": [
                     {"id": "deep-1", "tier": "flagship", "high_effort": true},
@@ -1605,7 +1604,7 @@ fn starts(answer: &Value) -> Vec<&str> {
 }
 
 /// OpenAI finds one thing in the plan.
-fn no_header(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
+fn no_header(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
     assert_eq!(
         (ask.model.as_str(), ask.effort),
         ("mid-1", ReviewEffort::High)
@@ -2437,7 +2436,7 @@ fn finishing_an_item_closes_it_and_gives_back_what_it_came_to() {
 }
 
 /// The outside model reads what was built, in both repositories, and finds nothing.
-fn reads_the_code(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
+fn reads_the_code(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
     let work: Value = serde_json::from_str(ask.work).unwrap();
     let artifact = work["artifact"].as_str().unwrap();
     for part in [
@@ -3447,7 +3446,7 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
 }
 
 /// OpenAI is shown the design in front of the plan, and finds nothing.
-fn reads_the_design(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
+fn reads_the_design(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
     let work: Value = serde_json::from_str(ask.work).unwrap();
     let artifact = work["artifact"].as_str().unwrap();
     assert_eq!(

@@ -42,7 +42,7 @@ mod tests;
 
 use std::{
     env, io,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, ExitCode},
     thread,
     time::{Duration, Instant},
@@ -109,9 +109,6 @@ fn answer(command: &str, call: &str) -> Option<Value> {
         let is_there = named.ancestors().find(|folder| folder.is_dir());
         folder = is_there.map_or_else(|| named.clone(), Path::to_path_buf);
     }
-    let settings = env::var_os("CADENCE_GLOBAL_CONFIG")
-        .filter(|file| !file.is_empty())
-        .map_or_else(|| home.join(".claude/cadence/config.json"), PathBuf::from);
     let began = Instant::now();
     let outside = round::Outside {
         folder: &folder,
@@ -127,9 +124,8 @@ fn answer(command: &str, call: &str) -> Option<Value> {
         },
         cadence: &home.join(".claude/cadence"),
         who: &repository::Repository::who,
-        settings: &settings,
-        reviewers: &|call| setup::ask_providers(&folder, &settings, call),
-        review: &|project, ask| setup::review(project, &settings, ask),
+        reviewers: &|settings, call| setup::ask_providers(&folder, settings, call),
+        review: &setup::review,
         sessions: &|| {
             let mut command = Command::new("claude");
             command.args(["agents", "--json"]);

@@ -146,7 +146,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
                 let plan = planning.plan.as_ref().map(plan_text);
                 (settings.plan_review(), plan)
             };
-            let reviews = ask_outside(here, &asked.project, &item, depth, work, look)?;
+            let reviews = ask_outside(here, &asked.project, &settings, &item, depth, work, look)?;
             HandedIn::Reviews(reviews)
         }
         (Some(errand), Some(result)) => read(errand, result, &planning, look, &item.criteria)?,
@@ -1138,6 +1138,7 @@ fn read_criteria(sent: SentCriteria, criteria: &[Criterion]) -> Result<HandedIn,
 fn ask_outside(
     here: &Here,
     project: &Project,
+    settings: &Settings,
     item: &Item,
     depth: ReviewDepth,
     work: Option<String>,
@@ -1146,7 +1147,7 @@ fn ask_outside(
     let folder = here.project_folder(project);
     let brief = include_str!("../../cadence-core/references/reviewer-brief.md");
     let instruction = format!("{brief}\n## The item\n\n{}", item_text(item));
-    let design = agreed_design(item, &project.settings);
+    let design = agreed_design(item, settings);
     let work = work.map(|work| match design {
         Some(design) => format!(
             "The design the user agreed to:\n\n{}\n\n{work}",
@@ -1155,7 +1156,7 @@ fn ask_outside(
         None => work,
     });
     let work = json!({"instruction": instruction, "artifact": work}).to_string();
-    let left = project.settings.reviewers.iter().flatten();
+    let left = settings.reviewers.iter().flatten();
     let left = left.filter(|one| !look.has_heard_from(one.name));
     let left: Vec<&OutsideReviewer> = left.collect();
     let review = here.outside.review;
@@ -1171,7 +1172,7 @@ fn ask_outside(
             effort: depth.effort,
             work: &work,
         };
-        review(&folder, &ask)
+        review(&folder, settings, &ask)
     }))
 }
 

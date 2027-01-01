@@ -14,6 +14,8 @@ import { flagValue, missingFlagValue } from './seam-input.mjs';
 const CLASSIFIERS = {
   // non-blank, not just non-empty: `--root "   "` used to fall through to a `no-root` ENOENT, so planning.mjs trims too
   string: (raw) => ({ ok: raw.trim() !== '', value: raw }),
+  // a whole number from 1 up
+  count: (raw) => ({ ok: /^[1-9]\d*$/.test(raw), value: Number(raw) }),
 };
 
 /**
@@ -197,6 +199,9 @@ export const CONTRACTS = {
   'review-provider.mjs': {
     '*': {
       '--key-file': { required: false, type: 'string' },
+      // not every command sends something, so the script says which ones need these
+      '--timeout-ms': { required: false, type: 'count' },
+      '--max-prompt-tokens': { required: false, type: 'count' },
     },
     review: {
       '--provider': { required: true, type: 'string' },
