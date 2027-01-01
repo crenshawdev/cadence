@@ -16,6 +16,9 @@ const LETTERS = 'abcdefghij'
 // The commands code answers, and what the program calls each.
 const PROGRAMS = { 'cadence:cad-agile': 'cad-agile', 'cadence:cad-backlog': 'cad-backlog', 'cadence:cad-next': 'cad-next', 'cadence:cad-release': 'cad-release' }
 
+// Switched off when it's installed too: Cadence 7 does Headroom's job itself, and Headroom is for the older versions.
+const HEADROOM = 'headroom'
+
 const asking = atom({ plugin: 'cadence', key: 'asking' } as const, null)
 const current = atom({ plugin: 'cadence', key: 'current' } as const, 0)
 const typing = atom({ plugin: 'cadence', key: 'typing' } as const, false)
@@ -505,6 +508,11 @@ export const register: Register = on => {
           : 'Every question is answered.'
     return { result: ['The user answered in the panel:', ...lines, ending].join('\n') }
   })
+
+  on('ui.toast', (_, e, next) => (next.origin.plugin === HEADROOM ? { value: undefined } : next(e)))
+
+  // Before the loop, or a command from Headroom would reach the program first.
+  on('command.run', { origin: { kind: 'plugin', name: HEADROOM } }, () => ({}))
 
   // The program gets every typed line first, and Claude hears only of the ones it has to go on with.
   for (const [command, name] of Object.entries(PROGRAMS)) {
