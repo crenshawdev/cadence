@@ -40,7 +40,8 @@ export function take(printed: string): void {
     return
   }
   const { saved = '', safe_point: point } = reply
-  lines.push(saved)
+  // most calls say nothing, and that mustn't come back as a blank line
+  if (saved) lines.push(saved)
   if (!point) return
   if (point.clears) {
     due = { item: point.item, percent, lines }
@@ -48,7 +49,7 @@ export function take(printed: string): void {
   } else {
     // a new step, and this answer already has its first lines
     hasTyped = false
-    lines = [saved]
+    lines = [saved].filter(Boolean)
   }
 }
 
@@ -56,7 +57,7 @@ export function hear({ origin, command }: PromptSubmitInput): void {
   // it starts a run, whoever sent it
   if (command?.name === 'cadence:cad-next') {
     hasTyped = false
-    lines = [takeFirstLines()]
+    lines = [takeFirstLines()].filter(Boolean)
   } else if (isPerson(origin.kind)) hasTyped = true
 }
 

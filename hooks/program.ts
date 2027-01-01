@@ -93,7 +93,8 @@ export function submit($: EngineInterface, text: string): void {
 
 // The chat draws a line break in a log line as a broken character.
 export function tell($: EngineInterface, text: string): void {
-  text.split('\n').filter(Boolean).forEach(line => $.ui.log(line))
+  // blank lines inside a text are paragraphs, so they stay
+  if (text) text.split('\n').forEach(line => $.ui.log(line))
 }
 
 // What the typed line's own answer said. Claude's first call doesn't say it again, so a clear would lose it.
