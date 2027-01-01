@@ -107,16 +107,26 @@ function report(pick, line) {
   process.stdout.write(JSON.stringify({ hookSpecificOutput, systemMessage: line }) + '\n');
 }
 
+/**
+ * Whether the branch check is off for a commit or merge.
+ * The bypass reaches the commit alone: a merge onto a protected branch is what the user kept this hook for.
+ * @param {Settings} settings
+ * @param {'commit'|'merge'} verb
+ */
+function isBranchCheckOff({ onProtected, bypass }, verb) {
+  return (verb === 'commit' && bypass) || onProtected === 'allow';
+}
+
 // the protected-branch decision for a git commit or merge, or null; it returns so main can order the rails
-// the bypass reaches the commit alone: a merge onto a protected branch is what the user kept this hook for
 /**
  * @param {Settings} settings
  * @param {string} cwd
  * @param {'commit'|'merge'} verb
  * @returns {{decision: string, reason: string} | null}
  */
-function branchDecision({ protectedBranches, onProtected, bypass }, cwd, verb) {
-  if ((verb === 'commit' && bypass) || onProtected === 'allow') return null;
+function branchDecision(settings, cwd, verb) {
+  if (isBranchCheckOff(settings, verb)) return null;
+  const { protectedBranches, onProtected } = settings;
   const branch = readCurrentBranch(cwd);
   // no branch is no repo or no commits, so there's nothing to guard
   if (!branch || !protectedBranches.includes(branch)) return null;
@@ -312,8 +322,7 @@ function landsFrom(segs, calls, at, cwd) {
 function movedDecision(verb, dirs, dir) {
   const project = projectFor(followDirs(dir, dirs).folder, 'commit');
   // unknown gets no ask of its own, so what it already says about that stays
-  if (project.kind !== 'project' || (verb === 'commit' && project.settings.bypass)) return null;
-  if (project.settings.onProtected === 'allow') return null;
+  if (project.kind !== 'project' || isBranchCheckOff(project.settings, verb)) return null;
   return { decision: 'ask', reason: `Cadence rail: this ${verb} comes after a command that can change its branch or `
     + `its repository, so it may land on a protected branch (git.protected_branches). Approve only if it lands where you mean.` };
 }
