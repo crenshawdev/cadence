@@ -1,6 +1,6 @@
 //! The questions a project is asked once, and saving their answers.
 
-use std::{collections::BTreeMap, env, fmt, mem, path::Path, process::Command, time::Duration};
+use std::{collections::BTreeMap, env, mem, path::Path, process::Command, time::Duration};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,12 +13,9 @@ use crate::{
     program::{at_once, within},
     project::{self, Project},
     repository::{Repository, Who, WhoPart},
-    round::{
-        Answers, FIX_IT, Here, Lookups, Outcome, Outside, Question, Refusal, SETUP_NAMES, Setup,
-        choices,
-    },
+    round::{Answers, Here, Lookups, Outcome, Question, SETUP_NAMES, Setup, choices},
     settings::{ALONE, CodeHost, Model, ModelId, OutsideReviewer, Reviewer, Settings, Tier},
-    text::{BranchName, is_word},
+    text::is_word,
 };
 
 const HOSTS: [&str; 4] = ["GitHub", "GitLab", "Forgejo", "None"];
@@ -50,51 +47,6 @@ pub fn run_script(
         Ok(None) => json!({"ok": false, "reason": "transport"}),
         Err(_) => none,
     }
-}
-
-/// A config file of Cadence's couldn't be read, so nobody knows what it sets.
-#[derive(Debug)]
-pub struct ConfigUnreadable {
-    file: String,
-    reason: String,
-}
-
-impl fmt::Display for ConfigUnreadable {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "can't read {}: {}", self.file, self.reason)
-    }
-}
-
-impl From<ConfigUnreadable> for Refusal {
-    fn from(error: ConfigUnreadable) -> Self {
-        Self::new("config", error.to_string(), FIX_IT)
-    }
-}
-
-/// The branch the config names as main: the project's own, else the one for all projects. None when neither does.
-pub fn base_branch(
-    outside: &Outside,
-    project: &Path,
-) -> Result<Option<BranchName>, ConfigUnreadable> {
-    let key = "git.base_branch";
-    let found = (outside.script)(project, "config.mjs", &["get", key], None);
-    if found["ok"] != true {
-        return Err(ConfigUnreadable {
-            file: "Cadence's config".to_owned(),
-            reason: why_missing(&found),
-        });
-    }
-    if let Some(file) = found["unreadable"][0].as_str() {
-        // config.mjs gives the reason in a sentence of its own
-        let start = format!("config layer {file} failed to parse and was skipped: ");
-        let warnings = found["warnings"].as_array().into_iter().flatten();
-        let mut reasons = warnings.filter_map(|warning| warning.as_str()?.strip_prefix(&start));
-        return Err(ConfigUnreadable {
-            file: file.to_owned(),
-            reason: reasons.next().unwrap_or_default().to_owned(),
-        });
-    }
-    Ok(found["values"][key].as_str().and_then(BranchName::new))
 }
 
 /// One call of review-provider.mjs, with the key file and the limits that count.

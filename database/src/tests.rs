@@ -87,15 +87,6 @@ struct Test {
 const FULL: &str = "90";
 const ROOMY: &str = "1";
 
-/// A settings file with nothing set, which is all most tests ask about.
-fn unset(_: &Path, name: &str, args: &[&str], _: Option<&str>) -> Value {
-    if name == "release-files.mjs" {
-        return json!({"ok": true, "changed": []});
-    }
-    assert_eq!(name, "config.mjs", "{args:?}");
-    json!({"ok": true, "values": {}})
-}
-
 impl Test {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -110,7 +101,7 @@ impl Test {
             base: dunce::canonicalize(base).unwrap(),
             who: |_| Ok(None),
             reviewers: no_keys,
-            script: Box::new(unset),
+            script: Box::new(|_, name, args, _| panic!("no script was expected: {name} {args:?}")),
             fill: None,
             is_after_clear: false,
             review: |_, _, _| panic!("no outside review was expected"),
@@ -4183,12 +4174,12 @@ fn a_refused_release_leaves_everything_as_it_was() {
     let mut test = Test::new();
     let project = finished_project(&test);
     commit(&project, "package.json", "0.9.0");
-    // the script changes a file, as it does with git.release_files on
-    test.script = Box::new(|folder, name, args, input| {
-        if name != "release-files.mjs" {
-            return unset(folder, name, args, input);
-        }
-        assert_eq!(args, ["--version", "7.0.0"]);
+    test.set("git.release_files=true");
+    test.script = Box::new(|folder, name, args, _| {
+        assert_eq!(
+            (name, args),
+            ("release-files.mjs", &["--version", "7.0.0"][..])
+        );
         fs::write(folder.join("package.json"), "7.0.0").unwrap();
         json!({"ok": true, "changed": ["package.json"]})
     });
@@ -5872,7 +5863,7 @@ fn a_main_with_commits_of_its_own_stops_a_patch_branch() {
 
 #[test]
 fn a_main_that_is_nowhere_stops_a_patch_branch() {
-    let mut test = Test::new();
+    let test = Test::new();
     let (project, inner) = bugs(&test, 1);
     let head = "refs/remotes/origin/HEAD";
     git(&inner, &["symbolic-ref", head, "refs/remotes/origin/trunk"]);
@@ -5881,12 +5872,7 @@ fn a_main_that_is_nowhere_stops_a_patch_branch() {
             == "There's no branch trunk in tests/ or on its remote, so Cadence can't make a patch branch from it. Make that branch, then pick it again."
     });
     git(&inner, &["symbolic-ref", "-d", head]);
-    test.script = Box::new(|folder, name, args, input| {
-        if args == ["get", "git.base_branch"] {
-            return json!({"ok": true, "values": {"git.base_branch": "trunk"}});
-        }
-        unset(folder, name, args, input)
-    });
+    test.set("git.base_branch=trunk");
     no_patch_branch(&test, &project, &inner, |detail| {
         detail
             == "There's no branch trunk in the project or on its remote, so Cadence can't make a patch branch from it. Make that branch or set git.base_branch with /cad-config, then pick it again."

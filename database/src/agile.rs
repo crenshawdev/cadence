@@ -415,7 +415,8 @@ impl EpicFlags<'_> {
     fn why_not_branch(&self, branch: &BranchName) -> Outcome<Option<String>> {
         let folder = self.here.project_folder(self.project);
         let repository = Repository::at(&folder)?;
-        let main = main_of(self.here.outside, &folder, repository.as_ref())?;
+        let settings = self.here.all_projects()?.settings_for(self.project);
+        let main = main_of(&settings, repository.as_ref())?;
         Ok(why_not_branch(repository.as_ref(), main.as_ref(), branch)?)
     }
 
