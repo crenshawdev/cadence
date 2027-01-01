@@ -1490,6 +1490,7 @@ fn everyone_looks_at_a_plan_first_and_without_choices_its_tasks_are_saved() {
     assert_eq!(planning.next(&settings), Step::Look(vec![Role::Outside]));
     planning.look.unavailable.push(Unavailable {
         by: Reviewer::OpenAI,
+        repository: None,
         why: "no key".into(),
     });
     assert_eq!(planning.next(&settings), Step::CloseLook);
@@ -1600,7 +1601,7 @@ fn no_header(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailab
         (ask.model.as_str(), ask.effort),
         ("mid-1", ReviewEffort::High)
     );
-    let work: Value = serde_json::from_str(ask.work).unwrap();
+    let work: Value = serde_json::from_str(&ask.piece.work).unwrap();
     assert_eq!(work["artifact"], "Task 1:\nWrite the file");
     let finding = Finding {
         place: "plan:1".into(),
@@ -2426,17 +2427,23 @@ fn finishing_an_item_closes_it_and_gives_back_what_it_came_to() {
     assert_eq!(item.unsettled, None);
 }
 
-/// The outside model reads what was built, in both repositories, and finds nothing.
+/// The outside model reads what was built, each repository by itself, and finds nothing.
 fn reads_the_code(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
-    let work: Value = serde_json::from_str(ask.work).unwrap();
+    let work: Value = serde_json::from_str(&ask.piece.work).unwrap();
     let artifact = work["artifact"].as_str().unwrap();
-    for part in [
-        "Task 1:\nWrite the file",
-        "+rows",
-        "In the repository tests/:\n",
-        "+a test",
-    ] {
+    let project = ["+++ b/export.txt\n", "+rows"];
+    let tests = ["+++ b/tests/export.test\n", "+a test"];
+    let (own, others, other) = match ask.piece.repository.as_deref() {
+        Some("the project") => (project, tests, "tests/"),
+        Some("tests/") => (tests, project, "the project"),
+        unknown => panic!("nobody changed {unknown:?}"),
+    };
+    let separately = format!("reviewed separately: {other}\n");
+    for part in ["Task 1:\nWrite the file", &separately, own[0], own[1]] {
         assert!(artifact.contains(part), "{artifact}");
+    }
+    for part in others {
+        assert!(!artifact.contains(part), "{artifact}");
     }
     Ok(Review {
         by: ask.by,
@@ -3438,7 +3445,7 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
 
 /// OpenAI is shown the design in front of the plan, and finds nothing.
 fn reads_the_design(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
-    let work: Value = serde_json::from_str(ask.work).unwrap();
+    let work: Value = serde_json::from_str(&ask.piece.work).unwrap();
     let artifact = work["artifact"].as_str().unwrap();
     assert_eq!(
         artifact,

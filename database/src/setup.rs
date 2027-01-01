@@ -92,8 +92,12 @@ pub fn review(folder: &Path, settings: &Settings, ask: &ToReview) -> Result<Revi
         "--effort",
         ask.effort.name(),
     ];
-    let answer = provider(folder, settings, &args, Some(ask.work));
-    let unavailable = |why| Unavailable { by, why };
+    let answer = provider(folder, settings, &args, Some(&ask.piece.work));
+    let unavailable = |why| Unavailable {
+        by,
+        repository: ask.piece.repository.clone(),
+        why,
+    };
     if answer["ok"] != true {
         return Err(unavailable(why_missing(&answer)));
     }

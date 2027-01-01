@@ -445,7 +445,7 @@ fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
         json!({"what": "No rows.", "would": "Write the header.", "downside": "One more line."});
     let look = json!({"number": 1, "asked_for": [], "check": {"wrong": [], "left_out": []},
         "criteria": null, "reviews": [{"by": "claude", "findings": [finding]}],
-        "unavailable": [], "page_review": null});
+        "unavailable": [{"by": "openai", "why": "no key"}], "page_review": null});
     let saved = json!({"waiting_for": [], "left_as_it_is": [], "building": null, "design": null,
         "planning": {"turn": "Lookers",
             "plan": {"tasks": [{"text": "Write the file", "choices": [choice]}]},
@@ -466,6 +466,8 @@ fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
         planning.plan.unwrap().tasks[0].choices[0].case,
         Case::Everyday
     );
+    let unavailable = planning.look.unavailable[0].to_string();
+    assert_eq!(unavailable, "openai can't review: no key");
     let everyday = holds_as(Case::Everyday);
     assert_eq!(planning.look.reviews[0].findings[0].verdict, Some(everyday));
 }
