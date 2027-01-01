@@ -24,9 +24,14 @@ export async function remember($: EngineInterface, call: string, questions: Exch
   await update($, exchanges, calls => thatFit({ ...calls, [call]: asked }), { lasts: 'transcript' })
 }
 
+// What to draw for a call, or nothing when Claude Code draws it.
+async function toDraw($: EngineInterface, { tool_use_id, isExpanded }: { tool_use_id: string; isExpanded?: boolean }): Promise<Exchange[] | undefined> {
+  return isExpanded ? undefined : (await read($, exchanges))[tool_use_id]
+}
+
 export async function drawCall($: EngineInterface, e: RenderInput<'ToolUse'>, next: Next<'ui.render', RenderInput<'ToolUse'>>) {
-  const asked = (await read($, exchanges))[e.props.tool_use_id]
-  if (e.props.isExpanded || !asked) return next(e)
+  const asked = await toDraw($, e.props)
+  if (!asked) return next(e)
   const { Box, Text } = $.ui.resolve(e)
   return (
     <Box flexDirection="column" marginTop={1}>
@@ -53,8 +58,7 @@ export async function drawCall($: EngineInterface, e: RenderInput<'ToolUse'>, ne
 }
 
 export async function drawResult($: EngineInterface, e: RenderInput<'ToolResult'>, next: Next<'ui.render', RenderInput<'ToolResult'>>) {
-  const asked = (await read($, exchanges))[e.props.tool_use_id]
-  if (e.props.isExpanded || e.props.isErrored || !asked) return next(e)
+  if (e.props.isErrored || !(await toDraw($, e.props))) return next(e)
   const { Box } = $.ui.resolve(e)
   return <Box />
 }
