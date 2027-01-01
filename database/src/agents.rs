@@ -162,7 +162,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
         }
     };
     if let HandedIn::Report(report) = handed_in {
-        take_report(here, &asked.project, &item, report)?;
+        take_report(here, &asked.project, &settings, &item, report)?;
     } else {
         here.change_item(number, |item| {
             // new text can have thrown the plan away while it was at work
@@ -180,7 +180,13 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
 }
 
 /// Take a report of the builder's, once its repositories are in order.
-fn take_report(here: &Here, project: &Project, item: &Item, report: Report) -> Outcome<()> {
+fn take_report(
+    here: &Here,
+    project: &Project,
+    settings: &Settings,
+    item: &Item,
+    report: Report,
+) -> Outcome<()> {
     let folder = here.project_folder(project);
     let branch = ItemBranch::new(&folder, item.branch(), Some(&item.building()))?;
     let stuck = report.stuck.as_ref();
@@ -198,7 +204,7 @@ fn take_report(here: &Here, project: &Project, item: &Item, report: Report) -> O
         if !item.waits_for(Role::Builder) {
             return Err(not_waiting(&number, Role::Builder.name()));
         }
-        Ok(item.take(report, &commits, &untracked, &project.settings)?)
+        Ok(item.take(report, &commits, &untracked, settings)?)
     })
 }
 

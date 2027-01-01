@@ -77,7 +77,8 @@ impl Run<'_> {
             if is_waiting(&item, round) {
                 return Ok(None);
             }
-            let step = match self.what_next(&project, epic, &item, round)? {
+            let settings = self.here.all_projects()?.settings_for(&project);
+            let step = match self.what_next(&project, &settings, epic, &item, round)? {
                 Next::Step(step) => step,
                 Next::LookAgain => continue,
                 Next::Asking => return Ok(None),
@@ -101,7 +102,7 @@ impl Run<'_> {
                     return went.map_err(|why| round.stopped_by(why));
                 }
                 Step::Plan => {
-                    let line = self.plan_line(&item, &project.settings);
+                    let line = self.plan_line(&item, &settings);
                     self.start(&project, reads, &[Role::Planner], line, round)?
                 }
                 Step::Look(roles) => {
@@ -147,13 +148,14 @@ impl Run<'_> {
     fn what_next(
         &self,
         project: &Project,
+        settings: &Settings,
         epic: &Epic,
         item: &Item,
         round: &mut Round,
     ) -> Outcome<Next> {
         let Some(building) = item.own_building() else {
             if !item.has_tasks {
-                return Ok(Next::Step(item.next_to_plan(&project.settings)));
+                return Ok(Next::Step(item.next_to_plan(settings)));
             }
             if !branch::onto_epic(self.here, self.asked, epic, Some(item), round)? {
                 return Ok(Next::Asking);
@@ -166,10 +168,10 @@ impl Run<'_> {
             return Ok(first);
         }
         if item.has_tasks {
-            self.what_to_build(project, item, building, &branch)
+            self.what_to_build(settings, item, building, &branch)
         } else {
             // nothing gets merged in under the planner's feet
-            Ok(Next::Step(item.next_to_plan(&project.settings)))
+            Ok(Next::Step(item.next_to_plan(settings)))
         }
     }
 
@@ -201,7 +203,7 @@ impl Run<'_> {
     /// Bring in what the epic's branch gained, and see what the build needs on the commits it's at then.
     fn what_to_build(
         &self,
-        project: &Project,
+        settings: &Settings,
         item: &Item,
         building: &Building,
         branch: &ItemBranch,
@@ -217,7 +219,7 @@ impl Run<'_> {
             self.change_building(|building| building.look_at(&standing.commits))?;
             return Ok(Next::LookAgain);
         }
-        Ok(Next::Step(item.next(&project.settings, &standing)?))
+        Ok(Next::Step(item.next(settings, &standing)?))
     }
 
     /// Merge the item back and close it. When git won't merge, you just hear why.
