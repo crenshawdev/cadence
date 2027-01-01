@@ -62,7 +62,8 @@ folded into a sentence of yours. Add nothing to the program's text, here or belo
 - When `show` or `find_out` came back, go on as spike.md says.
 - When `agents` or `waiting` came back, go on as build.md says, which also says when to call again.
 - When `ask` came back, give it to `mcp__cadence__ask` unchanged. When that says to use
-  `AskUserQuestion`, make the same call with `box`.
+  `AskUserQuestion`, make the same call with `box`, adding the answers the panel gave, and the
+  `hash` when one came with the questions.
 - Give each of `calls` to `AskUserQuestion` unchanged.
 - When `text` holds anything, show it word for word, last, and end the turn. The user's next
   message holds the answers.
