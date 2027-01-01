@@ -68,6 +68,8 @@ struct Test {
     script: Box<round::Script>,
     /// How full the session is.
     fill: Option<&'static str>,
+    /// Whether Cadence started the run itself, after its own clear.
+    is_after_clear: bool,
     /// What an outside model finds.
     review: fn(&Path, &ToReview) -> Result<Review, Unavailable>,
     /// The Claude Code sessions there are.
@@ -109,6 +111,7 @@ impl Test {
             reviewers: no_keys,
             script: Box::new(unset),
             fill: None,
+            is_after_clear: false,
             review: |_, _| panic!("no outside review was expected"),
             sessions: Vec::new(),
             wait: Box::new(|| false),
@@ -150,6 +153,7 @@ impl Test {
             sessions: &|| Some(self.sessions.clone()),
             session: None,
             fill: self.fill.and_then(Fill::read),
+            is_after_clear: self.is_after_clear,
             script: &self.script,
             wait: &self.wait,
             gh: &self.gh,
@@ -1747,6 +1751,12 @@ fn a_story_too_big_for_one_plan_is_split_or_planned_as_one() {
     assert_eq!(again["reason"], "bad-result");
 }
 
+/// Another Claude Code session that's busy in this folder.
+fn busy_in(folder: &Path) -> Session {
+    let busy = json!({"pid": 7, "sessionId": "other", "cwd": folder, "status": "busy"});
+    serde_json::from_value(busy).unwrap()
+}
+
 #[test]
 fn nothing_is_planned_while_somebody_works_or_without_a_repository() {
     let mut test = Test::new();
@@ -1757,8 +1767,7 @@ fn nothing_is_planned_while_somebody_works_or_without_a_repository() {
         working["detail"],
         "A Cadence agent is still working in this session"
     );
-    let busy = json!({"pid": 7, "sessionId": "other", "cwd": project, "status": "busy"});
-    test.sessions = vec![serde_json::from_value(busy).unwrap()];
+    test.sessions = vec![busy_in(&project)];
     // nothing is started yet, so it can't be in the way
     let request = json!({"typed": "1", "isFirst": true});
     test.panel(&next::COMMAND, request);

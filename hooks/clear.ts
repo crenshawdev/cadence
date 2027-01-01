@@ -31,6 +31,11 @@ export async function passOnFill($: EngineInterface): Promise<void> {
   await $.env.set('CADENCE_SESSION_FILL', isHeld ? undefined : String(percent))
 }
 
+// Whether what runs next goes on after Cadence's own clear. The program doesn't check that as a new start.
+export async function markAfterClear($: EngineInterface, isAfterClear: boolean): Promise<void> {
+  await $.env.set('CADENCE_AFTER_CLEAR', isAfterClear ? '1' : undefined)
+}
+
 // A new step: everything it remembers starts over here and nowhere else.
 function begin(first = ''): void {
   hasTyped = false
@@ -98,5 +103,8 @@ async function carryOut($: EngineInterface, { item, percent, lines }: Due, reaso
     return tell($, why + " Type /clear when you're ready, and " + carriesOn)
   }
   tell($, ['The session was ' + percent + '% full, so Cadence cleared it.', ...lines].join('\n'))
-  if (item) await start($, item)
+  if (item) {
+    await markAfterClear($, true)
+    await start($, item)
+  }
 }

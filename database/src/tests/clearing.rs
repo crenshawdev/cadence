@@ -77,6 +77,21 @@ fn otherwise_the_run_goes_straight_on_at_both() {
 }
 
 #[test]
+fn after_its_own_clear_the_run_goes_on_while_another_session_is_busy() {
+    let mut test = Test::new();
+    let project = ready(&test, &["Write CSV"]);
+    go_on_with(&test, true);
+    test.sessions = vec![busy_in(&project)];
+    fs::write(project.join("notes.txt"), "not committed\n").unwrap();
+    test.is_after_clear = true;
+
+    let line = next_line(&test, "1");
+    assert_eq!(line["ok"], true, "{line}");
+    let planning = go_on_with(&test, true);
+    assert_eq!(starts(&planning), ["cadence:cad-planner"], "{planning}");
+}
+
+#[test]
 fn an_epics_run_is_never_cleared_in_the_middle_of_planning() {
     let (mut test, started) = after_the_stories(Some(ROOMY));
     assert_eq!(starts(&started), ["cadence:cad-planner"]);

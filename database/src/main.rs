@@ -140,6 +140,8 @@ fn answer(command: &str, call: &str) -> Option<Value> {
         fill: env::var("CADENCE_SESSION_FILL")
             .ok()
             .and_then(|percent| Fill::read(&percent)),
+        // clear.ts sets it before it starts the item again
+        is_after_clear: env::var_os("CADENCE_AFTER_CLEAR").is_some(),
         route: &|project, role| {
             let args = ["resolve", "--role", role.name()];
             let answer = setup::run_script(project, "route.mjs", &args, None, setup::LOOKUP);

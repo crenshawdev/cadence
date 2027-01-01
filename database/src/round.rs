@@ -158,6 +158,8 @@ pub struct Outside<'a> {
     pub session: Option<String>,
     /// How full the session is, when a safe point can clear it.
     pub fill: Option<Fill>,
+    /// Whether Cadence started this run itself, after its own clear.
+    pub is_after_clear: bool,
     /// What one of the plugin's scripts prints.
     pub script: &'a Script,
     /// Wait a moment before looking again. False once the call has run long enough.
