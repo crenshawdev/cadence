@@ -105,7 +105,7 @@ fn an_epics_run_is_never_cleared_in_the_middle_of_planning() {
     let looking = start_it(&test);
     assert_eq!(
         starts(&looking),
-        ["cadence:cad-plan-checker", "cadence:cad-reviewer"],
+        ["cadence:cad-plan-checker", "cadence:cad-reviewer-medium"],
         "{looking}"
     );
     assert_eq!(looking["safe_point"], Value::Null, "{looking}");
@@ -151,8 +151,8 @@ fn built(fill: &'static str) -> Test {
 }
 
 const REVIEW: [&str; 3] = [
-    "cadence:cad-reviewer",
-    "cadence:cad-reviewer",
+    "cadence:cad-reviewer-medium",
+    "cadence:cad-reviewer-medium",
     "cadence:cad-verifier",
 ];
 

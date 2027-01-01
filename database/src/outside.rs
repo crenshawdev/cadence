@@ -1,51 +1,16 @@
 //! What Claude Code and the plugin's scripts say, once it's read, and what a review asks of an outside model.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use serde_json::Value;
 
-use crate::settings::{ModelId, Reviewer, Tier};
-
-/// What route.mjs says about an agent.
-#[derive(Clone, Deserialize)]
-pub struct Route {
-    pub agent_type: String,
-    /// None when it runs on the session's own.
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub warnings: Vec<String>,
-    /// How strong an outside model should be, and how hard it thinks, for each kind of review.
-    #[serde(default)]
-    pub reviewer_tiers: BTreeMap<String, Option<Tier>>,
-    #[serde(default)]
-    pub reviewer_efforts: BTreeMap<String, Option<String>>,
-}
-
-/// route.mjs gave no agent, and why.
-#[derive(Debug)]
-pub struct NoRoute(pub String);
-
-impl Route {
-    pub fn read(answer: Value) -> Result<Self, NoRoute> {
-        if answer["ok"] != true {
-            let why = answer["detail"].as_str();
-            let why = why.unwrap_or("route.mjs gave no answer");
-            return Err(NoRoute(why.to_owned()));
-        }
-        serde_json::from_value(answer).map_err(|error| NoRoute(error.to_string()))
-    }
-}
+use crate::settings::{ModelId, ReviewEffort, Reviewer};
 
 /// One review by an outside model.
 pub struct ToReview<'a> {
     pub by: Reviewer,
     pub model: &'a ModelId,
-    pub effort: Option<&'a str>,
+    pub effort: ReviewEffort,
     /// What it gets to read.
     pub work: &'a str,
 }

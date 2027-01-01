@@ -1,6 +1,6 @@
 ---
 name: cad-reviewer-low
-description: The `low` rung of `cad-reviewer` (adversarial artifact review). `cadence-core/bin/route.mjs` picks it.
+description: The `low` rung of `cad-reviewer` (adversarial artifact review). Cadence's program picks it.
 tools: Read, Bash, Grep, Glob, LSP, REPL
 disallowedTools: Write, Edit, MultiEdit
 color: red

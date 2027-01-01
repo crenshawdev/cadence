@@ -1,10 +1,12 @@
 mod agents;
 mod agile;
+mod all_projects;
 mod backlog;
 mod branch;
 mod building;
 mod case;
 mod clearing;
+mod config;
 mod database;
 mod design;
 mod edit;
@@ -40,7 +42,7 @@ mod tests;
 
 use std::{
     env, io,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, ExitCode},
     thread,
     time::{Duration, Instant},
@@ -70,6 +72,7 @@ fn answer(command: &str, call: &str) -> Option<Value> {
     let command = match command {
         "cad-agile" => Some(&agile::COMMAND),
         "cad-backlog" => Some(&backlog::COMMAND),
+        "cad-config" => Some(&config::COMMAND),
         "cad-next" => Some(&next::COMMAND),
         "cad-release" => Some(&releasing::COMMAND),
         // the guard's question, which has no round
@@ -87,6 +90,7 @@ fn answer(command: &str, call: &str) -> Option<Value> {
             let known = [
                 "cad-agile",
                 "cad-backlog",
+                "cad-config",
                 "cad-next",
                 "cad-release",
                 "design",
@@ -105,9 +109,6 @@ fn answer(command: &str, call: &str) -> Option<Value> {
         let is_there = named.ancestors().find(|folder| folder.is_dir());
         folder = is_there.map_or_else(|| named.clone(), Path::to_path_buf);
     }
-    let settings = env::var_os("CADENCE_GLOBAL_CONFIG")
-        .filter(|file| !file.is_empty())
-        .map_or_else(|| home.join(".claude/cadence/config.json"), PathBuf::from);
     let began = Instant::now();
     let outside = round::Outside {
         folder: &folder,
@@ -123,9 +124,8 @@ fn answer(command: &str, call: &str) -> Option<Value> {
         },
         cadence: &home.join(".claude/cadence"),
         who: &repository::Repository::who,
-        settings: &settings,
-        reviewers: &|call| setup::ask_providers(&folder, &settings, call),
-        review: &|project, ask| setup::review(project, &settings, ask),
+        reviewers: &|settings, call| setup::ask_providers(&folder, settings, call),
+        review: &setup::review,
         sessions: &|| {
             let mut command = Command::new("claude");
             command.args(["agents", "--json"]);
@@ -142,11 +142,6 @@ fn answer(command: &str, call: &str) -> Option<Value> {
             .and_then(|percent| Fill::read(&percent)),
         // clear.ts sets it before it starts the item again
         is_after_clear: env::var_os("CADENCE_AFTER_CLEAR").is_some(),
-        route: &|project, role| {
-            let args = ["resolve", "--role", role.name()];
-            let answer = setup::run_script(project, "route.mjs", &args, None, setup::LOOKUP);
-            outside::Route::read(answer)
-        },
     };
     Some(match command {
         Some(command) => round::answer(&outside, command, call, io::stdin()),

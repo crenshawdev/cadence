@@ -1,7 +1,7 @@
 // @ts-check
 // model-id.mjs - the one answer to "is this string a model id". Pure and total: no imports, no I/O, never throws.
-// One predicate on purpose: four sites enforce it (`config.mjs set`, route.mjs's `providerModel`, review-provider's
-// `--model` and its detect-models listing), and a second spelling is how a rule ends up enforced at two strengths.
+// One predicate on purpose: review-provider's `--model` and its detect-models listing both enforce it, and a second
+// spelling is how a rule ends up enforced at two strengths. `ModelId` in database/src/settings.rs holds the same rule.
 // Shape: one part, or two parts around a single `/` (`org/name`, DeepInfra's form). A part starts alphanumeric, then
 // letters, digits and `.` `_` `:` `-`; 128 at most over the whole id; `:` is for OpenAI fine-tune ids.
 // A `/` is safe because the id rides a JSON request body for openai, deepseek and deepinfra, and Gemini's adapter

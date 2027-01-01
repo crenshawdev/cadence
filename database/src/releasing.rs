@@ -437,10 +437,11 @@ impl<'a> Releasing<'a> {
         let Some(repository) = Repository::with_commit(&folder)? else {
             return Ok(None);
         };
-        let Some(name) = main_of(here.outside, &folder, Some(&repository))? else {
+        let settings = here.all_projects()?.settings_for(&asked.project);
+        let Some(name) = main_of(&settings, Some(&repository))? else {
             return Ok(None);
         };
-        let host = asked.project.settings.host.as_ref();
+        let host = settings.host.as_ref();
         let github = repository
             .address()?
             .and_then(|address| GitHub::of(here.outside.gh, &folder, host, &address));

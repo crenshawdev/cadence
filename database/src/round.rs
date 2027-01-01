@@ -13,19 +13,20 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Erro
 use serde_json::{Map, Value, json};
 
 use crate::{
+    all_projects::AllProjects,
     clearing::{Fill, SafePoint},
     database::{Database, DatabaseError, Save, SaveError, Transaction},
     design::DesignError,
     epic::Epic,
     github::Gh,
     item::{Item, Stage},
-    look::{Review, Role, Unavailable},
-    outside::{NoRoute, Route, Session, ToReview},
+    look::{Review, Unavailable},
+    outside::{Session, ToReview},
     progress::Follow,
     project::{self, Places, Project},
     repository::{GitError, Repository, Who},
-    settings::{ALONE, Reviewer},
-    text::{SpikeAnswer, Texts, not_blank, paragraphs, some},
+    settings::{ALONE, OnProtected, Reviewer, Settings},
+    text::{BranchName, SpikeAnswer, Texts, not_blank, paragraphs, some},
 };
 
 pub type Answers = BTreeMap<String, String>;
@@ -144,14 +145,10 @@ pub struct Outside<'a> {
     pub cadence: &'a Path,
     /// What git says about who commits in a folder.
     pub who: &'a dyn Fn(&Repository) -> Result<Option<Who>, GitError>,
-    /// Cadence's config file.
-    pub settings: &'a Path,
-    /// What review-provider.mjs says for one of its calls.
-    pub reviewers: &'a dyn Fn(&str) -> Lookups,
-    /// What route.mjs says about a role's agent, in the project's folder.
-    pub route: &'a dyn Fn(&Path, Role) -> Result<Route, NoRoute>,
+    /// What review-provider.mjs says for one of its calls, by these settings.
+    pub reviewers: &'a dyn Fn(&Settings, &str) -> Lookups,
     /// What an outside model finds, in the project's folder.
-    pub review: &'a (dyn Fn(&Path, &ToReview) -> Result<Review, Unavailable> + Sync),
+    pub review: &'a (dyn Fn(&Path, &Settings, &ToReview) -> Result<Review, Unavailable> + Sync),
     /// The Claude Code sessions there are, when that can be read.
     pub sessions: &'a dyn Fn() -> Option<Vec<Session>>,
     /// The ID of the session Claude runs this in, when it does.
@@ -198,10 +195,18 @@ impl<'a> Here<'a> {
 
     /// The project this was typed in, or a new one. Looking saves nothing.
     pub fn look(&self) -> Result<Project, DatabaseError> {
-        if !self.outside.cadence.join("cadence.db").exists() {
-            return Ok(Project::new(&self.places));
+        match self.saved()? {
+            Some(database) => self.project(database),
+            None => Ok(Project::new(&self.places)),
         }
-        self.project(self.database()?)
+    }
+
+    /// The settings for all projects. Looking saves nothing here either.
+    pub fn all_projects(&self) -> Result<AllProjects, DatabaseError> {
+        match self.saved()? {
+            Some(database) => AllProjects::find(database),
+            None => Ok(AllProjects::default()),
+        }
     }
 
     /// Change the project whole or not at all. It's read again first, so nobody can get in between.
@@ -239,6 +244,12 @@ impl<'a> Here<'a> {
         })
     }
 
+    /// None when there's no database yet, so nothing is saved.
+    fn saved(&self) -> Result<Option<&Database>, DatabaseError> {
+        let is_there = self.outside.cadence.join("cadence.db").exists();
+        is_there.then(|| self.database()).transpose()
+    }
+
     fn database(&self) -> Result<&Database, DatabaseError> {
         if let Some(database) = self.database.get() {
             return Ok(database);
@@ -259,21 +270,29 @@ impl<'a> Here<'a> {
         project::above(self.outside.folder, up.unwrap_or_default())
     }
 
-    /// The project the folder is in, and whether that's its own repository. None when there's no project.
-    pub fn in_project(&self) -> Result<Option<InProject>, DatabaseError> {
+    /// What the push and commit check has to know about the folder.
+    pub fn guard_answer(&self) -> Result<GuardAnswer, DatabaseError> {
         let project = self.look()?;
-        // `look` makes a new one when it finds none, and a new one has no number
-        if project.id.is_none() {
-            return Ok(None);
-        }
-        let folder = self.project_folder(&project);
+        let settings = self.all_projects()?.settings_for(&project);
+        Ok(GuardAnswer {
+            project: self.in_project(&project),
+            protected_branches: settings.protected_branches(),
+            on_protected: settings.on_protected(),
+            guard_bypass: settings.guard_bypass(),
+        })
+    }
+
+    /// Where the folder is in this project, and whether that's its own repository. None when it isn't saved.
+    fn in_project(&self, project: &Project) -> Option<InProject> {
+        project.id?;
+        let folder = self.project_folder(project);
         // a repository below the project's folder is one inside it, not its own
         let top = self.places.top.as_ref();
         let is_inside = top.is_some_and(|top| *top != folder && top.starts_with(&folder));
-        Ok(Some(InProject {
+        Some(InProject {
             folder: folder.to_string_lossy().into_owned(),
             is_own_repository: !is_inside,
-        }))
+        })
     }
 
     /// The place a run got to, with the item that goes on after a clear there.
@@ -315,11 +334,24 @@ pub struct InProject {
     pub is_own_repository: bool,
 }
 
+/// The project a folder is in, if any, and the settings that count there. The guard reads these names.
+#[derive(Serialize, PartialEq, Debug)]
+pub struct GuardAnswer {
+    pub project: Option<InProject>,
+    pub protected_branches: Vec<BranchName>,
+    pub on_protected: OnProtected,
+    pub guard_bypass: bool,
+}
+
 /// What `cadence-database project` prints for the folder in `outside`. It saves nothing.
 pub fn which_project(outside: &Outside) -> Value {
-    let found = || -> Outcome<_> { Ok(Here::new(outside, false)?.in_project()?) };
+    let found = || -> Outcome<_> { Ok(Here::new(outside, false)?.guard_answer()?) };
     match found() {
-        Ok(project) => json!({"ok": true, "project": project}),
+        Ok(found) => {
+            let mut answer = json!(found);
+            answer["ok"] = true.into();
+            answer
+        }
         Err(refusal) => refusal.to_json(),
     }
 }
@@ -398,6 +430,11 @@ impl Refusal {
             is_complete: true,
             ..Self::new(reason, text, "")
         }
+    }
+
+    /// A line the command can't read, with the lines that work.
+    pub fn unreadable(line: &str, lines: &str) -> Self {
+        Self::new("unreadable", format!("I can't read \"{line}\""), lines)
     }
 
     /// Numbers are shared across projects, so one typed here can belong to another.

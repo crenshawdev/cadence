@@ -59,7 +59,7 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
 /// Every answer so far. A typed line is the title.
 fn add_epic(here: &Here, asked: Asked) -> Outcome<Round> {
     let initiatives = asked.project.initiatives.all()?;
-    let setup = set_up(here, &asked.project.settings, asked.given.as_ref())?;
+    let setup = set_up(here, &asked.project, asked.given.as_ref())?;
     let mut answers = Answers::new();
     if !asked.typed.trim().is_empty() {
         answers.insert("Title".into(), asked.typed);
@@ -415,7 +415,8 @@ impl EpicFlags<'_> {
     fn why_not_branch(&self, branch: &BranchName) -> Outcome<Option<String>> {
         let folder = self.here.project_folder(self.project);
         let repository = Repository::at(&folder)?;
-        let main = main_of(self.here.outside, &folder, repository.as_ref())?;
+        let settings = self.here.all_projects()?.settings_for(self.project);
+        let main = main_of(&settings, repository.as_ref())?;
         Ok(why_not_branch(repository.as_ref(), main.as_ref(), branch)?)
     }
 

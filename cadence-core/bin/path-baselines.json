@@ -1,12 +1,12 @@
 {
-  "_comment": "Per-path register read by `weight.mjs paths`: for one command's ordinary path, the files it opens (repository-relative, POSIX, in the report's order) and that path's report BASELINE in UTF-8 bytes. A baseline is the report's own figure and is NEVER raised - a path over it is the regression the cadence-tests hold catches. Each later phase adds rows for the paths it cuts. The arm only reports; deciding over or under is the test's job. Not a measured prose surface and not a config.schema.json key - it is a manifest beside the check, like weight-budgets.json.",
+  "_comment": "Per-path register read by `weight.mjs paths`: for one command's ordinary path, the files it opens (repository-relative, POSIX, in the report's order) and that path's report BASELINE in UTF-8 bytes. A baseline is the report's own figure and is NEVER raised - a path over it is the regression the cadence-tests hold catches. Each later phase adds rows for the paths it cuts. The arm only reports; deciding over or under is the test's job. Not a measured prose surface - it is a manifest beside the check, like weight-budgets.json.",
   "paths": [
     {
       "command": "cad-config",
       "variant": "no args or key=value",
       "files": [
         "skills/cad-config/SKILL.md",
-        "cadence-core/workflows/config.md"
+        "cadence-core/workflows/agile.md"
       ],
       "baseline": 41900
     }

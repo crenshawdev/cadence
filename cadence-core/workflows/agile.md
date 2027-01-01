@@ -1,6 +1,6 @@
 <purpose>
-Passes the questions of `/cad-agile`, `/cad-backlog`, `/cad-next` and `/cad-release` to the user
-and their answers back.
+Passes the questions of `/cad-agile`, `/cad-backlog`, `/cad-config`, `/cad-next` and `/cad-release`
+to the user and their answers back.
 The program decides what to ask, checks every answer and saves it.
 </purpose>
 
@@ -8,7 +8,7 @@ The program decides what to ask, checks every answer and saves it.
 
 <step name="call">
 `<command>` in the call is the command the user ran, without the slash: `cad-agile`, `cad-backlog`,
-`cad-next` or `cad-release`. `<call>` is the first of these that fits:
+`cad-config`, `cad-next` or `cad-release`. `<call>` is the first of these that fits:
 
 - `panel`, for an edit and for `/cad-next`, when the session has `mcp__cadence__ask`. Load that tool
   by name when the host lists it as deferred.

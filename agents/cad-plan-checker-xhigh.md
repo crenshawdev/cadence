@@ -1,6 +1,6 @@
 ---
 name: cad-plan-checker-xhigh
-description: The `xhigh` rung of `cad-plan-checker` (story plan checking). `cadence-core/bin/route.mjs` picks it.
+description: The `xhigh` rung of `cad-plan-checker` (story plan checking). Cadence's program picks it.
 tools: Read, Bash, Grep, Glob, LSP, REPL
 disallowedTools: Write, Edit, MultiEdit
 color: green

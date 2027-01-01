@@ -15,7 +15,7 @@ const RELEASE_TOOL = 'mcp__cadence__release'
 const LETTERS = 'abcdefghij'
 
 // The commands code answers, and what the program calls each.
-const PROGRAMS = { 'cadence:cad-agile': 'cad-agile', 'cadence:cad-backlog': 'cad-backlog', 'cadence:cad-next': 'cad-next', 'cadence:cad-release': 'cad-release' }
+const PROGRAMS = { 'cadence:cad-agile': 'cad-agile', 'cadence:cad-backlog': 'cad-backlog', 'cadence:cad-config': 'cad-config', 'cadence:cad-next': 'cad-next', 'cadence:cad-release': 'cad-release' }
 
 // Switched off when it's installed too: Cadence 7 does Headroom's job itself, and Headroom is for the older versions.
 const HEADROOM = 'headroom'

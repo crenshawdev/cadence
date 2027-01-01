@@ -78,8 +78,7 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     {
         return drop_item(here, &asked, number(item));
     }
-    let detail = format!("I can't read \"{}\"", asked.typed);
-    Err(Refusal::new("unreadable", detail, LINES))
+    Err(Refusal::unreadable(&asked.typed, LINES))
 }
 
 // --- the list ---
@@ -326,7 +325,7 @@ impl<'a> Adding<'a> {
 
     fn set_up(&self, here: &Here, asked: &Asked) -> Outcome<Setup> {
         if asked.project.id.is_none() || is_given(asked, &SETUP_NAMES) {
-            set_up(here, &asked.project.settings, asked.given.as_ref())
+            set_up(here, &asked.project, asked.given.as_ref())
         } else {
             Ok(Setup::default())
         }

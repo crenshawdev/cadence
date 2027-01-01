@@ -3,14 +3,10 @@ It asks the setup questions once and adds an epic. Then
 /cadence:cad-backlog adds the work and puts it in order, and
 /cadence:cad-next gets it ready and builds it.
 
-Your settings now live in one file, ~/.claude/cadence/config.json. The
-first Cadence command you run in a project moves its
-.planning/config.json there and keeps a backup where the old file was.
-
-If git tracks the old file, its removal is left for you to commit.
-Before you do, have everyone else on the project update Cadence and run
-a command in it, and do the same on your other machines. Anyone who
-pulls the removal first loses the project's settings.
+Your settings are in Cadence's database now, and nothing was taken over
+from ~/.claude/cadence/config.json. Every setting is at its default
+until you set it again with /cadence:cad-config. So the check on pushes
+and commits is on again in every project.
 
 Coming from Cadence 5? The phase commands, such as /cad-plan and
 /cad-execute, are gone. Cadence 7 starts fresh, so /cadence:cad-agile

@@ -41,6 +41,7 @@ macro_rules! id {
     };
 }
 
+id!(AllProjectsId);
 id!(ProjectId);
 id!(InitiativeId);
 id!(EpicId);
@@ -377,6 +378,10 @@ fn make_database(folder: &Path) -> Result<Connection, Box<dyn Error>> {
     let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if !transaction.table_exists(Some("main"), "project")? {
         transaction.execute_batch(include_str!("tables.sql"))?;
+    }
+    // a database from before it had settings for all projects gets their table too
+    if !transaction.table_exists(Some("main"), "all_projects")? {
+        transaction.execute_batch(include_str!("all_projects.sql"))?;
     }
     transaction.commit()?;
     Ok(database)

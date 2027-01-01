@@ -57,7 +57,7 @@ jobs:
 
   coverage:
     # whole suite in one run with coverage, written as LCOV and uploaded as an artifact for the sonar job, which scans after this one
-    # node --test runs the files directly (test.mjs passes no runner flags), so the env line does test.mjs's job
+    # node --test runs the files directly, because test.mjs passes no runner flags
     # Node 26 because --test-coverage-include-all needs 26.7; the two guards catch empty scope and unloaded files
     # persist-credentials: false keeps the job token out of .git/config, which nothing in this job needs
     runs-on: ubuntu-latest
@@ -89,8 +89,6 @@ jobs:
         with:
           node-version: '26'
       - name: Run the suite with coverage
-        env:
-          CADENCE_GLOBAL_CONFIG: ${{ runner.temp }}/no-global/config.json
         run: >-
           node --test --experimental-test-coverage
           --test-coverage-include-all
@@ -165,7 +163,7 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   self-verify:
-    # Prose/code drift: every config key, script call and plugin-root path named in prose has to exist.
+    # Prose/code drift: every script call and plugin-root path named in prose has to exist.
     # It reads the docs, so it clones them at the pin and nothing else.
     runs-on: ubuntu-latest
     steps:
@@ -207,7 +205,7 @@ jobs:
   plugin-validate:
     # The host's own strict validator over both manifests, so a check Claude Code tightens fails
     # here before it fails someone's install. Then the plugin is installed from this checkout and its
-    # config.mjs launched from outside it, with no secret or credential in any step, the way a user gets it.
+    # review-provider.mjs launched from outside it, with no secret or credential in any step, the way a user gets it.
     # The CLI pin is the one version those commands were tried on and moves by hand.
     # An unpinned global install has no lockfile, which is what zizmor's adhoc-packages audit flags.
     # --ignore-scripts stops every install script; Claude Code's only links its native binary, so it runs by name
@@ -228,6 +226,6 @@ jobs:
         run: |
           set -euo pipefail
           INSTALL="$(claude plugin list --json | node -e "const rows = JSON.parse(require('fs').readFileSync(0, 'utf8')); const row = rows.find((r) => r.id === 'cadence@cadence'); if (!row) { console.error('cadence@cadence is not installed'); process.exit(1); } process.stdout.write(row.installPath);")"
-          OUT="$(node "$INSTALL/cadence-core/bin/config.mjs" get workflow.plan_check)"
+          OUT="$(node "$INSTALL/cadence-core/bin/review-provider.mjs" key-check --provider openai)"
           echo "$OUT"
           echo "$OUT" | node -e "process.exit(JSON.parse(require('fs').readFileSync(0, 'utf8')).ok === true ? 0 : 1)"

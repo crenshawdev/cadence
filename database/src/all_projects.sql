@@ -1,0 +1,4 @@
+CREATE TABLE all_projects (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  settings TEXT NOT NULL DEFAULT '{}'
+);

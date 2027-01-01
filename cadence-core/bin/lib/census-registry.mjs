@@ -23,22 +23,6 @@ function entry(e) {
 /** Each row names the file holding a count and the paths it measures. @type {readonly CensusEntry[]} */
 export const CENSUSES = Object.freeze([
   entry({
-    id: 'self-verify-merge-layers',
-    holder: 'tests/self-verify.test.mjs',
-    // no paren after mergeLayers here, or the merge-warnings rule reads this row as a callsite
-    counts: 'the `mergeLayers` callsites and the files they span, each in one '
-      + 'of the warning-surfacing arms',
-    asserted_by: 'the test named `check 12: the live tree is 6 callsites '
-      + 'over 4 files, each in an arm`',
-    // lib/config-merge.mjs isn't a subject: that test skips it, so editing it can't move the count
-    subjects: [
-      'cadence-core/bin/config.mjs',
-      'cadence-core/bin/git-guard.mjs',
-      'cadence-core/bin/review-provider.mjs',
-      'cadence-core/bin/route.mjs',
-    ],
-  }),
-  entry({
     id: 'arg-contract-flag-entries',
     holder: 'tests/arg-contract.test.mjs',
     counts: 'the flag entries the `CONTRACTS` table declares and its top-level row count',
@@ -63,7 +47,7 @@ export const CENSUSES = Object.freeze([
   entry({
     id: 'bulk-output-register',
     holder: 'tests/bulk-output.test.mjs',
-    counts: "the register's row count and its transport splits, redirect and file",
+    counts: "the register's row count",
     asserted_by: 'the test named `the register pins its row count`',
     subjects: ['cadence-core/bin/lib/bulk-output.mjs'],
   }),

@@ -1,6 +1,7 @@
 //! One test for each acceptance criterion.
 
 mod clearing;
+mod config;
 mod in_project;
 mod patch;
 mod planning;
@@ -42,7 +43,7 @@ use crate::{
         Verdict,
     },
     next,
-    outside::{NoRoute, Route, Session, ToReview},
+    outside::{Session, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
     planning::{DecidedBy, Open, PlanFix, Planning, Ruled, Step, Unsettled},
     progress::{Line, Progress, ReleaseJob, ReleaseStep},
@@ -52,7 +53,7 @@ use crate::{
     releasing::{self, Clash, Ending, NotIn, Stop, Unclean},
     repository::{self, GitError, Lines, Pushed, Repository, Who, WhoPart},
     round::{self, Here, Lookups},
-    settings::{CodeHost, OutsideReviewer, Reviewer, Settings},
+    settings::{CodeHost, OutsideReviewer, ReviewEffort, Reviewer, Settings},
     task::Task,
     text::{BranchName, Editable, Texts, Title, Version},
 };
@@ -63,7 +64,7 @@ struct Test {
     /// What git says about who commits.
     who: fn(&Repository) -> Result<Option<Who>, GitError>,
     /// What the reviewers answer.
-    reviewers: fn(&str) -> Lookups,
+    reviewers: fn(&Settings, &str) -> Lookups,
     /// What the plugin's scripts print.
     script: Box<round::Script>,
     /// How full the session is.
@@ -71,7 +72,7 @@ struct Test {
     /// Whether Cadence started the run itself, after its own clear.
     is_after_clear: bool,
     /// What an outside model finds.
-    review: fn(&Path, &ToReview) -> Result<Review, Unavailable>,
+    review: fn(&Path, &Settings, &ToReview) -> Result<Review, Unavailable>,
     /// The Claude Code sessions there are.
     sessions: Vec<Session>,
     /// What a look that has to wait does in place of waiting.
@@ -85,15 +86,6 @@ struct Test {
 /// A session clearly full enough to clear, and one clearly not. Where the line is belongs to `Fill`.
 const FULL: &str = "90";
 const ROOMY: &str = "1";
-
-/// A settings file with nothing set, which is all most tests ask about.
-fn unset(_: &Path, name: &str, args: &[&str], _: Option<&str>) -> Value {
-    if name == "release-files.mjs" {
-        return json!({"ok": true, "changed": []});
-    }
-    assert_eq!(name, "config.mjs", "{args:?}");
-    json!({"ok": true, "values": {}})
-}
 
 impl Test {
     fn new() -> Self {
@@ -109,10 +101,10 @@ impl Test {
             base: dunce::canonicalize(base).unwrap(),
             who: |_| Ok(None),
             reviewers: no_keys,
-            script: Box::new(unset),
+            script: Box::new(|_, name, args, _| panic!("no script was expected: {name} {args:?}")),
             fill: None,
             is_after_clear: false,
-            review: |_, _| panic!("no outside review was expected"),
+            review: |_, _, _| panic!("no outside review was expected"),
             sessions: Vec::new(),
             wait: Box::new(|| false),
             gh: Box::new(|_, args| panic!("no gh call was expected: {args:?}")),
@@ -146,9 +138,7 @@ impl Test {
             folder,
             cadence: &cadence,
             who: &self.who,
-            settings: &self.base.join("config.json"),
             reviewers: &self.reviewers,
-            route: &routed,
             review: &self.review,
             sessions: &|| Some(self.sessions.clone()),
             session: None,
@@ -180,6 +170,12 @@ impl Test {
         answer
     }
 
+    /// Save a setting as you'd type it in the project.
+    fn set(&self, line: &str) {
+        let saved = self.panel(&crate::config::COMMAND, json!({"typed": line}));
+        assert!(saved["saved"] != "", "{saved}");
+    }
+
     /// These columns of every row of a table.
     fn rows(&self, columns: &str, table: &str) -> Vec<Value> {
         if !self.has_database() {
@@ -207,20 +203,13 @@ impl Drop for Test {
     }
 }
 
-/// Every role has an agent, on the session's model.
-fn routed(_: &Path, role: Role) -> Result<Route, NoRoute> {
-    let agent_type = format!("cadence:{}", role.name());
-    Route::read(json!({"ok": true, "agent_type": agent_type, "model": null,
-        "reviewer_tiers": {"plan": "balanced"}, "reviewer_efforts": {"plan": "high"}}))
-}
-
 fn every_reviewer(answer: impl Fn(Reviewer) -> Value) -> Lookups {
     let answered = |reviewer| (reviewer, answer(reviewer));
     Reviewer::OUTSIDE.into_iter().map(answered).collect()
 }
 
 /// No reviewer has a key.
-fn no_keys(call: &str) -> Lookups {
+fn no_keys(_: &Settings, call: &str) -> Lookups {
     every_reviewer(|_| match call {
         "key-check" => json!({"ok": true, "has_key": false}),
         _ => failed("no-key", json!(null)),
@@ -254,7 +243,7 @@ fn saved_reviewer(name: &str) -> Value {
 }
 
 /// One reviewer answers, and each of the others fails in its own way.
-fn one_answers(_call: &str) -> Lookups {
+fn one_answers(_: &Settings, _: &str) -> Lookups {
     every_reviewer(|name| match name {
         Reviewer::OpenAI => openai_models(),
         Reviewer::Gemini => failed(
@@ -267,15 +256,15 @@ fn one_answers(_call: &str) -> Lookups {
     })
 }
 
-fn none_answers(call: &str) -> Lookups {
-    let mut lookups = one_answers(call);
+fn none_answers(settings: &Settings, call: &str) -> Lookups {
+    let mut lookups = one_answers(settings, call);
     lookups[0].1 = failed("http", json!({"status": 401, "body": "bad key"}));
     lookups[3].1 = failed("transport", json!("getaddrinfo ENOTFOUND"));
     lookups
 }
 
 /// OpenAI has a key, and it can't be reached.
-fn offline(call: &str) -> Lookups {
+fn offline(_: &Settings, call: &str) -> Lookups {
     every_reviewer(|name| match call {
         "key-check" => json!({"ok": true, "has_key": name == Reviewer::OpenAI}),
         _ => failed("transport", json!("getaddrinfo ENOTFOUND")),
@@ -546,7 +535,7 @@ fn reviewers_picked_in_the_question_box_are_saved_though_it_quotes_their_names()
     let saved = |first: &str, second: &str| {
         let mut test = Test::new();
         // DeepSeek has just the one model, so its pick has no comma and gets no quotes
-        test.reviewers = |_| {
+        test.reviewers = |_, _| {
             every_reviewer(|name| match name {
                 Reviewer::DeepSeek => json!({"ok": true, "models": [
                     {"id": "deep-1", "tier": "flagship", "high_effort": true},
@@ -1606,8 +1595,11 @@ fn starts(answer: &Value) -> Vec<&str> {
 }
 
 /// OpenAI finds one thing in the plan.
-fn no_header(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
-    assert_eq!((ask.model.as_str(), ask.effort), ("mid-1", Some("high")));
+fn no_header(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
+    assert_eq!(
+        (ask.model.as_str(), ask.effort),
+        ("mid-1", ReviewEffort::High)
+    );
     let work: Value = serde_json::from_str(ask.work).unwrap();
     assert_eq!(work["artifact"], "Task 1:\nWrite the file");
     let finding = Finding {
@@ -1635,6 +1627,8 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
         })
         .unwrap();
     });
+    test.set("review.triggers.plan.tier=balanced");
+    test.set("review.triggers.plan.effort=high");
     let go_on = |request: Value| test.panel(&next::COMMAND, request);
     let typed = || json!({"typed": "1"});
 
@@ -1663,7 +1657,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     let looking = go_on(typed());
     assert_eq!(
         starts(&looking),
-        ["cadence:cad-plan-checker", "cadence:cad-reviewer"]
+        ["cadence:cad-plan-checker", "cadence:cad-reviewer-medium"]
     );
     let run = looking["run"].as_str().unwrap();
     assert!(run.contains(r#"{"role":"outside","typed":"1"}"#), "{run}");
@@ -1673,7 +1667,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");
     let judging = go_on(typed());
     assert_eq!(judging["saved"], "Trying to prove 1 finding wrong.");
-    assert_eq!(starts(&judging), ["cadence:cad-reviewer"]);
+    assert_eq!(starts(&judging), ["cadence:cad-reviewer-medium"]);
     let order = agent(&test, "judge", None);
     assert_eq!(order["findings"][0]["what"], "No header.");
     let verdict = json!({"finding": 1, "wrong": false, "would": "Write the header.",
@@ -2433,7 +2427,7 @@ fn finishing_an_item_closes_it_and_gives_back_what_it_came_to() {
 }
 
 /// The outside model reads what was built, in both repositories, and finds nothing.
-fn reads_the_code(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
+fn reads_the_code(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
     let work: Value = serde_json::from_str(ask.work).unwrap();
     let artifact = work["artifact"].as_str().unwrap();
     for part in [
@@ -2540,8 +2534,8 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     assert_eq!(
         starts(&looking),
         [
-            "cadence:cad-reviewer",
-            "cadence:cad-reviewer",
+            "cadence:cad-reviewer-medium",
+            "cadence:cad-reviewer-medium",
             "cadence:cad-verifier"
         ]
     );
@@ -3443,7 +3437,7 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
 }
 
 /// OpenAI is shown the design in front of the plan, and finds nothing.
-fn reads_the_design(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
+fn reads_the_design(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
     let work: Value = serde_json::from_str(ask.work).unwrap();
     let artifact = work["artifact"].as_str().unwrap();
     assert_eq!(
@@ -4087,7 +4081,7 @@ fn a_window_that_cant_open_is_refused_with_eframes_words() {
 fn the_usage_answer_names_design_with_the_other_commands() {
     assert_eq!(
         answer("cad-nothing", "").unwrap()["detail"],
-        "the commands are cad-agile, cad-backlog, cad-next, cad-release, design, project"
+        "the commands are cad-agile, cad-backlog, cad-config, cad-next, cad-release, design, project"
     );
 }
 
@@ -4180,12 +4174,12 @@ fn a_refused_release_leaves_everything_as_it_was() {
     let mut test = Test::new();
     let project = finished_project(&test);
     commit(&project, "package.json", "0.9.0");
-    // the script changes a file, as it does with git.release_files on
-    test.script = Box::new(|folder, name, args, input| {
-        if name != "release-files.mjs" {
-            return unset(folder, name, args, input);
-        }
-        assert_eq!(args, ["--version", "7.0.0"]);
+    test.set("git.release_files=true");
+    test.script = Box::new(|folder, name, args, _| {
+        assert_eq!(
+            (name, args),
+            ("release-files.mjs", &["--version", "7.0.0"][..])
+        );
         fs::write(folder.join("package.json"), "7.0.0").unwrap();
         json!({"ok": true, "changed": ["package.json"]})
     });
@@ -5869,7 +5863,7 @@ fn a_main_with_commits_of_its_own_stops_a_patch_branch() {
 
 #[test]
 fn a_main_that_is_nowhere_stops_a_patch_branch() {
-    let mut test = Test::new();
+    let test = Test::new();
     let (project, inner) = bugs(&test, 1);
     let head = "refs/remotes/origin/HEAD";
     git(&inner, &["symbolic-ref", head, "refs/remotes/origin/trunk"]);
@@ -5878,12 +5872,7 @@ fn a_main_that_is_nowhere_stops_a_patch_branch() {
             == "There's no branch trunk in tests/ or on its remote, so Cadence can't make a patch branch from it. Make that branch, then pick it again."
     });
     git(&inner, &["symbolic-ref", "-d", head]);
-    test.script = Box::new(|folder, name, args, input| {
-        if args == ["get", "git.base_branch"] {
-            return json!({"ok": true, "values": {"git.base_branch": "trunk"}});
-        }
-        unset(folder, name, args, input)
-    });
+    test.set("git.base_branch=trunk");
     no_patch_branch(&test, &project, &inner, |detail| {
         detail
             == "There's no branch trunk in the project or on its remote, so Cadence can't make a patch branch from it. Make that branch or set git.base_branch with /cad-config, then pick it again."

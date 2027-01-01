@@ -19,10 +19,10 @@ use crate::{
     release::Release,
     repository::{GitError, Merged, RemoteError, Repository, is_released, tag_ref, whole_ref},
     round::{
-        Answers, Asked, Doubts, Here, NEW_ONE, Outcome, Outside, Question, Refusal, Round,
-        answered, choices, still_open,
+        Answers, Asked, Doubts, Here, NEW_ONE, Outcome, Question, Refusal, Round, answered,
+        choices, still_open,
     },
-    setup::base_branch,
+    settings::Settings,
     text::{BranchName, Version},
 };
 
@@ -218,15 +218,14 @@ pub fn check_pick(
 
 // --- which branch can be an epic's ---
 
-/// The branch that holds what's released: the one the config names, else the one git knows.
+/// The branch that holds what's released: the one that's set, else the one git knows.
 pub fn main_of(
-    outside: &Outside,
-    folder: &Path,
+    settings: &Settings,
     repository: Option<&Repository>,
-) -> Outcome<Option<BranchName>> {
-    match (base_branch(outside, folder)?, repository) {
-        (Some(main), _) => Ok(Some(main)),
-        (None, Some(repository)) => Ok(repository.main()?),
+) -> Result<Option<BranchName>, GitError> {
+    match (&settings.base_branch, repository) {
+        (Some(main), _) => Ok(Some(main.clone())),
+        (None, Some(repository)) => repository.main(),
         (None, None) => Ok(None),
     }
 }
@@ -502,8 +501,8 @@ impl<'a> EpicBranch<'a> {
     /// Ask which branch it is, have it there and save it. None means there's a question first.
     fn choose(&self, asked: &Asked, round: &mut Round) -> Outcome<Option<BranchName>> {
         let answers = asked.given.clone().unwrap_or_default();
-        let folder = self.here.project_folder(&asked.project);
-        let main = main_of(self.here.outside, &folder, Some(&self.repository))?;
+        let settings = self.here.all_projects()?.settings_for(&asked.project);
+        let main = main_of(&settings, Some(&self.repository))?;
         let mut questions = self.questions(&answers, main.as_ref())?;
         round.questions = still_open(questions.clone(), &answers, &Doubts::new());
         let named = questions.last().map(|last| answered(&answers, &last.name));
@@ -1054,12 +1053,13 @@ pub fn every_main(here: &Here, project: &Project) -> Outcome<Vec<MainBranch>> {
     if !has_own(&repositories) {
         return Err(no_repository());
     }
+    let settings = here.all_projects()?.settings_for(project);
     let mut mains = Vec::new();
     // every one has a name before any remote is asked
     for repository in repositories {
         let is_own = repository.place().is_empty();
         let name = if is_own {
-            main_of(here.outside, &folder, Some(&repository))?
+            main_of(&settings, Some(&repository))?
         } else {
             repository.main()?
         };
@@ -1345,6 +1345,11 @@ impl MainBranch {
 
     /// Set the version in the project's files, when the project asks for that. Gives back what changed.
     fn set_files(&self, here: &Here, version: &Version) -> Result<Vec<String>, NotReleased> {
+        let all = here.all_projects().map_err(SaveError::from)?;
+        let project = here.look().map_err(SaveError::from)?;
+        if !all.settings_for(&project).release_files() {
+            return Ok(Vec::new());
+        }
         let args = ["--version", version.number()];
         let folder = self.repository.folder();
         let answer = (here.outside.script)(folder, "release-files.mjs", &args, None);
