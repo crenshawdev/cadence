@@ -3,6 +3,7 @@
 mod clearing;
 mod config;
 mod in_project;
+mod outside;
 mod patch;
 mod planning;
 mod rare;
@@ -1435,6 +1436,17 @@ fn with_openai() -> Settings {
     }
 }
 
+/// The project with those settings saved.
+fn save_openai(test: &Test) {
+    test.here(|here| {
+        here.change(|project, db| {
+            project.settings = with_openai();
+            project.save(db)
+        })
+        .unwrap();
+    });
+}
+
 #[test]
 fn a_pick_has_one_to_three_other_answers_and_says_why_and_what_it_costs() {
     let pick = |others: &[&str], downside: &str| {
@@ -1621,13 +1633,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     let mut test = Test::new();
     test.review = no_header;
     ready(&test, &["Write CSV", "Pick columns"]);
-    test.here(|here| {
-        here.change(|project, db| {
-            project.settings = with_openai();
-            project.save(db)
-        })
-        .unwrap();
-    });
+    save_openai(&test);
     test.set("review.triggers.plan.tier=balanced");
     test.set("review.triggers.plan.effort=high");
     let go_on = |request: Value| test.panel(&next::COMMAND, request);
@@ -2497,13 +2503,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     knows_who(&project);
     let inner = inside(&project, "tests");
     with_a_task(&test);
-    test.here(|here| {
-        here.change(|project, db| {
-            project.settings = with_openai();
-            project.save(db)
-        })
-        .unwrap();
-    });
+    save_openai(&test);
 
     let building = go_on_with(&test, true);
     assert_eq!(
@@ -3462,12 +3462,8 @@ fn whoever_checks_or_reviews_gets_the_agreed_design_and_the_verifier_doesnt() {
     let mut test = Test::new();
     test.review = reads_the_design;
     ready(&test, &["Write CSV"]);
+    save_openai(&test);
     test.here(|here| {
-        here.change(|project, db| {
-            project.settings = with_openai();
-            project.save(db)
-        })
-        .unwrap();
         here.change_item("1", |item| {
             let unsettled = item.unsettled.get_or_insert_default();
             unsettled.design = Some(ItemDesign {

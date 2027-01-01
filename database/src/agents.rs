@@ -162,6 +162,11 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
             return Ok(round);
         }
     };
+    let mut saved = vec!["Saved.".to_owned()];
+    if let HandedIn::Reviews(reviews) = &handed_in {
+        let unavailable = reviews.iter().filter_map(|review| review.as_ref().err());
+        saved.extend(unavailable.map(ToString::to_string));
+    }
     if let HandedIn::Report(report) = handed_in {
         take_report(here, &asked.project, &settings, &item, report)?;
     } else {
@@ -176,7 +181,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
             Ok(())
         })?;
     }
-    round.saved.push("Saved.".to_owned());
+    round.saved = saved;
     Ok(round)
 }
 
