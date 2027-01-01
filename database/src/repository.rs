@@ -409,9 +409,19 @@ impl Repository {
         }
     }
 
-    /// What `branch` changed since it left `back`.
+    /// What `branch` changed since it left `back`, its files named from the project's folder. A deleted one
+    /// is there by name only.
     pub fn diff(&self, back: &BranchName, branch: &BranchName) -> Result<String, GitError> {
-        self.said(&["diff", &since_left(back, branch)])
+        let folder = self.named("");
+        self.said(&[
+            "diff",
+            "--irreversible-delete",
+            // a diff program in your git settings would print the whole file after all
+            "--no-ext-diff",
+            &format!("--src-prefix=a/{folder}"),
+            &format!("--dst-prefix=b/{folder}"),
+            &since_left(back, branch),
+        ])
     }
 
     /// The lines that diff adds or changes. A file that was only renamed has none.

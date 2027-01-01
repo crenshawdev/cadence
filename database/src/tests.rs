@@ -6677,6 +6677,31 @@ fn a_branch_says_which_lines_it_changed_and_a_renamed_file_has_none() {
 }
 
 #[test]
+fn the_diff_of_a_branch_has_a_deleted_file_by_name_only_and_names_files_from_the_project() {
+    let test = Test::new();
+    let project = test.project();
+    on_main(&project);
+    let docs = inside(&project, "docs");
+    commit(&docs, "old.md", "what was in it\n");
+    git(&docs, &["config", "diff.external", "echo"]);
+    git(&docs, &["switch", "-q", "-c", "cadence/1"]);
+    git(&docs, &["rm", "-q", "old.md"]);
+    commit(&docs, "start.txt", "two\n");
+
+    let docs = Repository::placed(&project, "docs");
+    let diff = docs.diff(&branch_name("side"), &branch_name("cadence/1"));
+    let diff = diff.unwrap();
+    for part in [
+        "diff --git a/docs/old.md b/docs/old.md\ndeleted file mode",
+        "+++ b/docs/start.txt\n",
+        "\n+two",
+    ] {
+        assert!(diff.contains(part), "{diff}");
+    }
+    assert!(!diff.contains("what was in it"), "{diff}");
+}
+
+#[test]
 fn the_files_git_has_leave_out_links_and_what_cant_be_opened() {
     let test = Test::new();
     let project = test.project();
