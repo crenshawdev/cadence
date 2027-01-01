@@ -1,10 +1,12 @@
 mod agents;
 mod agile;
+mod all_projects;
 mod backlog;
 mod branch;
 mod building;
 mod case;
 mod clearing;
+mod config;
 mod database;
 mod design;
 mod edit;
@@ -70,6 +72,7 @@ fn answer(command: &str, call: &str) -> Option<Value> {
     let command = match command {
         "cad-agile" => Some(&agile::COMMAND),
         "cad-backlog" => Some(&backlog::COMMAND),
+        "cad-config" => Some(&config::COMMAND),
         "cad-next" => Some(&next::COMMAND),
         "cad-release" => Some(&releasing::COMMAND),
         // the guard's question, which has no round
@@ -87,6 +90,7 @@ fn answer(command: &str, call: &str) -> Option<Value> {
             let known = [
                 "cad-agile",
                 "cad-backlog",
+                "cad-config",
                 "cad-next",
                 "cad-release",
                 "design",

@@ -64,10 +64,8 @@ fn round(here: &Here, mut asked: Asked) -> Outcome<Round> {
     if let Some((role, result)) = asked.agent.take() {
         return agents::call(here, &asked, &role, result);
     }
-    let pick = Pick::read(&asked.typed).ok_or_else(|| {
-        let detail = format!("I can't read \"{}\"", asked.typed);
-        Refusal::new("unreadable", detail, LINES)
-    })?;
+    let pick = Pick::read(&asked.typed);
+    let pick = pick.ok_or_else(|| Refusal::unreadable(&asked.typed, LINES))?;
     match pick {
         Pick::Nothing => nothing_typed(here, &asked),
         Pick::Item(number) => start_item(here, &asked, &asked.project, number),

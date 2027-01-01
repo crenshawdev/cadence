@@ -211,6 +211,12 @@ pub fn tag_ref(version: &Version) -> String {
     format!("refs/tags/{version}")
 }
 
+/// Whether git could have a branch of this name. The folder doesn't have to be in a repository.
+pub fn is_branch_name(folder: &Path, branch: &BranchName) -> Result<bool, GitError> {
+    let checked = said(&mut git(folder, &["check-ref-format", &whole_ref(branch)]));
+    Ok(unless(1, checked)?.is_some())
+}
+
 /// The range for what `branch` changed since it left `back`.
 pub fn since_left(back: &BranchName, branch: &BranchName) -> String {
     format!("{back}...{branch}")

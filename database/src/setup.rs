@@ -18,10 +18,8 @@ use crate::{
         Answers, FIX_IT, Here, Lookups, Outcome, Outside, Question, Refusal, SETUP_NAMES, Setup,
         choices,
     },
-    settings::{
-        ALONE, CodeHost, Model, ModelId, OutsideReviewer, Reviewer, Settings, Tier, is_word,
-    },
-    text::BranchName,
+    settings::{ALONE, CodeHost, Model, ModelId, OutsideReviewer, Reviewer, Settings, Tier},
+    text::{BranchName, is_word},
 };
 
 const HOSTS: [&str; 4] = ["GitHub", "GitLab", "Forgejo", "None"];

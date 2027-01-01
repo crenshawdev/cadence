@@ -8,7 +8,7 @@ use rusqlite::{
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 
-use crate::{database::Save, settings::is_word};
+use crate::database::Save;
 
 macro_rules! checked_text {
     ($name:ident) => {
@@ -214,6 +214,12 @@ pub fn one_line(name: &str, text: &str) -> Result<String, String> {
     filled(text)
         .filter(|text| !text.contains(['\r', '\n']))
         .ok_or_else(|| format!("{name} can't have an empty text or a line break"))
+}
+
+/// Letters, digits and the given marks, and at least one of them.
+pub fn is_word(text: &str, marks: &str) -> bool {
+    let is_allowed = |c: char| c.is_ascii_alphanumeric() || marks.contains(c);
+    !text.is_empty() && text.chars().all(is_allowed)
 }
 
 /// The text on one line, even when a title has a line break in it.

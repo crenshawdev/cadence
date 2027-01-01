@@ -78,8 +78,7 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
     {
         return drop_item(here, &asked, number(item));
     }
-    let detail = format!("I can't read \"{}\"", asked.typed);
-    Err(Refusal::new("unreadable", detail, LINES))
+    Err(Refusal::unreadable(&asked.typed, LINES))
 }
 
 // --- the list ---

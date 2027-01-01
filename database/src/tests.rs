@@ -1,6 +1,7 @@
 //! One test for each acceptance criterion.
 
 mod clearing;
+mod config;
 mod in_project;
 mod patch;
 mod planning;
@@ -4087,7 +4088,7 @@ fn a_window_that_cant_open_is_refused_with_eframes_words() {
 fn the_usage_answer_names_design_with_the_other_commands() {
     assert_eq!(
         answer("cad-nothing", "").unwrap()["detail"],
-        "the commands are cad-agile, cad-backlog, cad-next, cad-release, design, project"
+        "the commands are cad-agile, cad-backlog, cad-config, cad-next, cad-release, design, project"
     );
 }
 

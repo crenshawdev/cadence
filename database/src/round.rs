@@ -13,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Erro
 use serde_json::{Map, Value, json};
 
 use crate::{
+    all_projects::AllProjects,
     clearing::{Fill, SafePoint},
     database::{Database, DatabaseError, Save, SaveError, Transaction},
     design::DesignError,
@@ -198,10 +199,18 @@ impl<'a> Here<'a> {
 
     /// The project this was typed in, or a new one. Looking saves nothing.
     pub fn look(&self) -> Result<Project, DatabaseError> {
-        if !self.outside.cadence.join("cadence.db").exists() {
-            return Ok(Project::new(&self.places));
+        match self.saved()? {
+            Some(database) => self.project(database),
+            None => Ok(Project::new(&self.places)),
         }
-        self.project(self.database()?)
+    }
+
+    /// The settings for all projects. Looking saves nothing here either.
+    pub fn all_projects(&self) -> Result<AllProjects, DatabaseError> {
+        match self.saved()? {
+            Some(database) => AllProjects::find(database),
+            None => Ok(AllProjects::default()),
+        }
     }
 
     /// Change the project whole or not at all. It's read again first, so nobody can get in between.
@@ -237,6 +246,12 @@ impl<'a> Here<'a> {
             item.save(db)?;
             Ok(made)
         })
+    }
+
+    /// None when there's no database yet, so nothing is saved.
+    fn saved(&self) -> Result<Option<&Database>, DatabaseError> {
+        let is_there = self.outside.cadence.join("cadence.db").exists();
+        is_there.then(|| self.database()).transpose()
     }
 
     fn database(&self) -> Result<&Database, DatabaseError> {
@@ -398,6 +413,11 @@ impl Refusal {
             is_complete: true,
             ..Self::new(reason, text, "")
         }
+    }
+
+    /// A line the command can't read, with the lines that work.
+    pub fn unreadable(line: &str, lines: &str) -> Self {
+        Self::new("unreadable", format!("I can't read \"{line}\""), lines)
     }
 
     /// Numbers are shared across projects, so one typed here can belong to another.
