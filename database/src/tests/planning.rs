@@ -99,16 +99,9 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
     let mut planning = Planning::default();
     planning.take_plan(plan(&["Write the file", "Add the button"]));
     let header = choice("A header row?", "Yes", "No");
-    let finding = |what: &str| Finding {
-        place: "Task 1".into(),
-        what: what.into(),
-        fails: "The columns have no names.".into(),
-        rule: None,
-        verdict: None,
-    };
     let no_check = Finding {
         place: "Task 2".into(),
-        ..finding("No check.")
+        ..found("No check.")
     };
     planning.look.plan_check = Some(PlanCheck {
         findings: vec![no_check],
@@ -119,14 +112,10 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
     });
     planning.look.reviews.push(Review {
         by: Reviewer::Claude,
-        findings: vec![finding("No rows."), finding("No\nheader.")],
+        findings: vec![found("No rows."), found("No\nheader.")],
     });
     assert_eq!(planning.next(&settings), Step::Judge);
-    let held = Verdict::Holds {
-        fix: "Write the header.".into(),
-        downside: "One more line.".into(),
-        case: Case::Everyday,
-    };
+    let held = holds_as(Case::Everyday);
     planning
         .look
         .judge(vec![Verdict::ProvedWrong, held.clone(), held.clone()]);
@@ -134,8 +123,8 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
     planning.close_look();
     assert_eq!(planning.next(&settings), Step::Plan);
     let wrong = [
-        problem("Task 1: No header. The columns have no names."),
-        problem("Task 2: No check. The columns have no names."),
+        problem("Task 1: No header. The file has no names."),
+        problem("Task 2: No check. The file has no names."),
     ];
     let from_check = wrong.clone().map(|one| to_fix(one, DecidedBy::Check));
     assert_eq!(planning.to_fix, from_check);
@@ -148,12 +137,12 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
         Step::Look(vec![Role::PlanChecker])
     );
     planning.look.plan_check = Some(PlanCheck {
-        findings: vec![finding("No check.")],
+        findings: vec![found("No check.")],
         left_out: Vec::new(),
     });
     planning.look.judge(vec![held]);
     planning.close_look();
-    let wrong = problem("Task 1: No check. The columns have no names.");
+    let wrong = problem("Task 1: No check. The file has no names.");
     let open = vec![Open::Choice(header), Open::StillWrong(wrong.clone())];
     assert_eq!(planning.next(&settings), Step::Ask(open));
 
@@ -171,6 +160,6 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
 
     let mut left = Vec::new();
     planning.rule(vec![yes(), Ruled::LeaveIt(wrong)], &mut left);
-    assert_eq!(left, ["Task 1: No check. The columns have no names."]);
+    assert_eq!(left, ["Task 1: No check. The file has no names."]);
     assert_eq!(planning.next(&settings), Step::SaveTasks);
 }

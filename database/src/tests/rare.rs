@@ -2,18 +2,7 @@
 
 use super::*;
 
-/// Something the plan checker finds in a task.
-fn found(what: &str) -> Finding {
-    Finding {
-        place: "Task 1".into(),
-        what: what.into(),
-        fails: "The file has no names.".into(),
-        rule: None,
-        verdict: None,
-    }
-}
-
-/// The same, as an agent hands it in.
+/// What `found` gives, as an agent hands it in.
 fn sent(what: &str, rule: Option<&str>) -> Value {
     let mut finding = json!({"where": "Task 1", "what": what, "fails": "The file has no names."});
     if let Some(line) = rule {
@@ -22,19 +11,10 @@ fn sent(what: &str, rule: Option<&str>) -> Value {
     finding
 }
 
-/// The judge's word that the finding under this number holds.
+/// What `holds_as` gives, as the judge hands it in for the finding under this number.
 fn upheld(finding: usize, case: &str) -> Value {
     json!({"finding": finding, "wrong": false, "would": "Write the header.",
         "downside": "One more line.", "case": case})
-}
-
-/// The same, once it's taken.
-fn holds_as(case: Case) -> Verdict {
-    Verdict::Holds {
-        fix: "Write the header.".into(),
-        downside: "One more line.".into(),
-        case,
-    }
 }
 
 /// The planner hands in a plan of one task with these choices.

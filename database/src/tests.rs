@@ -1406,6 +1406,26 @@ fn problem(what: &str) -> Problem {
     }
 }
 
+/// Something the plan checker finds in a task.
+fn found(what: &str) -> Finding {
+    Finding {
+        place: "Task 1".into(),
+        what: what.into(),
+        fails: "The file has no names.".into(),
+        rule: None,
+        verdict: None,
+    }
+}
+
+/// The judge's word that a finding holds.
+fn holds_as(case: Case) -> Verdict {
+    Verdict::Holds {
+        fix: "Write the header.".into(),
+        downside: "One more line.".into(),
+        case,
+    }
+}
+
 fn to_fix(problem: Problem, decided_by: DecidedBy) -> PlanFix {
     PlanFix {
         problem,
