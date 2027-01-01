@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    look::{Look, Problem, Work},
+    look::{Look, Problem},
     text::{BranchName, in_one_line},
 };
 
@@ -33,22 +33,12 @@ pub enum Job {
     Suite,
 }
 
-/// What a fix is for, which decides what you're offered when it's left to you.
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub enum WhatFor {
-    Finding,
-    /// Something against the page on how to write code. Nobody checks whether it got fixed.
-    Page,
-    Test,
-    /// The criterion, the way it was worded.
-    Criterion(String),
-}
-
 /// Something wrong with what was built.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Fix {
     pub problem: Problem,
-    pub what_for: WhatFor,
+    /// The criterion it's for, the way it was worded. None when it isn't for one.
+    pub criterion: Option<String>,
     pub is_done: bool,
 }
 
@@ -75,10 +65,8 @@ impl Instead {
 impl Fix {
     /// A criterion can't be left, only fixed or worded another way.
     pub fn instead(&self) -> Instead {
-        match &self.what_for {
-            WhatFor::Criterion(text) => Instead::Reword(text.clone()),
-            WhatFor::Finding | WhatFor::Page | WhatFor::Test => Instead::LeaveIt,
-        }
+        let words = self.criterion.clone();
+        words.map_or(Instead::LeaveIt, Instead::Reword)
     }
 }
 
@@ -114,7 +102,8 @@ pub enum Reply {
 /// One thing you were asked about, with your reply.
 #[derive(Debug)]
 pub enum Answered {
-    StillWrong(Fix, Reply),
+    /// A test that still fails.
+    Failing(Problem, Reply),
     Stuck(Stuck, Reply),
 }
 
@@ -143,15 +132,6 @@ fn clean_up(what: String) -> String {
     format!("{what}: commit what works of it and take out the rest of your own work")
 }
 
-/// Only a fix for a criterion has words to change.
-fn reword(what_for: &WhatFor, new: String) -> Option<ItemChange> {
-    let WhatFor::Criterion(old) = what_for else {
-        return None;
-    };
-    let old = old.clone();
-    Some(ItemChange::Reword { old, new })
-}
-
 /// The test suite, the last time it ran.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct SuiteRun {
@@ -159,7 +139,7 @@ pub struct SuiteRun {
     pub failing: Vec<Problem>,
 }
 
-/// What the last look that got closed was at.
+/// What the look at the code had in front of it, once it's closed.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct LastLook {
     pub at: Commits,
@@ -355,20 +335,18 @@ pub struct Building {
     pub job: Job,
     /// What the builder has to fix.
     pub to_fix: Vec<Fix>,
-    /// Still wrong after the fixes, so you get asked.
-    pub still_wrong: Vec<Fix>,
     /// Your answers, for the builder that asked.
     pub told: Vec<String>,
     /// What you said to do, so no agent goes against it.
     pub decided: Vec<String>,
     pub stuck: Option<Stuck>,
-    /// None until it has run.
+    /// None until it has run, and again after every fix.
     pub suite_run: Option<SuiteRun>,
     /// The look at the code that's under way.
     pub look: Look,
     /// The commits it's at. New ones start it over.
     pub looking_at: Commits,
-    /// None until one is closed.
+    /// None until it's closed.
     pub last_look: Option<LastLook>,
 }
 
@@ -424,45 +402,23 @@ impl Building {
         }
     }
 
-    /// The code, as the look under way has to take it.
-    pub fn work(&self, commits: &Commits) -> Work {
-        let last = self.last_look.as_ref();
-        let is_new = last.is_none_or(|last| last.at != *commits);
-        let mut fixes = self.to_fix.iter();
-        let had_finding = fixes.any(|fix| fix.what_for == WhatFor::Finding);
-        Work::Code {
-            has_changes: is_new || had_finding,
-        }
+    /// The tests that failed the last time the suite ran.
+    pub fn failing(&self) -> impl Iterator<Item = &Problem> {
+        self.suite_run.iter().flat_map(|run| &run.failing)
     }
 
-    /// The last look, while it still says all there is to say about this code: nothing has come in since,
-    /// and nothing got fixed.
-    pub fn standing_look(&self, commits: &Commits) -> Option<&LastLook> {
-        let look = &self.look;
-        let is_untouched =
-            look.criteria.is_none() && look.reviews.is_empty() && look.unavailable.is_empty();
-        let is_fixed = self.to_fix.iter().any(|fix| fix.is_done);
-        let last = self.last_look.as_ref();
-        last.filter(|last| is_untouched && !is_fixed && last.at == *commits)
-    }
-
-    /// The tests that failed the last time the suite ran, as things that are wrong.
-    pub fn failing(&self) -> impl Iterator<Item = (Problem, WhatFor)> {
-        let run = self.suite_run.iter();
-        let failing = run.flat_map(|run| &run.failing);
-        failing.map(|problem| (problem.clone(), WhatFor::Test))
-    }
-
-    /// Keep what a closed look came to. What's wrong goes to the builder after the first one, and to you
-    /// after a later one.
-    pub fn keep_look(&mut self, is_first: bool, last: LastLook, wrong: Vec<Fix>) {
+    /// Keep what the closed look came to. What's wrong goes to the builder.
+    pub fn keep_look(&mut self, last: LastLook, wrong: Vec<Fix>) {
         self.last_look = Some(last);
-        self.to_fix.clear();
-        if is_first {
-            self.to_fix = wrong;
-        } else {
-            self.still_wrong = wrong;
-        }
+        self.to_fix = wrong;
+    }
+
+    /// Nobody works on this one anymore, and the suite has to run again. None when there's no such number.
+    fn finish_fix(&mut self, number: usize) -> Option<&Fix> {
+        let fix = numbered(&mut self.to_fix, number)?;
+        fix.is_done = true;
+        self.suite_run = None;
+        Some(fix)
     }
 
     pub fn has_left_to_fix(&self) -> bool {
@@ -497,8 +453,8 @@ impl Building {
             // same builder, on to the next one, unless it's stuck. The item closes the task.
             Done::Task(_) => return Ok(is_stuck),
             Done::Fix(number) => {
-                let fix = numbered(&mut self.to_fix, number);
-                fix.ok_or(ReportError::NoSuchFix(number))?.is_done = true;
+                let fix = self.finish_fix(number);
+                fix.ok_or(ReportError::NoSuchFix(number))?;
                 return Ok(is_stuck);
             }
             // the suite comes next, from the same builder. Being stuck from here on is like any other work.
@@ -541,21 +497,24 @@ impl Building {
     /// The building's part of what you said about one thing. Gives back what's the item's to change.
     pub fn rule(&mut self, answer: Answered) -> Option<ItemChange> {
         match answer {
-            Answered::StillWrong(mut fix, reply) => {
-                self.still_wrong.retain(|one| *one != fix);
-                match reply {
-                    Reply::Do(words) => {
-                        self.decided.push(do_this(&fix.problem.what, &words));
-                        fix.problem.fix = words;
-                        self.to_fix.push(fix);
-                        None
-                    }
-                    Reply::LeaveIt => Some(ItemChange::LeaveIt(fix.problem.what)),
-                    Reply::Reword(new) => reword(&fix.what_for, new),
-                    // it's never offered for these
-                    Reply::Stop => None,
+            Answered::Failing(problem, reply) => match reply {
+                Reply::Do(words) => {
+                    self.decided.push(do_this(&problem.what, &words));
+                    // behind the others, so their numbers stay the same
+                    self.to_fix.push(Fix {
+                        problem: Problem {
+                            fix: words,
+                            ..problem
+                        },
+                        criterion: None,
+                        is_done: false,
+                    });
+                    None
                 }
-            }
+                Reply::LeaveIt => Some(ItemChange::LeaveIt(problem.what)),
+                // neither is ever offered for a test
+                Reply::Reword(_) | Reply::Stop => None,
+            },
             Answered::Stuck(stuck, reply) => {
                 self.stuck = None;
                 self.settle(stuck, reply)
@@ -581,16 +540,14 @@ impl Building {
                 let line = clean_up(format!("Leave fix {number} as it is"));
                 self.told.push(format!("{line}."));
                 // nobody works on it anymore, and it stays wrong without being asked about again
-                let fix = numbered(&mut self.to_fix, number)?;
-                fix.is_done = true;
+                let fix = self.finish_fix(number)?;
                 Some(ItemChange::LeaveIt(fix.problem.what.clone()))
             }
             (Reply::Reword(new), About::Fix(number)) => {
                 let line = clean_up(format!("Fix {number} is off"));
                 self.told.push(format!("{line}."));
-                let fix = numbered(&mut self.to_fix, number)?;
-                fix.is_done = true;
-                reword(&fix.what_for, new)
+                let old = self.finish_fix(number)?.criterion.clone()?;
+                Some(ItemChange::Reword { old, new })
             }
             // stopping only clears it, and the rest is never offered
             (Reply::Stop, _) | (Reply::LeaveIt | Reply::Reword(_), _) => None,

@@ -6,14 +6,14 @@ use crate::{
     branch::PatchBranch,
     building::{
         About, Answered, Building, Commits, Done, Fix, ItemChange, Job, LastLook, Report,
-        ReportError, Standing, WhatFor, numbered,
+        ReportError, Standing, numbered,
     },
     database::{
         Database, DatabaseError, EpicId, ItemId, Json, List, Listed, Row, Save, SaveError,
         Transaction, is_number_of, is_open, number_of,
     },
     item_design::{DesignNotTaken, ItemDesign, NewDesign},
-    look::{CriterionCheck, Look, Role},
+    look::{CriterionCheck, Look, Problem, Role, Work},
     plan::Plan,
     planning::{Open, Planning, Step, Unsettled},
     settings::{Settings, named},
@@ -375,11 +375,6 @@ impl Item {
         if standing.has_clash {
             return Ok(Step::Build(Job::Clash));
         }
-        if !building.still_wrong.is_empty() {
-            let wrong = building.still_wrong.iter();
-            let open = wrong.map(|fix| Open::Left(fix.clone(), fix.instead()));
-            return Ok(Step::Ask(open.collect()));
-        }
         let job = if standing.uncommitted {
             Job::Leftovers
         } else if self.tasks.all()?.iter().any(|task| !task.is_done) {
@@ -388,22 +383,30 @@ impl Item {
             Job::Fixes
         } else if !building.has_run_suite_on(&standing.commits) {
             Job::Suite
-        } else if building
-            .standing_look(&standing.commits)
-            .is_some_and(|last| self.passed(last))
-        {
-            return Ok(Step::Merge);
+        } else if building.last_look.is_none() {
+            return Ok(building.look.next(settings, Work::Code).into());
         } else {
-            let work = building.work(&standing.commits);
-            return Ok(building.look.next(settings, work).into());
+            let failing = self.still_failing();
+            return Ok(if failing.is_empty() {
+                Step::Merge
+            } else {
+                Step::Ask(failing.into_iter().map(Open::Failing).collect())
+            });
         };
         Ok(Step::Build(job))
     }
 
-    /// Whether that look still has it right: every criterion met, in the same words.
-    fn passed(&self, look: &LastLook) -> bool {
-        let now = self.criteria.iter().map(|one| &one.text);
-        self.criteria.iter().all(|one| one.is_met) && look.criteria.iter().eq(now)
+    /// The tests that still fail once the look is closed and every fix is done, without the ones you left.
+    pub fn still_failing(&self) -> Vec<Problem> {
+        let building = self.own_building();
+        let fixed =
+            building.filter(|building| building.last_look.is_some() && !building.has_left_to_fix());
+        let failing = fixed.into_iter().flat_map(Building::failing);
+        let unsettled = self.unsettled.as_ref();
+        let failing = failing.filter(|problem| {
+            unsettled.is_none_or(|one| !one.left_as_it_is.contains(&problem.what))
+        });
+        failing.cloned().collect()
     }
 
     /// Take what the builder reports, and stop waiting for it once it's done. One that's refused isn't
@@ -480,19 +483,18 @@ impl Item {
         let building = unsettled.building.get_or_insert_default();
         let done = building.look.close();
         let checks = done.criteria.as_deref().unwrap_or_default();
-        let found = done.held().map(|problem| (problem, WhatFor::Finding));
-        let against = done.held_against_page();
-        let against = against.map(|problem| (problem, WhatFor::Page));
+        let found = done.problems().into_iter().map(|problem| (problem, None));
         let unmet = self.criteria.iter().zip(checks).filter_map(|(one, check)| {
             let problem = check.problem.clone()?;
-            Some((problem, WhatFor::Criterion(one.text.clone())))
+            Some((problem, Some(one.text.clone())))
         });
-        let wrong = found.chain(against).chain(unmet).chain(building.failing());
+        let failing = building.failing().map(|problem| (problem.clone(), None));
+        let wrong = found.chain(unmet).chain(failing);
         let wrong = wrong.filter(|(problem, _)| !unsettled.left_as_it_is.contains(&problem.what));
         let wrong: Vec<Fix> = wrong
-            .map(|(problem, what_for)| Fix {
+            .map(|(problem, criterion)| Fix {
                 problem,
-                what_for,
+                criterion,
                 is_done: false,
             })
             .collect();
@@ -501,7 +503,7 @@ impl Item {
             criteria: self.criteria.iter().map(|one| one.text.clone()).collect(),
             saw: checks.iter().map(|check| check.saw.clone()).collect(),
         };
-        building.keep_look(done.is_first(), last, wrong);
+        building.keep_look(last, wrong);
         unsettled.keep_dropped(&done);
     }
 

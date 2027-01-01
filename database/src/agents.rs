@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     branch::{ItemBranch, NotCounted},
-    building::{About, Building, Fix, Job, Report, ReportError, SentReport, WhatFor},
+    building::{About, Building, Fix, Job, Report, ReportError, SentReport},
     case::Case,
     database::{DatabaseError, ItemId, number_of},
     epic::{AnsweredSpike, Epic},
@@ -511,9 +511,7 @@ impl<'a> Order<'a> {
                 code: None,
             },
             Errand::ReviewCode => {
-                // nobody checks the ones against the page
                 let to_fix = building.to_fix.iter();
-                let to_fix = to_fix.filter(|fix| fix.what_for != WhatFor::Page);
                 let code = CodeToReview {
                     commands: commands(folder, item, building)?,
                     to_fix: to_fix.map(|fix| ToFix::of(None, fix)).collect(),

@@ -5,7 +5,7 @@ use std::mem;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    building::{Building, Fix, Instead, Job, Stuck},
+    building::{Building, Instead, Job, Stuck},
     item_design::{DesignNotTaken, ItemDesign, WaitingDesign},
     look::{LeftOut, Look, LookStep, Problem, Role, Work},
     plan::{Choice, Plan},
@@ -156,19 +156,9 @@ impl From<LookStep> for Step {
 pub enum Open {
     Choice(Choice),
     StillWrong(Problem),
-    /// Still wrong with what was built.
-    Left(Fix, Instead),
+    /// A test that still fails after the fixes.
+    Failing(Problem),
     Stuck(Stuck, Instead),
-}
-
-impl Open {
-    /// What it offers beside Claude's fix, when it's about the build.
-    pub fn instead(&self) -> Option<&Instead> {
-        match self {
-            Self::Choice(_) | Self::StillWrong(_) => None,
-            Self::Left(_, instead) | Self::Stuck(_, instead) => Some(instead),
-        }
-    }
 }
 
 /// What you said to it.
