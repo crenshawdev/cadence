@@ -28,6 +28,11 @@ When the artifact starts with a design the user agreed to, a finding that only
 wants the design to be different is wrong, and one that shows how the design fails
 isn't.
 
+A choice that the plan says was decided by the user has the user's answer, so a
+finding that only wants another answer is wrong. One that shows that the answer can't
+work in the code or leaves an acceptance criterion unmet isn't, and neither is one
+that the plan doesn't follow the answer.
+
 A missing test alone is never a defect, though an uncovered requirement or a
 measured coverage shortfall still draws a finding.
 

@@ -685,8 +685,10 @@ fn read_ruling(problem: Problem, answer: &str) -> Ruled {
         return Ruled::LeaveIt(problem);
     }
     Ruled::Fix(Problem {
+        what: problem.what,
         fix: answer.to_owned(),
-        ..problem
+        // you've read it by now, and without one the planner knows that you decided this
+        downside: String::new(),
     })
 }
 

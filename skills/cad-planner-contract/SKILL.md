@@ -23,6 +23,17 @@ choices under the same question. Fix everything under `fix`, and add each choice
 under `left_out` to your choices under its own question. When a fix has a `downside`
 you aren't certain the user would accept, make that a choice too.
 
+A fix with a `downside` that goes against a `ruling` is always a choice too, with
+`everyday` as its `case`, because the user gave that answer before anybody had
+checked it. Its question is a new one that names the old answer and says what's
+wrong with it, and the tasks follow its pick. A fix without a `downside` is what the
+user decided about it, so do it and never ask it again, also when it goes against a
+`ruling`.
+
+Whenever a fix goes against a `ruling`, the old choice stays in the plan with that
+ruling, and the builder reads it under its task. So have that task say that the old
+answer no longer counts, and what does.
+
 With `change_design`, hand in the design again, changed. Its `answers` and `words`
 are what the user wants different: work them into its text, and what was answered
 isn't a question again. Its `wrong` is what the builder found: the changed design

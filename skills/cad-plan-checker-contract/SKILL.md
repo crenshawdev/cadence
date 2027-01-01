@@ -19,14 +19,20 @@ acceptance criteria, its epic, and the plan. Open the code the plan relies on.
 Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md` once.
 The planner and the builder work by it.
 
-When the order holds `asked_for`, the plan was changed to fix those and to follow
-the user's rulings, and whether it does is part of your answer. What the order
-lists under `settled` the user has decided to leave as it is.
+A choice of the plan with a `ruling` has the user's answer, from the first check on.
+Whether the plan follows every one of them is part of what you check. One doesn't
+have to be followed when its task says that it no longer counts, because a newer
+choice asks it again. A finding that only wants another answer is wrong. One that
+shows that the answer can't work in the code or leaves an acceptance criterion unmet
+isn't, and neither is one that the plan doesn't follow the answer.
 
-What it lists under `dropped` held up and was dropped, because it would hardly ever
-happen. Raise one of those again only when you can show that it happens in normal
-use, loses somebody's work, is about security or goes against the page, with that
-line as its `rule`.
+When the order holds `asked_for`, the plan was changed to fix those, and whether it
+does is part of what you check too.
+
+What the order lists under `dropped` held up and was dropped, because it would
+hardly ever happen. Raise one of those again only when you can show that it happens
+in normal use, loses somebody's work, is about security or goes against the page,
+with that line as its `rule`.
 </order>
 
 <what_is_wrong>
@@ -43,7 +49,8 @@ against it is wrong.
 
 A choice is anything the story and the code don't settle. One the plan makes or
 leaves open without listing it among its choices is left out. A choice in the plan
-with the wrong `case` is something wrong with the plan.
+with the wrong `case` is only something wrong with the plan when it has no `ruling`.
+Once the user has answered, the case decides nothing.
 </what_is_wrong>
 
 <hand_in>

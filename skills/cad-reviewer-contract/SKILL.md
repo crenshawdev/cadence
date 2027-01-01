@@ -35,6 +35,11 @@ What the order lists under `settled` the user has decided, whether to leave
 something or what to do about it, so a finding that goes against it is wrong. One
 that it wasn't carried out isn't.
 
+A choice of the plan with a `ruling` has the user's answer, so a finding that only
+wants another answer is wrong. One that shows that the answer can't work in the code
+or leaves an acceptance criterion unmet isn't, and neither is one that the plan
+doesn't follow the answer.
+
 What the order lists under `dropped` held up and was dropped as rare.
 
 - A review raises one of those again only when it can show that it happens in
@@ -139,22 +144,22 @@ These are always `everyday`, however rare the case is:
 - Something wrong with a plan that the builder is sure to run into, such as a task
   that can't be built as written.
 - A finding that something the user decided wasn't carried out: a ruling under a
-  task or with a choice of the plan, an entry under `settled`, or a fix under
-  `asked_for`. What counts is that it was decided, not how rare the case is that
-  it's about. The pick of a rare choice counts the same as a ruling, so a finding
-  that the plan or the code does something else than that pick is `everyday`. The
-  user has read that the pick counts, so it has to be what's built.
-- A choice with the wrong `case`.
+  task or with a choice of the plan, or an entry under `settled`. What counts is
+  that it was decided, not how rare the case is that it's about. The pick of a rare
+  choice counts the same as a ruling, so a finding that the plan or the code does
+  something else than that pick is `everyday`. The user has read that the pick
+  counts, so it has to be what's built.
+- A choice with the wrong `case`, when it has no `ruling`.
 - What goes against the page on how to write code, also when the finding doesn't
   name the line, which an outside model's never does. So read the page first for
   every order that holds `findings`, and not only for a finding with `rule`.
 
 The findings can be about a plan. Check those against the plan and the code it
 names, and a `rule` is then about the code the task asks for. With `asked_for`
-beside `findings`, the plan was changed to fix those, some of them in the user's own
-words. A finding that one of them wasn't done is only wrong when the plan does what
-its `would` says, or something that comes to the same. That the plan would work
-without it doesn't prove the finding wrong.
+beside `findings`, the plan was changed to fix those. A finding that one of them
+wasn't done is only wrong when the plan does what its `would` says, or something
+that comes to the same. That the plan would work without it doesn't prove the
+finding wrong.
 
 A finding with `rule` is about how the code is written. It goes against that line of
 the same page. It needs a `case` too, and is fixed whatever that says. That the code
