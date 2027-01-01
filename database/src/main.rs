@@ -32,6 +32,7 @@ mod repository;
 mod round;
 mod run;
 mod settings;
+mod settings_window;
 mod setup;
 mod spike;
 mod task;

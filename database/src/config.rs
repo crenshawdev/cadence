@@ -1,16 +1,25 @@
-//! What belongs to /cad-config: one typed line, and every way it can end.
+//! What belongs to /cad-config: one typed line, the questions it can have left, and every way it can end.
+
+use std::rc::Rc;
+
+use serde_json::json;
 
 use crate::{
     all_projects::{AllProjects, InForce, Source},
     database::{Save, SaveError},
     project::Project,
     repository::GitError,
-    round::{Asked, Command, Flags, Here, Outcome, Refusal, Round, read_flags},
-    settings::{CantSet, Setting},
+    round::{
+        Answers, Asked, Command, Doubts, Flags, Here, MOST, Outcome, Question, Refusal, Round,
+        answered, choices, read_flags, still_open,
+    },
+    settings::{CantSet, Choice, Plain, Setting, Tab},
+    settings_window::{Opening, Window, setting_named, tab_named},
+    text::paragraphs,
 };
 
 pub const COMMAND: Command = Command {
-    names: &[],
+    names: &[&["Tab", "Setting", "New value", "Where"]],
     numbered: &[],
     takes_agents: false,
     takes_picks: false,
@@ -20,29 +29,183 @@ pub const COMMAND: Command = Command {
 
 const LINES: &str = "Nothing was saved. These lines work:
 /cad-config
+/cad-config review
 /cad-config git.base_branch=develop
 /cad-config --global git.base_branch=develop
 /cad-config git.base_branch=
 The last one takes the setting out again.";
 
 fn round(here: &Here, asked: Asked) -> Outcome<Round> {
-    if asked.typed.trim().is_empty() {
-        return list(here, &asked.project);
-    }
-    let change = Change::read(&asked.typed)?;
-    let saved = change.save(here, &asked.project)?;
-    Ok(change.told(&saved))
+    let (typed, project) = (&asked.typed, &asked.project);
+    let mut opening = Opening::first();
+    let described = if typed.contains('=') {
+        Ok(Change::read(typed)?)
+    } else {
+        let picking = Picking::read(typed, asked.given.unwrap_or_default())?;
+        opening = picking.opening.unwrap_or(opening);
+        picking.change(&here.all_projects()?, project)
+    };
+    let round = Round {
+        title: "Change a setting".to_owned(),
+        ..Round::done()
+    };
+    let mut round = round.ask_or_save(described, |change, round| {
+        let saved = change.save(here, project)?;
+        *round = change.told(&saved);
+        opening = Opening::at(change.setting);
+        Ok(())
+    })?;
+    // read again, because a change may have been saved
+    let window = here
+        .all_projects()
+        .and_then(|all| Ok(Window::new(&all, &here.look()?, opening)));
+    let window = window.map_err(|error| {
+        if round.saved.is_empty() {
+            error.into()
+        } else {
+            round.stopped_by(error.into())
+        }
+    })?;
+    round.window = Some(json!({"settings": window}));
+    Ok(round)
 }
 
-/// Every setting with the value that counts here.
-fn list(here: &Here, project: &Project) -> Outcome<Round> {
-    let all = here.all_projects()?;
-    let line = |&setting: &Setting| {
-        let in_force = all.in_force(project, setting);
-        format!("{}: {in_force}", setting.name())
-    };
-    let lines: Vec<String> = Setting::ALL.iter().map(line).collect();
-    Ok(Round::saying(lines.join("\n")))
+/// One of these, each with a few words about it or none. What the question box has no room for is typed.
+fn one_of(
+    name: &str,
+    ask: impl Into<String>,
+    all: &[(&str, String)],
+    fits: impl Fn(&str) -> bool + 'static,
+) -> Question {
+    let has_more = all.len() > MOST;
+    let mut reasons = Vec::new();
+    if has_more || all.iter().any(|(_, about)| !about.is_empty()) {
+        let line = |(one, about): &(&str, String)| {
+            if about.is_empty() {
+                format!("- {one}")
+            } else {
+                format!("- {one}: {about}")
+            }
+        };
+        let lines: Vec<String> = all.iter().map(line).collect();
+        reasons.push(lines.join("\n"));
+    }
+    if has_more {
+        reasons.push("For one that isn't among the choices, type a word from its name.".to_owned());
+    }
+    let first: Vec<&str> = all.iter().take(MOST).map(|(one, _)| *one).collect();
+    let why_not =
+        move |answer: &str| (!fits(answer)).then(|| format!("\"{answer}\" isn't one of these."));
+    Question {
+        choices: choices(&first),
+        recommended: Some(Vec::new()),
+        reasons: (!reasons.is_empty()).then(|| paragraphs(reasons)),
+        why_not: Some(Rc::new(why_not)),
+        ..Question::new(name, ask)
+    }
+}
+
+/// A change that's put together from answers.
+struct Picking {
+    /// What the typed word is about, or None when there was none.
+    opening: Option<Opening>,
+    answers: Answers,
+}
+
+impl Picking {
+    fn read(typed: &str, answers: Answers) -> Result<Self, NotSaved> {
+        let opening = if typed.trim().is_empty() {
+            None
+        } else {
+            let found = Opening::find(typed);
+            Some(found.ok_or_else(|| NotSaved::Unreadable(typed.to_owned()))?)
+        };
+        Ok(Self { opening, answers })
+    }
+
+    /// The change, or the questions that are left.
+    fn change(&self, all: &AllProjects, project: &Project) -> Result<Change, Vec<Question>> {
+        let setting = self.setting(all, project)?;
+        let now = all.in_force(project, setting);
+        let can_be_either = project.id.is_some() && !setting.is_only_for_one_project();
+        let mut questions = vec![new_value(setting, &now)];
+        // an answer counts even when it wasn't asked for, and then `save` says why it can't be
+        if can_be_either || self.answers.contains_key("Where") {
+            questions.push(Question {
+                choices: choices(&[Source::Project.name(), Source::AllProjects.name()]),
+                recommended: Some(Vec::new()),
+                ..Question::new("Where", "Where does it count?")
+            });
+        }
+        let open = self.still_open(questions);
+        if !open.is_empty() {
+            return Err(open);
+        }
+        let place = self.answers.get("Where");
+        let is_for_all = match place.and_then(|place| Source::named(place)) {
+            Some(place) => place == Source::AllProjects,
+            None => !setting.is_only_for_one_project(),
+        };
+        let value = answered(&self.answers, "New value");
+        let value = picked(setting, value).map_or(value, |choice| choice.value);
+        Ok(Change::new(setting, value, is_for_all))
+    }
+
+    fn setting(&self, all: &AllProjects, project: &Project) -> Result<Setting, Vec<Question>> {
+        let answer = self.answers.get("Setting");
+        let tab = match self.opening {
+            Some(Opening {
+                setting: Some(setting),
+                ..
+            }) if answer.is_none() => return Ok(setting),
+            Some(Opening { tab, .. }) => Some(tab),
+            None => tab_named(answered(&self.answers, "Tab")),
+        };
+        if tab.is_none() && answer.is_none() {
+            let tabs: Vec<_> = Tab::shown()
+                .map(|tab| (tab.name(), String::new()))
+                .collect();
+            let fits = |answer: &str| tab_named(answer).is_some();
+            let ask = "Which settings do you want to see?";
+            return Err(self.still_open(vec![one_of("Tab", ask, &tabs, fits)]));
+        }
+        let settings = tab.map_or(Setting::ALL, Tab::settings);
+        let find =
+            |answer: &str| Setting::named(answer).or_else(|| setting_named(settings, answer));
+        answer.and_then(|answer| find(answer)).ok_or_else(|| {
+            let line = |&one: &Setting| (one.plain().name, all.in_force(project, one).to_string());
+            let lines: Vec<_> = settings.iter().map(line).collect();
+            let fits = move |answer: &str| find(answer).is_some();
+            let ask = "Which one do you want to change?";
+            self.still_open(vec![one_of("Setting", ask, &lines, fits)])
+        })
+    }
+
+    fn still_open(&self, questions: Vec<Question>) -> Vec<Question> {
+        still_open(questions, &self.answers, &Doubts::new())
+    }
+}
+
+fn picked(setting: Setting, answer: &str) -> Option<Choice> {
+    let mut choices = setting.choices().into_iter();
+    choices.find(|choice| choice.value.eq_ignore_ascii_case(answer.trim()))
+}
+
+fn new_value(setting: Setting, now: &InForce) -> Question {
+    let Plain { name, about } = setting.plain();
+    let ask = format!("What do you want for \"{name}\"? {about}. Now it's {now}.");
+    let values = setting.choices();
+    if values.is_empty() {
+        let takes = setting.takes();
+        let ask = format!("{ask} It takes {takes}, and leaving it empty takes the value out.");
+        return Question::new("New value", ask);
+    }
+    let values: Vec<_> = values
+        .iter()
+        .map(|one| (one.value, one.about.to_owned()))
+        .collect();
+    let fits = move |answer: &str| picked(setting, answer).is_some();
+    one_of("New value", ask, &values, fits)
 }
 
 const GLOBAL: &str = "--global";
@@ -93,6 +256,16 @@ impl From<SaveError> for NotSaved {
 }
 
 impl Change {
+    /// An empty value takes the setting out.
+    fn new(setting: Setting, value: &str, is_for_all: bool) -> Self {
+        let value = value.trim();
+        Self {
+            setting,
+            value: (!value.is_empty()).then(|| value.to_owned()),
+            is_for_all,
+        }
+    }
+
     fn read(typed: &str) -> Result<Self, NotSaved> {
         let (found, line) = read_flags(typed, FLAGS);
         // at the end it has to be a word of its own, or it's part of the value
@@ -100,13 +273,11 @@ impl Change {
         let before = before.filter(|before| before.ends_with(char::is_whitespace));
         let pair = before.unwrap_or(line).split_once('=');
         let (name, value) = pair.ok_or_else(|| NotSaved::Unreadable(typed.to_owned()))?;
-        let (name, value) = (name.trim(), value.trim());
+        let name = name.trim();
         let setting = Setting::named(name);
-        Ok(Self {
-            setting: setting.ok_or_else(|| NotSaved::NoSuchSetting(name.to_owned()))?,
-            value: (!value.is_empty()).then(|| value.to_owned()),
-            is_for_all: before.is_some() || found.contains_key(GLOBAL),
-        })
+        let setting = setting.ok_or_else(|| NotSaved::NoSuchSetting(name.to_owned()))?;
+        let is_for_all = before.is_some() || found.contains_key(GLOBAL);
+        Ok(Self::new(setting, value, is_for_all))
     }
 
     fn save(&self, here: &Here, project: &Project) -> Result<Saved, NotSaved> {

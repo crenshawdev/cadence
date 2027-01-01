@@ -12,7 +12,7 @@ use crate::{
 
 /// An enum whose every value has one name, for the user and for the database.
 macro_rules! named {
-    ($(#[$about:meta])* $name:ident { $($one:ident = $text:literal),* }) => {
+    ($(#[$about:meta])* $name:ident { $($one:ident = $text:literal),* $(,)? }) => {
         $(#[$about])*
         #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
         pub enum $name {
@@ -28,6 +28,7 @@ macro_rules! named {
                 }
             }
 
+            #[allow(dead_code)] // not every type is looked up by its name
             pub fn named(name: &str) -> Option<Self> {
                 Self::ALL.iter().copied().find(|one| one.name() == name)
             }
@@ -37,23 +38,63 @@ macro_rules! named {
 
 pub(crate) use named;
 
-/// The settings, one on each line: its name, its field, what that holds, and Cadence's default when it has one.
+/// The settings under their tabs: each one's name, its field, what that holds, Cadence's default when it
+/// has one, its plain name and what it does. One you answer with yes or no also says what each means.
 macro_rules! settings {
-    ($($name:literal $setting:ident $field:ident: $type:ty $(= $default:expr)?;)*) => {
+    ($($tab:ident = $title:literal {
+        $($name:literal $setting:ident $field:ident: $type:ty $(= $default:expr)?,
+            $plain:literal: $about:literal $(, true: $yes:literal, false: $no:literal)?;)*
+    })*) => {
+        named!(
+            /// Where a setting is in the panel, in the order the tabs have there.
+            Tab { $($tab = $title),* }
+        );
+
+        impl Tab {
+            pub fn settings(self) -> &'static [Setting] {
+                match self {
+                    $(Self::$tab => &[$(Setting::$setting),*]),*
+                }
+            }
+        }
+
         named!(
             /// What you can set with /cad-config, in the order it lists them.
-            Setting { $($setting = $name),* }
+            Setting { $($($setting = $name,)*)* }
         );
 
         impl Setting {
             /// None for one that Cadence sets nothing for, and then `instead` says what happens.
             pub fn default(self) -> Option<String> {
                 match self {
-                    $($(Self::$setting => {
+                    $($($(Self::$setting => {
                         let default: $type = $default;
                         Some(default.shown())
-                    })?)*
+                    })?)*)*
                     _ => None,
+                }
+            }
+
+            pub fn tab(self) -> Tab {
+                match self {
+                    $($(Self::$setting => Tab::$tab,)*)*
+                }
+            }
+
+            pub fn plain(self) -> Plain {
+                match self {
+                    $($(Self::$setting => Plain { name: $plain, about: $about },)*)*
+                }
+            }
+
+            /// Empty for one you type a value for.
+            pub fn choices(self) -> Vec<Choice> {
+                match self {
+                    $($($(Self::$setting => vec![
+                        Choice { value: "true", about: $yes },
+                        Choice { value: "false", about: $no },
+                    ],)?)*)*
+                    _ => Settings::default().field(self).choices(),
                 }
             }
         }
@@ -66,10 +107,10 @@ macro_rules! settings {
             pub host: Option<CodeHost>,
             pub writes_tests: Option<bool>,
             pub shows_designs: Option<bool>,
-            $(
+            $($(
                 #[serde(rename = $name, skip_serializing_if = "Option::is_none")]
                 pub $field: Option<$type>,
-            )*
+            )*)*
         }
 
         impl Settings {
@@ -80,19 +121,19 @@ macro_rules! settings {
                     host: self.host.or(was.host),
                     writes_tests: self.writes_tests.or(was.writes_tests),
                     shows_designs: self.shows_designs.or(was.shows_designs),
-                    $($field: self.$field.or(was.$field),)*
+                    $($($field: self.$field.or(was.$field),)*)*
                 }
             }
 
-            $($(
+            $($($(
                 pub fn $field(&self) -> $type {
                     self.$field.clone().unwrap_or_else(|| $default)
                 }
-            )?)*
+            )?)*)*
 
             fn field(&mut self, setting: Setting) -> &mut dyn Field {
                 match setting {
-                    $(Setting::$setting => &mut self.$field,)*
+                    $($(Setting::$setting => &mut self.$field,)*)*
                 }
             }
         }
@@ -100,35 +141,95 @@ macro_rules! settings {
 }
 
 settings! {
-    "roles.cad-planner.model" PlannerModel planner_model: AgentModel = AgentModel::Session;
-    "roles.cad-planner.effort" PlannerEffort planner_effort: Effort = Effort::High;
-    "roles.cad-plan-checker.model" PlanCheckerModel plan_checker_model: AgentModel = AgentModel::Session;
-    "roles.cad-plan-checker.effort" PlanCheckerEffort plan_checker_effort: Effort = Effort::High;
-    "roles.cad-executor.model" ExecutorModel executor_model: AgentModel = AgentModel::Session;
-    "roles.cad-executor.effort" ExecutorEffort executor_effort: Effort = Effort::Medium;
-    "roles.cad-reviewer.model" ReviewerModel reviewer_model: AgentModel = AgentModel::Session;
-    "roles.cad-reviewer.effort" ReviewerEffort reviewer_effort: Effort = Effort::High;
-    "roles.cad-verifier.model" VerifierModel verifier_model: AgentModel = AgentModel::Session;
-    "roles.cad-verifier.effort" VerifierEffort verifier_effort: Effort = Effort::High;
-    "workflow.test_command" TestCommand test_command: CommandLine;
-    "workflow.lint_command" LintCommand lint_command: CommandLine;
-    "git.protected_branches" ProtectedBranches protected_branches: Vec<BranchName> = main_and_master();
-    "git.on_protected" OnProtectedBranch on_protected: OnProtected = OnProtected::Ask;
-    "git.base_branch" BaseBranch base_branch: BranchName;
-    "git.guard_bypass" GuardBypass guard_bypass: bool = false;
-    "git.release_files" ReleaseFiles release_files: bool = false;
-    "review.key_file" ReviewKeyFile key_file: KeyFile;
-    "review.request_timeout_ms" RequestTimeout request_timeout: TimeLimit = TimeLimit(540_000);
-    "review.max_prompt_tokens" MaxPromptTokens max_prompt_tokens: NonZeroU64 = NonZeroU64::new(120_000).expect("it isn't 0");
-    "review.triggers.plan.tier" PlanReviewTier plan_review_tier: Tier = Tier::Balanced;
-    "review.triggers.plan.effort" PlanReviewEffort plan_review_effort: ReviewEffort = ReviewEffort::Medium;
-    "review.triggers.diff.tier" DiffReviewTier diff_review_tier: Tier = Tier::Balanced;
-    "review.triggers.diff.effort" DiffReviewEffort diff_review_effort: ReviewEffort = ReviewEffort::Medium;
+    Plan = "Plan" {
+        "roles.cad-planner.model" PlannerModel planner_model: AgentModel = AgentModel::Session,
+            "Planner's model": "What the agent that writes the plan runs on";
+        "roles.cad-planner.effort" PlannerEffort planner_effort: Effort = Effort::High,
+            "Planner's effort": "How hard the planner thinks";
+        "roles.cad-plan-checker.model" PlanCheckerModel plan_checker_model: AgentModel = AgentModel::Session,
+            "Plan checker's model": "What the agent that checks the plan before the build runs on";
+        "roles.cad-plan-checker.effort" PlanCheckerEffort plan_checker_effort: Effort = Effort::High,
+            "Plan checker's effort": "How hard the plan checker thinks";
+    }
+    Build = "Build" {
+        "roles.cad-executor.model" ExecutorModel executor_model: AgentModel = AgentModel::Session,
+            "Builder's model": "What the agent that writes the code runs on";
+        "roles.cad-executor.effort" ExecutorEffort executor_effort: Effort = Effort::Medium,
+            "Builder's effort": "How hard the builder thinks";
+        "workflow.test_command" TestCommand test_command: CommandLine,
+            "Test command": "Runs the whole test suite, after the last task and after fixes";
+        "workflow.lint_command" LintCommand lint_command: CommandLine,
+            "Lint command": "The builder runs it before each commit";
+    }
+    Review = "Review" {
+        "roles.cad-reviewer.model" ReviewerModel reviewer_model: AgentModel = AgentModel::Session,
+            "Claude reviewer's model": "What Claude's own reviewer runs on";
+        "roles.cad-reviewer.effort" ReviewerEffort reviewer_effort: Effort = Effort::High,
+            "Claude reviewer's effort": "How hard Claude's own reviewer thinks";
+        "roles.cad-verifier.model" VerifierModel verifier_model: AgentModel = AgentModel::Session,
+            "Verifier's model": "What the agent that checks the acceptance criteria runs on";
+        "roles.cad-verifier.effort" VerifierEffort verifier_effort: Effort = Effort::High,
+            "Verifier's effort": "How hard the verifier thinks";
+        "review.key_file" ReviewKeyFile key_file: KeyFile,
+            "Outside reviewers' key file": "The file with the providers' keys. It takes a path, never a key";
+        "review.request_timeout_ms" RequestTimeout request_timeout: TimeLimit = TimeLimit(540_000),
+            "Outside reviewers' time limit": "How many milliseconds an outside reviewer can take to answer";
+        "review.max_prompt_tokens" MaxPromptTokens max_prompt_tokens: NonZeroU64 = NonZeroU64::new(120_000).expect("it isn't 0"),
+            "Outside reviewers' size limit": "The most tokens an outside reviewer is sent. Anything bigger isn't sent at all";
+        "review.triggers.plan.tier" PlanReviewTier plan_review_tier: Tier = Tier::Balanced,
+            "Outside reviewers' model for a plan": "How strong a model reviews a plan";
+        "review.triggers.plan.effort" PlanReviewEffort plan_review_effort: ReviewEffort = ReviewEffort::Medium,
+            "Outside reviewers' effort on a plan": "How hard it thinks about a plan";
+        "review.triggers.diff.tier" DiffReviewTier diff_review_tier: Tier = Tier::Balanced,
+            "Outside reviewers' model for the code": "How strong a model reviews the code";
+        "review.triggers.diff.effort" DiffReviewEffort diff_review_effort: ReviewEffort = ReviewEffort::Medium,
+            "Outside reviewers' effort on the code": "How hard it thinks about the code";
+    }
+    Git = "Git" {
+        "git.protected_branches" ProtectedBranches protected_branches: Vec<BranchName> = main_and_master(),
+            "Protected branches": "The branches Cadence guards. A push to one asks first, unless you skip the check";
+        "git.on_protected" OnProtectedBranch on_protected: OnProtected = OnProtected::Ask,
+            "Commit or merge on a protected branch": "What happens when Claude commits on a protected branch or merges into one";
+        "git.base_branch" BaseBranch base_branch: BranchName,
+            "Base branch": "Your main branch. Releases go into it and patch branches come off it";
+        "git.guard_bypass" GuardBypass guard_bypass: bool = false,
+            "Skip the check before a push or commit": "Whether pushes and commits go through unchecked",
+            true: "pushes and commits go through without the check",
+            false: "every push and commit is checked";
+        "git.release_files" ReleaseFiles release_files: bool = false,
+            "Set the version number at a release": "Whether /cad-release does that for you",
+            true: "a release sets the version in its files and dates the changelog",
+            false: "you set the version yourself";
+    }
+    Misc = "Misc" {}
 }
 
 fn main_and_master() -> Vec<BranchName> {
     let names = ["main", "master"].map(BranchName::new);
     names.into_iter().flatten().collect()
+}
+
+impl Tab {
+    /// The ones that have a setting.
+    pub fn shown() -> impl Iterator<Item = Self> {
+        let all = Self::ALL.iter().copied();
+        all.filter(|tab| !tab.settings().is_empty())
+    }
+}
+
+/// A setting in plain words.
+#[derive(Clone, Copy, Serialize)]
+pub struct Plain {
+    pub name: &'static str,
+    /// What it does.
+    pub about: &'static str,
+}
+
+/// One value you can pick, and what it means.
+#[derive(Clone, Copy, Serialize)]
+pub struct Choice {
+    pub value: &'static str,
+    pub about: &'static str,
 }
 
 impl Setting {
@@ -211,6 +312,11 @@ trait SettingValue: Sized {
     /// What it can be, as it goes in a sentence.
     fn takes() -> String;
 
+    /// Empty for one you type, and for yes or no, which means something else for each setting.
+    fn choices() -> Vec<Choice> {
+        Vec::new()
+    }
+
     fn read(text: &str, folder: &Path) -> Result<Self, CantSet>;
 
     fn shown(&self) -> String;
@@ -228,6 +334,7 @@ fn checked<V, T: TryFrom<V>>(value: V) -> Result<T, CantSet> {
 /// A setting's place in `Settings`, whatever it holds.
 trait Field {
     fn takes(&self) -> String;
+    fn choices(&self) -> Vec<Choice>;
     fn set(&mut self, text: &str, folder: &Path) -> Result<(), CantSet>;
     fn take_out(&mut self);
     fn shown(&self) -> Option<String>;
@@ -236,6 +343,10 @@ trait Field {
 impl<T: SettingValue> Field for Option<T> {
     fn takes(&self) -> String {
         T::takes()
+    }
+
+    fn choices(&self) -> Vec<Choice> {
+        T::choices()
     }
 
     fn set(&mut self, text: &str, folder: &Path) -> Result<(), CantSet> {
@@ -252,13 +363,23 @@ impl<T: SettingValue> Field for Option<T> {
     }
 }
 
-/// The ones you pick from a few names.
+/// The ones you pick from a few names, with what each name means.
 macro_rules! picked {
-    ($($name:ident),*) => {
+    ($($name:ident { $($one:ident: $about:literal),* $(,)? })*) => {
         $(impl SettingValue for $name {
             fn takes() -> String {
                 let names: Vec<String> = Self::ALL.iter().map(Self::shown).collect();
                 joined(&names, "or")
+            }
+
+            fn choices() -> Vec<Choice> {
+                let choice = |one: &Self| Choice {
+                    value: one.name(),
+                    about: match one {
+                        $(Self::$one => $about),*
+                    },
+                };
+                Self::ALL.iter().map(choice).collect()
             }
 
             fn read(text: &str, _: &Path) -> Result<Self, CantSet> {
@@ -275,11 +396,11 @@ macro_rules! picked {
 named!(
     /// What an agent runs on.
     AgentModel {
+        Session = "session",
         Opus = "opus",
         Sonnet = "sonnet",
         Haiku = "haiku",
-        Fable = "fable",
-        Session = "session"
+        Fable = "fable"
     }
 );
 
@@ -304,7 +425,39 @@ named!(
     OnProtected { Ask = "ask", Refuse = "refuse", Allow = "allow" }
 );
 
-picked!(AgentModel, Effort, ReviewEffort, OnProtected, Tier);
+picked! {
+    AgentModel {
+        Session: "the model your session runs on",
+        Opus: "for most coding and other complex work",
+        Sonnet: "for lighter work",
+        Haiku: "fast, for simple tasks",
+        Fable: "for the hardest and longest work",
+    }
+    Effort {
+        Low: "the quickest and cheapest",
+        Medium: "thinks longer than low",
+        High: "thinks longer than medium and costs more",
+        XHigh: "thinks longer than high and costs more",
+        Max: "thinks the longest and costs the most",
+    }
+    ReviewEffort {
+        Minimal: "the quickest and cheapest",
+        Low: "thinks longer than minimal",
+        Medium: "thinks longer than low",
+        High: "thinks longer than medium and costs more",
+        XHigh: "thinks the longest and costs the most",
+    }
+    OnProtected {
+        Ask: "asks you each time",
+        Refuse: "blocks it",
+        Allow: "lets it through",
+    }
+    Tier {
+        Flagship: "the provider's strongest",
+        Balanced: "between strong and cheap",
+        Cheap: "the provider's cheapest",
+    }
+}
 
 impl SettingValue for bool {
     fn takes() -> String {

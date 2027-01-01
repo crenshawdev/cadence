@@ -1,7 +1,7 @@
 ---
 name: cad-config
-description: "Shows your settings, and saves or takes out the one you type"
-argument-hint: "[[--global] <setting>=<value>]"
+description: "Opens your settings, on the tab or setting you name, and saves one you type with its value"
+argument-hint: "[<tab or setting> | [--global] <setting>=<value>]"
 allowed-tools:
   - Read
   - Write
@@ -13,8 +13,8 @@ allowed-tools:
 ---
 
 <objective>
-Show every setting with the value that counts, or save or take out the one the user typed, for this
-project or for all projects.
+Open the settings so the user can change one, on the tab or setting of their word when they typed one.
+A setting typed with its value is saved right away, for this project or for all projects.
 </objective>
 
 <execution_context>

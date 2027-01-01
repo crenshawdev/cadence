@@ -2,7 +2,7 @@
 // Claude Code takes `$` from another file only in a function written with `function`.
 import type { EngineInterface } from 'claude-code'
 
-import type { Clash, Epic, FailedCheck, Follow, Item, Question, ReleaseLine, SafePoint } from '../types'
+import type { Clash, Epic, FailedCheck, Follow, Item, Question, ReleaseLine, SafePoint, SettingsWindow } from '../types'
 
 export type Asked = Omit<Question, 'choices' | 'recommended' | 'picks' | 'status' | 'answer'> & { choices?: string[]; recommended?: string[] }
 
@@ -25,6 +25,8 @@ export type Reply = {
   failed?: FailedCheck
   clash?: Clash
   safe_point?: SafePoint
+  // What /cad-config can change, which comes with every answer but a refusal.
+  settings?: SettingsWindow
 }
 
 // An agent in one of these is still at work.
@@ -32,6 +34,16 @@ const WORKING = ['pending', 'running', 'waiting']
 
 // The backlog's window.
 export const BOARD = 'backlog'
+
+// The settings' panel.
+export const SETTINGS = 'settings'
+
+// Open it in the full window, or above the prompt in a terminal that isn't fullscreen. False when there's no place for it, and then it's closed again.
+export async function openWindow($: EngineInterface, id: string, title: string): Promise<boolean> {
+  const opened = await $.ui.open({ id, title, focus: true, closeOnEscape: true, placement: 'full' })
+  if (!opened.isPlaced) await $.ui.close({ id })
+  return opened.isPlaced
+}
 
 // You, at the terminal or on your phone.
 export function isPerson(from: string): boolean {

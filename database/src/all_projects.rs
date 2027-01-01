@@ -3,11 +3,12 @@
 use std::fmt;
 
 use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     database::{AllProjectsId, Database, DatabaseError, Json, Row, Save, SaveError, Transaction},
     project::Project,
-    settings::{Setting, Settings},
+    settings::{Setting, Settings, named},
 };
 
 /// The one row of its table.
@@ -20,30 +21,42 @@ pub struct AllProjects {
     was: Option<Box<Self>>,
 }
 
-/// Who set a value.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Source {
-    Project,
-    AllProjects,
-    Cadence,
-}
-
-impl Source {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Project => "this project",
-            Self::AllProjects => "all projects",
-            Self::Cadence => "Cadence",
-        }
+named!(
+    /// Who set a value.
+    Source {
+        Project = "this project",
+        AllProjects = "all projects",
+        Cadence = "Cadence"
     }
-}
+);
 
-/// What a setting comes to in a project.
+/// What a setting comes to.
+#[derive(Serialize)]
 pub struct InForce {
+    #[serde(skip)]
     setting: Setting,
     /// None when nobody set it and Cadence has no default.
     value: Option<String>,
     from: Source,
+}
+
+impl InForce {
+    /// The value of the first one here that has it, or Cadence's default when none does.
+    fn first_of<'a>(
+        places: impl IntoIterator<Item = (&'a Settings, Source)>,
+        setting: Setting,
+    ) -> Self {
+        let set = places.into_iter().find_map(|(settings, from)| {
+            let value = settings.shown(setting)?;
+            Some((Some(value), from))
+        });
+        let (value, from) = set.unwrap_or_else(|| (setting.default(), Source::Cadence));
+        Self {
+            setting,
+            value,
+            from,
+        }
+    }
 }
 
 impl fmt::Display for InForce {
@@ -92,17 +105,12 @@ impl AllProjects {
 
     /// The value that counts in a project and who set it, or Cadence's default when nobody did.
     pub fn in_force(&self, project: &Project, setting: Setting) -> InForce {
-        let mut set = self.in_order(project).into_iter();
-        let set = set.find_map(|(settings, from)| {
-            let value = settings.shown(setting)?;
-            Some((Some(value), from))
-        });
-        let (value, from) = set.unwrap_or_else(|| (setting.default(), Source::Cadence));
-        InForce {
-            setting,
-            value,
-            from,
-        }
+        InForce::first_of(self.in_order(project), setting)
+    }
+
+    /// The same for all projects, apart from any one of them.
+    pub fn in_force_for_all(&self, setting: Setting) -> InForce {
+        InForce::first_of([(&self.settings, Source::AllProjects)], setting)
     }
 }
 

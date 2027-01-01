@@ -41,6 +41,33 @@ export type FailedCheck = { log?: string; branch: string }
 export type Clash = { patch: string; branch: string; files: string[]; back: string }
 // `started_at` is when you ran the command, and `follow` is there while the release is on its way.
 export type ReleasePanel = { version: string; lines: ReleaseLine[]; follow?: Follow; started_at: number }
+// What a setting comes to and who set it. Null is a setting nobody set.
+export type SettingValue = { value: string | null; from: 'this project' | 'all projects' | 'Cadence' }
+// One setting, as the program sends it. `takes` and `instead` go in a sentence, `choices` is empty for one you type,
+// and `for_all` is null for one that's only for one project.
+export type SettingLine = {
+  setting: string
+  tab: string
+  plain: { name: string; about: string }
+  takes: string
+  instead: string | null
+  choices: { value: string; about: string }[]
+  here: SettingValue
+  for_all: SettingValue | null
+}
+export type SettingsWindow = { opening: { tab: string; setting: string | null }; has_project: boolean; lines: SettingLine[] }
+// What the settings' panel remembers. `setting` is the one you're on, and `said` is what came of the last change.
+export type SettingsPanel = {
+  window: SettingsWindow
+  tab: string
+  setting: string
+  isForAll: boolean
+  // what's open under it: its choices with the one you're on, or the field with the text it was drawn with
+  open: { choice: number } | { text: string } | null
+  said: string
+  isRefused: boolean
+  isSaving: boolean
+}
 
 declare module 'claude-code' {
   interface PluginState {
@@ -54,6 +81,7 @@ declare module 'claude-code' {
       unsent: string
       board: Omit<Board, 'wheel'>
       wheel: number
+      settings: SettingsPanel | null
       release: ReleasePanel | null
       ticked: number
       // under the tool_use_id of each call, the oldest first
