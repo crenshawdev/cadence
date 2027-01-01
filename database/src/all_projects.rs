@@ -74,18 +74,26 @@ impl AllProjects {
         Ok(found.optional()?.unwrap_or_default())
     }
 
-    /// The settings that count in a project. What's empty in them is Cadence's default.
-    pub fn settings_for(&self, project: &Project) -> Settings {
-        project.settings.clone().over(self.settings.clone())
-    }
-
-    /// The project's own value, else the one for all projects, else Cadence's.
-    pub fn in_force(&self, project: &Project, setting: Setting) -> InForce {
-        let set = [
+    /// Who can set a value in a project, and the first one that did counts.
+    fn in_order<'a>(&'a self, project: &'a Project) -> [(&'a Settings, Source); 2] {
+        [
             (&project.settings, Source::Project),
             (&self.settings, Source::AllProjects),
-        ];
-        let set = set.into_iter().find_map(|(settings, from)| {
+        ]
+    }
+
+    /// The settings that count in a project. What's empty in them is Cadence's default.
+    pub fn settings_for(&self, project: &Project) -> Settings {
+        let set = self.in_order(project).into_iter();
+        set.fold(Settings::default(), |counts, (settings, _)| {
+            counts.over(settings.clone())
+        })
+    }
+
+    /// The value that counts in a project and who set it, or Cadence's default when nobody did.
+    pub fn in_force(&self, project: &Project, setting: Setting) -> InForce {
+        let mut set = self.in_order(project).into_iter();
+        let set = set.find_map(|(settings, from)| {
             let value = settings.shown(setting)?;
             Some((Some(value), from))
         });
