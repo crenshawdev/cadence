@@ -180,6 +180,27 @@ fn a_change_answers_with_the_new_value_and_opens_on_its_setting() {
 }
 
 #[test]
+fn a_saved_change_is_told_when_the_window_cant_be_read_after_it() {
+    let test = with_project();
+    // the save goes in, and what it leaves can't be read
+    behind(
+        &test,
+        "CREATE TRIGGER broken AFTER UPDATE ON project BEGIN UPDATE project SET settings = '{'; END",
+    );
+    let request = json!({"typed": "git.base_branch=develop"}).to_string();
+    let refused = test.send(&test.project(), &COMMAND, "line", &request);
+    assert_eq!(refused["ok"], false, "{refused}");
+    let detail = refused["detail"].as_str().unwrap();
+    let (saved, error) = detail.split_once('\n').unwrap();
+    assert_eq!(saved, "Saved git.base_branch: develop (this project)");
+    assert!(!error.is_empty());
+    assert_eq!(
+        refused["hint"],
+        "fix what the detail names, then try again; nothing else was saved"
+    );
+}
+
+#[test]
 fn a_word_opens_the_tab_or_the_setting_its_about() {
     let on = |tab, setting| Some(Opening { tab, setting });
     for (word, opening) in [

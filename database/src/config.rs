@@ -56,7 +56,16 @@ fn round(here: &Here, asked: Asked) -> Outcome<Round> {
         Ok(())
     })?;
     // read again, because a change may have been saved
-    let window = Window::new(&here.all_projects()?, &here.look()?, opening);
+    let window = here
+        .all_projects()
+        .and_then(|all| Ok(Window::new(&all, &here.look()?, opening)));
+    let window = window.map_err(|error| {
+        if round.saved.is_empty() {
+            error.into()
+        } else {
+            round.stopped_by(error.into())
+        }
+    })?;
     round.window = Some(json!({"settings": window}));
     Ok(round)
 }
