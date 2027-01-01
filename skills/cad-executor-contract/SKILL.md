@@ -67,9 +67,8 @@ Build the tasks that aren't done, in order.
      (temporary files and caches don't count). Report `stuck`, naming it and what it
      would touch.
    - A test that only runs in a named CI job is written, not run.
-3. **Run the static checks.** Use what
-   `node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.lint_command`
-   returns. When it is null, ask once and run the `lint` and `typecheck` it names:
+3. **Run the static checks.** Use `lint_command` from the order. Without one,
+   ask once and run the `lint` and `typecheck` it names:
 
    ```
    node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/planning.mjs" detect-commands --root <project root>
@@ -122,11 +121,8 @@ someone waiting for the mistake. Report `stuck` so a person looks.
 </judgment>
 
 <the_suite>
-After the last task, run the project's whole suite once, and nowhere earlier. Use what
-`node "${CLAUDE_PLUGIN_ROOT}/cadence-core/bin/config.mjs" get workflow.test_command`
-returns, or the project's own test script when it is null. Read this setting and the
-lint command through that call: they count only from the user's own file, so the
-project's config shows null.
+After the last task, run the project's whole suite once, and nowhere earlier. Use
+`test_command` from the order, or the project's own test script when it has none.
 
 When it is red, make one repair as a commit of its own, under the same rules, and run
 the suite once more. Tests that still fail go in `failing`. Run the suite again after

@@ -19,7 +19,7 @@ use crate::{
         CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
         Verdict,
     },
-    outside::{NoRoute, ToReview},
+    outside::ToReview,
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
     planning::{PlanFix, Planning},
     program::at_once,
@@ -27,7 +27,7 @@ use crate::{
     project_code::LookAlikes,
     repository::{GitError, Repository, since_left},
     round::{Asked, Here, Outcome, Refusal, Round, open_item},
-    settings::{OutsideReviewer, Reviewer, Settings},
+    settings::{AgentModel, CommandLine, OutsideReviewer, ReviewDepth, Reviewer, Settings},
     text::{Editable, Texts, in_one_line},
 };
 
@@ -46,14 +46,10 @@ fn command(role: Role, number: &str) -> String {
 struct Agent {
     #[serde(rename = "type")]
     agent_type: String,
+    /// None when it runs on the session's own.
     #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<String>,
+    model: Option<AgentModel>,
     prompt: String,
-}
-
-fn no_agent(role: Role, NoRoute(why): NoRoute) -> Refusal {
-    let detail = format!("there's no agent for {}: {why}", role.name());
-    Refusal::new("no-agent", detail, "sort that out, then pick it again")
 }
 
 /// Tell Claude who to start for this item.
@@ -64,26 +60,19 @@ pub fn start(
     number: &str,
     round: &mut Round,
 ) -> Outcome<()> {
-    let folder = here.project_folder(project);
+    let settings = here.all_projects()?.settings_for(project);
     let mut agents = Vec::new();
     for &role in roles {
-        if role == Role::Outside {
+        let Some((model, effort)) = role.runs_on(&settings) else {
             let run = command(role, number);
             round.told.insert("run".into(), run.into());
             continue;
-        }
-        let route = (here.outside.route)(&folder, role.agent());
-        let route = route.map_err(|why| no_agent(role, why))?;
+        };
         agents.push(Agent {
-            agent_type: route.agent_type,
-            model: route.model,
+            agent_type: format!("cadence:{}", role.agent_file(effort)),
+            model: Some(model).filter(|model| *model != AgentModel::Session),
             prompt: command(role, number),
         });
-        for warning in route.warnings {
-            if !round.saved.contains(&warning) {
-                round.saved.push(warning);
-            }
-        }
     }
     round.told.insert("agents".into(), json!(agents));
     Ok(())
@@ -145,23 +134,27 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
         Role::Verifier => Some(Errand::Verify),
         Role::Outside => None,
     };
+    let settings = here.all_projects()?.settings_for(&asked.project);
     let mut round = Round::done();
     let handed_in = match (errand, result) {
         (None, _) => {
-            let (kind, work) = if item.has_tasks {
+            let (depth, work) = if item.has_tasks {
                 let folder = here.project_folder(&asked.project);
-                (CODE_REVIEW, Some(code_text(&folder, &item, &building)?))
+                let code = code_text(&folder, &item, &building)?;
+                (settings.diff_review(), Some(code))
             } else {
-                (PLAN_REVIEW, planning.plan.as_ref().map(plan_text))
+                let plan = planning.plan.as_ref().map(plan_text);
+                (settings.plan_review(), plan)
             };
-            let reviews = ask_outside(here, &asked.project, &item, kind, work, look)?;
+            let reviews = ask_outside(here, &asked.project, &item, depth, work, look)?;
             HandedIn::Reviews(reviews)
         }
         (Some(errand), Some(result)) => read(errand, result, &planning, look, &item.criteria)?,
         (Some(errand), None) => {
             let folder = here.project_folder(&asked.project);
-            let project = &asked.project;
-            let order = Order::new(errand, project, epic, &item, &planning, &building, &folder)?;
+            let order = Order::new(
+                errand, &settings, epic, &item, &planning, &building, &folder,
+            )?;
             if let Value::Object(order) = json!(order) {
                 round.told = order;
             }
@@ -178,7 +171,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
             }
             let unsettled = item.unsettled.get_or_insert_default();
             unsettled.waiting_for.retain(|&role| role != caller);
-            take(handed_in, item, &asked.project.settings).map_err(BadResult::from)?;
+            take(handed_in, item, &settings).map_err(BadResult::from)?;
             Ok(())
         })?;
     }
@@ -335,6 +328,11 @@ enum JobOrder<'a> {
         tasks: Vec<ToBuild<'a>>,
         repositories: Vec<InRepository<'a>>,
         write_tests: bool,
+        /// Without these two the builder finds the project's own.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        test_command: Option<&'a CommandLine>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lint_command: Option<&'a CommandLine>,
         settled: Vec<&'a String>,
         fix: Vec<ToFix<'a>>,
         told: &'a [String],
@@ -437,7 +435,7 @@ struct ToJudge<'a> {
 impl<'a> Order<'a> {
     fn new(
         errand: Errand,
-        project: &Project,
+        settings: &'a Settings,
         epic: &Epic,
         item: &'a Item,
         planning: &'a Planning,
@@ -450,7 +448,7 @@ impl<'a> Order<'a> {
             settled: left.iter().chain(&building.decided).collect(),
             dropped: unsettled.map_or(&[][..], |unsettled| &unsettled.dropped),
         };
-        let write_tests = project.settings.writes_tests != Some(false);
+        let write_tests = settings.writes_tests != Some(false);
         // there are none while it's being planned
         let tasks = item.tasks.all()?.iter();
         let tasks: Vec<&str> = tasks.map(|task| task.description.as_str()).collect();
@@ -461,8 +459,8 @@ impl<'a> Order<'a> {
         let asked_for = is_replanned.then_some(&look.asked_for[..]);
         let mut texts = item.texts();
         let mut numbered = None;
-        let design = item.design(&project.settings);
-        let agreed = agreed_design(item, &project.settings);
+        let design = item.design(settings);
+        let agreed = agreed_design(item, settings);
         let shown = match errand {
             // the planner works on it before you've said yes
             Errand::Plan => design,
@@ -479,7 +477,7 @@ impl<'a> Order<'a> {
                 other_items: epic.titles_beside(item.id)?,
                 answered_spikes: epic.answered_spikes()?,
                 write_tests,
-                show_designs: project.settings.shows_designs(),
+                show_designs: settings.shows_designs(),
                 change_design: design.and_then(ChangeDesign::of),
                 changes: planning.plan.as_ref().map(|_| {
                     let left_out = planning.left_out.iter();
@@ -558,6 +556,8 @@ impl<'a> Order<'a> {
                 tasks: to_build(item)?,
                 repositories: repositories(item, building),
                 write_tests,
+                test_command: settings.test_command.as_ref(),
+                lint_command: settings.lint_command.as_ref(),
                 settled: decided.settled,
                 fix: to_fix(building),
                 told: &building.told,
@@ -1133,26 +1133,17 @@ fn read_criteria(sent: SentCriteria, criteria: &[Criterion]) -> Result<HandedIn,
 
 // --- the outside models ---
 
-/// The kinds of review, as route.mjs knows them.
-const PLAN_REVIEW: &str = "plan";
-const CODE_REVIEW: &str = "diff";
-
 /// Have every outside model that hasn't answered yet review the plan or the code. They see the brief, the
 /// item and the work, and nothing else.
 fn ask_outside(
     here: &Here,
     project: &Project,
     item: &Item,
-    kind: &str,
+    depth: ReviewDepth,
     work: Option<String>,
     look: &Look,
 ) -> Outcome<Vec<Result<Review, Unavailable>>> {
     let folder = here.project_folder(project);
-    let route = (here.outside.route)(&folder, Role::Reviewer);
-    let route = route.map_err(|why| no_agent(Role::Reviewer, why))?;
-    let tier = route.reviewer_tiers.get(kind).copied().flatten();
-    let effort = route.reviewer_efforts.get(kind);
-    let effort = effort.and_then(|effort| effort.as_deref());
     let brief = include_str!("../../cadence-core/references/reviewer-brief.md");
     let instruction = format!("{brief}\n## The item\n\n{}", item_text(item));
     let design = agreed_design(item, &project.settings);
@@ -1170,14 +1161,14 @@ fn ask_outside(
     let review = here.outside.review;
     Ok(at_once(&left, |reviewer| {
         let by = reviewer.name;
-        let Some(model) = reviewer.model_at(tier) else {
+        let Some(model) = reviewer.model_at(depth.tier) else {
             let why = "no model is saved for it".to_owned();
             return Err(Unavailable { by, why });
         };
         let ask = ToReview {
             by,
             model: &model.id,
-            effort,
+            effort: depth.effort,
             work: &work,
         };
         review(&folder, &ask)

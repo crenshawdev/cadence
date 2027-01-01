@@ -20,8 +20,8 @@ use crate::{
     epic::Epic,
     github::Gh,
     item::{Item, Stage},
-    look::{Review, Role, Unavailable},
-    outside::{NoRoute, Route, Session, ToReview},
+    look::{Review, Unavailable},
+    outside::{Session, ToReview},
     progress::Follow,
     project::{self, Places, Project},
     repository::{GitError, Repository, Who},
@@ -149,8 +149,6 @@ pub struct Outside<'a> {
     pub settings: &'a Path,
     /// What review-provider.mjs says for one of its calls.
     pub reviewers: &'a dyn Fn(&str) -> Lookups,
-    /// What route.mjs says about a role's agent, in the project's folder.
-    pub route: &'a dyn Fn(&Path, Role) -> Result<Route, NoRoute>,
     /// What an outside model finds, in the project's folder.
     pub review: &'a (dyn Fn(&Path, &ToReview) -> Result<Review, Unavailable> + Sync),
     /// The Claude Code sessions there are, when that can be read.

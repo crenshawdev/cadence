@@ -83,6 +83,14 @@ macro_rules! settings {
                 }
             }
 
+            // some are only read once the rest of the program goes by them
+            $($(
+                #[allow(dead_code)]
+                pub fn $field(&self) -> $type {
+                    self.$field.clone().unwrap_or_else(|| $default)
+                }
+            )?)*
+
             fn field(&mut self, setting: Setting) -> &mut dyn Field {
                 match setting {
                     $(Setting::$setting => &mut self.$field,)*
@@ -151,6 +159,22 @@ impl Settings {
     /// You see designs unless you've said no.
     pub fn shows_designs(&self) -> bool {
         self.shows_designs != Some(false)
+    }
+
+    /// How an outside model looks at a plan.
+    pub fn plan_review(&self) -> ReviewDepth {
+        ReviewDepth {
+            tier: self.plan_review_tier(),
+            effort: self.plan_review_effort(),
+        }
+    }
+
+    /// How it looks at code.
+    pub fn diff_review(&self) -> ReviewDepth {
+        ReviewDepth {
+            tier: self.diff_review_tier(),
+            effort: self.diff_review_effort(),
+        }
     }
 
     /// The value as it was typed, or None when it isn't set here.
@@ -469,6 +493,13 @@ impl Reviewer {
 
 named!(Tier { Flagship = "flagship", Balanced = "balanced", Cheap = "cheap" });
 
+/// How strong a model reviews something, and how hard it thinks.
+#[derive(Clone, Copy)]
+pub struct ReviewDepth {
+    pub tier: Tier,
+    pub effort: ReviewEffort,
+}
+
 /// The choice that picks no outside reviewer.
 pub const ALONE: &str = "Claude alone";
 
@@ -491,9 +522,9 @@ impl OutsideReviewer {
     }
 
     /// The model of this tier, or its first one when it has none of that tier.
-    pub fn model_at(&self, tier: Option<Tier>) -> Option<&Model> {
+    pub fn model_at(&self, tier: Tier) -> Option<&Model> {
         let mut models = self.models.iter();
-        let at_tier = models.find(|model| Some(model.tier) == tier);
+        let at_tier = models.find(|model| model.tier == tier);
         at_tier.or(self.models.first())
     }
 }

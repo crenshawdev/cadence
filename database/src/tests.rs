@@ -43,7 +43,7 @@ use crate::{
         Verdict,
     },
     next,
-    outside::{NoRoute, Route, Session, ToReview},
+    outside::{Session, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
     planning::{DecidedBy, Open, PlanFix, Planning, Ruled, Step, Unsettled},
     progress::{Line, Progress, ReleaseJob, ReleaseStep},
@@ -53,7 +53,7 @@ use crate::{
     releasing::{self, Clash, Ending, NotIn, Stop, Unclean},
     repository::{self, GitError, Lines, Pushed, Repository, Who, WhoPart},
     round::{self, Here, Lookups},
-    settings::{CodeHost, OutsideReviewer, Reviewer, Settings},
+    settings::{CodeHost, OutsideReviewer, ReviewEffort, Reviewer, Settings},
     task::Task,
     text::{BranchName, Editable, Texts, Title, Version},
 };
@@ -149,7 +149,6 @@ impl Test {
             who: &self.who,
             settings: &self.base.join("config.json"),
             reviewers: &self.reviewers,
-            route: &routed,
             review: &self.review,
             sessions: &|| Some(self.sessions.clone()),
             session: None,
@@ -181,6 +180,12 @@ impl Test {
         answer
     }
 
+    /// Save a setting as you'd type it in the project.
+    fn set(&self, line: &str) {
+        let saved = self.panel(&crate::config::COMMAND, json!({"typed": line}));
+        assert!(saved["saved"] != "", "{saved}");
+    }
+
     /// These columns of every row of a table.
     fn rows(&self, columns: &str, table: &str) -> Vec<Value> {
         if !self.has_database() {
@@ -206,13 +211,6 @@ impl Drop for Test {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
     }
-}
-
-/// Every role has an agent, on the session's model.
-fn routed(_: &Path, role: Role) -> Result<Route, NoRoute> {
-    let agent_type = format!("cadence:{}", role.name());
-    Route::read(json!({"ok": true, "agent_type": agent_type, "model": null,
-        "reviewer_tiers": {"plan": "balanced"}, "reviewer_efforts": {"plan": "high"}}))
 }
 
 fn every_reviewer(answer: impl Fn(Reviewer) -> Value) -> Lookups {
@@ -1608,7 +1606,10 @@ fn starts(answer: &Value) -> Vec<&str> {
 
 /// OpenAI finds one thing in the plan.
 fn no_header(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
-    assert_eq!((ask.model.as_str(), ask.effort), ("mid-1", Some("high")));
+    assert_eq!(
+        (ask.model.as_str(), ask.effort),
+        ("mid-1", ReviewEffort::High)
+    );
     let work: Value = serde_json::from_str(ask.work).unwrap();
     assert_eq!(work["artifact"], "Task 1:\nWrite the file");
     let finding = Finding {
@@ -1636,6 +1637,8 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
         })
         .unwrap();
     });
+    test.set("review.triggers.plan.tier=balanced");
+    test.set("review.triggers.plan.effort=high");
     let go_on = |request: Value| test.panel(&next::COMMAND, request);
     let typed = || json!({"typed": "1"});
 
@@ -1664,7 +1667,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     let looking = go_on(typed());
     assert_eq!(
         starts(&looking),
-        ["cadence:cad-plan-checker", "cadence:cad-reviewer"]
+        ["cadence:cad-plan-checker", "cadence:cad-reviewer-medium"]
     );
     let run = looking["run"].as_str().unwrap();
     assert!(run.contains(r#"{"role":"outside","typed":"1"}"#), "{run}");
@@ -1674,7 +1677,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");
     let judging = go_on(typed());
     assert_eq!(judging["saved"], "Trying to prove 1 finding wrong.");
-    assert_eq!(starts(&judging), ["cadence:cad-reviewer"]);
+    assert_eq!(starts(&judging), ["cadence:cad-reviewer-medium"]);
     let order = agent(&test, "judge", None);
     assert_eq!(order["findings"][0]["what"], "No header.");
     let verdict = json!({"finding": 1, "wrong": false, "would": "Write the header.",
@@ -2541,8 +2544,8 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     assert_eq!(
         starts(&looking),
         [
-            "cadence:cad-reviewer",
-            "cadence:cad-reviewer",
+            "cadence:cad-reviewer-medium",
+            "cadence:cad-reviewer-medium",
             "cadence:cad-verifier"
         ]
     );

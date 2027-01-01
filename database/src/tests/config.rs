@@ -1,12 +1,15 @@
 //! What typing /cad-config comes to, and which value counts after it.
 
 use super::*;
-use crate::{config, settings::Setting};
+use crate::{
+    config::COMMAND,
+    settings::{Effort, Setting},
+};
 
 /// What a line typed in the project says, whether it saved something or not.
 fn typed(test: &Test, line: &str) -> String {
     let request = json!({"typed": line}).to_string();
-    let answer = test.send(&test.project(), &config::COMMAND, "line", &request);
+    let answer = test.send(&test.project(), &COMMAND, "line", &request);
     let part = |name: &str| answer[name].as_str().unwrap_or_default().to_owned();
     [part("saved"), part("text"), part("detail"), part("hint")].concat()
 }
@@ -220,4 +223,42 @@ fn a_database_from_before_the_settings_keeps_what_it_has() {
         "Saved git.base_branch: develop (all projects)"
     );
     assert_eq!(test.rows("title", "epic"), [json!(["Exports"])]);
+}
+
+#[test]
+fn every_agent_has_a_file_for_each_effort_that_says_that_effort() {
+    for role in [
+        Role::Planner,
+        Role::PlanChecker,
+        Role::Reviewer,
+        Role::Builder,
+        Role::Verifier,
+    ] {
+        for &effort in Effort::ALL {
+            let name = role.agent_file(effort);
+            let file = format!("{}/../agents/{name}.md", env!("CARGO_MANIFEST_DIR"));
+            let text = fs::read_to_string(file).unwrap();
+            let line = format!("effort: {}", effort.name());
+            assert!(text.lines().any(|one| one == line), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_pick_starts_the_file_and_model_that_were_set_and_the_builder_gets_the_commands() {
+    let test = Test::new();
+    knows_who(&ready(&test, &["Write CSV"]));
+    test.set("--global roles.cad-planner.model=opus");
+    test.set("roles.cad-planner.effort=xhigh");
+    let planning = go_on_with(&test, true);
+    assert_eq!(starts(&planning), ["cadence:cad-planner-xhigh"]);
+    assert_eq!(planning["agents"][0]["model"], "opus");
+
+    test.set("--global workflow.test_command=make test");
+    test.set("workflow.lint_command=make lint");
+    with_a_task(&test);
+    go_on_with(&test, true);
+    let order = agent(&test, "cad-executor", None);
+    assert_eq!(order["test_command"], "make test");
+    assert_eq!(order["lint_command"], "make lint");
 }

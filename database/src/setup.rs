@@ -130,10 +130,15 @@ struct Printed {
 /// Have an outside model review something.
 pub fn review(folder: &Path, config: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
     let (by, model) = (ask.by, ask.model.as_str());
-    let mut args = vec!["review", "--provider", by.name(), "--model", model];
-    if let Some(effort) = ask.effort {
-        args.extend(["--effort", effort]);
-    }
+    let args = [
+        "review",
+        "--provider",
+        by.name(),
+        "--model",
+        model,
+        "--effort",
+        ask.effort.name(),
+    ];
     let answer = provider(folder, config, &args, Some(ask.work));
     let unavailable = |why| Unavailable { by, why };
     if answer["ok"] != true {

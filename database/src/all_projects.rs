@@ -74,6 +74,11 @@ impl AllProjects {
         Ok(found.optional()?.unwrap_or_default())
     }
 
+    /// The settings that count in a project. What's empty in them is Cadence's default.
+    pub fn settings_for(&self, project: &Project) -> Settings {
+        project.settings.clone().over(self.settings.clone())
+    }
+
     /// The project's own value, else the one for all projects, else Cadence's.
     pub fn in_force(&self, project: &Project, setting: Setting) -> InForce {
         let set = [

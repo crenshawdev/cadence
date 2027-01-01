@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 use crate::{
     case::Case,
     plan::Choice,
-    settings::{Reviewer, Settings, named},
+    settings::{AgentModel, Effort, Reviewer, Settings, named},
     text::in_one_line,
 };
 
 named!(
-    /// Who works on an item. route.mjs has most of these by name, and `agent()` covers the rest.
+    /// Who works on an item. Most have an agent of their own, and `agent()` covers the rest.
     /// Outside isn't an agent but a command, which asks every outside model.
     Role {
         Planner = "cad-planner",
@@ -33,6 +33,38 @@ impl Role {
             Self::PageReviewer | Self::Judge => Self::Reviewer,
             own => own,
         }
+    }
+
+    /// The name of its agent's file in agents/ that thinks this hard.
+    pub fn agent_file(self, effort: Effort) -> String {
+        let agent = self.agent();
+        let without_suffix = match agent {
+            Self::PlanChecker => Effort::Low,
+            _ => Effort::High,
+        };
+        if effort == without_suffix {
+            agent.name().to_owned()
+        } else {
+            format!("{}-{}", agent.name(), effort.name())
+        }
+    }
+
+    /// What its agent runs on and how hard that thinks. None for the outside models, which have no agent.
+    pub fn runs_on(self, settings: &Settings) -> Option<(AgentModel, Effort)> {
+        let (model, effort) = match self.agent() {
+            Self::Planner => (settings.planner_model(), settings.planner_effort()),
+            Self::PlanChecker => (
+                settings.plan_checker_model(),
+                settings.plan_checker_effort(),
+            ),
+            Self::Reviewer | Self::PageReviewer | Self::Judge => {
+                (settings.reviewer_model(), settings.reviewer_effort())
+            }
+            Self::Builder => (settings.executor_model(), settings.executor_effort()),
+            Self::Verifier => (settings.verifier_model(), settings.verifier_effort()),
+            Self::Outside => return None,
+        };
+        Some((model, effort))
     }
 }
 
