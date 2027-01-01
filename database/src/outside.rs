@@ -6,13 +6,20 @@ use serde::Deserialize;
 
 use crate::settings::{ModelId, ReviewEffort, Reviewer};
 
+/// What one review covers.
+pub struct Piece {
+    /// The repository whose change it is, as a message names it. None for a plan, or when nothing changed.
+    pub repository: Option<String>,
+    /// The text that goes out.
+    pub work: String,
+}
+
 /// One review by an outside model.
 pub struct ToReview<'a> {
     pub by: Reviewer,
     pub model: &'a ModelId,
     pub effort: ReviewEffort,
-    /// What it gets to read.
-    pub work: &'a str,
+    pub piece: &'a Piece,
 }
 
 /// A Claude Code session, as claude agents --json lists it.

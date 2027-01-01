@@ -3,6 +3,7 @@
 mod clearing;
 mod config;
 mod in_project;
+mod outside;
 mod patch;
 mod planning;
 mod rare;
@@ -1435,6 +1436,17 @@ fn with_openai() -> Settings {
     }
 }
 
+/// The project with those settings saved.
+fn save_openai(test: &Test) {
+    test.here(|here| {
+        here.change(|project, db| {
+            project.settings = with_openai();
+            project.save(db)
+        })
+        .unwrap();
+    });
+}
+
 #[test]
 fn a_pick_has_one_to_three_other_answers_and_says_why_and_what_it_costs() {
     let pick = |others: &[&str], downside: &str| {
@@ -1490,6 +1502,7 @@ fn everyone_looks_at_a_plan_first_and_without_choices_its_tasks_are_saved() {
     assert_eq!(planning.next(&settings), Step::Look(vec![Role::Outside]));
     planning.look.unavailable.push(Unavailable {
         by: Reviewer::OpenAI,
+        repository: None,
         why: "no key".into(),
     });
     assert_eq!(planning.next(&settings), Step::CloseLook);
@@ -1594,14 +1607,19 @@ fn starts(answer: &Value) -> Vec<&str> {
     agents.map(|one| one["type"].as_str().unwrap()).collect()
 }
 
+/// What an outside model gets to read.
+fn artifact_of(ask: &ToReview) -> String {
+    let work: Value = serde_json::from_str(&ask.piece.work).unwrap();
+    work["artifact"].as_str().unwrap().to_owned()
+}
+
 /// OpenAI finds one thing in the plan.
 fn no_header(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
     assert_eq!(
         (ask.model.as_str(), ask.effort),
         ("mid-1", ReviewEffort::High)
     );
-    let work: Value = serde_json::from_str(ask.work).unwrap();
-    assert_eq!(work["artifact"], "Task 1:\nWrite the file");
+    assert_eq!(artifact_of(ask), "Task 1:\nWrite the file");
     let finding = Finding {
         place: "plan:1".into(),
         what: "No header.".into(),
@@ -1620,13 +1638,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     let mut test = Test::new();
     test.review = no_header;
     ready(&test, &["Write CSV", "Pick columns"]);
-    test.here(|here| {
-        here.change(|project, db| {
-            project.settings = with_openai();
-            project.save(db)
-        })
-        .unwrap();
-    });
+    save_openai(&test);
     test.set("review.triggers.plan.tier=balanced");
     test.set("review.triggers.plan.effort=high");
     let go_on = |request: Value| test.panel(&next::COMMAND, request);
@@ -2426,17 +2438,22 @@ fn finishing_an_item_closes_it_and_gives_back_what_it_came_to() {
     assert_eq!(item.unsettled, None);
 }
 
-/// The outside model reads what was built, in both repositories, and finds nothing.
+/// The outside model reads what was built, each repository by itself, and finds nothing.
 fn reads_the_code(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
-    let work: Value = serde_json::from_str(ask.work).unwrap();
-    let artifact = work["artifact"].as_str().unwrap();
-    for part in [
-        "Task 1:\nWrite the file",
-        "+rows",
-        "In the repository tests/:\n",
-        "+a test",
-    ] {
+    let artifact = artifact_of(ask);
+    let project = ["+++ b/export.txt\n", "+rows"];
+    let tests = ["+++ b/tests/export.test\n", "+a test"];
+    let (own, others, other) = match ask.piece.repository.as_deref() {
+        Some("the project") => (project, tests, "tests/"),
+        Some("tests/") => (tests, project, "the project"),
+        unknown => panic!("nobody changed {unknown:?}"),
+    };
+    let separately = format!("reviewed separately: {other}\n");
+    for part in ["Task 1:\nWrite the file", &separately, own[0], own[1]] {
         assert!(artifact.contains(part), "{artifact}");
+    }
+    for part in others {
+        assert!(!artifact.contains(part), "{artifact}");
     }
     Ok(Review {
         by: ask.by,
@@ -2490,13 +2507,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     knows_who(&project);
     let inner = inside(&project, "tests");
     with_a_task(&test);
-    test.here(|here| {
-        here.change(|project, db| {
-            project.settings = with_openai();
-            project.save(db)
-        })
-        .unwrap();
-    });
+    save_openai(&test);
 
     let building = go_on_with(&test, true);
     assert_eq!(
@@ -3438,8 +3449,7 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
 
 /// OpenAI is shown the design in front of the plan, and finds nothing.
 fn reads_the_design(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailable> {
-    let work: Value = serde_json::from_str(ask.work).unwrap();
-    let artifact = work["artifact"].as_str().unwrap();
+    let artifact = artifact_of(ask);
     assert_eq!(
         artifact,
         format!("The design the user agreed to:\n\n{DESIGNED}\n\nTask 1:\nWrite the file")
@@ -3455,12 +3465,8 @@ fn whoever_checks_or_reviews_gets_the_agreed_design_and_the_verifier_doesnt() {
     let mut test = Test::new();
     test.review = reads_the_design;
     ready(&test, &["Write CSV"]);
+    save_openai(&test);
     test.here(|here| {
-        here.change(|project, db| {
-            project.settings = with_openai();
-            project.save(db)
-        })
-        .unwrap();
         here.change_item("1", |item| {
             let unsettled = item.unsettled.get_or_insert_default();
             unsettled.design = Some(ItemDesign {
@@ -6674,6 +6680,36 @@ fn a_branch_says_which_lines_it_changed_and_a_renamed_file_has_none() {
     assert!(gone.meets(&stretch("shrinks.txt", 1, 4)));
     assert!(!gone.meets(&stretch("shrinks.txt", 1, 2)));
     assert!(!gone.meets(&stretch("shrinks.txt", 3, 4)));
+}
+
+#[test]
+fn the_diff_of_a_branch_has_a_deleted_file_by_name_only_and_names_files_from_the_project() {
+    let test = Test::new();
+    let project = test.project();
+    on_main(&project);
+    let docs = inside(&project, "docs");
+    commit(&docs, "old.md", "what was in it\n");
+    git(&docs, &["config", "color.diff", "always"]);
+    git(&docs, &["config", "diff.external", "echo"]);
+    git(&docs, &["config", "diff.submodule", "diff"]);
+    git(&docs, &["switch", "-q", "-c", "cadence/1"]);
+    let submodule = format!("160000,{},lib", "1".repeat(40));
+    git(&docs, &["update-index", "--add", "--cacheinfo", &submodule]);
+    git(&docs, &["rm", "-q", "old.md"]);
+    commit(&docs, "start.txt", "two\n");
+
+    let docs = Repository::placed(&project, "docs");
+    let diff = docs.diff(&branch_name("side"), &branch_name("cadence/1"));
+    let diff = diff.unwrap();
+    for part in [
+        "diff --git a/docs/old.md b/docs/old.md\ndeleted file mode",
+        "+++ b/docs/start.txt\n",
+        "\n+two",
+        "\n+Subproject commit 111",
+    ] {
+        assert!(diff.contains(part), "{diff}");
+    }
+    assert!(!diff.contains("what was in it"), "{diff}");
 }
 
 #[test]

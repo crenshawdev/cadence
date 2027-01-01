@@ -166,12 +166,19 @@ impl Finding {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Unavailable {
     pub by: Reviewer,
+    /// Whose change it couldn't review. None when it's about no single one.
+    #[serde(default)]
+    pub repository: Option<String>,
     pub why: String,
 }
 
 impl fmt::Display for Unavailable {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{} can't review: {}", self.by.name(), self.why)
+        write!(f, "{} can't review", self.by.name())?;
+        if let Some(repository) = &self.repository {
+            write!(f, " the change in {repository}")?;
+        }
+        write!(f, ": {}", self.why)
     }
 }
 

@@ -19,7 +19,7 @@ use crate::{
         CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
         Verdict,
     },
-    outside::ToReview,
+    outside::{Piece, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
     planning::{PlanFix, Planning},
     program::at_once,
@@ -27,7 +27,7 @@ use crate::{
     project_code::LookAlikes,
     repository::{GitError, Repository, since_left},
     round::{Asked, Here, Outcome, Refusal, Round, open_item},
-    settings::{AgentModel, CommandLine, OutsideReviewer, ReviewDepth, Reviewer, Settings},
+    settings::{AgentModel, CommandLine, ReviewDepth, Reviewer, Settings},
     text::{Editable, Texts, in_one_line},
 };
 
@@ -138,15 +138,16 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
     let mut round = Round::done();
     let handed_in = match (errand, result) {
         (None, _) => {
-            let (depth, work) = if item.has_tasks {
+            let (depth, pieces) = if item.has_tasks {
                 let folder = here.project_folder(&asked.project);
-                let code = code_text(&folder, &item, &building)?;
-                (settings.diff_review(), Some(code))
+                let code = code_pieces(&folder, &item, &building, &settings)?;
+                (settings.diff_review(), code)
             } else {
-                let plan = planning.plan.as_ref().map(plan_text);
-                (settings.plan_review(), plan)
+                let plan = planning.plan.iter();
+                let plan = plan.map(|plan| piece(&item, &settings, None, &plan_text(plan)));
+                (settings.plan_review(), plan.collect())
             };
-            let reviews = ask_outside(here, &asked.project, &settings, &item, depth, work, look)?;
+            let reviews = ask_outside(here, &asked.project, &settings, depth, &pieces, look);
             HandedIn::Reviews(reviews)
         }
         (Some(errand), Some(result)) => read(errand, result, &planning, look, &item.criteria)?,
@@ -161,6 +162,11 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
             return Ok(round);
         }
     };
+    let mut saved = vec!["Saved.".to_owned()];
+    if let HandedIn::Reviews(reviews) = &handed_in {
+        let unavailable = reviews.iter().filter_map(|review| review.as_ref().err());
+        saved.extend(unavailable.map(ToString::to_string));
+    }
     if let HandedIn::Report(report) = handed_in {
         take_report(here, &asked.project, &settings, &item, report)?;
     } else {
@@ -175,7 +181,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
             Ok(())
         })?;
     }
-    round.saved.push("Saved.".to_owned());
+    round.saved = saved;
     Ok(round)
 }
 
@@ -1139,47 +1145,55 @@ fn read_criteria(sent: SentCriteria, criteria: &[Criterion]) -> Result<HandedIn,
 
 // --- the outside models ---
 
-/// Have every outside model that hasn't answered yet review the plan or the code. They see the brief, the
-/// item and the work, and nothing else.
+/// What one review gets to see: the brief, the item, the agreed design and the work, and nothing else.
+fn piece(item: &Item, settings: &Settings, repository: Option<String>, work: &str) -> Piece {
+    let brief = include_str!("../../cadence-core/references/reviewer-brief.md");
+    let instruction = format!("{brief}\n## The item\n\n{}", item_text(item));
+    let design = agreed_design(item, settings).map(|design| {
+        let text = &design.text;
+        format!("The design the user agreed to:\n\n{text}\n\n")
+    });
+    let artifact = design.unwrap_or_default() + work;
+    Piece {
+        repository,
+        work: json!({"instruction": instruction, "artifact": artifact}).to_string(),
+    }
+}
+
+/// Have every outside model that hasn't answered yet review each piece, all at the same time.
 fn ask_outside(
     here: &Here,
     project: &Project,
     settings: &Settings,
-    item: &Item,
     depth: ReviewDepth,
-    work: Option<String>,
+    pieces: &[Piece],
     look: &Look,
-) -> Outcome<Vec<Result<Review, Unavailable>>> {
+) -> Vec<Result<Review, Unavailable>> {
     let folder = here.project_folder(project);
-    let brief = include_str!("../../cadence-core/references/reviewer-brief.md");
-    let instruction = format!("{brief}\n## The item\n\n{}", item_text(item));
-    let design = agreed_design(item, settings);
-    let work = work.map(|work| match design {
-        Some(design) => format!(
-            "The design the user agreed to:\n\n{}\n\n{work}",
-            design.text
-        ),
-        None => work,
-    });
-    let work = json!({"instruction": instruction, "artifact": work}).to_string();
     let left = settings.reviewers.iter().flatten();
     let left = left.filter(|one| !look.has_heard_from(one.name));
-    let left: Vec<&OutsideReviewer> = left.collect();
-    let review = here.outside.review;
-    Ok(at_once(&left, |reviewer| {
+    let mut asks = Vec::new();
+    let mut reviews = Vec::new();
+    for reviewer in left {
         let by = reviewer.name;
         let Some(model) = reviewer.model_at(depth.tier) else {
-            let why = "no model is saved for it".to_owned();
-            return Err(Unavailable { by, why });
+            reviews.push(Err(Unavailable {
+                by,
+                repository: None,
+                why: "no model is saved for it".to_owned(),
+            }));
+            continue;
         };
-        let ask = ToReview {
+        asks.extend(pieces.iter().map(|piece| ToReview {
             by,
             model: &model.id,
             effort: depth.effort,
-            work: &work,
-        };
-        review(&folder, settings, &ask)
-    }))
+            piece,
+        }));
+    }
+    let review = here.outside.review;
+    reviews.extend(at_once(&asks, |ask| review(&folder, settings, ask)));
+    reviews
 }
 
 fn item_text(item: &Item) -> String {
@@ -1197,23 +1211,48 @@ fn numbered<'a>(tasks: impl Iterator<Item = &'a str>) -> impl Iterator<Item = St
     tasks.map(|(number, task)| format!("Task {number}:\n{task}"))
 }
 
-/// The tasks, and the diff of each repository that has something on the item's branch.
-fn code_text(folder: &Path, item: &Item, building: &Building) -> Outcome<String> {
+/// A piece for each repository that has something on the item's branch, with all the tasks. Without any,
+/// the tasks go alone.
+fn code_pieces(
+    folder: &Path,
+    item: &Item,
+    building: &Building,
+    settings: &Settings,
+) -> Outcome<Vec<Piece>> {
     let tasks = item.tasks.all()?.iter();
-    let mut text: Vec<String> = numbered(tasks.map(|task| task.description.as_str())).collect();
+    let tasks = numbered(tasks.map(|task| task.description.as_str()));
+    let tasks = tasks.collect::<Vec<_>>().join("\n\n");
     let branch = item.branch();
+    let mut changed = Vec::new();
     for (place, back) in &building.merges_into {
-        let diff = Repository::placed(folder, place).diff(back, &branch)?;
-        if diff.is_empty() {
-            continue;
+        let repository = Repository::placed(folder, place);
+        let diff = repository.diff(back, &branch)?;
+        if !diff.is_empty() {
+            changed.push((repository, diff));
         }
-        text.push(if place.is_empty() {
-            diff
-        } else {
-            format!("In the repository {place}/:\n{diff}")
-        });
     }
-    Ok(text.join("\n\n"))
+    if changed.is_empty() {
+        return Ok(vec![piece(item, settings, None, &tasks)]);
+    }
+    let pieces = changed.iter().map(|(repository, diff)| {
+        let name = repository.name();
+        let others = changed.iter().map(|(other, _)| other.name());
+        let others: Vec<String> = others.filter(|other| *other != name).collect();
+        let mut text = vec![tasks.clone()];
+        if !others.is_empty() {
+            let others = others.join(", ");
+            text.push(format!("Also changed, and reviewed separately: {others}"));
+        }
+        text.push(if repository.place().is_empty() {
+            diff.clone()
+        } else {
+            format!(
+                "In the repository {name}, with its files named from the project's folder:\n{diff}"
+            )
+        });
+        piece(item, settings, Some(name), &text.join("\n\n"))
+    });
+    Ok(pieces.collect())
 }
 
 fn plan_text(plan: &Plan) -> String {

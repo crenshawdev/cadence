@@ -92,8 +92,12 @@ pub fn review(folder: &Path, settings: &Settings, ask: &ToReview) -> Result<Revi
         "--effort",
         ask.effort.name(),
     ];
-    let answer = provider(folder, settings, &args, Some(ask.work));
-    let unavailable = |why| Unavailable { by, why };
+    let answer = provider(folder, settings, &args, Some(&ask.piece.work));
+    let unavailable = |why| Unavailable {
+        by,
+        repository: ask.piece.repository.clone(),
+        why,
+    };
     if answer["ok"] != true {
         return Err(unavailable(why_missing(&answer)));
     }
@@ -182,7 +186,14 @@ fn reviewers_from(lookups: &Lookups) -> (Option<Question>, Vec<String>) {
                 }
                 .to_string(),
             ),
-            Err(why) => missing.push(format!("{} can't review: {why}", name.name())),
+            Err(why) => missing.push(
+                Unavailable {
+                    by: *name,
+                    repository: None,
+                    why,
+                }
+                .to_string(),
+            ),
         }
     }
     let question = (!listed.is_empty()).then(|| {
