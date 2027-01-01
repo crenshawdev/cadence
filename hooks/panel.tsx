@@ -594,9 +594,9 @@ export const register: Register = on => {
 
   // Not at prompt.submit: that waits for the open panel to close, because a message is queued while a tool runs.
   on('session.receive', { origin: { kind: 'bridge' } }, async ($, e, next) => {
-    await noteOrigin($, e.origin.kind)
     // The message goes in first, so Claude has it by the time the panel hands back.
     const received = await next(e)
+    await noteOrigin($, e.origin.kind)
     if (!ours && (await isOpen($))) await $.ui.close({ id: PANE, value: 'phone' })
     return received
   })
