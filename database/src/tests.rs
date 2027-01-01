@@ -6687,7 +6687,10 @@ fn the_diff_of_a_branch_has_a_deleted_file_by_name_only_and_names_files_from_the
     let docs = inside(&project, "docs");
     commit(&docs, "old.md", "what was in it\n");
     git(&docs, &["config", "diff.external", "echo"]);
+    git(&docs, &["config", "diff.submodule", "diff"]);
     git(&docs, &["switch", "-q", "-c", "cadence/1"]);
+    let submodule = format!("160000,{},lib", "1".repeat(40));
+    git(&docs, &["update-index", "--add", "--cacheinfo", &submodule]);
     git(&docs, &["rm", "-q", "old.md"]);
     commit(&docs, "start.txt", "two\n");
 
@@ -6698,6 +6701,7 @@ fn the_diff_of_a_branch_has_a_deleted_file_by_name_only_and_names_files_from_the
         "diff --git a/docs/old.md b/docs/old.md\ndeleted file mode",
         "+++ b/docs/start.txt\n",
         "\n+two",
+        "\n+Subproject commit 111",
     ] {
         assert!(diff.contains(part), "{diff}");
     }

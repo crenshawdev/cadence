@@ -42,6 +42,14 @@ impl fmt::Display for GitError {
 /// went well, and what's on the command line wins over those.
 const MERGE: [&str; 4] = ["merge", "--commit", "--no-squash", "--no-overwrite-ignore"];
 
+/// Keeps your git settings from changing what a patch says.
+const PLAIN_PATCH: [&str; 2] = [
+    // your own diff program would print a deleted file whole
+    "--no-ext-diff",
+    // and a submodule would come with its own patch, deleted files and all
+    "--submodule=short",
+];
+
 /// LC_ALL=C keeps git's messages in English.
 pub fn git(folder: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
@@ -413,15 +421,13 @@ impl Repository {
     /// is there by name only.
     pub fn diff(&self, back: &BranchName, branch: &BranchName) -> Result<String, GitError> {
         let folder = self.named("");
-        self.said(&[
-            "diff",
+        let own = [
             "--irreversible-delete",
-            // a diff program in your git settings would print the whole file after all
-            "--no-ext-diff",
             &format!("--src-prefix=a/{folder}"),
             &format!("--dst-prefix=b/{folder}"),
             &since_left(back, branch),
-        ])
+        ];
+        self.said(&[&["diff"], &PLAIN_PATCH[..], &own].concat())
     }
 
     /// The lines that diff adds or changes. A file that was only renamed has none.
@@ -436,17 +442,15 @@ impl Repository {
         let names = [&diff[..], &["--name-only", "-z", &range]].concat();
         let files = self.files(&names)?;
         // nothing in your git settings or .gitattributes changes what these give
-        let plain = [
+        let own = [
             "--unified=0",
             "--inter-hunk-context=0",
-            "--submodule=short",
             "--no-color",
-            "--no-ext-diff",
             "--no-textconv",
             "--text",
             &range,
         ];
-        let patch = self.said(&[&diff[..], &plain].concat())?;
+        let patch = self.said(&[&diff[..], &PLAIN_PATCH, &own].concat())?;
         stretches(&files, &patch)
     }
 
