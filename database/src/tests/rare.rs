@@ -452,16 +452,7 @@ fn a_refusal_right_after_the_tasks_are_saved_keeps_the_lines_above_it() {
     commit(&project, "export.txt", "rows\n");
     let mut written = plan(&["Write the file"]);
     written.add(1, rare("Two at once?")).unwrap();
-    test.here(|here| {
-        here.change_item("1", |item| {
-            let unsettled = item.unsettled.get_or_insert_default();
-            let planning = unsettled.planning.get_or_insert_default();
-            planning.take_plan(written);
-            planning.close_look();
-            Ok(())
-        })
-        .unwrap();
-    });
+    with_a_plan(&test, written);
     fs::write(project.join("export.txt"), "half\n").unwrap();
 
     let (detail, hint) = refused(&test, json!({"typed": "1"}));

@@ -1856,16 +1856,7 @@ fn a_question_only_you_can_answer_says_why_it_is_asked() {
     let who = "Who gets the file?".into();
     let only_you = Choice::new(who, why.into(), None, Case::Everyday);
     plan.add(1, only_you.unwrap()).unwrap();
-    test.here(|here| {
-        here.change_item("1", |item| {
-            let unsettled = item.unsettled.get_or_insert_default();
-            let planning = unsettled.planning.get_or_insert_default();
-            planning.take_plan(plan);
-            planning.close_look();
-            Ok(())
-        })
-        .unwrap();
-    });
+    with_a_plan(&test, plan);
     let asking = test.panel(&next::COMMAND, json!({"typed": "1"}));
     let shown = question(&asking, "Choice 1");
     assert_eq!(
@@ -2527,6 +2518,20 @@ fn reads_the_code(_: &Path, ask: &ToReview) -> Result<Review, Unavailable> {
 fn go_on_with(test: &Test, is_first: bool) -> Value {
     let request = json!({"typed": "1", "isFirst": is_first});
     test.panel(&next::COMMAND, request)
+}
+
+/// Item 1 with this plan looked over, so the next call saves its tasks.
+fn with_a_plan(test: &Test, written: Plan) {
+    test.here(|here| {
+        here.change_item("1", |item| {
+            let unsettled = item.unsettled.get_or_insert_default();
+            let planning = unsettled.planning.get_or_insert_default();
+            planning.take_plan(written);
+            planning.close_look();
+            Ok(())
+        })
+        .unwrap();
+    });
 }
 
 /// Item 1 with one task saved, the way planning leaves it.

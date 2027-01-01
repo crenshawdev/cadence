@@ -36,16 +36,7 @@ fn after_the_stories(fill: Option<&'static str>) -> (Test, Value) {
 fn saving_the_tasks(fill: Option<&'static str>) -> Value {
     let mut test = Test::new();
     ready(&test, &["Write CSV"]);
-    test.here(|here| {
-        here.change_item("1", |item| {
-            let unsettled = item.unsettled.get_or_insert_default();
-            let planning = unsettled.planning.get_or_insert_default();
-            planning.take_plan(plan(&["Write the file"]));
-            planning.close_look();
-            Ok(())
-        })
-        .unwrap();
-    });
+    with_a_plan(&test, plan(&["Write the file"]));
     test.fill = fill;
     go_on_with(&test, false)
 }
