@@ -25,8 +25,8 @@ use crate::{
     progress::Follow,
     project::{self, Places, Project},
     repository::{GitError, Repository, Who},
-    settings::{ALONE, Reviewer, Settings},
-    text::{SpikeAnswer, Texts, not_blank, paragraphs, some},
+    settings::{ALONE, OnProtected, Reviewer, Settings},
+    text::{BranchName, SpikeAnswer, Texts, not_blank, paragraphs, some},
 };
 
 pub type Answers = BTreeMap<String, String>;
@@ -270,21 +270,29 @@ impl<'a> Here<'a> {
         project::above(self.outside.folder, up.unwrap_or_default())
     }
 
-    /// The project the folder is in, and whether that's its own repository. None when there's no project.
-    pub fn in_project(&self) -> Result<Option<InProject>, DatabaseError> {
+    /// What the push and commit check has to know about the folder.
+    pub fn guard_answer(&self) -> Result<GuardAnswer, DatabaseError> {
         let project = self.look()?;
-        // `look` makes a new one when it finds none, and a new one has no number
-        if project.id.is_none() {
-            return Ok(None);
-        }
-        let folder = self.project_folder(&project);
+        let settings = self.all_projects()?.settings_for(&project);
+        Ok(GuardAnswer {
+            project: self.in_project(&project),
+            protected_branches: settings.protected_branches(),
+            on_protected: settings.on_protected(),
+            guard_bypass: settings.guard_bypass(),
+        })
+    }
+
+    /// Where the folder is in this project, and whether that's its own repository. None when it isn't saved.
+    fn in_project(&self, project: &Project) -> Option<InProject> {
+        project.id?;
+        let folder = self.project_folder(project);
         // a repository below the project's folder is one inside it, not its own
         let top = self.places.top.as_ref();
         let is_inside = top.is_some_and(|top| *top != folder && top.starts_with(&folder));
-        Ok(Some(InProject {
+        Some(InProject {
             folder: folder.to_string_lossy().into_owned(),
             is_own_repository: !is_inside,
-        }))
+        })
     }
 
     /// The place a run got to, with the item that goes on after a clear there.
@@ -326,11 +334,24 @@ pub struct InProject {
     pub is_own_repository: bool,
 }
 
+/// The project a folder is in, if any, and the settings that count there. The guard reads these names.
+#[derive(Serialize, PartialEq, Debug)]
+pub struct GuardAnswer {
+    pub project: Option<InProject>,
+    pub protected_branches: Vec<BranchName>,
+    pub on_protected: OnProtected,
+    pub guard_bypass: bool,
+}
+
 /// What `cadence-database project` prints for the folder in `outside`. It saves nothing.
 pub fn which_project(outside: &Outside) -> Value {
-    let found = || -> Outcome<_> { Ok(Here::new(outside, false)?.in_project()?) };
+    let found = || -> Outcome<_> { Ok(Here::new(outside, false)?.guard_answer()?) };
     match found() {
-        Ok(project) => json!({"ok": true, "project": project}),
+        Ok(found) => {
+            let mut answer = json!(found);
+            answer["ok"] = true.into();
+            answer
+        }
         Err(refusal) => refusal.to_json(),
     }
 }

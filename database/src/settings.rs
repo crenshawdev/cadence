@@ -83,9 +83,7 @@ macro_rules! settings {
                 }
             }
 
-            // some are only read once the rest of the program goes by them
             $($(
-                #[allow(dead_code)]
                 pub fn $field(&self) -> $type {
                     self.$field.clone().unwrap_or_else(|| $default)
                 }
