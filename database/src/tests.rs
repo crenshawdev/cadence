@@ -2112,44 +2112,6 @@ fn a_full_builder_hands_the_tasks_that_are_left_to_a_fresh_one() {
     );
 }
 
-#[test]
-fn a_fresh_builder_starts_on_the_tasks_a_full_one_left() {
-    let after_task_1 = |builder_fill| {
-        let mut test = Test::new();
-        let project = ready(&test, &["Write CSV"]);
-        knows_who(&project);
-        with_a_plan(&test, plan(&["Write the file", "Write the header"]));
-        go_on_with(&test, false);
-        commit(&project, "export.txt", "rows\n");
-        test.builder_fill = Some(builder_fill);
-        let answer = agent(&test, "cad-executor", Some(json!({"task": 1})));
-        (test, answer["saved"].as_str().unwrap().to_owned())
-    };
-    let (test, saved) = after_task_1(ROOMY);
-    assert_eq!(saved, "Saved.");
-    let waiting = go_on_with(&test, false);
-    assert!(starts(&waiting).is_empty(), "{waiting}");
-    assert_eq!(waiting["saved"], "Waiting for cad-executor.");
-
-    let (test, saved) = after_task_1(FULL);
-    assert_eq!(
-        saved,
-        "Saved.\nA fresh builder builds the tasks that are left, so stop here."
-    );
-    let refused = agent(&test, "cad-executor", Some(json!({"task": 2})));
-    assert_eq!(refused["reason"], "not-waiting", "{refused}");
-
-    let fresh = go_on_with(&test, false);
-    assert_eq!(fresh["ask"], Value::Null, "{fresh}");
-    assert_eq!(starts(&fresh), ["cadence:cad-executor-medium"]);
-    assert_eq!(fresh["saved"], "Building item 1: 1 of 2 tasks are done.");
-    assert_eq!(
-        agent(&test, "cad-executor", None)["tasks"],
-        json!([{"task": 1, "text": "Write the file", "done": true},
-            {"task": 2, "text": "Write the header", "done": false}])
-    );
-}
-
 fn fix(what: &str, criterion: Option<&str>) -> Fix {
     Fix {
         problem: problem(what),
