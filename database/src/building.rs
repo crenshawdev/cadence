@@ -455,10 +455,10 @@ impl Building {
 
     /// Keep what a closed look came to. What's wrong goes to the builder after the first one, and to you
     /// after a later one.
-    pub fn keep_look(&mut self, number: u32, last: LastLook, wrong: Vec<Fix>) {
+    pub fn keep_look(&mut self, is_first: bool, last: LastLook, wrong: Vec<Fix>) {
         self.last_look = Some(last);
         self.to_fix.clear();
-        if number == 1 {
+        if is_first {
             self.to_fix = wrong;
         } else {
             self.still_wrong = wrong;
