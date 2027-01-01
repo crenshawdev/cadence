@@ -67,7 +67,7 @@ fn otherwise_the_run_goes_straight_on_at_both() {
         let tasks = saving_the_tasks(fill);
         for (answer, agent) in [
             (stories, "cadence:cad-planner"),
-            (tasks, "cadence:cad-executor"),
+            (tasks, "cadence:cad-executor-medium"),
         ] {
             assert_eq!(starts(&answer), [agent], "{fill:?}: {answer}");
             let point = json!({"clears": false, "item": "1"});
@@ -105,7 +105,7 @@ fn an_epics_run_is_never_cleared_in_the_middle_of_planning() {
     let looking = start_it(&test);
     assert_eq!(
         starts(&looking),
-        ["cadence:cad-plan-checker", "cadence:cad-reviewer-medium"],
+        ["cadence:cad-plan-checker-high", "cadence:cad-reviewer"],
         "{looking}"
     );
     assert_eq!(looking["safe_point"], Value::Null, "{looking}");
@@ -151,8 +151,8 @@ fn built(fill: &'static str) -> Test {
 }
 
 const REVIEW: [&str; 3] = [
-    "cadence:cad-reviewer-medium",
-    "cadence:cad-reviewer-medium",
+    "cadence:cad-reviewer",
+    "cadence:cad-reviewer",
     "cadence:cad-verifier",
 ];
 

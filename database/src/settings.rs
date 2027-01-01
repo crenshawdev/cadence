@@ -103,11 +103,11 @@ settings! {
     "roles.cad-planner.model" PlannerModel planner_model: AgentModel = AgentModel::Session;
     "roles.cad-planner.effort" PlannerEffort planner_effort: Effort = Effort::High;
     "roles.cad-plan-checker.model" PlanCheckerModel plan_checker_model: AgentModel = AgentModel::Session;
-    "roles.cad-plan-checker.effort" PlanCheckerEffort plan_checker_effort: Effort = Effort::Low;
+    "roles.cad-plan-checker.effort" PlanCheckerEffort plan_checker_effort: Effort = Effort::High;
     "roles.cad-executor.model" ExecutorModel executor_model: AgentModel = AgentModel::Session;
-    "roles.cad-executor.effort" ExecutorEffort executor_effort: Effort = Effort::High;
+    "roles.cad-executor.effort" ExecutorEffort executor_effort: Effort = Effort::Medium;
     "roles.cad-reviewer.model" ReviewerModel reviewer_model: AgentModel = AgentModel::Session;
-    "roles.cad-reviewer.effort" ReviewerEffort reviewer_effort: Effort = Effort::Medium;
+    "roles.cad-reviewer.effort" ReviewerEffort reviewer_effort: Effort = Effort::High;
     "roles.cad-verifier.model" VerifierModel verifier_model: AgentModel = AgentModel::Session;
     "roles.cad-verifier.effort" VerifierEffort verifier_effort: Effort = Effort::High;
     "workflow.test_command" TestCommand test_command: CommandLine;
@@ -120,10 +120,10 @@ settings! {
     "review.key_file" ReviewKeyFile key_file: KeyFile;
     "review.request_timeout_ms" RequestTimeout request_timeout: TimeLimit = TimeLimit(540_000);
     "review.max_prompt_tokens" MaxPromptTokens max_prompt_tokens: NonZeroU64 = NonZeroU64::new(120_000).expect("it isn't 0");
-    "review.triggers.plan.tier" PlanReviewTier plan_review_tier: Tier = Tier::Cheap;
-    "review.triggers.plan.effort" PlanReviewEffort plan_review_effort: ReviewEffort = ReviewEffort::Low;
-    "review.triggers.diff.tier" DiffReviewTier diff_review_tier: Tier = Tier::Cheap;
-    "review.triggers.diff.effort" DiffReviewEffort diff_review_effort: ReviewEffort = ReviewEffort::Minimal;
+    "review.triggers.plan.tier" PlanReviewTier plan_review_tier: Tier = Tier::Balanced;
+    "review.triggers.plan.effort" PlanReviewEffort plan_review_effort: ReviewEffort = ReviewEffort::Medium;
+    "review.triggers.diff.tier" DiffReviewTier diff_review_tier: Tier = Tier::Balanced;
+    "review.triggers.diff.effort" DiffReviewEffort diff_review_effort: ReviewEffort = ReviewEffort::Medium;
 }
 
 fn main_and_master() -> Vec<BranchName> {

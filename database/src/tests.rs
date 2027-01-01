@@ -1657,7 +1657,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     let looking = go_on(typed());
     assert_eq!(
         starts(&looking),
-        ["cadence:cad-plan-checker", "cadence:cad-reviewer-medium"]
+        ["cadence:cad-plan-checker-high", "cadence:cad-reviewer"]
     );
     let run = looking["run"].as_str().unwrap();
     assert!(run.contains(r#"{"role":"outside","typed":"1"}"#), "{run}");
@@ -1667,7 +1667,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");
     let judging = go_on(typed());
     assert_eq!(judging["saved"], "Trying to prove 1 finding wrong.");
-    assert_eq!(starts(&judging), ["cadence:cad-reviewer-medium"]);
+    assert_eq!(starts(&judging), ["cadence:cad-reviewer"]);
     let order = agent(&test, "judge", None);
     assert_eq!(order["findings"][0]["what"], "No header.");
     let verdict = json!({"finding": 1, "wrong": false, "would": "Write the header.",
@@ -1682,7 +1682,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
         "why": "It's the default.", "downside": "Commas get quoted.", "task": 1});
     let changed = json!({"tasks": ["Write the file with a header"], "choices": [separator]});
     hand_in(&test, "cad-planner", changed);
-    assert_eq!(starts(&go_on(typed())), ["cadence:cad-plan-checker"]);
+    assert_eq!(starts(&go_on(typed())), ["cadence:cad-plan-checker-high"]);
     hand_in(&test, "cad-plan-checker", nothing());
 
     let asking = go_on(typed());
@@ -1698,7 +1698,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
         saved["saved"],
         "Saved 1 task for item 1.\nMade cadence/1 and switched to it\nBuilding item 1: 0 of 1 tasks are done."
     );
-    assert_eq!(starts(&saved), ["cadence:cad-executor"]);
+    assert_eq!(starts(&saved), ["cadence:cad-executor-medium"]);
     assert_eq!(saved["done"], Value::Null);
     assert_eq!(
         test.rows("description", "task"),
@@ -2503,7 +2503,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
         building["saved"],
         "Made cadence/1 and switched to it\nBuilding item 1: 0 of 1 tasks are done."
     );
-    assert_eq!(starts(&building), ["cadence:cad-executor"]);
+    assert_eq!(starts(&building), ["cadence:cad-executor-medium"]);
     let item = json!({"id": 1, "type": "story", "title": "Write CSV", "description": "",
         "acceptance_criteria": ["It works"]});
     let epic = json!({"title": "Exports", "description": ""});
@@ -2534,8 +2534,8 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     assert_eq!(
         starts(&looking),
         [
-            "cadence:cad-reviewer-medium",
-            "cadence:cad-reviewer-medium",
+            "cadence:cad-reviewer",
+            "cadence:cad-reviewer",
             "cadence:cad-verifier"
         ]
     );
@@ -3062,7 +3062,7 @@ fn an_item_with_a_branch_and_no_tasks_is_planned_on_that_branch() {
     });
     let building = go_on_with(&test, true);
     assert_eq!(building["saved"], "Building item 1: 0 of 1 tasks are done.");
-    assert_eq!(starts(&building), ["cadence:cad-executor"]);
+    assert_eq!(starts(&building), ["cadence:cad-executor-medium"]);
     assert_eq!(current(), "cadence/1");
     assert!(project.join("later.txt").exists());
 }

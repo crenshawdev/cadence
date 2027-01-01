@@ -387,7 +387,7 @@ fn when_every_choice_is_rare_the_build_starts_by_itself_with_a_line_for_each() {
         Made cadence/1 and switched to it\n\
         Building item 1: 0 of 1 tasks are done.";
     assert_eq!(building["saved"], said);
-    assert_eq!(starts(&building), ["cadence:cad-executor"]);
+    assert_eq!(starts(&building), ["cadence:cad-executor-medium"]);
 }
 
 #[test]
