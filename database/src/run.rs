@@ -89,8 +89,11 @@ impl Run<'_> {
                 Step::CloseLook => self.close_look(&item, look, round)?,
                 Step::SaveTasks => {
                     self.save_tasks(round)?;
+                    if round.reach(self.here.safe_point(Some(self.number))) {
+                        return Ok(None);
+                    }
                     // the lines about the tasks are only said once, so a refusal keeps them
-                    let went = self.go_on_to_build(round);
+                    let went = self.go_on(round);
                     return went.map_err(|why| round.stopped_by(why));
                 }
                 Step::Plan => {
@@ -98,6 +101,13 @@ impl Run<'_> {
                     self.start(&project, reads, &[Role::Planner], line, round)?
                 }
                 Step::Look(roles) => {
+                    // built in this run and not reviewed yet. A pick didn't just build it
+                    let is_built = item.has_tasks && look.is_first() && !self.asked.is_pick;
+                    if is_built && round.reach(self.here.safe_point(Some(self.number))) {
+                        let line = format!("Item {} is built. The review comes next.", self.number);
+                        round.saved.push(line);
+                        return Ok(None);
+                    }
                     let what = if item.has_tasks {
                         "Reviewing and checking"
                     } else {
@@ -220,7 +230,8 @@ impl Run<'_> {
         branch.delete();
         self.here.forget_design(self.number);
         round.saved.extend(finished.lines());
-        self.here.mark_next().map_err(|why| round.stopped_by(why))
+        round.reach(self.here.safe_point(None));
+        Ok(())
     }
 
     fn not_merged(&self, error: &GitError) -> [String; 2] {
@@ -530,16 +541,6 @@ impl Run<'_> {
             in_one_line(&line)
         }));
         Ok(())
-    }
-
-    /// Headroom gets to clear here, and without it the run goes on.
-    fn go_on_to_build(&self, round: &mut Round) -> Outcome<Option<String>> {
-        let next = format!("/cadence:cad-next {}", self.number);
-        if self.here.mark(&next)? {
-            round.end();
-            return Ok(None);
-        }
-        self.go_on(round)
     }
 }
 

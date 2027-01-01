@@ -485,7 +485,7 @@ impl Item {
             criteria: self.criteria.iter().map(|one| one.text.clone()).collect(),
             saw: checks.iter().map(|check| check.saw.clone()).collect(),
         };
-        building.keep_look(done.number, last, wrong);
+        building.keep_look(done.is_first(), last, wrong);
         unsettled.keep_dropped(&done);
     }
 

@@ -31,6 +31,8 @@ export type Board = { items: Item[]; epics: Epic[]; canStart: boolean; count: nu
 export type Asking = { title: string; questions: Question[]; note?: string; trouble?: string; unsaved?: string; drafted?: boolean }
 // One line of the release panel, as the program sends it.
 export type ReleaseLine = { mark: '✓' | '●' | '○' | '✗'; text: string; note?: string; started_at?: string; ended_at?: string; is_under?: boolean }
+// A place a run got to where the session can be cleared. Without `item` there's nothing to carry on with.
+export type SafePoint = { clears: boolean; item?: string }
 // What the next look at a release sends along. Only the program reads the rest of it. With `is_out` the
 // release is out and a question is left.
 export type Follow = { version: string; is_out?: boolean }

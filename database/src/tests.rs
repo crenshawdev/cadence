@@ -1,5 +1,6 @@
 //! One test for each acceptance criterion.
 
+mod clearing;
 mod in_project;
 mod patch;
 mod rare;
@@ -26,6 +27,7 @@ use crate::{
         ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun, WhatFor,
     },
     case::Case,
+    clearing::Fill,
     database::{ItemId, Save, SaveError},
     design::{BRIGHT, Block, CODE, Design, DesignError, Diagram, INK, shown_size, styled},
     epic::{Epic, EpicKind},
@@ -63,8 +65,8 @@ struct Test {
     reviewers: fn(&str) -> Lookups,
     /// What the plugin's scripts print.
     script: Box<round::Script>,
-    /// Where Headroom looks for a safe point.
-    clear_point: Option<PathBuf>,
+    /// How full the session is.
+    fill: Option<&'static str>,
     /// What an outside model finds.
     review: fn(&Path, &ToReview) -> Result<Review, Unavailable>,
     /// The Claude Code sessions there are.
@@ -76,6 +78,10 @@ struct Test {
     /// What opening a design's window comes to.
     window: Box<round::Window>,
 }
+
+/// A session clearly full enough to clear, and one clearly not. Where the line is belongs to `Fill`.
+const FULL: &str = "90";
+const ROOMY: &str = "1";
 
 /// A settings file with nothing set, which is all most tests ask about.
 fn unset(_: &Path, name: &str, args: &[&str], _: Option<&str>) -> Value {
@@ -101,7 +107,7 @@ impl Test {
             who: |_| Ok(None),
             reviewers: no_keys,
             script: Box::new(unset),
-            clear_point: None,
+            fill: None,
             review: |_, _| panic!("no outside review was expected"),
             sessions: Vec::new(),
             wait: Box::new(|| false),
@@ -142,7 +148,7 @@ impl Test {
             review: &self.review,
             sessions: &|| Some(self.sessions.clone()),
             session: None,
-            clear_point: self.clear_point.clone(),
+            fill: self.fill.and_then(Fill::read),
             script: &self.script,
             wait: &self.wait,
             gh: &self.gh,
@@ -1335,8 +1341,7 @@ fn an_epic_is_broken_up_in_build_order_and_asks_which_story_to_start() {
     let mut test = Test::new();
     on_main(&test.project());
     git(&test.project(), &["switch", "-q", "-c", "v7"]);
-    let file = test.base.join("clear.json");
-    test.clear_point = Some(file.clone());
+    test.fill = Some(FULL);
     test.epic("Exports");
     let ask = |request: Value| test.panel(&next::COMMAND, request);
     let begun = ask(json!({"typed": "epic 1", "answers": {"Branch": "v7"}}));
@@ -1370,14 +1375,15 @@ fn an_epic_is_broken_up_in_build_order_and_asks_which_story_to_start() {
     let start = |answer: &str| {
         ask(json!({"typed": "epic 1", "drafts": redraft, "answers": {"Start": answer}}))
     };
+    let none = start("None for now");
     assert_eq!(
-        start("None for now")["saved"],
+        none["saved"],
         "Nothing was started. /cad-next 1 starts the first one."
     );
-    assert!(!file.exists());
-    assert_eq!(start("3")["done"], true);
-    let marked = fs::read_to_string(&file).unwrap();
-    assert_eq!(marked, r#"{"next":"/cadence:cad-next 3"}"#);
+    assert_eq!(none["safe_point"], Value::Null);
+    let started = start("3");
+    assert_eq!(started["done"], true);
+    assert_eq!(started["safe_point"], json!({"clears": true, "item": "3"}));
     assert_eq!(test.rows("id", "backlog").len(), 3);
 }
 
@@ -1850,16 +1856,7 @@ fn a_question_only_you_can_answer_says_why_it_is_asked() {
     let who = "Who gets the file?".into();
     let only_you = Choice::new(who, why.into(), None, Case::Everyday);
     plan.add(1, only_you.unwrap()).unwrap();
-    test.here(|here| {
-        here.change_item("1", |item| {
-            let unsettled = item.unsettled.get_or_insert_default();
-            let planning = unsettled.planning.get_or_insert_default();
-            planning.take_plan(plan);
-            planning.close_look();
-            Ok(())
-        })
-        .unwrap();
-    });
+    with_a_plan(&test, plan);
     let asking = test.panel(&next::COMMAND, json!({"typed": "1"}));
     let shown = question(&asking, "Choice 1");
     assert_eq!(
@@ -2523,6 +2520,20 @@ fn go_on_with(test: &Test, is_first: bool) -> Value {
     test.panel(&next::COMMAND, request)
 }
 
+/// Item 1 with this plan looked over, so the next call saves its tasks.
+fn with_a_plan(test: &Test, written: Plan) {
+    test.here(|here| {
+        here.change_item("1", |item| {
+            let unsettled = item.unsettled.get_or_insert_default();
+            let planning = unsettled.planning.get_or_insert_default();
+            planning.take_plan(written);
+            planning.close_look();
+            Ok(())
+        })
+        .unwrap();
+    });
+}
+
 /// Item 1 with one task saved, the way planning leaves it.
 fn with_a_task(test: &Test) {
     save_a_task(test, "1");
@@ -2941,26 +2952,6 @@ fn ready_to_merge(test: &Test, project: &Path, number: &str) {
         })
         .unwrap();
     });
-}
-
-#[test]
-fn a_finished_item_marks_where_headroom_goes_on() {
-    let mut test = Test::new();
-    let file = test.base.join("clear.json");
-    test.clear_point = Some(file.clone());
-    let project = ready(&test, &["Write CSV", "Pick columns"]);
-    knows_who(&project);
-    save_a_task(&test, "1");
-    save_a_task(&test, "2");
-    let finish = |number: &str| {
-        ready_to_merge(&test, &project, number);
-        let request = json!({"typed": number, "isFirst": true});
-        test.panel(&next::COMMAND, request);
-        fs::read_to_string(&file).unwrap()
-    };
-
-    assert_eq!(finish("1"), r#"{"next":"/cadence:cad-backlog"}"#);
-    assert_eq!(finish("2"), r#"{"next":"/cadence:cad-next"}"#);
 }
 
 /// A story that's ready, in an epic of its own with no branch yet.

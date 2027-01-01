@@ -250,6 +250,11 @@ impl Look {
         };
     }
 
+    /// The one that goes over all of it. The later ones only follow up.
+    pub fn is_first(&self) -> bool {
+        self.number == 1
+    }
+
     /// Start the next one, and hand back this one.
     pub fn close(&mut self) -> Self {
         mem::replace(self, Self::numbered(self.number + 1))
@@ -277,7 +282,7 @@ impl Look {
     /// Who hasn't handed in yet. After the first look a plan only gets its checker, and code gets the check,
     /// with the reviewer when there's something new for it.
     fn still_to_look(&self, settings: &Settings, work: Work) -> Vec<Role> {
-        let is_first = self.number == 1;
+        let is_first = self.is_first();
         let (is_plan, is_reviewed) = match work {
             Work::Plan => (true, is_first),
             Work::Code { has_changes } => (false, is_first || has_changes),

@@ -4,6 +4,7 @@ mod backlog;
 mod branch;
 mod building;
 mod case;
+mod clearing;
 mod database;
 mod design;
 mod edit;
@@ -47,7 +48,7 @@ use std::{
 
 use serde_json::Value;
 
-use crate::design::Design;
+use crate::{clearing::Fill, design::Design};
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
@@ -135,9 +136,10 @@ fn answer(command: &str, call: &str) -> Option<Value> {
         script: &|project, name, args, input| {
             setup::run_script(project, name, args, input, setup::LOOKUP)
         },
-        clear_point: env::var_os("HEADROOM_CLEAR_POINT")
-            .map(PathBuf::from)
-            .filter(|file| file.is_absolute()),
+        // panel.tsx sets it before each of Claude's calls
+        fill: env::var("CADENCE_SESSION_FILL")
+            .ok()
+            .and_then(|percent| Fill::read(&percent)),
         route: &|project, role| {
             let args = ["resolve", "--role", role.name()];
             let answer = setup::run_script(project, "route.mjs", &args, None, setup::LOOKUP);
