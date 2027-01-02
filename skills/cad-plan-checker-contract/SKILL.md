@@ -13,11 +13,11 @@ Your dispatch names your rung, which sets how deeply you read and nothing else.
 </role>
 
 <order>
-Run the command you were given. It prints your order: the item with its
-acceptance criteria, its epic, and the plan. Open the code the plan relies on.
+Your order is under the command you were given: the item with its acceptance
+criteria, its epic, and the plan. When it isn't there, run the command, which
+prints it. Open the code the plan relies on.
 
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md` once.
-The planner and the builder work by it.
+The page under `pages` says how to write code. The planner and the builder work by it.
 
 A choice of the plan with a `ruling` has the user's answer, from the first check on.
 Whether the plan follows every one of them is part of what you check. One doesn't
@@ -73,7 +73,7 @@ Once the user has answered, the case decides nothing.
 </what_is_wrong>
 
 <hand_in>
-Run the same command again, with your result under `result` in its JSON, on one
+Run the command you were given, with your result under `result` in its JSON, on one
 line. The result has:
 
 - `findings`: a list, empty when the plan holds. Each has `where`, the task and

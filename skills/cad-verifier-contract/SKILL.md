@@ -11,9 +11,10 @@ and isn't met until then.
 </role>
 
 <order>
-Run the command you were given. It prints your order: the item with its criteria
-numbered, its tasks, and what the user has settled. Something settled no longer
-counts when a task says so. You are on the branch it was built on.
+Your order is under the command you were given: the item with its criteria
+numbered, its tasks, and what the user has settled. When it isn't there, run the
+command, which prints it. Something settled no longer counts when a task says so.
+You are on the branch it was built on.
 </order>
 
 <checking>
@@ -32,7 +33,7 @@ showed, not what you concluded.
 </checking>
 
 <hand_in>
-Run the same command again, with your result under `result` in its JSON, on one
+Run the command you were given, with your result under `result` in its JSON, on one
 line. The result has `criteria`, a list with one entry for each criterion:
 `criterion`, its number; `met`, true or false; and `saw`, what the check showed.
 One that isn't met also has `would`, what you would do about it, and `downside`,

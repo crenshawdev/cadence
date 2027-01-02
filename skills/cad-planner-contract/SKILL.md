@@ -11,9 +11,10 @@ guess at. You write no code and no files.
 </role>
 
 <order>
-Run the command you were given. It prints your order: the item with its
-acceptance criteria, its epic, what else is open in that epic, whether to write
-tests, and whether the user sees designs. The other items aren't yours to deliver.
+Your order is under the command you were given: the item with its acceptance
+criteria, its epic, what else is open in that epic, whether to write tests, and
+whether the user sees designs. When it isn't there, run the command, which prints
+it. The other items aren't yours to deliver.
 `answered_spikes` is what was found out for this epic, each question with its
 answer: plan by it.
 
@@ -94,8 +95,7 @@ it fails, hand in a changed design with `wrong` instead of tasks.
 </order>
 
 <planning>
-Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md` once
-before you plan, and plan the code that way. The builder reads it too.
+Plan the code the way the page under `pages` says. The builder has it too.
 
 Follow each criterion through the code and open the files on the way, so you know
 what is already there, what is missing and where a new piece joins an old one.
@@ -160,7 +160,7 @@ rare one counts without the user being asked, so when it isn't clear, it's
 </choices>
 
 <hand_in>
-Run the same command again, with your result under `result` in its JSON, on one
+Run the command you were given, with your result under `result` in its JSON, on one
 line. The result has:
 
 - `tasks`: a list of texts, one for each task.

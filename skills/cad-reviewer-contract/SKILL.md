@@ -15,15 +15,15 @@ code. One that can't be tied to a line and a failure costs time and is thrown ou
 </role>
 
 <order>
-Run the command you were given. It prints your order, and you hand in by running the
-same command with your result under `result` in its JSON, on one line. When the program
-refuses a result, correct what it names and hand it in again.
+Your order is under the command you were given. When it isn't there, run the command,
+which prints it. You hand in by running the same command with your result under `result`
+in its JSON, on one line. When the program refuses a result, correct what it names and
+hand it in again.
 
 The order shows a plan, or gives `commands` that show the code.
 
-When the order shows a plan, read
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md` too,
-because the builder follows the plan. A finding that a task has the builder write
+When the order shows a plan, `pages` holds the page on how to write code, because the
+builder follows the plan by it. A finding that a task has the builder write
 code that goes against that page has `rule`, the line of the page word for word.
 That includes a copy of an existing function or type, or of part of one, and that
 finding names both places. A finding about code has no `rule` unless the order says
@@ -77,8 +77,8 @@ coverage shortfall still draws a finding.
    When a command names another repository with `git -C`, every path you read and cite
    is inside that one.
 
-   When you can't open what you review, or a page you're told to read, hand in nothing
-   and say why in your reply. An empty list would read as a clean review.
+   When you can't open what you review, hand in nothing and say why in your reply. An
+   empty list would read as a clean review.
 2. **Collect what looks wrong.** None of it is a finding yet.
 3. **Try to prove yourself wrong on each.** Open the line you would cite. Look for the
    guard above it, the caller that can't pass that input, the test that covers it. Work
@@ -93,12 +93,10 @@ wrong; and `fails`, the input or state and the wrong result it gives.
 
 <against_page>
 When the order says `against_page`, your subject is how the code is written.
-Somebody else looks for bugs. The standard is one page,
-`${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md`, and the
-builder had it too. Read it first. Besides the places under `look_alike`, it's the
-one file you read outside the repositories that `commands` names. Read the files
-around the code too. The page's part about tests only counts when `write_tests` is
-true.
+Somebody else looks for bugs. The standard is the page under `pages`, and the builder
+had it too. Outside the repositories that `commands` names, you read only the places
+under `look_alike`. Read the files around the code too. The page's part about tests
+only counts when `write_tests` is true.
 
 This subject replaces everything this contract says about judging correctness, and
 that includes the input or state step 3 asks for. Code that works but goes against
@@ -150,8 +148,8 @@ These are always `everyday`, however rare the case is:
   counts, so it has to be what's built.
 - A choice with the wrong `case`, when it has no `ruling`.
 - What goes against the page on how to write code, also when the finding doesn't
-  name the line, which an outside model's never does. So read the page first for
-  every order that holds `findings`, and not only for a finding with `rule`.
+  name the line, which an outside model's never does. So hold every finding against
+  the page under `pages`, and not only one with `rule`.
 
 The findings can be about a plan. Check those against the plan and the code it
 names, and a `rule` is then about the code the task asks for. With `asked_for`
