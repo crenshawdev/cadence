@@ -1,7 +1,7 @@
 # Building small
 
-The executor reads this once, before its first task. `how-to-write-the-code.md` says
-how the code is written; this decides which of two builds that follow it to make.
+The page on how to write the code says how the code is written; this decides which of
+two builds that follow it to make.
 
 When a small build and a bigger one both pass the task's check, make the small one.
 Everything extra has to be read, maintained and reviewed from then on, and the task that
