@@ -472,3 +472,41 @@ fn what_you_left_as_it_is_is_not_found_in_the_plan_again() {
     unsettled.close_plan_look();
     assert_eq!(unsettled.planning.unwrap().still_wrong, [other]);
 }
+
+#[test]
+fn what_you_said_to_do_about_the_plan_is_kept_whatever_happens_to_it() {
+    let mut planning = Planning::default();
+    planning.take_plan(plan(&["Write the file"]));
+    planning.rule(vec![Ruled::Fix(problem("No header."))], &mut Vec::new());
+    let said = ["No header. Do this: Write the header."];
+    assert_eq!(planning.decided, said);
+    planning.take_plan(plan(&["Write the file with a header"]));
+    planning.replan(Vec::new());
+    assert_eq!(planning.decided, said);
+}
+
+#[test]
+fn who_plans_and_checks_reads_what_you_left_and_what_you_decided() {
+    let test = Test::new();
+    ready(&test, &["Write CSV"]);
+    test.here(|here| {
+        here.change_item("1", |item| {
+            item.unsettled = Some(Unsettled {
+                waiting_for: vec![Role::Planner, Role::PlanChecker],
+                left_as_it_is: vec!["No check.".into()],
+                planning: Some(Planning {
+                    decided: vec!["No header. Do this: Write it.".into()],
+                    ..Planning::default()
+                }),
+                building: Some(started_over()),
+                ..Unsettled::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+    let all = json!(["No check.", "No header. Do this: Write it.", "Use commas."]);
+    for role in ["cad-planner", "cad-plan-checker"] {
+        assert_eq!(agent(&test, role, None)["settled"], all, "{role}");
+    }
+}

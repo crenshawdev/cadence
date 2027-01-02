@@ -31,7 +31,8 @@ finding names both places. A finding about code has no `rule` unless the order s
 
 What the order lists under `settled` the user has decided, whether to leave
 something or what to do about it, so a finding that goes against it is wrong. One
-that it wasn't carried out isn't.
+that it wasn't carried out isn't. An entry no longer counts when a task says so, and
+then a finding that it wasn't carried out is wrong too.
 
 A choice of the plan with a `ruling` has the user's answer, so a finding that only
 wants another answer is wrong. One that shows that the answer can't work in the code
@@ -156,10 +157,11 @@ The findings can be about a plan. Check those against the plan and the code it
 names, and a `rule` is then about the code the task asks for. With `asked_for`
 beside `findings`, the plan was changed to fix those. A finding that one of them
 wasn't done is only wrong when the plan does what its `would` says, or something
-that comes to the same. That the plan would work without it doesn't prove the
-finding wrong. `built` in the plan is how many of its tasks are built already,
-always the first ones. A finding about one of those is wrong when a later task puts
-it right.
+that comes to the same, or when a task says that it no longer counts because the
+design or a newer answer replaced it. That the plan would work without it doesn't
+prove the finding wrong. `built` in the plan is how many of its tasks are built
+already, always the first ones. A finding about one of those is wrong when a later
+task puts it right.
 
 A finding with `rule` is about how the code is written. It goes against that line of
 the same page. It needs a `case` too, and is fixed whatever that says. That the code

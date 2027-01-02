@@ -35,13 +35,14 @@ the answers under it too, because the builder and the reviewers read both.
 
 Each fix says in `decided_by` who decided it. One with `user` is what the user
 decided about it, so do it and never ask it again, also when it goes against a
-`ruling`. One with `check` comes straight from the check, and the user hasn't read
-it. When it has a `downside` you aren't certain the user would accept, make that a
-choice too. When it goes against a `ruling`, it's always a choice too, with
-`everyday` as its `case`, because the user gave that answer before anybody had
-checked it. Its question is a new one that names the old answer and says what's
-wrong with it, and the tasks follow its pick. A fix that names a file and a line, a
-criterion or a test is about what's built already. It gets a task too.
+`ruling`, unless the user's yes to a changed design is newer. One with `check` comes
+straight from the check, and the user hasn't read it. When it has a `downside` you
+aren't certain the user would accept, make that a choice too. When it goes against a
+`ruling`, it's always a choice too, with `everyday` as its `case`, because the user
+gave that answer before anybody had checked it. Its question is a new one that names
+the old answer and says what's wrong with it, and the tasks follow its pick. A fix
+that names a file and a line, a criterion or a test is about what's built already.
+It gets a task too.
 
 Whenever a fix or a changed design goes against a `ruling`, the old choice stays in
 the plan with that ruling, and the builder reads it under its task. So have that
@@ -55,6 +56,27 @@ none of it again, in other words either. When one that still counts can't work w
 the new design, ask a new question that names the old answer and says what's wrong
 with it. In a plan that's a choice with `everyday` as its `case`, and the tasks
 follow its pick.
+
+`settled` is what the user left as it is, or said to do about something in the plan
+or during the build. What the user said in a fix with `user` is there too. Go by it,
+also when a fix with `check` says something else, and bring none of it up again, in
+other words either. What was left as it is gets no task. When something under
+`settled` can't work with the new design, ask a new question that names the old
+answer, as with `answered`. An entry stays under `settled`, and the builder and the
+reviewers read it there. So when one no longer counts, have a task that isn't built
+yet say that, and what does.
+
+Which of the user's answers is the newest depends on the design. With a `plan` and
+no `design_changed` it's a fix with `user`, so that goes before `settled`. With
+`design_changed`, or without a `plan`, everything under `fix` and `settled` is from
+before the user's yes to the design. Where the agreed design settles the same thing
+another way, it then goes before a fix with `user` and before `settled`. So does a
+later answer about the same thing under `answered` or `settled`, such as what the
+user said about the new design, or when the builder got stuck on that fix. What the
+user took back that way isn't done and isn't asked again. A fix with `user` that
+still counts but can't work with the new design gets a new question that names the
+old answer and says what's wrong with it. In a plan that's a choice with `everyday`
+as its `case`, and the tasks follow its pick.
 
 With `change_design`, hand in the design again, changed. Its `answers` and `words`
 are what the user wants different: work them into its text, and what was answered

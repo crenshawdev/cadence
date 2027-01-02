@@ -84,6 +84,11 @@ impl Problem {
         let all = [&self.what, &self.fix, &self.downside];
         all.iter().all(|text| !text.trim().is_empty())
     }
+
+    /// What you said to do about it, the way the agents read it.
+    pub fn do_this(&self, would: &str) -> String {
+        format!("{} Do this: {would}", self.what)
+    }
 }
 
 /// What a reviewer found. Empty means there's nothing wrong, and never that it couldn't look.

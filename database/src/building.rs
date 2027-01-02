@@ -151,11 +151,6 @@ pub fn numbered<T>(list: &mut [T], number: usize) -> Option<&mut T> {
     number.checked_sub(1).and_then(|at| list.get_mut(at))
 }
 
-/// Your answer to something, the way the agents read it.
-fn do_this(what: &str, would: &str) -> String {
-    format!("{what} Do this: {would}")
-}
-
 /// What the builder's told about a task or a fix it isn't going to finish.
 fn clean_up(what: String) -> String {
     format!("{what}: commit what works of it and take out the rest of your own work")
@@ -545,7 +540,7 @@ impl Building {
         match answer {
             Answered::Failing(problem, reply) => match reply {
                 Reply::Do(words) => {
-                    self.decided.push(do_this(&problem.what, &words));
+                    self.decided.push(problem.do_this(&words));
                     // behind the others, so their numbers stay the same
                     self.to_fix.push(Fix {
                         problem: Problem {
@@ -570,10 +565,10 @@ impl Building {
     }
 
     fn settle(&mut self, stuck: Stuck, reply: Reply) -> Option<ItemChange> {
-        let what = stuck.problem.what;
+        let problem = stuck.problem;
         match (reply, stuck.about) {
             (Reply::Do(words), _) => {
-                let line = do_this(&what, &words);
+                let line = problem.do_this(&words);
                 self.told.push(line.clone());
                 self.decided.push(line);
                 None
@@ -581,7 +576,8 @@ impl Building {
             (Reply::LeaveIt, About::Task(number)) => {
                 let line = clean_up(format!("Leave task {number} as it is"));
                 self.told.push(format!("{line}, then report the task."));
-                Some(ItemChange::LeaveIt(format!("Task {number}: {what}")))
+                let what = format!("Task {number}: {}", problem.what);
+                Some(ItemChange::LeaveIt(what))
             }
             (Reply::LeaveIt, About::Fix(number)) => {
                 let line = clean_up(format!("Leave fix {number} as it is"));

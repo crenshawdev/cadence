@@ -12,8 +12,8 @@ and isn't met until then.
 
 <order>
 Run the command you were given. It prints your order: the item with its criteria
-numbered, its tasks, and what the user has settled. You are on the branch it was
-built on.
+numbered, its tasks, and what the user has settled. Something settled no longer
+counts when a task says so. You are on the branch it was built on.
 </order>
 
 <checking>

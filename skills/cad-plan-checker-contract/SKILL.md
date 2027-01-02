@@ -32,7 +32,14 @@ goes before all of them. What's answered there is settled, so it's never a choic
 that was left out, in other words either.
 
 When the order holds `asked_for`, the plan was changed to fix those, and whether it
-does is part of what you check too.
+does is part of what you check too. One doesn't have to be fixed when a task says
+that it no longer counts, because the design or a newer answer replaced it.
+
+What the order lists under `settled` the user has decided, whether to leave
+something or what to do about it. Raise nothing that goes against it, and list no
+choice that asks it again, in other words either. That the plan doesn't carry it out
+is something to raise. An entry no longer counts when a task says so, because the
+design or a newer answer replaced it or a choice of the plan asks it again.
 
 What the order lists under `dropped` held up and was dropped, because it would
 hardly ever happen. Raise one of those again only when you can show that it happens

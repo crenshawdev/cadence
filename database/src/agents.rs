@@ -305,6 +305,7 @@ enum JobOrder<'a> {
         plan_as_one: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         design_changed: bool,
+        settled: Vec<&'a String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         change_design: Option<ChangeDesign<'a>>,
         #[serde(skip_serializing_if = "<[_]>::is_empty")]
@@ -313,7 +314,8 @@ enum JobOrder<'a> {
     Check {
         #[serde(skip_serializing_if = "<[_]>::is_empty")]
         answered: &'a [DesignAnswer],
-        dropped: &'a [String],
+        #[serde(flatten)]
+        decided: Decided<'a>,
         #[serde(skip_serializing_if = "Option::is_none")]
         asked_for: Option<&'a [Problem]>,
     },
@@ -461,7 +463,11 @@ impl<'a> Order<'a> {
         let unsettled = item.unsettled.as_ref();
         let left = unsettled.map_or(&[][..], |unsettled| &unsettled.left_as_it_is);
         let decided = Decided {
-            settled: left.iter().chain(&building.decided).collect(),
+            settled: left
+                .iter()
+                .chain(&planning.decided)
+                .chain(&building.decided)
+                .collect(),
             dropped: unsettled.map_or(&[][..], |unsettled| &unsettled.dropped),
         };
         let write_tests = settings.writes_tests != Some(false);
@@ -511,11 +517,12 @@ impl<'a> Order<'a> {
                 }),
                 plan_as_one: planning.as_one,
                 design_changed: planning.design_changed,
+                settled: decided.settled,
                 answered,
             },
             Errand::Check => JobOrder::Check {
                 answered,
-                dropped: decided.dropped,
+                decided,
                 asked_for,
             },
             Errand::ReviewPlan => JobOrder::Review {

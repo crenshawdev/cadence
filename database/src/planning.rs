@@ -180,6 +180,9 @@ pub struct Planning {
     /// The design changed since the plan was written, so each task has to be held against it.
     #[serde(default)]
     pub design_changed: bool,
+    /// What you said to do about something wrong with the plan, so no agent goes against it.
+    #[serde(default)]
+    pub decided: Vec<String>,
     /// What's wrong after the planner has had its turn to fix it, so you get asked.
     pub still_wrong: Vec<Problem>,
     pub look: Look,
@@ -357,6 +360,7 @@ impl Planning {
                 }
                 Ruled::Fix(problem) => {
                     has_to_change = true;
+                    self.decided.push(problem.do_this(&problem.fix));
                     self.to_fix.push(PlanFix {
                         problem,
                         decided_by: DecidedBy::You,
