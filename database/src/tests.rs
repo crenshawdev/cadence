@@ -32,6 +32,7 @@ use crate::{
         About, Answered, Building, Commits, Done, Fix, Instead, Job, LastLook, Reply, Report,
         ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun,
     },
+    cadence_folder::CadenceFolder,
     case::Case,
     clearing::Fill,
     database::{ItemId, Save, SaveError},
@@ -125,12 +126,12 @@ impl Test {
         self.base.join("project")
     }
 
-    fn cadence(&self) -> PathBuf {
-        self.base.join("cadence")
+    fn cadence(&self) -> CadenceFolder {
+        CadenceFolder::in_home(&self.base)
     }
 
     fn has_database(&self) -> bool {
-        self.cadence().join("cadence.db").exists()
+        self.cadence().database_file().exists()
     }
 
     /// One call of a command as main makes it, typed in this folder.
@@ -142,10 +143,9 @@ impl Test {
 
     /// Run something with what a round gets from outside, as typed in this folder.
     fn outside<T>(&self, folder: &Path, run: impl FnOnce(&round::Outside) -> T) -> T {
-        let cadence = self.cadence();
         let outside = round::Outside {
             folder,
-            cadence: &cadence,
+            cadence: self.cadence(),
             who: &self.who,
             reviewers: &self.reviewers,
             review: &self.review,
@@ -191,7 +191,7 @@ impl Test {
         if !self.has_database() {
             return Vec::new();
         }
-        let database = rusqlite::Connection::open(self.cadence().join("cadence.db")).unwrap();
+        let database = rusqlite::Connection::open(self.cadence().database_file()).unwrap();
         let query = format!("SELECT json_array({columns}) FROM {table} ORDER BY id");
         let mut query = database.prepare(&query).unwrap();
         let rows = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
@@ -874,7 +874,7 @@ fn one_line_moves_an_item_or_says_why_it_changes_nothing() {
 fn a_deleted_item_takes_its_tasks_with_it_and_nothing_else() {
     let test = Test::new();
     stories(&test, &["One", "Two"]);
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     let tasks = "INSERT INTO task (backlog_id, state_id, description)
                  VALUES (1, 1, 'Measure it'), (1, 2, 'Fix it'), (2, 1, 'Not its own')";
     database.execute_batch(tasks).unwrap();
@@ -920,7 +920,7 @@ fn an_item_only_moves_to_an_open_epic() {
     item.epic = logins;
     let mut save = || test.here(|here| here.change(|_, db| item.save(db)));
 
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     let state = |id: i64| database.execute("UPDATE epic SET state_id = ?1 WHERE id = 2", [id]);
     state(2).unwrap();
     assert!(matches!(save(), Err(SaveError::EpicNotOpen(id)) if Some(id) == logins));
@@ -1020,7 +1020,7 @@ fn a_list_that_cannot_be_read_is_an_error_and_never_empty() {
     let test = Test::new();
     stories(&test, &["One"]);
     let project = test.here(|here| here.look().unwrap());
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     database
         .execute_batch("ALTER TABLE backlog RENAME TO gone")
         .unwrap();
@@ -1063,7 +1063,7 @@ fn an_epic_is_broken_up_once_even_when_its_stories_are_finished() {
         let project = test.here(|here| here.look().unwrap());
         project.epics.all().unwrap()[0].check_break_up()
     };
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     let run = |change: &str| database.execute(change, []).unwrap();
     assert!(matches!(check(), Err(CantStart::HasStories(_))));
     run("UPDATE backlog SET state_id = 2");
@@ -1090,7 +1090,7 @@ fn what_can_be_started_is_listed_with_the_one_to_pick() {
     );
     stories(&test, &["Write CSV", "Pick columns"]);
     test.epic("Logins");
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     let run = |change: &str| database.execute(change, []).unwrap();
     run(
         r#"UPDATE backlog SET acceptance_criteria = '[{"text":"It opens","is_met":false}]' WHERE id = 2"#,
@@ -3744,7 +3744,7 @@ fn a_waiting_design_opens_in_the_window_and_only_answers_to_this_version_count()
     );
     let whether = question(&first, "Design");
     assert_eq!(whether["reasons"], "It's made from the story and the code.");
-    let file = test.cadence().join("designs/item-1.md");
+    let file = test.cadence().design_file("1");
     assert_eq!(*opened.borrow(), [(file, DESIGNED.to_owned())]);
     // you closed the panel, and pick it again
     assert_eq!(asked(&pick()), ["Choice 1", "Design"]);
@@ -3808,7 +3808,7 @@ fn without_the_panel_the_designs_text_comes_with_the_question_and_no_window_open
     let test = Test::new();
     let project = ready(&test, &["Write CSV"]);
     put_design(&test, shown_design(1, vec![about_the_header()]));
-    let file = test.cadence().join("designs/item-1.md");
+    let file = test.cadence().design_file("1");
     let without = format!(
         "# Exports\n\nIt writes a header row.\n\nThe diagram isn't shown here. It's in {} on your computer.\n\nThat is all.",
         file.display()
@@ -5520,7 +5520,7 @@ fn shipped(release: &Release) -> Vec<String> {
 
 /// Change the database behind Cadence's back.
 fn behind(test: &Test, change: &str) {
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     database.execute(change, []).unwrap();
 }
 

@@ -1,19 +1,14 @@
 //! The database: reading it, changing it whole or not at all, and what an object needs to save itself.
 
-use std::{
-    cell::OnceCell,
-    error::Error,
-    fmt, fs,
-    ops::Deref,
-    path::{Path, PathBuf},
-    rc::Rc,
-};
+use std::{cell::OnceCell, error::Error, fmt, fs, ops::Deref, path::PathBuf, rc::Rc};
 
 use rusqlite::{
     Connection, Params, ToSql, TransactionBehavior,
     types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
 };
 use serde::{Serialize, de::DeserializeOwned};
+
+use crate::cadence_folder::CadenceFolder;
 
 /// The number of a row. Every table has a type of its own for it, so one can't stand in for another.
 macro_rules! id {
@@ -121,9 +116,9 @@ impl Deref for Database {
 
 impl Database {
     /// It's made when there's none yet.
-    pub fn open(folder: &Path) -> Result<Self, DatabaseError> {
+    pub fn open(folder: &CadenceFolder) -> Result<Self, DatabaseError> {
         let made = make_database(folder).map_err(|cause| DatabaseError::NotMade {
-            folder: folder.to_path_buf(),
+            folder: folder.path().to_path_buf(),
             cause,
         });
         Ok(Self(Rc::new(made?)))
@@ -371,9 +366,9 @@ pub fn is_open(db: &Connection, table: &str, id: impl ToSql) -> rusqlite::Result
     db.query_row(&query, [id], |row| row.get(0))
 }
 
-fn make_database(folder: &Path) -> Result<Connection, Box<dyn Error>> {
-    fs::create_dir_all(folder)?;
-    let mut database = Connection::open(folder.join("cadence.db"))?;
+fn make_database(folder: &CadenceFolder) -> Result<Connection, Box<dyn Error>> {
+    fs::create_dir_all(folder.path())?;
+    let mut database = Connection::open(folder.database_file())?;
     // Lock before looking, so two first runs can't both make the tables.
     let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if !transaction.table_exists(Some("main"), "project")? {

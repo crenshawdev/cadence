@@ -4,6 +4,7 @@ mod all_projects;
 mod backlog;
 mod branch;
 mod building;
+mod cadence_folder;
 mod case;
 mod clearing;
 mod config;
@@ -51,7 +52,7 @@ use std::{
 
 use serde_json::Value;
 
-use crate::{clearing::Fill, design::Design};
+use crate::{cadence_folder::CadenceFolder, clearing::Fill, design::Design};
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
@@ -141,7 +142,7 @@ fn answer(command: &str, call: &str) -> Option<Value> {
             }
             is_on
         },
-        cadence: &home.join(".claude/cadence"),
+        cadence: CadenceFolder::in_home(&home),
         who: &repository::Repository::who,
         reviewers: &|settings, call| setup::ask_providers(&folder, settings, call),
         review: &setup::review,

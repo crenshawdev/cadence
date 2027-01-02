@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     all_projects::AllProjects,
     building::Doing,
+    cadence_folder::CadenceFolder,
     clearing::{Fill, SafePoint},
     database::{Database, DatabaseError, Save, SaveError, Transaction},
     design::DesignError,
@@ -142,8 +143,8 @@ fn new_drafts<'de, D: Deserializer<'de>>(given: D) -> Result<Option<Vec<SentDraf
 pub struct Outside<'a> {
     /// Where the command was typed.
     pub folder: &'a Path,
-    /// Where the database is.
-    pub cadence: &'a Path,
+    /// Where the database and the designs are.
+    pub cadence: CadenceFolder,
     /// What git says about who commits in a folder.
     pub who: &'a dyn Fn(&Repository) -> Result<Option<Who>, GitError>,
     /// What review-provider.mjs says for one of its calls, by these settings.
@@ -249,7 +250,7 @@ impl<'a> Here<'a> {
 
     /// None when there's no database yet, so nothing is saved.
     fn saved(&self) -> Result<Option<&Database>, DatabaseError> {
-        let is_there = self.outside.cadence.join("cadence.db").exists();
+        let is_there = self.outside.cadence.database_file().exists();
         is_there.then(|| self.database()).transpose()
     }
 
@@ -257,7 +258,7 @@ impl<'a> Here<'a> {
         if let Some(database) = self.database.get() {
             return Ok(database);
         }
-        let database = Database::open(self.outside.cadence)?;
+        let database = Database::open(&self.outside.cadence)?;
         Ok(self.database.get_or_init(|| database))
     }
 
@@ -309,14 +310,8 @@ impl<'a> Here<'a> {
         SafePoint::new(self.outside.fill.as_ref(), item)
     }
 
-    /// Where the window reads an item's design from. The database has the design, so it's only a copy.
-    pub fn design_file(&self, number: &str) -> PathBuf {
-        let designs = self.outside.cadence.join("designs");
-        designs.join(format!("item-{number}.md"))
-    }
-
     pub fn write_design(&self, number: &str, text: &str) -> Result<PathBuf, DesignError> {
-        let file = self.design_file(number);
+        let file = self.outside.cadence.design_file(number);
         let written = fs::create_dir_all(file.parent().expect("it's in designs/"))
             .and_then(|()| fs::write(&file, text));
         match written {
@@ -332,7 +327,7 @@ impl<'a> Here<'a> {
 
     pub fn forget_design(&self, number: &str) {
         // the item is finished or dropped by now, so a leftover file isn't worth a fuss
-        let _ = fs::remove_file(self.design_file(number));
+        let _ = fs::remove_file(self.outside.cadence.design_file(number));
     }
 }
 
