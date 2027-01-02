@@ -5,7 +5,8 @@ import type { Asking, Epic, Follow, Item, Question } from '../types'
 import { drawAgents, hearAnswer, hearStart, look as lookForAgents, startWithOrder } from './agents'
 import { drawCall, drawResult, inWords, remember } from './answers'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
-import { BOARD, SETTINGS, isPerson, openWindow, program, replyOf, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
+import { offTheCopy } from './copy'
+import { BOARD, SETTINGS, isPerson, openWindow, program, replyOf, start as startItem, submit, tell, tellFirstLines, whyBroken, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { pastFirst, remind } from './reminder'
 import { drawSettings, hearKeys, leaveText, openSettings, showChanged, takeKey } from './settings'
@@ -469,6 +470,14 @@ export const register: Register = on => {
     if (reply) take(reply)
     return ran
   })
+
+  // Claude Code skips a hook that breaks and runs the command as it was. What Claude saves for you would end up in an
+  // agent's copy then, and be gone with the next one, so the catch refuses it.
+  on('tool.call', { tool: 'Bash', command: /cadence-database/ }, async ($, e, next) =>
+    next({ ...e, command: await offTheCopy($, e.command, e.agentId) }),
+  ).catch(($, e, next) =>
+    next.called ? next(e) : { deny: "Cadence couldn't find out whose database this command is for, so it didn't run: " + whyBroken(next.error) },
+  )
 
   // Before `ask`'s hook, and it does what typing the command does. You said yes to the fix already.
   on('tool.call', { tool: RELEASE_TOOL }, async $ => {

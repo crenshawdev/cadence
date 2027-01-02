@@ -28,6 +28,14 @@ let timer: Timer | null = null
 // A locked database holds an answer up for five seconds, so the looks meanwhile don't ask again.
 let isAsking = false
 
+// Whether this agent is one of Cadence's own. One that only just started may not be on the list yet, and a workflow's
+// never is. By then the first has a name here, and nothing gives a workflow's one.
+export async function isOurAgent($: EngineInterface, agentId: string): Promise<boolean> {
+  const agent = (await $.agent.list()).find(({ id }) => id === agentId)
+  if (agent) return isOurs(agent.type)
+  return (await read($, heard))[agentId]?.name !== undefined
+}
+
 async function remember($: EngineInterface, agentId: string, news: Heard): Promise<void> {
   await update($, heard, all => ({ ...all, [agentId]: { ...all[agentId], ...news } }))
 }

@@ -1,6 +1,6 @@
 // Running Cadence's program and saying what it said, for both panels.
 // Claude Code takes `$` from another file only in a function written with `function`.
-import type { EngineInterface, ToolCallResult } from 'claude-code'
+import type { EngineInterface, HookFailure, ToolCallResult } from 'claude-code'
 
 import type { Clash, Epic, FailedCheck, Follow, Item, Question, ReleaseLine, SafePoint, SettingsWindow } from '../types'
 
@@ -89,7 +89,12 @@ export async function program($: EngineInterface, name: string, call: 'panel' | 
     const isRelease = name === 'cad-release'
     const isMine = call === 'line' || (isRelease && call === 'panel')
     const sent = isMine ? { ...request, ...(await ofSession($)) } : request
-    const ran = await $.process.run([path, name, String(call)], { stdin: JSON.stringify(sent), timeoutMs: isRelease ? 600_000 : 120_000 })
+    const ran = await $.process.run([path, name, String(call)], {
+      stdin: JSON.stringify(sent),
+      timeoutMs: isRelease ? 600_000 : 120_000,
+      // the session's own can be an agent's copy of the database, and what the plugin asks is about yours
+      env: { CADENCE_COPY: '' },
+    })
     if (ran.stdout.trim() === '') throw new Error(ran.stderr.trim() || 'the program gave no answer')
     if (ran.isStdoutTruncated) throw new Error("the program's answer is too big: it's over 4 MB, the most Claude Code passes on")
     return JSON.parse(ran.stdout) as Reply
@@ -151,6 +156,11 @@ export function takeFirstLines(): string {
   const taken = firstLines
   firstLines = ''
   return taken
+}
+
+// Why one of the plugin's own hooks broke, for its `.catch`.
+export function whyBroken({ message }: HookFailure): string {
+  return message || 'it took too long'
 }
 
 export function whyFailed({ detail, hint }: Reply): string {
