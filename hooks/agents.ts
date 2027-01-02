@@ -4,7 +4,7 @@
 import type { EngineInterface, Timer, TurnUsage } from 'claude-code'
 
 import { put } from './line'
-import { agentsAtWork, callPattern, isInTerminal, type Reply } from './program'
+import { agentsAtWork, callPattern, isInTerminal, isOurs, type Reply } from './program'
 
 // An agent's call of the program. Claude's own are NEXT_CALL in clear.ts.
 export const AGENT_CALL = callPattern('agent')
@@ -88,7 +88,7 @@ export function hearDoing(reply: Reply): void {
 
 export async function hearAnswer($: EngineInterface, agentId: string, usage: TurnUsage | null): Promise<void> {
   const agent = (await $.agent.list()).find(({ id }) => id === agentId)
-  if (!agent?.type.startsWith('cadence:')) return
+  if (!agent || !isOurs(agent.type)) return
   // what it read for this one answer, the way Claude Code counts the session. `tokenCount` has all its output in it.
   const read = usage && usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens
   const size = agent.contextWindowSize

@@ -56,9 +56,14 @@ export async function isInTerminal($: EngineInterface): Promise<boolean> {
   return (await $.session.surfaces()).includes('terminal')
 }
 
+// Whether an agent of this type is one of Cadence's own.
+export function isOurs(type: string): boolean {
+  return type.startsWith('cadence:')
+}
+
 // Cadence's own.
 export async function agentsAtWork($: EngineInterface) {
-  return (await $.agent.list()).filter(agent => agent.type.startsWith('cadence:') && WORKING.includes(agent.status))
+  return (await $.agent.list()).filter(agent => isOurs(agent.type) && WORKING.includes(agent.status))
 }
 
 export async function areAgentsWorking($: EngineInterface): Promise<boolean> {
