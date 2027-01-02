@@ -48,6 +48,12 @@ Then run the suite.
 <fixes>
 `fix` lists what has to be fixed: for each, what is wrong and what to do about it.
 Commit each, then report `fix`, its number.
+
+When you're started to do the fixes, `changed` in the order is what the item had changed
+before you started: a list with the `folder` of each repository it changed something in
+and the `diff` there. Files are named from the project's folder, also the ones in a
+repository inside it. A deleted file and a binary one are there by name only. An empty
+list means the item changed nothing, and never that the change couldn't be shown.
 </fixes>
 
 <each_task>

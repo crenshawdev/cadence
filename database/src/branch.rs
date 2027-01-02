@@ -734,6 +734,12 @@ pub struct ItemBranch {
     merges_into: BTreeMap<String, BranchName>,
 }
 
+/// What the item changed in one repository.
+pub struct RepositoryChange<'a> {
+    pub repository: &'a Repository,
+    pub diff: String,
+}
+
 impl ItemBranch {
     /// Before there's a building it's every repository there is. After that it's the ones it was made in.
     pub fn new(
@@ -886,6 +892,18 @@ impl ItemBranch {
             let back = self.merges_into.get(repository.place())?;
             Some((repository, back))
         })
+    }
+
+    /// What the item changed, in each repository it changed something in.
+    pub fn changes(&self) -> Result<Vec<RepositoryChange<'_>>, GitError> {
+        let mut changes = Vec::new();
+        for (repository, back) in self.going_back() {
+            let diff = repository.diff(back, &self.name)?;
+            if !diff.is_empty() {
+                changes.push(RepositoryChange { repository, diff });
+            }
+        }
+        Ok(changes)
     }
 
     fn has_open_merge(&self) -> Result<bool, GitError> {

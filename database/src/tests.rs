@@ -1,6 +1,7 @@
 //! One test for each acceptance criterion.
 
 mod changed_design;
+mod changes;
 mod clearing;
 mod config;
 mod doing;
@@ -2616,21 +2617,26 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     );
     let prompt = looking["agents"][1]["prompt"].as_str().unwrap();
     assert!(prompt.contains(r#""role":"page-reviewer""#), "{prompt}");
-    let diff = |folder: &Path| format!("git -C '{}' diff", folder.display());
-    let commands = [
-        format!("{} v7...cadence/1", diff(&project.join(""))),
-        format!("{} side...cadence/1", diff(&inner)),
+    let inner_diff = [
+        "diff",
+        "--src-prefix=a/tests/",
+        "--dst-prefix=b/tests/",
+        "side...cadence/1",
     ];
+    let changed = json!([
+        {"folder": ".", "diff": git(&project, &["diff", "v7...cadence/1"])},
+        {"folder": "tests", "diff": git(&inner, &inner_diff)}
+    ]);
     assert_eq!(
         order("cad-reviewer"),
         json!({"ok": true, "saved": "", "item": item, "epic": epic,
-            "tasks": ["Write the file"], "settled": [], "dropped": [], "commands": commands,
+            "tasks": ["Write the file"], "settled": [], "dropped": [], "changed": changed,
             "hand_in": hand_in_hint})
     );
     assert_eq!(
         order("page-reviewer"),
         json!({"ok": true, "saved": "", "item": item, "epic": epic,
-            "tasks": ["Write the file"], "settled": [], "commands": commands,
+            "tasks": ["Write the file"], "settled": [], "changed": changed,
             "against_page": true, "write_tests": true, "pages": [HOW_TO_WRITE],
             "hand_in": hand_in_hint})
     );
@@ -2639,7 +2645,8 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     assert_eq!(
         order("cad-verifier"),
         json!({"ok": true, "saved": "", "item": numbered, "epic": epic,
-            "tasks": ["Write the file"], "settled": [], "hand_in": hand_in_hint})
+            "tasks": ["Write the file"], "settled": [], "changed": changed,
+            "hand_in": hand_in_hint})
     );
     hand_in(&test, "cad-reviewer", json!({"findings": []}));
     hand_in(&test, "page-reviewer", json!({"findings": []}));

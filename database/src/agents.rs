@@ -1,12 +1,12 @@
 //! The agents a run starts: the command each is given, what it works from and what it hands in.
 
-use std::{env, path::Path};
+use std::env;
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, Serializer, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    branch::{ItemBranch, NotCounted},
+    branch::{ItemBranch, NotCounted, RepositoryChange},
     building::{About, Building, Fix, Job, Report, ReportError, SentReport},
     case::Case,
     database::{DatabaseError, ItemId, number_of},
@@ -25,7 +25,6 @@ use crate::{
     program::at_once,
     project::Project,
     project_code::LookAlikes,
-    repository::{GitError, Repository, since_left},
     round::{Asked, Here, Outcome, Refusal, Round, open_item},
     settings::{AgentModel, CommandLine, ReviewDepth, Reviewer, Settings},
     text::{Editable, Texts, in_one_line},
@@ -139,6 +138,8 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
     let planning = item.planning();
     let building = item.building();
     let look = item.look();
+    let folder = here.project_folder(&asked.project);
+    let branch = ItemBranch::new(&folder, item.branch(), Some(&building))?;
     let errand = match caller {
         Role::Planner => Some(Errand::Plan),
         Role::PlanChecker => Some(Errand::Check),
@@ -155,8 +156,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
     let handed_in = match (errand, result) {
         (None, _) => {
             let (depth, pieces) = if item.has_tasks {
-                let folder = here.project_folder(&asked.project);
-                let code = code_pieces(&folder, &item, &building, &settings)?;
+                let code = code_pieces(&branch, &item, &settings)?;
                 (settings.diff_review(), code)
             } else {
                 let plan = planning.plan.iter();
@@ -168,9 +168,8 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
         }
         (Some(errand), Some(result)) => read(errand, result, &planning, look, &item.criteria)?,
         (Some(errand), None) => {
-            let folder = here.project_folder(&asked.project);
             let order = Order::new(
-                errand, &settings, epic, &item, &planning, &building, &folder,
+                errand, &settings, epic, &item, &planning, &building, &branch,
             )?;
             if let Value::Object(order) = json!(order) {
                 round.told = order;
@@ -184,7 +183,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
         saved.extend(unavailable.map(ToString::to_string));
     }
     if let HandedIn::Report(report) = handed_in {
-        let after = take_report(here, &asked.project, &settings, &item, report)?;
+        let after = take_report(here, &branch, &settings, &item, report)?;
         if after == AfterReport::FreshBuilder {
             saved.push("A fresh builder builds the tasks that are left, so stop here.".into());
         }
@@ -207,13 +206,11 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
 /// Take a report of the builder's, once its repositories are in order.
 fn take_report(
     here: &Here,
-    project: &Project,
+    branch: &ItemBranch,
     settings: &Settings,
     item: &Item,
     report: Report,
 ) -> Outcome<AfterReport> {
-    let folder = here.project_folder(project);
-    let branch = ItemBranch::new(&folder, item.branch(), Some(&item.building()))?;
     let stuck = report.stuck.as_ref();
     let is_about_design = stuck.is_some_and(|stuck| stuck.about == About::Design);
     // naming files says nothing about the work, so only work has to be committed. A design report
@@ -285,6 +282,9 @@ struct Order<'a> {
     /// The design's text.
     #[serde(skip_serializing_if = "Option::is_none")]
     design: Option<&'a str>,
+    /// What the item changed. Empty when it changed nothing, and None for whoever doesn't get it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed: Option<Vec<RepositoryChange<'a>>>,
     #[serde(flatten)]
     job: JobOrder<'a>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
@@ -341,14 +341,10 @@ enum JobOrder<'a> {
         tasks: Option<Vec<&'a str>>,
         #[serde(flatten)]
         decided: Decided<'a>,
-        /// What shows the code. None for a plan.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        commands: Option<Vec<String>>,
     },
     ReadAgainstPage {
         tasks: Vec<&'a str>,
         settled: Vec<&'a String>,
-        commands: Vec<String>,
         against_page: bool,
         write_tests: bool,
         #[serde(flatten)]
@@ -475,7 +471,7 @@ impl<'a> Order<'a> {
         item: &'a Item,
         planning: &'a Planning,
         building: &'a Building,
-        folder: &Path,
+        branch: &'a ItemBranch,
     ) -> Outcome<Self> {
         let unsettled = item.unsettled.as_ref();
         let settled = unsettled.into_iter();
@@ -514,6 +510,14 @@ impl<'a> Order<'a> {
             | Errand::Build => agreed,
             Errand::Verify => None,
         };
+        let gets_changes = match errand {
+            Errand::ReviewCode | Errand::ReadAgainstPage | Errand::Verify => true,
+            // while it's being planned the findings are about the plan
+            Errand::Judge => item.has_tasks,
+            Errand::Build => building.job == Job::Fixes,
+            Errand::Plan | Errand::Check | Errand::ReviewPlan => false,
+        };
+        let changed = gets_changes.then(|| branch.changes()).transpose()?;
         let job = match errand {
             Errand::Plan => JobOrder::Plan {
                 other_items: epic.titles_beside(item.id)?,
@@ -539,25 +543,14 @@ impl<'a> Order<'a> {
                 decided,
                 asked_for,
             },
-            Errand::ReviewPlan => JobOrder::Review {
-                tasks,
-                decided,
-                commands: None,
-            },
-            Errand::ReviewCode => JobOrder::Review {
-                tasks,
-                decided,
-                commands: Some(commands(folder, item, building)?),
-            },
+            Errand::ReviewPlan | Errand::ReviewCode => JobOrder::Review { tasks, decided },
             Errand::ReadAgainstPage => JobOrder::ReadAgainstPage {
                 tasks: tasks.unwrap_or_default(),
                 settled: decided.settled,
-                commands: commands(folder, item, building)?,
                 against_page: true,
                 write_tests,
                 // only this order searches for them
-                look_alikes: ItemBranch::new(folder, item.branch(), Some(building))?
-                    .look_alikes()?,
+                look_alikes: branch.look_alikes()?,
             },
             Errand::Verify => {
                 texts.acceptance_criteria = None;
@@ -598,7 +591,7 @@ impl<'a> Order<'a> {
                 settled: decided.settled,
                 fix: to_fix(building),
                 told: &building.told,
-                clash: ItemBranch::new(folder, item.branch(), Some(building))?.clashing()?,
+                clash: branch.clashing()?,
                 commit_what_was_left: building.job == Job::Leftovers,
             },
         };
@@ -613,6 +606,7 @@ impl<'a> Order<'a> {
             // whoever builds or looks at the code only gets the tasks
             plan: plan.map(SentPlan::of),
             design: shown.map(|design| design.text.as_str()),
+            changed,
             job,
             pages: errand.pages(),
             hand_in: HAND_IN,
@@ -654,18 +648,17 @@ impl<'a> ToFix<'a> {
     }
 }
 
-/// The git commands that show everything that was built, one for each repository with something to look at.
-fn commands(folder: &Path, item: &Item, building: &Building) -> Result<Vec<String>, GitError> {
-    let branch = item.branch();
-    let mut commands = Vec::new();
-    for (place, back) in &building.merges_into {
-        let repository = Repository::placed(folder, place);
-        if !repository.diff(back, &branch)?.is_empty() {
-            let at = repository.folder().display();
-            commands.push(format!("git -C '{at}' diff {}", since_left(back, &branch)));
-        }
+impl Serialize for RepositoryChange<'_> {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        let Self { repository, diff } = self;
+        let folder = folder_from_project(repository.place());
+        to.collect_map([("folder", folder), ("diff", diff)])
     }
-    Ok(commands)
+}
+
+/// How an order names the folder of a repository, seen from the project's.
+fn folder_from_project(place: &str) -> &str {
+    if place.is_empty() { "." } else { place }
 }
 
 /// Where the builder works, each repository with the item's branch.
@@ -674,7 +667,7 @@ fn repositories<'a>(item: &Item, building: &'a Building) -> Vec<InRepository<'a>
     let places = building.merges_into.keys();
     places
         .map(|place| InRepository {
-            folder: if place.is_empty() { "." } else { place },
+            folder: folder_from_project(place),
             branch: branch.clone(),
         })
         .collect()
@@ -1255,30 +1248,17 @@ fn numbered<'a>(tasks: impl Iterator<Item = &'a str>) -> impl Iterator<Item = St
 
 /// A piece for each repository that has something on the item's branch, with all the tasks. Without any,
 /// the tasks go alone.
-fn code_pieces(
-    folder: &Path,
-    item: &Item,
-    building: &Building,
-    settings: &Settings,
-) -> Outcome<Vec<Piece>> {
+fn code_pieces(branch: &ItemBranch, item: &Item, settings: &Settings) -> Outcome<Vec<Piece>> {
     let tasks = item.tasks.all()?.iter();
     let tasks = numbered(tasks.map(|task| task.description.as_str()));
     let tasks = tasks.collect::<Vec<_>>().join("\n\n");
-    let branch = item.branch();
-    let mut changed = Vec::new();
-    for (place, back) in &building.merges_into {
-        let repository = Repository::placed(folder, place);
-        let diff = repository.diff(back, &branch)?;
-        if !diff.is_empty() {
-            changed.push((repository, diff));
-        }
-    }
+    let changed = branch.changes()?;
     if changed.is_empty() {
         return Ok(vec![piece(item, settings, None, &tasks)]);
     }
-    let pieces = changed.iter().map(|(repository, diff)| {
+    let pieces = changed.iter().map(|RepositoryChange { repository, diff }| {
         let name = repository.name();
-        let others = changed.iter().map(|(other, _)| other.name());
+        let others = changed.iter().map(|other| other.repository.name());
         let others: Vec<String> = others.filter(|other| *other != name).collect();
         let mut text = vec![tasks.clone()];
         if !others.is_empty() {

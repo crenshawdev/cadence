@@ -15,6 +15,12 @@ Your order is under the command you were given: the item with its criteria
 numbered, its tasks, and what the user has settled. When it isn't there, run the
 command, which prints it. Something settled no longer counts when a task says so.
 You are on the branch it was built on.
+
+`changed` is what the item changed: a list with the `folder` of each repository it
+changed something in and the `diff` there. Files are named from the project's folder,
+also the ones in a repository inside it. A deleted file and a binary one are there by
+name only. An empty list means the item changed nothing, and never that the change
+couldn't be shown.
 </order>
 
 <checking>
