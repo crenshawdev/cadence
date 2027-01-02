@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    branch::{ItemBranch, NotCounted},
+    branch::{ItemBranch, NotCounted, RepositoryChange},
     building::{About, Building, Fix, Job, Report, ReportError, SentReport},
     case::Case,
     database::{DatabaseError, ItemId, number_of},
@@ -139,6 +139,8 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
     let planning = item.planning();
     let building = item.building();
     let look = item.look();
+    let folder = here.project_folder(&asked.project);
+    let branch = ItemBranch::new(&folder, item.branch(), Some(&building))?;
     let errand = match caller {
         Role::Planner => Some(Errand::Plan),
         Role::PlanChecker => Some(Errand::Check),
@@ -155,8 +157,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
     let handed_in = match (errand, result) {
         (None, _) => {
             let (depth, pieces) = if item.has_tasks {
-                let folder = here.project_folder(&asked.project);
-                let code = code_pieces(&folder, &item, &building, &settings)?;
+                let code = code_pieces(&branch, &item, &settings)?;
                 (settings.diff_review(), code)
             } else {
                 let plan = planning.plan.iter();
@@ -168,7 +169,6 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
         }
         (Some(errand), Some(result)) => read(errand, result, &planning, look, &item.criteria)?,
         (Some(errand), None) => {
-            let folder = here.project_folder(&asked.project);
             let order = Order::new(
                 errand, &settings, epic, &item, &planning, &building, &folder,
             )?;
@@ -184,7 +184,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
         saved.extend(unavailable.map(ToString::to_string));
     }
     if let HandedIn::Report(report) = handed_in {
-        let after = take_report(here, &asked.project, &settings, &item, report)?;
+        let after = take_report(here, &branch, &settings, &item, report)?;
         if after == AfterReport::FreshBuilder {
             saved.push("A fresh builder builds the tasks that are left, so stop here.".into());
         }
@@ -207,13 +207,11 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
 /// Take a report of the builder's, once its repositories are in order.
 fn take_report(
     here: &Here,
-    project: &Project,
+    branch: &ItemBranch,
     settings: &Settings,
     item: &Item,
     report: Report,
 ) -> Outcome<AfterReport> {
-    let folder = here.project_folder(project);
-    let branch = ItemBranch::new(&folder, item.branch(), Some(&item.building()))?;
     let stuck = report.stuck.as_ref();
     let is_about_design = stuck.is_some_and(|stuck| stuck.about == About::Design);
     // naming files says nothing about the work, so only work has to be committed. A design report
@@ -1255,30 +1253,17 @@ fn numbered<'a>(tasks: impl Iterator<Item = &'a str>) -> impl Iterator<Item = St
 
 /// A piece for each repository that has something on the item's branch, with all the tasks. Without any,
 /// the tasks go alone.
-fn code_pieces(
-    folder: &Path,
-    item: &Item,
-    building: &Building,
-    settings: &Settings,
-) -> Outcome<Vec<Piece>> {
+fn code_pieces(branch: &ItemBranch, item: &Item, settings: &Settings) -> Outcome<Vec<Piece>> {
     let tasks = item.tasks.all()?.iter();
     let tasks = numbered(tasks.map(|task| task.description.as_str()));
     let tasks = tasks.collect::<Vec<_>>().join("\n\n");
-    let branch = item.branch();
-    let mut changed = Vec::new();
-    for (place, back) in &building.merges_into {
-        let repository = Repository::placed(folder, place);
-        let diff = repository.diff(back, &branch)?;
-        if !diff.is_empty() {
-            changed.push((repository, diff));
-        }
-    }
+    let changed = branch.changes()?;
     if changed.is_empty() {
         return Ok(vec![piece(item, settings, None, &tasks)]);
     }
-    let pieces = changed.iter().map(|(repository, diff)| {
+    let pieces = changed.iter().map(|RepositoryChange { repository, diff }| {
         let name = repository.name();
-        let others = changed.iter().map(|(other, _)| other.name());
+        let others = changed.iter().map(|other| other.repository.name());
         let others: Vec<String> = others.filter(|other| *other != name).collect();
         let mut text = vec![tasks.clone()];
         if !others.is_empty() {
