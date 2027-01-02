@@ -271,6 +271,30 @@ fn a_plan_is_checked_once_more_when_its_design_changed_after_a_check() {
 }
 
 #[test]
+fn a_first_design_after_the_first_check_has_the_whole_plan_checked_again() {
+    let settings = Settings::default();
+    let mut planning = Planning::default();
+    planning.take_plan(plan(&["Write the file"]));
+    close_look(&mut planning);
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    item.unsettled = Some(Unsettled {
+        planning: Some(planning),
+        ..Unsettled::default()
+    });
+
+    item.take_design(new_design(DESIGNED, ""), &settings)
+        .unwrap();
+    let unsettled = item.unsettled.as_mut().unwrap();
+    unsettled.answer_design(Vec::new(), None);
+    let changed = plan(&["Write the file with a header"]);
+    unsettled.take_plan(changed, &settings).unwrap();
+
+    let checker = Step::Look(vec![Role::PlanChecker]);
+    assert_eq!(unsettled.next(&settings), checker);
+    assert_eq!(item.planning().look.plan_changes, None);
+}
+
+#[test]
 fn after_your_yes_the_planner_gets_the_plan_back_with_your_answers_and_what_to_fix() {
     let mut test = Test::new();
     ready(&test, &["Write CSV"]);
