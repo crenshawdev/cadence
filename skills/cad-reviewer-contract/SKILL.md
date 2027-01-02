@@ -152,6 +152,8 @@ These are always `everyday`, however rare the case is:
   name the line, which an outside model's never does. So hold every finding against
   the page under `pages`, and not only one with `rule`.
 
+With findings about the code, the order has `changed` too.
+
 The findings can be about a plan. Check those against the plan and the code it
 names, and a `rule` is then about the code the task asks for. With `asked_for`
 beside `findings`, the plan was changed to fix those. A finding that one of them

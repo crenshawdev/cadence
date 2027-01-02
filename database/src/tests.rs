@@ -2645,7 +2645,8 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     assert_eq!(
         order("cad-verifier"),
         json!({"ok": true, "saved": "", "item": numbered, "epic": epic,
-            "tasks": ["Write the file"], "settled": [], "hand_in": hand_in_hint})
+            "tasks": ["Write the file"], "settled": [], "changed": changed,
+            "hand_in": hand_in_hint})
     );
     hand_in(&test, "cad-reviewer", json!({"findings": []}));
     hand_in(&test, "page-reviewer", json!({"findings": []}));

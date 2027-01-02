@@ -80,6 +80,7 @@ fn the_judge_gets_the_plan_checkers_findings_and_the_planner_only_what_held() {
     let order = agent(&test, "judge", None);
     assert_eq!(order["findings"][0]["rule"], line, "{order}");
     assert_eq!(order["findings"][1]["rule"], Value::Null, "{order}");
+    assert_eq!(order.get("changed"), None, "{order}");
     let thrown_out = json!({"finding": 2, "wrong": true});
     let verdicts = json!({"verdicts": [upheld(1, "everyday"), thrown_out]});
     hand_in(&test, "judge", verdicts);

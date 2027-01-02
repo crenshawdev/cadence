@@ -510,7 +510,13 @@ impl<'a> Order<'a> {
             | Errand::Build => agreed,
             Errand::Verify => None,
         };
-        let gets_changes = matches!(errand, Errand::ReviewCode | Errand::ReadAgainstPage);
+        let gets_changes = match errand {
+            Errand::ReviewCode | Errand::ReadAgainstPage | Errand::Verify => true,
+            // while it's being planned the findings are about the plan
+            Errand::Judge => item.has_tasks,
+            Errand::Build => building.job == Job::Fixes,
+            Errand::Plan | Errand::Check | Errand::ReviewPlan => false,
+        };
         let changed = gets_changes.then(|| branch.changes()).transpose()?;
         let job = match errand {
             Errand::Plan => JobOrder::Plan {
