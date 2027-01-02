@@ -5,12 +5,7 @@ use super::*;
 #[test]
 fn each_job_of_the_builder_has_its_words() {
     let doing = |job, tasks_done: &[bool], fixes_done: &[bool]| {
-        let mut item = Item::new(ItemType::Story, title("Write CSV"));
-        for (order, &is_done) in (1..).zip(tasks_done) {
-            let mut task = Task::new("Write the file".into(), order);
-            task.is_done = is_done;
-            item.tasks.add(task).unwrap();
-        }
+        let mut item = with_tasks(tasks_done);
         let to_fix = fixes_done.iter().map(|&is_done| Fix {
             is_done,
             ..fix("No header.", None)

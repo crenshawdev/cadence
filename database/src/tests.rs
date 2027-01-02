@@ -2030,6 +2030,17 @@ fn with_building<T>(
     (made, unsettled)
 }
 
+/// A story with one task for each of these, done or not.
+fn with_tasks(done: &[bool]) -> Item {
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    for (order, &is_done) in (1..).zip(done) {
+        let mut task = Task::new("Write the file".into(), order);
+        task.is_done = is_done;
+        item.tasks.add(task).unwrap();
+    }
+    item
+}
+
 /// Hand the item a report. True means it isn't waiting for its builder anymore.
 fn take_report(
     item: &mut Item,
@@ -2051,12 +2062,7 @@ fn take_report(
 #[test]
 fn a_full_builder_hands_the_tasks_that_are_left_to_a_fresh_one() {
     let after = |fill: Option<&str>, tasks_done: &[bool], sent: SentReport| {
-        let mut item = Item::new(ItemType::Story, title("Write CSV"));
-        for (order, &is_done) in (1..).zip(tasks_done) {
-            let mut task = Task::new("Write the file".into(), order);
-            task.is_done = is_done;
-            item.tasks.add(task).unwrap();
-        }
+        let mut item = with_tasks(tasks_done);
         let mut building = Building {
             to_fix: vec![fix("No header.", None)],
             ..Building::default()
