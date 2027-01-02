@@ -47,7 +47,7 @@ pub enum Doing {
 }
 
 impl Doing {
-    /// As the line under the prompt has it.
+    /// As the row above the prompt has it.
     pub fn in_words(&self) -> String {
         match self {
             Self::Task(OnTask { task, of }) => format!("task {task} of {of}"),

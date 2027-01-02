@@ -1,11 +1,10 @@
-// Which of Cadence's agents are at work and how full each one is, for the line under the prompt. How full a builder is
+// Which of Cadence's agents are at work and how full each one is, for the rows above the prompt. How full a builder is
 // goes to the program too, which reads it when that reports. panel.tsx holds the hooks, because `on` stays in one file.
 // Claude Code takes `$` from another file only in a function written with `function`.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Timer, TurnUsage } from 'claude-code'
+import type { EngineInterface, Next, RenderInput, Timer, TurnUsage } from 'claude-code'
 
 import type { AtWork, Heard } from '../types'
-import { put } from './line'
 import { agentsAtWork, isInTerminal, isOurs, program } from './program'
 
 // By the role the program gives each one. An agent's type starts with it too, but three of them run as cad-reviewer.
@@ -63,21 +62,44 @@ async function ask($: EngineInterface): Promise<void> {
 // Each ten percent that has begun fills a block.
 const bar = (percent: number) => '█'.repeat(Math.ceil(percent / 10)).padEnd(10, '░')
 
-const inWords = ({ type, doing }: AtWork, { name = nameOfType(type), percent }: Heard = {}) =>
-  [name, doing, percent !== undefined && 'ctx ' + bar(percent) + ' ' + percent + '%'].filter(Boolean).join('  ')
+const colorOf = (percent: number) => (percent < 50 ? 'green' : percent < 75 ? 'yellow' : 'red')
+
+// As wide as the widest of these, and two spaces.
+const widthOf = (texts: string[]) => Math.max(...texts.map(text => text.length)) + 2
+
+export async function drawAgents($: EngineInterface, e: RenderInput<'AbovePrompt'>, next: Next<'ui.render', RenderInput<'AbovePrompt'>>) {
+  const agents = await read($, atWork)
+  if (agents.length === 0 || e.props.hasSurvey) return next(e)
+  const known = await read($, heard)
+  const rows = agents.map(({ id, type, doing = '' }) => ({ name: nameOfType(type), doing, ...known[id] }))
+  // never narrower than these two, so the bars stay in place from the build to the review
+  const nameWidth = widthOf(['Code rules', ...rows.map(row => row.name)])
+  const doingWidth = widthOf(['task 3 of 9', ...rows.map(row => row.doing)])
+  const { Box, Text } = $.ui.resolve(e)
+  // a phone only lines them up in `mono`
+  return (
+    <Box mono flexDirection="column">
+      {rows.map(({ name, doing, percent }) => (
+        <Text wrap="truncate-end">
+          <Text bold>{name.padEnd(nameWidth)}</Text>
+          <Text dimColor>{doing.padEnd(doingWidth)}</Text>
+          {percent !== undefined && <Text color={colorOf(percent)}>{bar(percent) + ' ' + String(percent).padStart(3) + '%'}</Text>}
+        </Text>
+      ))}
+    </Box>
+  )
+}
 
 function startLooking($: EngineInterface): void {
   timer?.cancel()
-  const started: Timer = $.clock.every(1000, () => void show($, started))
+  const started: Timer = $.clock.every(1000, () => void look($, started))
   timer = started
 }
 
 // `from` is the timer this look comes from. Only that one ends here, so one that was started meanwhile goes on.
-export async function show($: EngineInterface, from?: Timer): Promise<void> {
+export async function look($: EngineInterface, from?: Timer): Promise<void> {
   const agents = (await isInTerminal($)) ? (await agentsAtWork($)).sort((a, b) => a.startTime - b.startTime) : []
   await changeAtWork($, before => agents.map(({ id, type }) => before.find(agent => agent.id === id) ?? { id, type }))
-  const known = await read($, heard)
-  put($, 'agents', (await read($, atWork)).map(agent => inWords(agent, known[agent.id])).join(' | ') || undefined)
   if (agents.length > 0) {
     // not awaited, because a slow answer can't hold up who's at work
     void ask($)
@@ -100,7 +122,7 @@ export async function hearStart($: EngineInterface, agentId: string, prompt: str
   if (name) await remember($, agentId, { name, ...(role === 'cad-executor' && { item: itemIn(prompt) }) })
   // always, because it may not be on Claude Code's list yet
   startLooking($)
-  await show($)
+  await look($)
 }
 
 export async function hearAnswer($: EngineInterface, agentId: string, usage: TurnUsage | null): Promise<void> {
@@ -113,5 +135,4 @@ export async function hearAnswer($: EngineInterface, agentId: string, usage: Tur
   await remember($, agentId, { percent })
   // without a number it's taken away, or an earlier builder's would count for this one
   if (isBuilder(agent.type)) await $.env.set('CADENCE_BUILDER_FILL', percent === undefined ? undefined : String(percent))
-  await show($)
 }

@@ -3,7 +3,6 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Timer } from 'claude-code'
 
 import type { ReleaseLine, ReleasePanel } from '../types'
-import { put } from './line'
 import { program, submit, tell, whyFailed, type Reply } from './program'
 
 export const RELEASE = 'release'
@@ -75,7 +74,7 @@ async function open($: EngineInterface): Promise<void> {
   if (!shown) return
   // no focus, so the keyboard stays where you have it
   const opened = await $.ui.open({ id: RELEASE, title: 'Release ' + shown.version })
-  if (!opened.isPlaced) put($, 'release', status(shown, await $.clock.now()))
+  if (!opened.isPlaced) $.ui.status(status(shown, await $.clock.now()))
 }
 
 function stop(): void {
@@ -90,7 +89,7 @@ async function tick($: EngineInterface): Promise<void> {
   const shown = await read($, panel)
   // only while it's open and can't be drawn. Closing it yourself takes it off the list.
   const isWaiting = (await $.ui.panes()).some(pane => pane.id === RELEASE && pane.isPlaced === false)
-  put($, 'release', isWaiting && shown ? status(shown, now) : undefined)
+  $.ui.status(isWaiting && shown ? status(shown, now) : undefined)
 }
 
 // Behind the version question, so the panel is there the moment there's something to show.
@@ -103,7 +102,7 @@ export async function openRelease($: EngineInterface, version: string, startedAt
 export async function closeRelease($: EngineInterface): Promise<void> {
   stop()
   await update($, panel, () => null)
-  put($, 'release', undefined)
+  $.ui.status(undefined)
   await $.ui.close({ id: RELEASE })
 }
 
@@ -122,7 +121,7 @@ export async function look($: EngineInterface, run: Following): Promise<Reply | 
 
   stop()
   await tick($)
-  put($, 'release', undefined)
+  $.ui.status(undefined)
   tell($, reply.ok ? reply.text ?? '' : whyFailed(reply))
   if (lines.every(line => line.mark === '✓')) await $.ui.close({ id: RELEASE })
   return reply

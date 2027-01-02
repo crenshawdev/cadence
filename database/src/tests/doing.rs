@@ -1,4 +1,4 @@
-//! What the program says the builder is doing, for the line under the prompt.
+//! What the program says the builder is doing, for its row above the prompt.
 
 use super::*;
 
