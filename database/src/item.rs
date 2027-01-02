@@ -502,6 +502,7 @@ impl Item {
         let building = unsettled.building.get_or_insert_default();
         for answer in answers {
             match building.rule(answer) {
+                Some(ItemChange::Decide(line)) => unsettled.decided.push(line),
                 Some(ItemChange::LeaveIt(what)) => unsettled.left_as_it_is.push(what),
                 Some(ItemChange::Reword { old, new }) => {
                     for one in self.criteria.iter_mut().filter(|one| one.text == old) {

@@ -60,9 +60,10 @@ with it. In a plan that's a choice with `everyday` as its `case`, and the tasks
 follow its pick.
 
 `settled` is what the user left as it is, or said to do about something in the plan
-or during the build. What the user said in a fix with `user` is there too. Go by it,
-also when a fix with `check` says something else, and bring none of it up again, in
-other words either. What was left as it is gets no task. When something under
+or during the build. What the user said to do is in the order in which they said it.
+What they said in a fix with `user` is there too. Go by it, also when a fix with
+`check` says something else, and bring none of it up again, in other words either.
+What was left as it is gets no task. When something under
 `settled` can't work with the new design, ask a new question that names the old
 answer, as with `answered`. An entry stays under `settled`, and the builder and the
 reviewers read it there. So when one no longer counts, have a task that isn't built

@@ -381,8 +381,7 @@ impl Run<'_> {
         let ruled: Vec<Ruled> = ruled.collect();
         self.here.change_item(self.number, |item| {
             let unsettled = item.unsettled.get_or_insert_default();
-            let planning = unsettled.planning.get_or_insert_default();
-            planning.rule(ruled, &mut unsettled.left_as_it_is);
+            unsettled.rule_on_plan(ruled);
             Ok(())
         })?;
         Ok(true)
@@ -453,9 +452,10 @@ impl Run<'_> {
     fn ask_about_build(&self, item: &Item, open: Vec<Open>, round: &mut Round) -> Outcome<bool> {
         let number = self.number;
         let mut questions = questions(&open);
-        // what you've answered on this build is in it, so an old answer doesn't count for the same words later
-        let decided = item.own_building().map(|building| &building.decided);
-        let left = item.unsettled.as_ref().map(|one| &one.left_as_it_is);
+        // what you've answered before is in it, so an old answer doesn't count for the same words later
+        let unsettled = item.unsettled.as_ref();
+        let decided = unsettled.map(|one| &one.decided);
+        let left = unsettled.map(|one| &one.left_as_it_is);
         let hash = hash_of(&json!([number, decided, left, questions]));
         // a criterion's new words are asked once you've said you'd change it, under the same hash,
         // or your first answer would stop counting and you'd be asked forever

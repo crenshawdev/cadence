@@ -149,13 +149,10 @@ fn ruled_plan() -> Plan {
     plan
 }
 
-/// A building that goes back to v7, with something you decided.
+/// A building that goes back to v7.
 fn started_over() -> Building {
     let merges_into = BTreeMap::from([(String::new(), branch_name("v7"))]);
-    Building {
-        decided: vec!["Use commas.".into()],
-        ..Building::new(merges_into, BTreeSet::new())
-    }
+    Building::new(merges_into, BTreeSet::new())
 }
 
 #[test]
@@ -179,6 +176,7 @@ fn a_design_the_planner_changes_keeps_everything_youve_settled() {
     };
     let before = Unsettled {
         left_as_it_is: vec!["No check.".into()],
+        decided: vec!["Use commas.".into()],
         dropped: vec!["No rows.".into()],
         planning: Some(planning.clone()),
         building: Some(Building {
@@ -489,15 +487,28 @@ fn what_you_left_as_it_is_is_not_found_in_the_plan_again() {
 }
 
 #[test]
-fn what_you_said_to_do_about_the_plan_is_kept_whatever_happens_to_it() {
-    let mut planning = Planning::default();
-    planning.take_plan(plan(&["Write the file"]));
-    planning.rule(vec![Ruled::Fix(problem("No header."))], &mut Vec::new());
-    let said = ["No header. Do this: Write the header."];
-    assert_eq!(planning.decided, said);
-    planning.take_plan(plan(&["Write the file with a header"]));
-    planning.replan(Vec::new());
-    assert_eq!(planning.decided, said);
+fn what_you_said_to_do_about_the_build_and_the_plan_stays_in_the_order_you_said_it() {
+    let mut item = with_tasks(&[true]);
+    item.unsettled = Some(Unsettled {
+        design: Some(agreed()),
+        ..Unsettled::default()
+    });
+    let add = Reply::Do("Write the header.".into());
+    item.rule(vec![Answered::Failing(problem("No header."), add)]);
+    item.take_design(new_design(DESIGNED, "No rows."), &Settings::default())
+        .unwrap();
+    let unsettled = item.unsettled.as_mut().unwrap();
+    let omit = Problem {
+        fix: "Leave the header out.".into(),
+        ..problem("A header.")
+    };
+    unsettled.rule_on_plan(vec![Ruled::Fix(omit)]);
+    unsettled.replan();
+    let said = [
+        "No header. Do this: Write the header.",
+        "A header. Do this: Leave the header out.",
+    ];
+    assert_eq!(unsettled.decided, said);
 }
 
 #[test]
@@ -509,18 +520,14 @@ fn who_plans_and_checks_reads_what_you_left_and_what_you_decided() {
             item.unsettled = Some(Unsettled {
                 waiting_for: vec![Role::Planner, Role::PlanChecker],
                 left_as_it_is: vec!["No check.".into()],
-                planning: Some(Planning {
-                    decided: vec!["No header. Do this: Write it.".into()],
-                    ..Planning::default()
-                }),
-                building: Some(started_over()),
+                decided: vec!["No header. Do this: Write it.".into()],
                 ..Unsettled::default()
             });
             Ok(())
         })
         .unwrap();
     });
-    let all = json!(["No check.", "No header. Do this: Write it.", "Use commas."]);
+    let all = json!(["No check.", "No header. Do this: Write it."]);
     for role in ["cad-planner", "cad-plan-checker"] {
         assert_eq!(agent(&test, role, None)["settled"], all, "{role}");
     }

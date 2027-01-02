@@ -2266,14 +2266,14 @@ fn a_stuck_builder_is_asked_about_and_a_criterion_cannot_be_left() {
         let answer = Answered::Stuck(stuck_on(about), reply);
         let ((), ruled) = with_building(&mut item, &mut building, |item| item.rule(vec![answer]));
         assert_eq!(building.stuck, None);
-        (building, ruled.left_as_it_is)
+        (building, ruled.left_as_it_is, ruled.decided)
     };
-    let (stopped, left) = settle(About::Neither, Reply::Stop);
+    let (stopped, left, _) = settle(About::Neither, Reply::Stop);
     assert_eq!((stopped.told.len(), left.len()), (0, 0));
-    let (told, _) = settle(About::Neither, Reply::Do("Use a fake one.".into()));
+    let (told, _, decided) = settle(About::Neither, Reply::Do("Use a fake one.".into()));
     assert_eq!(told.told, ["No key. Do this: Use a fake one."]);
-    assert_eq!(told.decided, told.told);
-    let (task, left) = settle(About::Task(1), Reply::LeaveIt);
+    assert_eq!(decided, told.told);
+    let (task, left, _) = settle(About::Task(1), Reply::LeaveIt);
     assert_eq!(left, ["Task 1: No key."]);
     assert_eq!(
         task.told,
@@ -2281,7 +2281,7 @@ fn a_stuck_builder_is_asked_about_and_a_criterion_cannot_be_left() {
             "Leave task 1 as it is: commit what works of it and take out the rest of your own work, then report the task."
         ]
     );
-    let (reworded, left) = settle(About::Fix(1), Reply::Reword("It writes a file".into()));
+    let (reworded, left, _) = settle(About::Fix(1), Reply::Reword("It writes a file".into()));
     assert!(reworded.to_fix[0].is_done && left.is_empty());
     assert_eq!(
         reworded.told,
@@ -3174,7 +3174,6 @@ fn new_text_starts_a_started_item_over_and_keeps_where_its_branch_goes() {
     let mut built = fresh();
     built.job = Job::Fixes;
     built.to_fix = vec![fix("No header.", None)];
-    built.decided = vec!["Use commas.".into()];
     built.looking_at = Commits::from([(String::new(), "abc".into())]);
     let mut item = Item::new(ItemType::Story, title("Write CSV"));
     item.tasks
@@ -3184,6 +3183,7 @@ fn new_text_starts_a_started_item_over_and_keeps_where_its_branch_goes() {
     item.unsettled = Some(Unsettled {
         waiting_for: vec![Role::Builder],
         left_as_it_is: vec!["No check.".into()],
+        decided: vec!["Use commas.".into()],
         dropped: vec!["No footer.".into()],
         planning: None,
         building: Some(built),

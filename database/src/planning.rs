@@ -19,6 +19,9 @@ pub struct Unsettled {
     pub waiting_for: Vec<Role>,
     /// What's wrong that you ruled to leave. The builder has to know it too.
     pub left_as_it_is: Vec<String>,
+    /// What you said to do about the plan or the build, oldest first, so no agent goes against it.
+    #[serde(default)]
+    pub decided: Vec<String>,
     /// What held up and was dropped as rare. You read it once the item is finished.
     #[serde(default)]
     pub dropped: Vec<String>,
@@ -97,6 +100,19 @@ impl Unsettled {
             let left_out = &mut planning.left_out;
             left_out.retain(|one| design.answer_to(&one.choice.question).is_none());
         }
+    }
+
+    /// Take what you said to everything that was open in the plan, and keep it for whoever works on the item later.
+    pub fn rule_on_plan(&mut self, ruled: Vec<Ruled>) {
+        for one in &ruled {
+            match one {
+                Ruled::Fix(problem) => self.decided.push(problem.do_this(&problem.fix)),
+                Ruled::LeaveIt(problem) => self.left_as_it_is.push(problem.what.clone()),
+                // it stays in the plan
+                Ruled::Choice { .. } => {}
+            }
+        }
+        self.planning.get_or_insert_default().rule(ruled);
     }
 
     /// Give the item back to the planner, because its design turned out wrong. What's settled stays.
@@ -180,9 +196,6 @@ pub struct Planning {
     /// The design changed since the plan was written, so each task has to be held against it.
     #[serde(default)]
     pub design_changed: bool,
-    /// What you said to do about something wrong with the plan, so no agent goes against it.
-    #[serde(default)]
-    pub decided: Vec<String>,
     /// What's wrong after the planner has had its turn to fix it, so you get asked.
     pub still_wrong: Vec<Problem>,
     pub look: Look,
@@ -349,7 +362,7 @@ impl Planning {
 
     /// Take what you said to everything that was open. The planner gets another turn when the plan has to change,
     /// and otherwise it's passed on as it is.
-    pub fn rule(&mut self, ruled: Vec<Ruled>, left_as_it_is: &mut Vec<String>) {
+    fn rule(&mut self, ruled: Vec<Ruled>) {
         self.still_wrong.clear();
         let mut has_to_change = false;
         for one in ruled {
@@ -364,13 +377,12 @@ impl Planning {
                 }
                 Ruled::Fix(problem) => {
                     has_to_change = true;
-                    self.decided.push(problem.do_this(&problem.fix));
                     self.to_fix.push(PlanFix {
                         problem,
                         decided_by: DecidedBy::You,
                     });
                 }
-                Ruled::LeaveIt(problem) => left_as_it_is.push(problem.what),
+                Ruled::LeaveIt(_) => {}
             }
         }
         if has_to_change {

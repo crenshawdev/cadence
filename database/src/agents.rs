@@ -461,13 +461,10 @@ impl<'a> Order<'a> {
         folder: &Path,
     ) -> Outcome<Self> {
         let unsettled = item.unsettled.as_ref();
-        let left = unsettled.map_or(&[][..], |unsettled| &unsettled.left_as_it_is);
+        let settled = unsettled.into_iter();
+        let settled = settled.flat_map(|one| one.left_as_it_is.iter().chain(&one.decided));
         let decided = Decided {
-            settled: left
-                .iter()
-                .chain(&planning.decided)
-                .chain(&building.decided)
-                .collect(),
+            settled: settled.collect(),
             dropped: unsettled.map_or(&[][..], |unsettled| &unsettled.dropped),
         };
         let write_tests = settings.writes_tests != Some(false);

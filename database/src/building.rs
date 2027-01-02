@@ -138,6 +138,8 @@ pub enum Answered {
 
 /// What a ruling changes of the item's own.
 pub enum ItemChange {
+    /// What you said to do about it.
+    Decide(String),
     LeaveIt(String),
     /// A criterion, in your words.
     Reword {
@@ -360,8 +362,6 @@ pub struct Building {
     pub to_fix: Vec<Fix>,
     /// Your answers, for the builder that asked.
     pub told: Vec<String>,
-    /// What you said to do, so no agent goes against it.
-    pub decided: Vec<String>,
     pub stuck: Option<Stuck>,
     /// None until it has run, and again after every fix.
     pub suite_run: Option<SuiteRun>,
@@ -394,16 +394,11 @@ impl Building {
         }
     }
 
-    /// Start over for a changed design, and keep what you decided. Gives back the fixes that aren't done, for the
-    /// planner.
+    /// Start over for a changed design. Gives back the fixes that aren't done, for the planner.
     pub fn replan(&mut self) -> Vec<PlanFix> {
         let mut old = mem::take(self);
-        let decided = mem::take(&mut old.decided);
         let fixes = mem::take(&mut old.to_fix).into_iter();
-        *self = Self {
-            decided,
-            ..old.start_over()
-        };
+        *self = old.start_over();
         let left = fixes.filter(|fix| !fix.is_done).map(|fix| PlanFix {
             problem: fix.problem,
             decided_by: fix.decided_by,
@@ -540,7 +535,7 @@ impl Building {
         match answer {
             Answered::Failing(problem, reply) => match reply {
                 Reply::Do(words) => {
-                    self.decided.push(problem.do_this(&words));
+                    let line = problem.do_this(&words);
                     // behind the others, so their numbers stay the same
                     self.to_fix.push(Fix {
                         problem: Problem {
@@ -551,7 +546,7 @@ impl Building {
                         is_done: false,
                         decided_by: DecidedBy::You,
                     });
-                    None
+                    Some(ItemChange::Decide(line))
                 }
                 Reply::LeaveIt => Some(ItemChange::LeaveIt(problem.what)),
                 // neither is ever offered for a test
@@ -570,8 +565,7 @@ impl Building {
             (Reply::Do(words), _) => {
                 let line = problem.do_this(&words);
                 self.told.push(line.clone());
-                self.decided.push(line);
-                None
+                Some(ItemChange::Decide(line))
             }
             (Reply::LeaveIt, About::Task(number)) => {
                 let line = clean_up(format!("Leave task {number} as it is"));

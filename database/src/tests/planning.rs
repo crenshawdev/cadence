@@ -15,6 +15,17 @@ fn ruled(question: &str, ruling: &str) -> Ruled {
     }
 }
 
+/// Rule on this plan, and get back what's kept with the item.
+fn rule(planning: &mut Planning, ruled: Vec<Ruled>) -> Unsettled {
+    let mut unsettled = Unsettled {
+        planning: Some(planning.clone()),
+        ..Unsettled::default()
+    };
+    unsettled.rule_on_plan(ruled);
+    *planning = unsettled.planning.clone().unwrap();
+    unsettled
+}
+
 #[test]
 fn a_plans_questions_are_asked_before_anybody_checks_it() {
     let settings = Settings::default();
@@ -25,7 +36,7 @@ fn a_plans_questions_are_asked_before_anybody_checks_it() {
     planning.take_plan(asking);
     let open = vec![Open::Choice(header)];
     assert_eq!(planning.next(&settings), Step::Ask(open));
-    planning.rule(vec![ruled("A header row?", "Yes")], &mut Vec::new());
+    rule(&mut planning, vec![ruled("A header row?", "Yes")]);
     assert_eq!(planning.next(&settings), everybody());
 }
 
@@ -38,7 +49,7 @@ fn the_plan_that_gets_checked_has_your_answers_in_it() {
     let mut planning = Planning::default();
     planning.take_plan(first);
     let answer = ruled("A header row?", "only when asked");
-    planning.rule(vec![answer], &mut Vec::new());
+    rule(&mut planning, vec![answer]);
     assert_eq!(planning.next(&settings), Step::Plan);
 
     let mut second = plan(&["Add a tick box", "Write the file"]);
@@ -79,7 +90,7 @@ fn a_plan_is_checked_at_most_twice_however_often_it_changes() {
     close_look(&mut planning);
     let open = vec![Open::Choice(header)];
     assert_eq!(planning.next(&settings), Step::Ask(open));
-    planning.rule(vec![ruled("A header row?", "No")], &mut Vec::new());
+    rule(&mut planning, vec![ruled("A header row?", "No")]);
     assert_eq!(planning.next(&settings), Step::Plan);
 
     let mut third = plan(&["Write the file with a footer"]);
@@ -87,7 +98,7 @@ fn a_plan_is_checked_at_most_twice_however_often_it_changes() {
     planning.take_plan(third);
     let open = vec![Open::Choice(footer)];
     assert_eq!(planning.next(&settings), Step::Ask(open));
-    planning.rule(vec![ruled("A footer?", "No")], &mut Vec::new());
+    rule(&mut planning, vec![ruled("A footer?", "No")]);
     assert_eq!(planning.next(&settings), Step::Plan);
     planning.take_plan(plan(&["Write the file"]));
     assert_eq!(planning.next(&settings), Step::SaveTasks);
@@ -149,7 +160,7 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
     // you take the pick and have the finding fixed, and the planner forgets the choice again
     let yes = || ruled("A header row?", "Yes");
     let mut fixed = planning.clone();
-    fixed.rule(vec![yes(), Ruled::Fix(wrong.clone())], &mut Vec::new());
+    rule(&mut fixed, vec![yes(), Ruled::Fix(wrong.clone())]);
     assert_eq!(fixed.next(&settings), Step::Plan);
     assert_eq!(fixed.to_fix, [to_fix(wrong.clone(), DecidedBy::You)]);
     fixed.take_plan(plan(&["Write the file and check it"]));
@@ -158,8 +169,8 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
     assert_eq!(choices[0].question, "A header row?");
     assert_eq!(choices[0].ruling.as_deref(), Some("Yes"));
 
-    let mut left = Vec::new();
-    planning.rule(vec![yes(), Ruled::LeaveIt(wrong)], &mut left);
+    let left = rule(&mut planning, vec![yes(), Ruled::LeaveIt(wrong)]);
+    let left = left.left_as_it_is;
     assert_eq!(left, ["Task 1: No check. The file has no names."]);
     assert_eq!(planning.next(&settings), Step::SaveTasks);
 }
