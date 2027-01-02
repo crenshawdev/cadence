@@ -483,10 +483,15 @@ impl Item {
         }
         // the whole report has been taken by now, so the item can go back to the planner
         if let Some(problem) = design_stuck
-            && let Some(mut design) = unsettled.design.take()
+            && let Some(design) = &mut unsettled.design
         {
             design.turn_out_wrong(problem);
-            self.start_over(Some(design));
+            let planning = unsettled.planning.as_mut();
+            if let Some(plan) = planning.and_then(|planning| planning.plan.as_mut()) {
+                plan.mark_built(self.tasks.all()?);
+            }
+            unsettled.replan();
+            self.clear_tasks();
         }
         Ok(after)
     }
@@ -605,23 +610,25 @@ impl Item {
         self.description != changed.description || self.criteria != changed.criteria
     }
 
-    /// Its tasks and its plan go. Its branch doesn't, so git still has to know where that goes back to.
-    /// The design goes too, unless it's handed back in here.
-    fn start_over(&mut self, design: Option<ItemDesign>) {
+    /// The saved ones get deleted once it's saved.
+    fn clear_tasks(&mut self) {
         self.tasks.clear();
         self.has_tasks = false;
+    }
+
+    /// It has new text, so its tasks, its plan, its design and your answers go. Its branch doesn't, so git still
+    /// has to know where that goes back to.
+    fn start_over(&mut self) {
+        self.clear_tasks();
         let building = self.unsettled.take().and_then(|one| one.building);
-        let building = building.map(Building::start_over);
-        let is_left = building.is_some() || design.is_some();
-        self.unsettled = is_left.then(|| Unsettled {
-            building,
-            design,
+        self.unsettled = building.map(|building| Unsettled {
+            building: Some(building.start_over()),
             ..Unsettled::default()
         });
     }
 
     /// Take the planner's design, the first one or a new version. A change to one you had agreed to
-    /// means that the plan has to change too.
+    /// means that the plan has to change too, and everything that's settled stays.
     pub fn take_design(
         &mut self,
         new: NewDesign,
@@ -823,7 +830,7 @@ impl Editable for Item {
             ..self.clone()
         };
         if self.needs_new_plan(&changed) {
-            changed.start_over(None);
+            changed.start_over();
         }
         Ok(changed)
     }

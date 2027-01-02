@@ -11,11 +11,13 @@ fn design_asking(question: &str) -> NewDesign {
     NewDesign::new(DESIGNED.into(), vec![question], String::new()).unwrap()
 }
 
-/// Item 1 waits for these agents.
-fn wait_for(test: &Test, roles: &[Role]) {
+/// Item 1 waits for these agents, with this planning.
+fn wait_in_planning(test: &Test, roles: &[Role], planning: Planning) {
     test.here(|here| {
         here.change_item("1", |item| {
-            item.unsettled.get_or_insert_default().waiting_for = roles.to_vec();
+            let unsettled = item.unsettled.get_or_insert_default();
+            unsettled.waiting_for = roles.to_vec();
+            unsettled.planning = Some(planning);
             Ok(())
         })
         .unwrap();
@@ -33,7 +35,8 @@ fn what_you_answer_about_a_design_is_kept_over_its_versions_and_goes_to_who_plan
     let test = Test::new();
     ready(&test, &["Write CSV"]);
     put_design(&test, design.clone());
-    wait_for(&test, &[Role::Planner, Role::PlanChecker]);
+    let roles = [Role::Planner, Role::PlanChecker];
+    wait_in_planning(&test, &roles, Planning::default());
     let all = json!([
         {"question": "A header row?", "answer": "No"},
         {"question": "What would you do differently?", "answer": "Use tabs."},
@@ -258,22 +261,13 @@ fn after_your_yes_the_planner_gets_the_plan_back_with_your_answers_and_what_to_f
     let mut test = Test::new();
     ready(&test, &["Write CSV"]);
     open_windows(&mut test);
-    test.here(|here| {
-        here.change_item("1", |item| {
-            item.unsettled = Some(Unsettled {
-                waiting_for: vec![Role::Planner],
-                planning: Some(Planning {
-                    plan: Some(ruled_plan()),
-                    to_fix: vec![to_fix(problem("No button."), DecidedBy::Check)],
-                    ..Planning::default()
-                }),
-                design: Some(agreed()),
-                ..Unsettled::default()
-            });
-            Ok(())
-        })
-        .unwrap();
-    });
+    put_design(&test, agreed());
+    let planning = Planning {
+        plan: Some(ruled_plan()),
+        to_fix: vec![to_fix(problem("No button."), DecidedBy::Check)],
+        ..Planning::default()
+    };
+    wait_in_planning(&test, &[Role::Planner], planning);
     let changed = json!({"design": {"text": DESIGNED, "wrong": "No rows."}});
     hand_in(&test, "cad-planner", changed);
     let asking = go_on_with(&test, false);
@@ -339,32 +333,120 @@ fn a_changed_plan_keeps_its_rulings_and_only_its_built_tasks_are_saved_as_done()
         (kept.question.as_str(), kept.ruling.as_deref()),
         ("A tick box?", Some("Yes"))
     );
-    let tasks = item.tasks.all().unwrap().iter();
-    let are_done: Vec<bool> = tasks.map(|task| task.is_done).collect();
-    assert_eq!(are_done, [true, false, false]);
+    assert_eq!(are_done(&item), [true, false, false]);
 }
 
 #[test]
 fn the_planner_reads_how_many_tasks_are_built_and_hands_in_the_rest() {
     let test = Test::new();
     ready(&test, &["Write CSV"]);
-    test.here(|here| {
-        here.change_item("1", |item| {
-            item.unsettled = Some(Unsettled {
-                waiting_for: vec![Role::Planner],
-                planning: Some(Planning {
-                    plan: Some(half_built()),
-                    ..Planning::default()
-                }),
-                ..Unsettled::default()
-            });
-            Ok(())
-        })
-        .unwrap();
-    });
+    let planning = Planning {
+        plan: Some(half_built()),
+        ..Planning::default()
+    };
+    wait_in_planning(&test, &[Role::Planner], planning);
     assert_eq!(agent(&test, "cad-planner", None)["plan"]["built"], 1);
     let menu = json!({"question": "A tick box?", "pick": "Yes", "others": ["No"],
         "why": "It's less code.", "downside": "It's harder to change.", "task": 3});
     let rest = json!({"tasks": two_tasks(), "choices": [menu]});
     hand_in(&test, "cad-planner", rest);
+}
+
+/// The builder reports what it got done, and that it's stuck on the design.
+fn get_stuck(item: &mut Item, done: Done) {
+    let report = Report {
+        done: Some(done),
+        stuck: Some(Stuck {
+            problem: stuck_on_the_design(),
+            about: About::Design,
+        }),
+        not_the_items: Vec::new(),
+    };
+    let nothing = BTreeSet::new();
+    let settings = Settings::default();
+    item.take(report, None, &Commits::new(), &nothing, &settings)
+        .unwrap();
+}
+
+fn are_done(item: &Item) -> Vec<bool> {
+    let tasks = item.tasks.all().unwrap().iter();
+    tasks.map(|task| task.is_done).collect()
+}
+
+#[test]
+fn a_builder_stuck_on_the_design_gets_the_plan_changed_and_what_it_built_stays_done() {
+    let settings = Settings::default();
+    let mut planning = Planning::default();
+    let mut first = ruled_plan();
+    first
+        .tasks
+        .extend(plan(&["Add the button", "Add the menu"]).tasks);
+    planning.take_plan(first.clone());
+    planning.close_look();
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    item.unsettled = Some(Unsettled {
+        planning: Some(planning),
+        design: Some(agreed()),
+        ..Unsettled::default()
+    });
+    item.save_tasks().unwrap();
+
+    get_stuck(&mut item, Done::Task(1));
+
+    assert!(!item.has_tasks && item.tasks.is_cleared());
+    first.tasks[0].is_built = true;
+    assert_eq!(item.planning().plan, Some(first.clone()));
+    assert_eq!(item.next_to_plan(&settings), Step::Plan);
+
+    item.take_design(new_design(DESIGNED, ""), &settings)
+        .unwrap();
+    let unsettled = item.unsettled.as_mut().unwrap();
+    unsettled.answer_design(Vec::new(), None);
+    let changed = first.with_rest(two_tasks()).unwrap();
+    unsettled.take_plan(changed, &settings).unwrap();
+    let checker = Step::Look(vec![Role::PlanChecker]);
+    assert_eq!(unsettled.next(&settings), checker);
+    unsettled.close_plan_look();
+    assert_eq!(unsettled.next(&settings), Step::SaveTasks);
+    item.save_tasks().unwrap();
+    assert!(item.has_tasks);
+    assert_eq!(are_done(&item), [true, false, false]);
+}
+
+#[test]
+fn fixes_the_builder_had_not_done_go_to_the_planner() {
+    let mut item = with_tasks(&[true, true]);
+    item.unsettled = Some(Unsettled {
+        left_as_it_is: vec!["No check.".into()],
+        dropped: vec!["No rows.".into()],
+        building: Some(Building {
+            to_fix: vec![fix("No header.", None), fix("No names.", None)],
+            ..started_over()
+        }),
+        design: Some(agreed()),
+        ..Unsettled::default()
+    });
+
+    get_stuck(&mut item, Done::Fix(1));
+
+    let left = to_fix(problem("No names."), DecidedBy::Check);
+    assert_eq!(item.planning().to_fix, [left]);
+    let unsettled = item.unsettled.unwrap();
+    assert_eq!(unsettled.building, Some(started_over()));
+    assert_eq!(unsettled.left_as_it_is, ["No check."]);
+    assert_eq!(unsettled.dropped, ["No rows."]);
+}
+
+#[test]
+fn without_a_plan_the_planner_still_gets_the_fixes_that_were_open() {
+    let test = Test::new();
+    ready(&test, &["Write CSV"]);
+    let open = Planning {
+        to_fix: vec![to_fix(problem("No names."), DecidedBy::Check)],
+        ..Planning::default()
+    };
+    wait_in_planning(&test, &[Role::Planner], open);
+    let order = agent(&test, "cad-planner", None);
+    assert_eq!(order["fix"][0]["what"], "No names.");
+    assert_eq!(order["plan"], Value::Null);
 }

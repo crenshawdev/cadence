@@ -430,7 +430,7 @@ impl<'a> ChangeDesign<'a> {
     }
 }
 
-/// What the planner has to change in the plan there is.
+/// What the planner has to put right, in the plan there is or in what's built.
 #[derive(Serialize)]
 struct Changes<'a> {
     fix: &'a [PlanFix],
@@ -470,6 +470,8 @@ impl<'a> Order<'a> {
         let tasks: Vec<&str> = tasks.map(|task| task.description.as_str()).collect();
         let tasks = Some(tasks).filter(|tasks| !tasks.is_empty());
         let plan = planning.plan.as_ref().filter(|_| !item.has_tasks);
+        // without a plan there can still be fixes the builder hadn't done
+        let has_changes = planning.plan.is_some() || !planning.to_fix.is_empty();
         let look = item.look();
         // what the first look at a plan had fixed, for whoever looks at it the second time
         let is_replanned = !item.has_tasks && look.number > 1;
@@ -499,7 +501,7 @@ impl<'a> Order<'a> {
                 write_tests,
                 show_designs: settings.shows_designs(),
                 change_design: design.and_then(ChangeDesign::of),
-                changes: planning.plan.as_ref().map(|_| {
+                changes: has_changes.then(|| {
                     let left_out = planning.left_out.iter();
                     let left_out = left_out.map(|one| SentChoice::of(one.task, &one.choice));
                     Changes {

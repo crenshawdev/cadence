@@ -3592,6 +3592,7 @@ fn a_builder_stuck_on_the_design_sends_the_item_back_for_a_new_one() {
     report(&mut item, &on).unwrap();
     assert!(!item.has_tasks && item.tasks.is_cleared());
     let left = Unsettled {
+        planning: Some(Planning::default()),
         building: Some(building.clone().start_over()),
         design: Some(ItemDesign {
             state: DesignState::Wrong(stuck_on_the_design()),

@@ -104,7 +104,7 @@ impl Row for Task {
     }
 
     fn read_again(db: &Database, id: TaskId) -> Result<Self, SaveError> {
-        // it only goes when somebody drops its item or throws the plan away
+        // it only goes when somebody drops its item or throws the plan away, or its builder is stuck on the design
         let there = Self::read(db, "t.id = ?1", [id])?.pop();
         there.ok_or(SaveError::Changed)
     }

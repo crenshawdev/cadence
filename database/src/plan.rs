@@ -4,7 +4,7 @@ use std::{iter, mem};
 
 use serde::{Deserialize, Serialize};
 
-use crate::case::Case;
+use crate::{case::Case, task::Task};
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Plan {
@@ -148,6 +148,15 @@ impl Plan {
     /// How many of its tasks are built.
     pub fn built(&self) -> usize {
         self.tasks.iter().filter(|task| task.is_built).count()
+    }
+
+    /// Take over which of its tasks are built from the item's own, which are in the same order. The built ones go
+    /// first, because the rest counts on from them.
+    pub fn mark_built(&mut self, tasks: &[Task]) {
+        for (planned, task) in self.tasks.iter_mut().zip(tasks) {
+            planned.is_built = task.is_done;
+        }
+        self.tasks.sort_by_key(|task| !task.is_built);
     }
 
     /// The tasks that are built, with these behind them. None without a new one, or when one has no text.

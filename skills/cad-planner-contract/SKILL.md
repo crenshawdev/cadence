@@ -40,7 +40,8 @@ it. When it has a `downside` you aren't certain the user would accept, make that
 choice too. When it goes against a `ruling`, it's always a choice too, with
 `everyday` as its `case`, because the user gave that answer before anybody had
 checked it. Its question is a new one that names the old answer and says what's
-wrong with it, and the tasks follow its pick.
+wrong with it, and the tasks follow its pick. A fix that names a file and a line, a
+criterion or a test is about what's built already. It gets a task too.
 
 Whenever a fix or a changed design goes against a `ruling`, the old choice stays in
 the plan with that ruling, and the builder reads it under its task. So have that
