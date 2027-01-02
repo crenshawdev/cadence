@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     all_projects::AllProjects,
+    building::Doing,
     clearing::{Fill, SafePoint},
     database::{Database, DatabaseError, Save, SaveError, Transaction},
     design::DesignError,
@@ -784,6 +785,12 @@ impl Round {
             self.end();
         }
         clears
+    }
+
+    /// Say what the builder is doing, for the line under the prompt. None says there's no builder to wait for.
+    pub fn tell_doing(&mut self, doing: Option<Doing>) {
+        let words = doing.map(|doing| doing.in_words());
+        self.told.insert("doing".into(), json!(words));
     }
 
     /// What it saved goes above why it stopped, because you won't get to read it anywhere else.

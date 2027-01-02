@@ -169,8 +169,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
     }
     if let HandedIn::Report(report) = handed_in {
         let (after, doing) = take_report(here, &asked.project, &settings, &item, report)?;
-        let doing = doing.as_ref().map(Doing::in_words);
-        round.told.insert("doing".into(), json!(doing));
+        round.tell_doing(doing);
         if after == AfterReport::FreshBuilder {
             saved.push("A fresh builder builds the tasks that are left, so stop here.".into());
         }

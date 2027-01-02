@@ -5,7 +5,7 @@ use serde_json::json;
 use crate::{
     agents,
     branch::{self, EpicSettled, ItemBranch},
-    building::{Answered, Building, Doing, Instead, Job, Reply},
+    building::{Answered, Building, Instead, Job, Reply},
     design::Design,
     edit::{Verdict, verdict},
     epic::Epic,
@@ -355,8 +355,7 @@ impl Run<'_> {
             unsettled.waiting_for = roles.to_vec();
             Ok(item.doing()?)
         })?;
-        let doing = doing.as_ref().map(Doing::in_words);
-        round.told.insert("doing".into(), json!(doing));
+        round.tell_doing(doing);
         round.saved.push(line);
         Ok(false)
     }
