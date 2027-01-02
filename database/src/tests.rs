@@ -2129,6 +2129,7 @@ fn fix(what: &str, criterion: Option<&str>) -> Fix {
         problem: problem(what),
         criterion: criterion.map(str::to_owned),
         is_done: false,
+        decided_by: DecidedBy::Check,
     }
 }
 
@@ -3384,51 +3385,6 @@ fn a_design_or_tasks_that_cant_be_taken_are_refused_with_why() {
     design.answer(vec!["Yes".into()], None);
     assert_eq!(design.change(taken), Err(DesignNotTaken::NoReason));
     assert_eq!(design.number, 1);
-}
-
-#[test]
-fn a_changed_design_in_place_of_an_agreed_one_takes_the_plan_and_keeps_the_branch() {
-    let merges_into = BTreeMap::from([(String::new(), branch_name("v7"))]);
-    let building = Building::new(merges_into, BTreeSet::new());
-    // the same text again counts too, and an item can be without a branch
-    for (text, building) in [
-        ("It writes no header row.", Some(building)),
-        (DESIGNED, None),
-    ] {
-        let mut item = Item::new(ItemType::Story, title("Write CSV"));
-        item.tasks
-            .add(Task::new("Write the file".into(), 1))
-            .unwrap();
-        item.has_tasks = true;
-        item.unsettled = Some(Unsettled {
-            planning: Some(Planning::default()),
-            building: building.clone(),
-            design: Some(ItemDesign {
-                state: DesignState::Agreed,
-                ..shown_design(1, Vec::new())
-            }),
-            ..Unsettled::default()
-        });
-
-        item.take_design(new_design(text, "No rows."), &Settings::default())
-            .unwrap();
-
-        assert!(!item.has_tasks && item.tasks.is_cleared());
-        let left = Unsettled {
-            building: building.map(Building::start_over),
-            design: Some(ItemDesign {
-                number: 2,
-                text: text.into(),
-                state: DesignState::Waiting {
-                    questions: Vec::new(),
-                    was_wrong: Some("No rows.".into()),
-                },
-                answered: Vec::new(),
-            }),
-            ..Unsettled::default()
-        };
-        assert_eq!(item.unsettled, Some(left));
-    }
 }
 
 #[test]

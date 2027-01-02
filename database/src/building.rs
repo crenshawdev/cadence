@@ -1,11 +1,15 @@
 //! What's saved with an item from the day it gets its branch until it's ready to merge.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem,
+};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     look::{Look, Problem},
+    planning::{DecidedBy, PlanFix},
     task::OnTask,
     text::{BranchName, in_one_line},
 };
@@ -63,6 +67,8 @@ pub struct Fix {
     /// The criterion it's for, the way it was worded. None when it isn't for one.
     pub criterion: Option<String>,
     pub is_done: bool,
+    #[serde(default)]
+    pub decided_by: DecidedBy,
 }
 
 /// What you're offered beside what Claude would do.
@@ -393,6 +399,23 @@ impl Building {
         }
     }
 
+    /// Start over for a changed design, and keep what you decided. Gives back the fixes that aren't done, for the
+    /// planner.
+    pub fn replan(&mut self) -> Vec<PlanFix> {
+        let mut old = mem::take(self);
+        let decided = mem::take(&mut old.decided);
+        let fixes = mem::take(&mut old.to_fix).into_iter();
+        *self = Self {
+            decided,
+            ..old.start_over()
+        };
+        let left = fixes.filter(|fix| !fix.is_done).map(|fix| PlanFix {
+            problem: fix.problem,
+            decided_by: fix.decided_by,
+        });
+        left.collect()
+    }
+
     /// Whether it still goes back to some other branch than this one in any of these places.
     pub fn goes_back_elsewhere(&self, epic_branch: &BranchName, places: &[&str]) -> bool {
         let mut back = places
@@ -531,6 +554,7 @@ impl Building {
                         },
                         criterion: None,
                         is_done: false,
+                        decided_by: DecidedBy::You,
                     });
                     None
                 }

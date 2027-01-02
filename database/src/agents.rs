@@ -303,6 +303,8 @@ enum JobOrder<'a> {
         changes: Option<Changes<'a>>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         plan_as_one: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        design_changed: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         change_design: Option<ChangeDesign<'a>>,
         #[serde(skip_serializing_if = "<[_]>::is_empty")]
@@ -506,6 +508,7 @@ impl<'a> Order<'a> {
                     }
                 }),
                 plan_as_one: planning.as_one,
+                design_changed: planning.design_changed,
                 answered,
             },
             Errand::Check => JobOrder::Check {

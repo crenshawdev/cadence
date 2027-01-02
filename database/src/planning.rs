@@ -96,6 +96,13 @@ impl Unsettled {
         }
     }
 
+    /// Give the item back to the planner, because its design turned out wrong. What's settled stays.
+    pub fn replan(&mut self) {
+        let building = self.building.as_mut();
+        let fixes = building.map(Building::replan).unwrap_or_default();
+        self.planning.get_or_insert_default().replan(fixes);
+    }
+
     /// Close the look at the plan, and keep what it dropped.
     pub fn close_plan_look(&mut self) {
         let done = self.planning.get_or_insert_default().close_look();
@@ -129,10 +136,10 @@ pub enum Turn {
     You,
 }
 
-/// Who decided how something wrong with the plan gets fixed.
+/// Who decided how something wrong with the plan or the code gets fixed.
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum DecidedBy {
-    /// It comes straight from the check, so you haven't read it.
+    /// It comes straight from whoever looked at it, so you haven't read it.
     #[default]
     #[serde(rename = "check")]
     Check,
@@ -162,6 +169,9 @@ pub struct Planning {
     /// What the planner is sent back with: what to fix, and the choices to add.
     pub to_fix: Vec<PlanFix>,
     pub left_out: Vec<LeftOut>,
+    /// The design changed since the plan was written, so each task has to be held against it.
+    #[serde(default)]
+    pub design_changed: bool,
     /// What's wrong after the planner has had its turn to fix it, so you get asked.
     pub still_wrong: Vec<Problem>,
     pub look: Look,
@@ -254,7 +264,17 @@ impl Planning {
         self.plan = Some(plan);
         let fixes = mem::take(&mut self.to_fix).into_iter();
         self.look.asked_for = fixes.map(|fix| fix.problem).collect();
+        self.design_changed = false;
         self.pass_on();
+    }
+
+    /// Back to the planner for a changed design, with these fixes behind the ones there are. A plan that was
+    /// looked at gets one more look, by the plan checker only.
+    pub fn replan(&mut self, fixes: Vec<PlanFix>) {
+        self.to_fix.extend(fixes);
+        self.turn = Turn::Planner;
+        self.design_changed = self.plan.is_some();
+        self.look.number = self.look.number.min(MOST_CHECKS);
     }
 
     /// Give the turn to whoever's next with a plan that nobody has to change first.

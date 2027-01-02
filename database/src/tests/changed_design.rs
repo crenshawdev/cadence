@@ -77,8 +77,7 @@ fn agreed() -> ItemDesign {
 #[test]
 fn a_question_you_have_answered_is_refused_with_your_answer() {
     let settings = Settings::default();
-    let mut ruled = plan_asking("A footer?");
-    ruled.choice_mut("A footer?").unwrap().ruling = Some("No".into());
+    let mut ruled = ruled_plan();
     let mut item = Item::new(ItemType::Story, title("Write CSV"));
     item.unsettled = Some(Unsettled {
         design: Some(agreed()),
@@ -123,4 +122,166 @@ fn a_choice_left_out_of_the_plan_is_gone_once_the_design_has_your_answer_to_it()
     unsettled.answer_design(vec!["No".into()], None);
     let planning = unsettled.planning.unwrap();
     assert_eq!(planning.left_out, [left_out("A footer?")]);
+}
+
+/// The plan asked about a footer, and you said no.
+fn ruled_plan() -> Plan {
+    let mut plan = plan_asking("A footer?");
+    plan.choice_mut("A footer?").unwrap().ruling = Some("No".into());
+    plan
+}
+
+/// A building that goes back to v7, with something you decided.
+fn started_over() -> Building {
+    let merges_into = BTreeMap::from([(String::new(), branch_name("v7"))]);
+    Building {
+        decided: vec!["Use commas.".into()],
+        ..Building::new(merges_into, BTreeSet::new())
+    }
+}
+
+#[test]
+fn a_design_the_planner_changes_keeps_everything_youve_settled() {
+    let settings = Settings::default();
+    let from_check = to_fix(problem("No button."), DecidedBy::Check);
+    let planning = Planning {
+        plan: Some(ruled_plan()),
+        as_one: true,
+        to_fix: vec![from_check.clone()],
+        left_out: vec![left_out("A tick box?")],
+        ..Planning::default()
+    };
+    let done = Fix {
+        is_done: true,
+        ..fix("No header.", None)
+    };
+    let yours = Fix {
+        decided_by: DecidedBy::You,
+        ..fix("No end.", None)
+    };
+    let before = Unsettled {
+        left_as_it_is: vec!["No check.".into()],
+        dropped: vec!["No rows.".into()],
+        planning: Some(planning.clone()),
+        building: Some(Building {
+            job: Job::Fixes,
+            to_fix: vec![done, fix("No names.", None), yours],
+            ..started_over()
+        }),
+        design: Some(agreed()),
+        ..Unsettled::default()
+    };
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    item.unsettled = Some(before.clone());
+
+    item.take_design(new_design(DESIGNED, "No rows."), &settings)
+        .unwrap();
+
+    let waiting = ItemDesign {
+        state: DesignState::Waiting {
+            questions: Vec::new(),
+            was_wrong: Some("No rows.".into()),
+        },
+        number: 2,
+        ..agreed()
+    };
+    let after = Unsettled {
+        planning: Some(Planning {
+            to_fix: vec![
+                from_check,
+                to_fix(problem("No names."), DecidedBy::Check),
+                to_fix(problem("No end."), DecidedBy::You),
+            ],
+            design_changed: true,
+            ..planning
+        }),
+        building: Some(started_over()),
+        design: Some(waiting),
+        ..before
+    };
+    assert_eq!(item.unsettled, Some(after));
+    assert!(matches!(item.next_to_plan(&settings), Step::AskDesign(_)));
+    let unsettled = item.unsettled.as_mut().unwrap();
+    unsettled.answer_design(Vec::new(), None);
+    assert_eq!(item.next_to_plan(&settings), Step::Plan);
+}
+
+#[test]
+fn a_design_that_changes_before_there_is_a_plan_keeps_what_you_left() {
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    item.unsettled = Some(Unsettled {
+        left_as_it_is: vec!["No check.".into()],
+        design: Some(agreed()),
+        ..Unsettled::default()
+    });
+    let changed = new_design(DESIGNED, "No rows.");
+    item.take_design(changed, &Settings::default()).unwrap();
+    assert!(!item.planning().design_changed);
+    assert_eq!(item.unsettled.unwrap().left_as_it_is, ["No check."]);
+}
+
+#[test]
+fn a_plan_is_checked_once_more_when_its_design_changed_after_a_check() {
+    let settings = Settings::default();
+    let changed = |looks: usize| {
+        let mut planning = Planning::default();
+        planning.take_plan(plan(&["Write the file"]));
+        for _ in 0..looks {
+            planning.close_look();
+        }
+        planning.replan(Vec::new());
+        assert_eq!(planning.next(&settings), Step::Plan);
+        planning.take_plan(plan(&["Write the file with a header"]));
+        assert!(!planning.design_changed);
+        planning
+    };
+    let everybody = vec![Role::PlanChecker, Role::Reviewer];
+    assert_eq!(changed(0).next(&settings), Step::Look(everybody));
+    for looks in [1, 2] {
+        let mut planning = changed(looks);
+        let checker = vec![Role::PlanChecker];
+        assert_eq!(planning.next(&settings), Step::Look(checker));
+        planning.look.plan_check = Some(PlanCheck {
+            findings: vec![found("No check.")],
+            left_out: Vec::new(),
+        });
+        planning.look.judge(vec![holds_as(Case::Everyday)]);
+        planning.close_look();
+        let wrong = problem("Task 1: No check. The file has no names.");
+        let open = vec![Open::StillWrong(wrong)];
+        assert_eq!(planning.next(&settings), Step::Ask(open));
+    }
+}
+
+#[test]
+fn after_your_yes_the_planner_gets_the_plan_back_with_your_answers_and_what_to_fix() {
+    let mut test = Test::new();
+    ready(&test, &["Write CSV"]);
+    open_windows(&mut test);
+    test.here(|here| {
+        here.change_item("1", |item| {
+            item.unsettled = Some(Unsettled {
+                waiting_for: vec![Role::Planner],
+                planning: Some(Planning {
+                    plan: Some(ruled_plan()),
+                    to_fix: vec![to_fix(problem("No button."), DecidedBy::Check)],
+                    ..Planning::default()
+                }),
+                design: Some(agreed()),
+                ..Unsettled::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+    let changed = json!({"design": {"text": DESIGNED, "wrong": "No rows."}});
+    hand_in(&test, "cad-planner", changed);
+    let asking = go_on_with(&test, false);
+    let yes = json!({"typed": "1", "hash": asking["hash"], "answers": {"Design": "Yes"}});
+    let changing = test.panel(&next::COMMAND, yes);
+    assert_eq!(changing["saved"], "Changing the plan of item 1.");
+    let order = agent(&test, "cad-planner", None);
+    assert_eq!(order["plan"]["choices"][0]["ruling"], "No");
+    assert_eq!(order["fix"][0]["what"], "No button.");
+    assert_eq!(order["design_changed"], true);
 }

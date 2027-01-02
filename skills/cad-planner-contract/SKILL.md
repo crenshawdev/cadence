@@ -17,10 +17,14 @@ tests, and whether the user sees designs. The other items aren't yours to delive
 `answered_spikes` is what was found out for this epic, each question with its
 answer: plan by it.
 
-When the order holds `plan`, that is the plan so far, and yours replaces it
-whole. A choice with a `ruling` is settled: plan around it, and keep it in your
-choices under the same question. Fix everything under `fix`, and add each choice
-under `left_out` to your choices under its own question.
+When the order holds `plan`, that is the plan so far, and yours replaces it whole. A
+choice with a `ruling` is settled: plan around it, and keep it in your choices under
+the same question. Fix everything under `fix`, and add each choice under `left_out`
+to your choices under its own question.
+
+With `design_changed`, the design changed after that plan was written. Hold every
+task against `design`, also one that nothing under `fix` is about, and change what
+doesn't fit.
 
 Each fix says in `decided_by` who decided it. One with `user` is what the user
 decided about it, so do it and never ask it again, also when it goes against a
@@ -31,9 +35,9 @@ choice too. When it goes against a `ruling`, it's always a choice too, with
 checked it. Its question is a new one that names the old answer and says what's
 wrong with it, and the tasks follow its pick.
 
-Whenever a fix goes against a `ruling`, the old choice stays in the plan with that
-ruling, and the builder reads it under its task. So have that task say that the old
-answer no longer counts, and what does.
+Whenever a fix or a changed design goes against a `ruling`, the old choice stays in
+the plan with that ruling, and the builder reads it under its task. So have that
+task say that the old answer no longer counts, and what does.
 
 `answered` is what the user answered about the design, over all its versions and in
 that order. A later answer replaces an earlier one it goes against, and the agreed
@@ -47,7 +51,9 @@ follow its pick.
 With `change_design`, hand in the design again, changed. Its `answers` and `words`
 are what the user wants different: work them into its text, and what was answered
 isn't a question again. Its `wrong` is what the builder found: the changed design
-has to fix that, and what's already committed is on the branch you read.
+has to fix that, and what's already committed is on the branch you read. A `plan` in
+the order waits until the user has said yes. You get it back then, with what's under
+`fix` and `left_out`, so hand in only the design.
 
 A `design` without `change_design` is agreed, and you write the tasks from it.
 When it turns out wrong while you write them, or something under `fix` shows how

@@ -16,7 +16,7 @@ use crate::{
     item_design::{DesignNotTaken, ItemDesign, NewDesign},
     look::{CriterionCheck, Look, Problem, Role, Work},
     plan::Plan,
-    planning::{Open, Planning, Step, Unsettled},
+    planning::{DecidedBy, Open, Planning, Step, Unsettled},
     settings::{Settings, named},
     task::Task,
     text::{
@@ -531,6 +531,7 @@ impl Item {
                 problem,
                 criterion,
                 is_done: false,
+                decided_by: DecidedBy::Check,
             })
             .collect();
         let last = LastLook {
@@ -618,7 +619,7 @@ impl Item {
     }
 
     /// Take the planner's design, the first one or a new version. A change to one you had agreed to
-    /// starts the item over.
+    /// means that the plan has to change too.
     pub fn take_design(
         &mut self,
         new: NewDesign,
@@ -633,18 +634,15 @@ impl Item {
                 asked.map(|question| (question.as_str(), unsettled.answer_to(question))),
             )?;
         }
-        let old = self.unsettled.as_ref().and_then(|one| one.design.clone());
-        let Some(mut design) = old else {
-            let unsettled = self.unsettled.get_or_insert_default();
+        let unsettled = self.unsettled.get_or_insert_default();
+        let Some(design) = &mut unsettled.design else {
             unsettled.design = Some(ItemDesign::first(new));
             return Ok(());
         };
         let was_agreed = design.is_agreed();
         design.change(new)?;
         if was_agreed {
-            self.start_over(Some(design));
-        } else {
-            self.unsettled.get_or_insert_default().design = Some(design);
+            unsettled.replan();
         }
         Ok(())
     }
