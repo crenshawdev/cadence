@@ -816,12 +816,6 @@ impl Round {
         clears
     }
 
-    /// Say what the builder is doing, for the line under the prompt. None says there's no builder to wait for.
-    pub fn tell_doing(&mut self, doing: Option<Doing>) {
-        let words = doing.map(|doing| doing.in_words());
-        self.told.insert("doing".into(), json!(words));
-    }
-
     /// What it saved goes above why it stopped, because you won't get to read it anywhere else.
     pub fn stopped_by(&self, why: Refusal) -> Refusal {
         why.after(&self.saved).ending_with(NOTHING_ELSE)

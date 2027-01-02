@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     branch::{ItemBranch, NotCounted},
-    building::{About, Building, Doing, Fix, Job, Report, ReportError, SentReport},
+    building::{About, Building, Fix, Job, Report, ReportError, SentReport},
     case::Case,
     database::{DatabaseError, ItemId, number_of},
     epic::{AnsweredSpike, Epic},
@@ -168,8 +168,7 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
         saved.extend(unavailable.map(ToString::to_string));
     }
     if let HandedIn::Report(report) = handed_in {
-        let (after, doing) = take_report(here, &asked.project, &settings, &item, report)?;
-        round.tell_doing(doing);
+        let after = take_report(here, &asked.project, &settings, &item, report)?;
         if after == AfterReport::FreshBuilder {
             saved.push("A fresh builder builds the tasks that are left, so stop here.".into());
         }
@@ -189,14 +188,14 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
     Ok(round)
 }
 
-/// Take a report of the builder's, once its repositories are in order. Says what it's doing from there too.
+/// Take a report of the builder's, once its repositories are in order.
 fn take_report(
     here: &Here,
     project: &Project,
     settings: &Settings,
     item: &Item,
     report: Report,
-) -> Outcome<(AfterReport, Option<Doing>)> {
+) -> Outcome<AfterReport> {
     let folder = here.project_folder(project);
     let branch = ItemBranch::new(&folder, item.branch(), Some(&item.building()))?;
     let stuck = report.stuck.as_ref();
@@ -215,8 +214,7 @@ fn take_report(
         if !item.waits_for(Role::Builder) {
             return Err(not_waiting(&number, Role::Builder.name()));
         }
-        let after = item.take(report, fill, &commits, &untracked, settings)?;
-        Ok((after, item.doing()?))
+        Ok(item.take(report, fill, &commits, &untracked, settings)?)
     })
 }
 
