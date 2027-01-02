@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, UiOpenResult } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
-import { drawAgents, hearAnswer, hearStart, look as lookForAgents, refuseWhenBroken, startWithOrder } from './agents'
+import { drawAgents, hearAnswer, hearEnd, hearStart, look as lookForAgents, refuseWhenBroken, startWithOrder } from './agents'
 import { drawCall, drawResult, inWords, remember } from './answers'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { offTheCopy } from './copy'
@@ -678,7 +678,7 @@ export const register: Register = on => {
       // first, because turnEnded forgets that a clear is due and sets the timer for it
       await remind($, e.reason)
       turnEnded($, e.reason)
-    }
+    } else hearEnd(e.agentId)
     return next(e)
   })
 

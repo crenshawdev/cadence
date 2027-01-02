@@ -29,8 +29,12 @@ let timer: Timer | null = null
 // A locked database holds an answer up for five seconds, so the looks meanwhile don't ask again.
 let isAsking = false
 
-// The copy of each agent that's being started. Claude Code doesn't list those yet.
-const starting: string[] = []
+// Each agent that's being started, with its copy, until Claude Code lists it as at work or its turn has ended.
+type Starting = { copy: string; agentId?: string }
+const starting = new Set<Starting>()
+
+// For one that's never listed and never ends, so it can't hold on to the copy forever.
+const LONGEST_START = 60_000
 
 // Whether this agent is one of Cadence's own. One that only just started may not be on the list yet, and a workflow's
 // never is. By then the first has a name here, and nothing gives a workflow's one.
@@ -112,17 +116,22 @@ function startLooking($: EngineInterface): void {
 // `from` is the timer this look comes from. Only that one ends here, so one that was started meanwhile goes on.
 export async function look($: EngineInterface, from?: Timer): Promise<void> {
   const working = await agentsAtWork($)
+  dropStarting(working.map(({ id }) => id))
   const agents = (await isInTerminal($)) ? working.sort((a, b) => a.startTime - b.startTime) : []
   await changeAtWork($, before => agents.map(({ id, type }) => before.find(agent => agent.id === id) ?? { id, type }))
   if (working.length > 0) {
     // not awaited, because a slow answer can't hold up who's at work
     void ask($)
     if (!timer) startLooking($)
-  } else if (from && timer === from && starting.length === 0) {
+  } else if (from && timer === from && starting.size === 0) {
     from.cancel()
     timer = null
     await pointAt($, undefined)
   }
+}
+
+function dropStarting(agentIds: string[]): void {
+  for (const one of starting) if (one.agentId && agentIds.includes(one.agentId)) starting.delete(one)
 }
 
 // Points the whole session at this copy of the database, or at none. Gives back why that didn't work, if it didn't.
@@ -145,18 +154,21 @@ const carriesOn = (item = '') => ('/cad-next ' + item).trim() + ' carries on.'
 // The whole session has one copy, so agents of two items can't be at work together. `then` is what to do after that.
 async function startOnCopy($: EngineInterface, copy: string, then: string, start: () => Promise<AgentSpawnResult>): Promise<AgentSpawnResult> {
   // no await between these two, or two that start at the same moment don't see each other
-  if (starting.some(other => other !== copy)) return otherItem(then)
-  starting.push(copy)
+  if ([...starting].some(other => other.copy !== copy)) return otherItem(then)
+  const mine: Starting = { copy }
+  starting.add(mine)
   try {
     const now = await $.env.get('CADENCE_COPY')
     if (now && now !== copy && (await areAgentsWorking($))) return otherItem(then)
     const why = await pointAt($, copy)
     if (why !== undefined) return noCopy(why)
     const started = await start()
+    mine.agentId = started.agentId
     if (started.agentId) await remember($, started.agentId, { copy })
     return started
   } finally {
-    starting.splice(starting.indexOf(copy), 1)
+    if (mine.agentId) $.clock.after(LONGEST_START, () => void starting.delete(mine))
+    else starting.delete(mine)
     // when nothing started, this is what takes the copy away again
     startLooking($)
   }
@@ -230,6 +242,10 @@ export async function hearStart($: EngineInterface, agentId: string, prompt: str
   // always, because it may not be on Claude Code's list yet
   startLooking($)
   await look($)
+}
+
+export function hearEnd(agentId: string): void {
+  dropStarting([agentId])
 }
 
 export async function hearAnswer($: EngineInterface, agentId: string, usage: TurnUsage | null): Promise<void> {
