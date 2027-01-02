@@ -6,7 +6,7 @@ import { drawAgents, hearAnswer, hearEnd, hearStart, look as lookForAgents, refu
 import { drawCall, drawResult, inWords, remember } from './answers'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { offTheCopy } from './copy'
-import { BOARD, SETTINGS, isPerson, openWindow, program, replyOf, start as startItem, submit, tell, tellFirstLines, whyBroken, whyFailed, type Asked, type Reply } from './program'
+import { BOARD, SETTINGS, inheritedCopy, isPerson, openWindow, program, replyOf, start as startItem, submit, tell, tellFirstLines, whyBroken, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { pastFirst, remind } from './reminder'
 import { drawSettings, hearKeys, leaveText, openSettings, showChanged, takeKey } from './settings'
@@ -457,6 +457,7 @@ export const register: Register = on => {
     }
     // last, so a failure here can't cost the tools. After a reload a release's old line is still there.
     $.ui.status(undefined)
+    await inheritedCopy($)
     await lookForAgents($)
     return next(e)
   })

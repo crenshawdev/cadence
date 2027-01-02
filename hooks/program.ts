@@ -1,5 +1,6 @@
 // Running Cadence's program and saying what it said, for both panels.
 // Claude Code takes `$` from another file only in a function written with `function`.
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, HookFailure, ToolCallResult } from 'claude-code'
 
 import type { Clash, Epic, FailedCheck, Follow, Item, Question, ReleaseLine, SafePoint, SettingsWindow } from '../types'
@@ -31,6 +32,21 @@ export type Reply = {
   settings?: SettingsWindow
   // In an agent's order: the folder of the copy of the database it works on.
   copy?: string
+}
+
+// The CADENCE_COPY this session started with, or '' without one. It's only there when one of Cadence's agents started the
+// session from its shell, and then everything here works on that agent's copy.
+const inherited = atom({ plugin: 'cadence', key: 'inherited' } as const, null)
+let atStart: string | null = null
+
+// The first call comes at the start, before the plugin sets a copy of its own. After that it's remembered twice, because
+// `atStart` is lost in a reload and the atom in a /clear.
+export async function inheritedCopy($: EngineInterface): Promise<string> {
+  const kept = await read($, inherited)
+  atStart ??= kept ?? (await $.env.get('CADENCE_COPY')) ?? ''
+  const copy = atStart
+  if (kept !== copy) await update($, inherited, () => copy)
+  return copy
 }
 
 // An agent in one of these is still at work.
@@ -94,8 +110,8 @@ export async function program($: EngineInterface, name: string, call: 'panel' | 
     const ran = await $.process.run([path, name, String(call)], {
       stdin: JSON.stringify(sent),
       timeoutMs: isRelease ? 600_000 : 120_000,
-      // the session's own can be an agent's copy of the database, and what the plugin asks is about yours
-      env: { CADENCE_COPY: '' },
+      // the session's own can be the copy of an agent it started, and what the plugin asks isn't about that one
+      env: { CADENCE_COPY: await inheritedCopy($) },
     })
     if (ran.stdout.trim() === '') throw new Error(ran.stderr.trim() || 'the program gave no answer')
     if (ran.isStdoutTruncated) throw new Error("the program's answer is too big: it's over 4 MB, the most Claude Code passes on")

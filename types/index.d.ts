@@ -91,6 +91,8 @@ declare module 'claude-code' {
       ticked: number
       // the oldest first
       at_work: AtWork[]
+      // the copy of the database the session started with, '' without one and null when nobody looked yet
+      inherited: string | null
       // by the agent's id, also of those that are done, because a message can wake one up again
       heard: Record<string, Heard>
       // under the tool_use_id of each call, the oldest first

@@ -7,7 +7,7 @@ import { atom, read, update } from 'claude-code'
 import type { AgentSpawnInput, AgentSpawnResult, Caught, EngineInterface, Next, RenderInput, Timer, TurnUsage } from 'claude-code'
 
 import type { AtWork, Heard } from '../types'
-import { agentsAtWork, areAgentsWorking, isInTerminal, isOurs, program, tell, whyBroken, whyFailed, wordsOf } from './program'
+import { agentsAtWork, areAgentsWorking, inheritedCopy, isInTerminal, isOurs, program, tell, whyBroken, whyFailed, wordsOf } from './program'
 
 // By the role the program gives each one. An agent's type starts with it too, but three of them run as cad-reviewer.
 const NAMES = new Map([
@@ -137,6 +137,8 @@ function dropStarting(agentIds: string[]): void {
 // Points the whole session at this copy of the database, or at none. Gives back why that didn't work, if it didn't.
 async function pointAt($: EngineInterface, copy: string | undefined): Promise<string | undefined> {
   try {
+    const inherited = await inheritedCopy($)
+    if (inherited) return copy && copy !== inherited ? "one of Cadence's agents started this session, and it only works on that agent's copy" : undefined
     return (await $.env.set('CADENCE_COPY', copy)).deny
   } catch (error) {
     // another plugin can refuse it, and that throws
