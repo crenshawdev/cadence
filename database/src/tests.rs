@@ -1435,6 +1435,16 @@ fn to_fix(problem: Problem, decided_by: DecidedBy) -> PlanFix {
     }
 }
 
+/// Close the look at a plan of which you've left nothing as it is.
+fn close_look(planning: &mut Planning) {
+    let mut unsettled = Unsettled {
+        planning: Some(planning.clone()),
+        ..Unsettled::default()
+    };
+    unsettled.close_plan_look();
+    *planning = unsettled.planning.unwrap();
+}
+
 /// Settings with OpenAI beside Claude.
 fn with_openai() -> Settings {
     let reviewer = OutsideReviewer::read("openai - flagship big-2, balanced mid-1").unwrap();
@@ -1514,7 +1524,7 @@ fn everyone_looks_at_a_plan_first_and_without_choices_its_tasks_are_saved() {
         why: "no key".into(),
     });
     assert_eq!(planning.next(&settings), Step::CloseLook);
-    planning.close_look();
+    close_look(&mut planning);
     assert_eq!(planning.next(&settings), Step::SaveTasks);
 }
 
@@ -2510,9 +2520,11 @@ fn with_a_plan(test: &Test, written: Plan) {
     test.here(|here| {
         here.change_item("1", |item| {
             let unsettled = item.unsettled.get_or_insert_default();
-            let planning = unsettled.planning.get_or_insert_default();
-            planning.take_plan(written);
-            planning.close_look();
+            unsettled
+                .planning
+                .get_or_insert_default()
+                .take_plan(written);
+            unsettled.close_plan_look();
             Ok(())
         })
         .unwrap();

@@ -230,7 +230,7 @@ fn a_plan_is_checked_once_more_when_its_design_changed_after_a_check() {
         let mut planning = Planning::default();
         planning.take_plan(plan(&["Write the file"]));
         for _ in 0..looks {
-            planning.close_look();
+            close_look(&mut planning);
         }
         planning.replan(Vec::new());
         assert_eq!(planning.next(&settings), Step::Plan);
@@ -249,7 +249,7 @@ fn a_plan_is_checked_once_more_when_its_design_changed_after_a_check() {
             left_out: Vec::new(),
         });
         planning.look.judge(vec![holds_as(Case::Everyday)]);
-        planning.close_look();
+        close_look(&mut planning);
         let wrong = problem("Task 1: No check. The file has no names.");
         let open = vec![Open::StillWrong(wrong)];
         assert_eq!(planning.next(&settings), Step::Ask(open));
@@ -382,7 +382,7 @@ fn a_builder_stuck_on_the_design_gets_the_plan_changed_and_what_it_built_stays_d
         .tasks
         .extend(plan(&["Add the button", "Add the menu"]).tasks);
     planning.take_plan(first.clone());
-    planning.close_look();
+    close_look(&mut planning);
     let mut item = Item::new(ItemType::Story, title("Write CSV"));
     item.unsettled = Some(Unsettled {
         planning: Some(planning),
@@ -449,4 +449,26 @@ fn without_a_plan_the_planner_still_gets_the_fixes_that_were_open() {
     let order = agent(&test, "cad-planner", None);
     assert_eq!(order["fix"][0]["what"], "No names.");
     assert_eq!(order["plan"], Value::Null);
+}
+
+#[test]
+fn what_you_left_as_it_is_is_not_found_in_the_plan_again() {
+    let mut look = Look::numbered(2);
+    look.plan_check = Some(PlanCheck {
+        findings: vec![found("No check."), found("No button.")],
+        left_out: Vec::new(),
+    });
+    look.judge(vec![holds_as(Case::Everyday); 2]);
+    let [left, other] = <[Problem; 2]>::try_from(look.problems()).unwrap();
+    let mut unsettled = Unsettled {
+        left_as_it_is: vec![left.what],
+        planning: Some(Planning {
+            plan: Some(plan(&["Write the file"])),
+            look,
+            ..Planning::default()
+        }),
+        ..Unsettled::default()
+    };
+    unsettled.close_plan_look();
+    assert_eq!(unsettled.planning.unwrap().still_wrong, [other]);
 }

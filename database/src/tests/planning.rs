@@ -47,7 +47,7 @@ fn the_plan_that_gets_checked_has_your_answers_in_it() {
     assert_eq!(planning.next(&settings), everybody());
     let choices = &planning.plan.as_ref().unwrap().tasks[1].choices;
     assert_eq!(choices[0].ruling.as_deref(), Some("only when asked"));
-    planning.close_look();
+    close_look(&mut planning);
     assert_eq!(planning.next(&settings), Step::SaveTasks);
     let task = &planning.plan.unwrap().tasks[1];
     assert_eq!(
@@ -70,13 +70,13 @@ fn a_plan_is_checked_at_most_twice_however_often_it_changes() {
             choice: header.clone(),
         }],
     });
-    planning.close_look();
+    close_look(&mut planning);
     assert_eq!(planning.next(&settings), Step::Plan);
 
     planning.take_plan(plan(&["Write the file with a header"]));
     let checker = vec![Role::PlanChecker];
     assert_eq!(planning.next(&settings), Step::Look(checker));
-    planning.close_look();
+    close_look(&mut planning);
     let open = vec![Open::Choice(header)];
     assert_eq!(planning.next(&settings), Step::Ask(open));
     planning.rule(vec![ruled("A header row?", "No")], &mut Vec::new());
@@ -120,7 +120,7 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
         .look
         .judge(vec![Verdict::ProvedWrong, held.clone(), held.clone()]);
     assert_eq!(planning.next(&settings), Step::CloseLook);
-    planning.close_look();
+    close_look(&mut planning);
     assert_eq!(planning.next(&settings), Step::Plan);
     let wrong = [
         problem("Task 1: No header. The file has no names."),
@@ -141,7 +141,7 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
         left_out: Vec::new(),
     });
     planning.look.judge(vec![held]);
-    planning.close_look();
+    close_look(&mut planning);
     let wrong = problem("Task 1: No check. The file has no names.");
     let open = vec![Open::Choice(header), Open::StillWrong(wrong.clone())];
     assert_eq!(planning.next(&settings), Step::Ask(open));

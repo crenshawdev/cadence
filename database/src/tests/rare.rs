@@ -42,7 +42,7 @@ fn on_a_later_look_what_the_plan_checker_finds_is_judged_before_you_are_asked() 
     let second_look = |verdict: Verdict| {
         let mut planning = Planning::default();
         planning.take_plan(plan(&["Write the file"]));
-        planning.close_look();
+        close_look(&mut planning);
         planning.take_plan(plan(&["Write the file with a header"]));
         planning.look.plan_check = Some(PlanCheck {
             findings: vec![found("No header.")],
@@ -50,7 +50,7 @@ fn on_a_later_look_what_the_plan_checker_finds_is_judged_before_you_are_asked() 
         });
         assert_eq!(planning.next(&settings), Step::Judge);
         planning.look.judge(vec![verdict]);
-        planning.close_look();
+        close_look(&mut planning);
         planning
     };
 
@@ -334,7 +334,7 @@ fn rare_choices_alone_go_into_the_plan_without_another_turn_for_the_planner() {
         });
         let found = planning.look.findings().count();
         planning.look.judge(vec![holds_as(Case::Everyday); found]);
-        planning.close_look();
+        close_look(&mut planning);
         planning
     };
 

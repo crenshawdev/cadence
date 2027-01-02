@@ -106,9 +106,14 @@ impl Unsettled {
         self.planning.get_or_insert_default().replan(fixes);
     }
 
-    /// Close the look at the plan, and keep what it dropped.
+    /// Close the look at the plan, and keep what it dropped. What you left as it is doesn't count.
     pub fn close_plan_look(&mut self) {
-        let done = self.planning.get_or_insert_default().close_look();
+        let done = self.planning.get_or_insert_default().look.close();
+        let problems = done.problems().into_iter();
+        let problems = problems.filter(|problem| !self.is_left(&problem.what));
+        let problems = problems.collect();
+        let planning = self.planning.get_or_insert_default();
+        planning.keep_look(&done, problems);
         self.keep_dropped(&done);
     }
 
@@ -302,10 +307,8 @@ impl Planning {
     }
 
     /// What the first look finds goes to the planner without asking you. What the second one finds, you get asked.
-    /// Choices that take their pick don't send it back by themselves. Gives back the look it closed.
-    pub fn close_look(&mut self) -> Look {
-        let done = self.look.close();
-        let problems = done.problems();
+    /// Choices that take their pick don't send it back by themselves.
+    pub fn keep_look(&mut self, done: &Look, problems: Vec<Problem>) {
         let checked = done.plan_check.iter();
         let left_out = checked.flat_map(|check| check.left_out.clone());
         let left_out: Vec<LeftOut> = left_out.collect();
@@ -320,7 +323,7 @@ impl Planning {
                 });
                 self.to_fix = fixes.collect();
                 self.left_out = left_out;
-                return done;
+                return;
             }
         } else {
             for problem in problems {
@@ -335,7 +338,6 @@ impl Planning {
                 plan.keep(task, choice);
             }
         }
-        done
     }
 
     /// Take what you said to everything that was open. The planner gets another turn when the plan has to change,
