@@ -113,7 +113,7 @@ impl Unsettled {
         self.planning.get_or_insert_default().rule(ruled);
     }
 
-    /// Give the item back to the planner, because its design turned out wrong. What's settled stays.
+    /// Give the item back to the planner, because its design is the first one, changed or turned out wrong. What's settled stays.
     pub fn replan(&mut self) {
         let building = self.building.as_mut();
         let fixes = building.map(Building::replan).unwrap_or_default();
@@ -170,7 +170,8 @@ pub struct Planning {
     /// What the planner is sent back with: what to fix, and the choices to add.
     pub to_fix: Vec<Correction>,
     pub left_out: Vec<LeftOut>,
-    /// The design changed since the plan was written, so each task has to be held against it.
+    /// The design changed since the plan was written, or is the item's first, so each task has to be held
+    /// against it.
     #[serde(default)]
     pub design_changed: bool,
     /// What's wrong after the planner has had its turn to fix it, so you get asked.
@@ -251,14 +252,14 @@ impl Planning {
     }
 
     /// A new plan in place of the old one. What you've ruled stays ruled, and nothing left out gets lost, unless
-    /// the design changed: that can have settled it, and only the planner knows.
+    /// the design is new or changed: that can have settled it, and only the planner knows.
     pub fn take_plan(&mut self, new: Plan) {
-        let mut plan = match self.plan.take() {
+        let (mut plan, old) = match self.plan.take() {
             Some(mut plan) => {
-                plan.replace(new);
-                plan
+                let old = plan.replace(new);
+                (plan, Some(old))
             }
-            None => new,
+            None => (new, None),
         };
         let left_out = mem::take(&mut self.left_out);
         if !self.design_changed {
@@ -266,6 +267,10 @@ impl Planning {
                 plan.keep(task, choice);
             }
         }
+        // nobody has checked the old plan yet, or not against this design
+        let needs_whole_check = self.look.is_first() || self.design_changed;
+        let checked = old.filter(|_| !needs_whole_check);
+        self.look.plan_changes = checked.map(|old| plan.changes_since(&old));
         self.plan = Some(plan);
         let fixes = mem::take(&mut self.to_fix).into_iter();
         self.look.asked_for = fixes.map(|fix| fix.problem).collect();
@@ -273,8 +278,8 @@ impl Planning {
         self.pass_on();
     }
 
-    /// Back to the planner for a changed design, with these fixes behind the ones there are. A plan that was
-    /// looked at gets one more look, by the plan checker only.
+    /// Back to the planner for a first or changed design, with these fixes behind the ones there are. A plan that
+    /// was looked at gets one more look, by the plan checker only.
     pub fn replan(&mut self, fixes: Vec<Correction>) {
         self.to_fix.extend(fixes);
         self.turn = Turn::Planner;

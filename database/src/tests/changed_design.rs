@@ -249,6 +249,7 @@ fn a_plan_is_checked_once_more_when_its_design_changed_after_a_check() {
         assert_eq!(planning.next(&settings), Step::Plan);
         planning.take_plan(plan(&["Write the file with a header"]));
         assert!(!planning.design_changed);
+        assert_eq!(planning.look.plan_changes, None);
         planning
     };
     let everybody = vec![Role::PlanChecker, Role::Reviewer];
@@ -267,6 +268,30 @@ fn a_plan_is_checked_once_more_when_its_design_changed_after_a_check() {
         let open = vec![Open::StillWrong(wrong)];
         assert_eq!(planning.next(&settings), Step::Ask(open));
     }
+}
+
+#[test]
+fn a_first_design_after_the_first_check_has_the_whole_plan_checked_again() {
+    let settings = Settings::default();
+    let mut planning = Planning::default();
+    planning.take_plan(plan(&["Write the file"]));
+    close_look(&mut planning);
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    item.unsettled = Some(Unsettled {
+        planning: Some(planning),
+        ..Unsettled::default()
+    });
+
+    item.take_design(new_design(DESIGNED, ""), &settings)
+        .unwrap();
+    let unsettled = item.unsettled.as_mut().unwrap();
+    unsettled.answer_design(Vec::new(), None);
+    let changed = plan(&["Write the file with a header"]);
+    unsettled.take_plan(changed, &settings).unwrap();
+
+    let checker = Step::Look(vec![Role::PlanChecker]);
+    assert_eq!(unsettled.next(&settings), checker);
+    assert_eq!(item.planning().look.plan_changes, None);
 }
 
 #[test]

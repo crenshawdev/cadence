@@ -17,6 +17,15 @@ Your order is under the command you were given: the item with its acceptance
 criteria, its epic, and the plan. When it isn't there, run the command, which
 prints it. Open the code the plan relies on.
 
+With `plan_changes` in the order, the plan was checked before, and this is what
+changed in it since. It has the heading of every task, and under it each line that's
+gone with a `-` and each new one with a `+`. A heading with a `-` is a task that's
+gone, and one with a `+` a new task. A choice is one line of its task, in JSON. A task
+with nothing under its heading didn't change, though it can have another number now.
+Check those changes and what they affect in the rest of `plan`, and open the code
+only for that. Don't go through the whole plan again. Without `plan_changes`, go
+through the whole plan.
+
 The page under `pages` says how to write code. The planner and the builder work by it.
 
 A choice of the plan with a `ruling` has the user's answer, from the first check on.
@@ -32,8 +41,9 @@ goes before all of them. What's answered there is settled, so it's never a choic
 that was left out, in other words either.
 
 When the order holds `asked_for`, the plan was changed to fix those, and whether it
-does is part of what you check too. One doesn't have to be fixed when a task says
-that it no longer counts, because the design or a newer answer replaced it.
+does is part of what you check too, also when nothing changed in the plan: then they
+weren't fixed. One doesn't have to be fixed when a task says that it no longer
+counts, because the design or a newer answer replaced it.
 
 What the order lists under `settled` the user has decided, whether to leave
 something or what to do about it. Raise nothing that goes against it, and list no

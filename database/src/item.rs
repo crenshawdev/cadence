@@ -630,8 +630,8 @@ impl Item {
         });
     }
 
-    /// Take the planner's design, the first one or a new version. A change to one you had agreed to
-    /// means that the plan has to change too, and everything that's settled stays.
+    /// Take the planner's design, the first one or a new version. A first one, or a change to one you had
+    /// agreed to, means that the plan has to change too when there is one, and everything that's settled stays.
     pub fn take_design(
         &mut self,
         new: NewDesign,
@@ -649,6 +649,7 @@ impl Item {
         let unsettled = self.unsettled.get_or_insert_default();
         let Some(design) = &mut unsettled.design else {
             unsettled.design = Some(ItemDesign::first(new));
+            unsettled.replan();
             return Ok(());
         };
         let was_agreed = design.is_agreed();

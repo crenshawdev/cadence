@@ -56,6 +56,7 @@ fn the_plan_that_gets_checked_has_your_answers_in_it() {
     second.add(2, header()).unwrap();
     planning.take_plan(second);
     assert_eq!(planning.next(&settings), everybody());
+    assert_eq!(planning.look.plan_changes, None);
     let choices = &planning.plan.as_ref().unwrap().tasks[1].choices;
     assert_eq!(choices[0].ruling.as_deref(), Some("only when asked"));
     close_look(&mut planning);
@@ -173,4 +174,52 @@ fn what_the_first_look_finds_goes_to_the_planner_and_what_the_second_finds_to_yo
     let left = left.left_as_it_is;
     assert_eq!(left, ["Task 1: No check. The file has no names."]);
     assert_eq!(planning.next(&settings), Step::SaveTasks);
+}
+
+#[test]
+fn what_changed_in_a_plan_is_under_the_heading_of_the_task_it_changed_in() {
+    let mut old = plan(&[
+        "Write the file\nWith commas",
+        "Add the button",
+        "Add the menu",
+        "Add a footer",
+    ]);
+    let yes = choice("A header row?", "Yes", "No");
+    old.add(1, yes.clone()).unwrap();
+    let mut new = plan(&[
+        "Write the file\nWith tabs",
+        "Add the button",
+        "Add a tick box",
+        "Add the menu",
+    ]);
+    let no = choice("A header row?", "No", "Yes");
+    new.add(1, no.clone()).unwrap();
+    let (yes, no) = (json!(yes), json!(no));
+    let changed = format!(
+        "Task 1:\n-With commas\n-{yes}\n+With tabs\n+{no}\n\
+        Task 2:\n+Task 3:\n+Add a tick box\nTask 4:\n-Task 4:\n-Add a footer"
+    );
+    assert_eq!(new.changes_since(&old), changed);
+    let same = "Task 1:\nTask 2:\nTask 3:\nTask 4:";
+    assert_eq!(new.changes_since(&new), same);
+
+    let old = plan(&["Add a footer", "Export the report\nUse commas"]);
+    let new = plan(&["Export the report\nUse tabs"]);
+    let changed = "-Task 1:\n-Add a footer\nTask 1:\n-Use commas\n+Use tabs";
+    assert_eq!(new.changes_since(&old), changed);
+
+    let old = plan(&[
+        "Write the file",
+        "Add the button\nOn the left",
+        "Add the menu\nAt the top",
+    ]);
+    let new = plan(&[
+        "Write the file",
+        "Add a tick box",
+        "Add the button\nOn the right",
+        "Add the menu\nAt the bottom",
+    ]);
+    let changed = "Task 1:\n+Task 2:\n+Add a tick box\n\
+        Task 3:\n-On the left\n+On the right\nTask 4:\n-At the top\n+At the bottom";
+    assert_eq!(new.changes_since(&old), changed);
 }

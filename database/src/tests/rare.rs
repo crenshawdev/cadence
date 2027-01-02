@@ -120,6 +120,30 @@ fn the_judge_gets_what_the_first_look_had_fixed_in_a_plan() {
 }
 
 #[test]
+fn the_plan_checker_gets_what_changed_in_the_plan_since_the_first_check() {
+    let test = Test::new();
+    looking_at_a_plan(&test);
+    let first = agent(&test, "cad-plan-checker", None);
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(first.get("plan_changes"), None, "{first}");
+    check_with(&test, json!([sent("No header.", None)]));
+    hand_in(&test, "cad-reviewer", json!({"findings": []}));
+    go_on_with(&test, false);
+    let verdicts = json!({"verdicts": [upheld(1, "everyday")]});
+    hand_in(&test, "judge", verdicts);
+
+    go_on_with(&test, false);
+    let changed = json!({"tasks": ["Write the file with a header"], "choices": []});
+    hand_in(&test, "cad-planner", changed);
+    go_on_with(&test, false);
+    let second = agent(&test, "cad-plan-checker", None);
+    let changes = "Task 1:\n-Write the file\n+Write the file with a header";
+    assert_eq!(second["plan_changes"], changes, "{second}");
+    let whole = json!(["Write the file with a header"]);
+    assert_eq!(second["plan"]["tasks"], whole, "{second}");
+}
+
+#[test]
 fn the_judge_of_code_is_not_told_what_had_to_be_fixed_in_a_plan() {
     let test = Test::new();
     let mut look = Look::numbered(2);

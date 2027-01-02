@@ -251,6 +251,9 @@ pub struct Look {
     pub number: u32,
     /// What had to be fixed before it, so the checker can tell whether it was.
     pub asked_for: Vec<Problem>,
+    /// What changed in the plan before it. None when the checker has to go through the whole plan.
+    #[serde(default)]
+    pub plan_changes: Option<String>,
     /// None until the plan checker has handed in.
     pub plan_check: Option<PlanCheck>,
     /// One for each criterion of the code. None until the verifier has handed in, and an item without
@@ -292,6 +295,7 @@ impl Look {
         Self {
             number,
             asked_for: Vec::new(),
+            plan_changes: None,
             plan_check: None,
             criteria: None,
             reviews: Vec::new(),
