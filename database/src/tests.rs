@@ -27,7 +27,7 @@ use eframe::egui::{Color32, FontFamily, FontId, vec2};
 use serde_json::{Value, json};
 
 use crate::{
-    agile, answer, backlog,
+    Asks, agile, answer, backlog,
     branch::{ItemBranch, MainBranch, PatchBranch},
     building::{
         About, Answered, Building, Commits, Done, Fix, Instead, Job, LastLook, Reply, Report,
@@ -69,6 +69,8 @@ use crate::{
 /// A test's own folders: a project to type in, and a database beside it.
 struct Test {
     base: PathBuf,
+    /// The item whose copy of the database its calls work on, in place of your own.
+    copy_of: Option<&'static str>,
     /// What git says about who commits.
     who: fn(&Repository) -> Result<Option<Who>, GitError>,
     /// What the reviewers answer.
@@ -109,6 +111,7 @@ impl Test {
         fs::create_dir_all(base.join("project")).unwrap();
         Self {
             base: dunce::canonicalize(base).unwrap(),
+            copy_of: None,
             who: |_| Ok(None),
             reviewers: no_keys,
             script: Box::new(|_, name, args, _| panic!("no script was expected: {name} {args:?}")),
@@ -144,9 +147,10 @@ impl Test {
 
     /// Run something with what a round gets from outside, as typed in this folder.
     fn outside<T>(&self, folder: &Path, run: impl FnOnce(&round::Outside) -> T) -> T {
+        let own = self.cadence();
         let outside = round::Outside {
             folder,
-            cadence: self.cadence(),
+            cadence: self.copy_of.map_or(own.clone(), |item| own.copy_for(item)),
             who: &self.who,
             reviewers: &self.reviewers,
             review: &self.review,
@@ -187,7 +191,7 @@ impl Test {
         assert!(saved["saved"] != "", "{saved}");
     }
 
-    /// These columns of every row of a table.
+    /// These columns of every row of a table in your own database.
     fn rows(&self, columns: &str, table: &str) -> Vec<Value> {
         if !self.has_database() {
             return Vec::new();

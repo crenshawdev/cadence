@@ -1,6 +1,7 @@
 //! The folder in your home folder where Cadence keeps what it has saved.
 
 use std::{
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
 };
@@ -11,12 +12,15 @@ use serde::{Serialize, Serializer};
 #[derive(Clone, PartialEq, Debug)]
 pub struct CadenceFolder {
     path: PathBuf,
+    /// It's the copy that an item's agents work on.
+    is_copy: bool,
 }
 
 impl CadenceFolder {
     pub fn in_home(home: &Path) -> Self {
         Self {
             path: home.join(".claude/cadence"),
+            is_copy: false,
         }
     }
 
@@ -39,7 +43,21 @@ impl CadenceFolder {
         let copies = self.path.join("agents");
         Self {
             path: copies.join(format!("item-{number}")),
+            is_copy: true,
         }
+    }
+
+    pub fn is_copy(&self) -> bool {
+        self.is_copy
+    }
+
+    /// The copy when this path is exactly one of its own, and otherwise itself. One that's gone still counts,
+    /// because whoever was pointed at it must never end up in your own database.
+    pub fn or_copy(self, named: &Path) -> Self {
+        let name = named.file_name().and_then(OsStr::to_str);
+        let number = name.and_then(|name| name.strip_prefix("item-"));
+        let copy = number.map(|number| self.copy_for(number));
+        copy.filter(|copy| copy.path == named).unwrap_or(self)
     }
 
     /// Remove what was only there for this item.

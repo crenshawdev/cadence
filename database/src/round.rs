@@ -879,7 +879,7 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
         && request.drafts.is_none()
         && request.spike.is_none()
         && request.answers.as_ref().is_none_or(Map::is_empty);
-    match round(outside, command, call, request, &mut unsaved) {
+    let mut answer = match round(outside, command, call, request, &mut unsaved) {
         Ok(round) => shaped(call, round, unsaved),
         Err(mut refusal) => {
             // a line nobody can read has nothing to save, and neither does a bare pick. A branch that
@@ -896,7 +896,11 @@ pub fn answer(outside: &Outside, command: &Command, call: &str, input: impl Read
             }
             refusal.to_json()
         }
+    };
+    if outside.cadence.is_copy() {
+        answer["copy"] = json!(outside.cadence);
     }
+    answer
 }
 
 fn round(

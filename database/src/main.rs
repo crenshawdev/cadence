@@ -84,6 +84,17 @@ enum Asks {
     Doing,
 }
 
+impl Asks {
+    /// The folder it works in: the copy named here for an agent's commands, and otherwise your own.
+    fn works_in(&self, call: &str, own: CadenceFolder, named: &Path) -> CadenceFolder {
+        match self {
+            // an agent asks for its order and hands in its result with that one
+            Self::Command(_) if call != "agent" => own.or_copy(named),
+            Self::Command(_) | Self::WhichProject | Self::Doing => own,
+        }
+    }
+}
+
 /// One call of one command, such as cad-backlog panel, design with its file, doing with an item's number,
 /// or project with a folder.
 /// None means a design's window already said its piece.
@@ -129,6 +140,9 @@ fn answer(command: &str, call: &str) -> Option<Value> {
         let is_there = named.ancestors().find(|folder| folder.is_dir());
         folder = is_there.map_or_else(|| named.clone(), Path::to_path_buf);
     }
+    // hooks/agents.tsx sets it while one of Cadence's agents is at work
+    let named = env::var_os("CADENCE_COPY").unwrap_or_default();
+    let own = CadenceFolder::in_home(&home);
     let began = Instant::now();
     let outside = round::Outside {
         folder: &folder,
@@ -142,7 +156,7 @@ fn answer(command: &str, call: &str) -> Option<Value> {
             }
             is_on
         },
-        cadence: CadenceFolder::in_home(&home),
+        cadence: asks.works_in(call, own, Path::new(&named)),
         who: &repository::Repository::who,
         reviewers: &|settings, call| setup::ask_providers(&folder, settings, call),
         review: &setup::review,
