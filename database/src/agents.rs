@@ -33,7 +33,7 @@ use crate::{
 
 // --- starting them ---
 
-/// The one command an agent is given. It gets its order with it and hands in with it.
+/// The one command an agent is given. The plugin puts its order under it, and it hands in with it.
 fn command(role: Role, number: &str) -> String {
     let program = env::current_exe().unwrap_or_default();
     let input = json!({"typed": number, "role": role});
@@ -94,6 +94,22 @@ enum Errand {
     Build,
     /// Check the criteria.
     Verify,
+}
+
+impl Errand {
+    /// The texts of the pages this job goes by, so nobody has to open them.
+    fn pages(self) -> &'static [&'static str] {
+        const HOW_TO_WRITE: &str =
+            include_str!("../../cadence-core/references/how-to-write-the-code.md");
+        const BUILDING_SMALL: &str = include_str!("../../cadence-core/references/lean-build.md");
+        match self {
+            Self::Plan | Self::Check | Self::ReviewPlan | Self::ReadAgainstPage | Self::Judge => {
+                &[HOW_TO_WRITE]
+            }
+            Self::Build => &[HOW_TO_WRITE, BUILDING_SMALL],
+            Self::ReviewCode | Self::Verify => &[],
+        }
+    }
 }
 
 /// What somebody hands in, once it's read.
@@ -256,7 +272,8 @@ fn take(handed_in: HandedIn, item: &mut Item, settings: &Settings) -> Result<(),
 
 // --- what they work from ---
 
-const HAND_IN: &str = "Run the same command again, with your result under \"result\" in its JSON.";
+const HAND_IN: &str =
+    "Run the command you were given, with your result under \"result\" in its JSON.";
 
 /// What an agent works from, straight from the database.
 #[derive(Serialize)]
@@ -270,6 +287,8 @@ struct Order<'a> {
     design: Option<&'a str>,
     #[serde(flatten)]
     job: JobOrder<'a>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pages: &'static [&'static str],
     hand_in: &'static str,
 }
 
@@ -595,6 +614,7 @@ impl<'a> Order<'a> {
             plan: plan.map(SentPlan::of),
             design: shown.map(|design| design.text.as_str()),
             job,
+            pages: errand.pages(),
             hand_in: HAND_IN,
         })
     }

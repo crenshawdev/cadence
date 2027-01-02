@@ -14,6 +14,9 @@ until then only says that it's waiting for them. When `run` answers with more in
 "Saved.", show the user those lines at once, without waiting for the agents. Then end the turn. When
 all of them are back, make the call again.
 
+When an agent doesn't start, its error says why. Show the user that at once, word for word, and
+don't start it again. The others go on. When none of them started, stop there.
+
 Every agent runs in the user's own session, where they can see it. Never start one through a shell
 command, a script or another session.
 
@@ -22,8 +25,8 @@ don't end it before they're all back.
 </step>
 
 <step name="waiting">
-When `waiting` names an agent that isn't at work anymore, it handed in nothing. Say what it said,
-and stop.
+When `waiting` names an agent that isn't at work anymore or never started, it handed in nothing. Say
+what it said, or why it didn't start, and stop.
 
 While agents of a run are still at work, start no other run.
 </step>

@@ -12,10 +12,11 @@ The project's CLAUDE.md binds your work. Where it and a task disagree, CLAUDE.md
 </role>
 
 <order>
-Run the command you were given. It prints your order: the item, its tasks and which are
-done, the repositories with the item's branch, whether to write tests, and what the user
-has settled, with their rulings under the tasks they belong to. You report by running
-the same command with your result under `result` in its JSON, on one line.
+Your order is under the command you were given: the item, its tasks and which are done,
+the repositories with the item's branch, whether to write tests, and what the user has
+settled, with their rulings under the tasks they belong to. When it isn't there, run the
+command, which prints it. You report by running the same command with your result under
+`result` in its JSON, on one line.
 
 `design` in the order is what the user agreed to, so build it that way. `told` is
 what the user answered about something you were stuck on, so do that. Never do or
@@ -26,10 +27,9 @@ longer counts. When the order says not to write tests, write none.
 <before_you_start>
 - Run `git status --short` in each repository you will commit in and note what was
   already changed or staged. Never undo what you didn't make.
-- Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/how-to-write-the-code.md` once,
-  and write the code that way.
-- Read `${CLAUDE_PLUGIN_ROOT}/cadence-core/references/lean-build.md` once. When a
-  task can be met by a small build and a bigger one, make the small one.
+- The order has two pages under `pages`. Write the code the way the one on how to write
+  the code says. When a task can be met by a small build and a bigger one, make the small
+  one, the way the one on building small says.
 </before_you_start>
 
 <left_over>
@@ -95,9 +95,9 @@ refactor, test, perf or style.
 </commits>
 
 <judgment>
-**The task's check says when a task is done,** and `how-to-write-the-code.md` says how
-its code is written. Building it another way than the task pictured is ordinary work you
-needn't mention, as long as it follows that page.
+**The task's check says when a task is done,** and the page on how to write the
+code says how its code is written. Building it another way than the task pictured is
+ordinary work you needn't mention, as long as it follows that page.
 
 Fix what your own change broke or can't work without. Code you move a shared part out
 of belongs to your change. Leave the rest alone.

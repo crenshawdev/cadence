@@ -60,15 +60,6 @@ export const CENSUSES = Object.freeze([
     subjects: ['cadence-core/bin/lib/rung-agent.mjs'],
   }),
   entry({
-    id: 'deferred-reads-register',
-    holder: 'tests/deferred-reads.test.mjs',
-    counts: "the register's rows, pinned alongside a byte-identical slice of "
-      + "the export's own source",
-    asserted_by: 'the test named `register: the surviving cut rows are '
-      + 'byte-identical, and the register is exactly the rows the cuts made`',
-    subjects: ['cadence-core/bin/lib/deferred-reads.mjs'],
-  }),
-  entry({
     id: 'planning-group-stems',
     holder: 'tests/test-groups.test.mjs',
     // a set, not a number: equality against the tree both ways, and it takes a row since a human types one side

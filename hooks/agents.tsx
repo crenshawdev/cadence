@@ -1,11 +1,12 @@
 // Which of Cadence's agents are at work and how full each one is, for the rows above the prompt. How full a builder is
-// goes to the program too, which reads it when that reports. panel.tsx holds the hooks, because `on` stays in one file.
+// goes to the program too, which reads it when that reports. They also get their order here, just before they start.
+// panel.tsx holds the hooks, because `on` stays in one file.
 // Claude Code takes `$` from another file only in a function written with `function`.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Next, RenderInput, Timer, TurnUsage } from 'claude-code'
+import type { AgentSpawnInput, AgentSpawnResult, EngineInterface, Next, RenderInput, Timer, TurnUsage } from 'claude-code'
 
 import type { AtWork, Heard } from '../types'
-import { agentsAtWork, isInTerminal, isOurs, program } from './program'
+import { agentsAtWork, isInTerminal, isOurs, program, whyFailed } from './program'
 
 // By the role the program gives each one. An agent's type starts with it too, but three of them run as cad-reviewer.
 const NAMES = new Map([
@@ -110,16 +111,37 @@ export async function look($: EngineInterface, from?: Timer): Promise<void> {
   }
 }
 
-const itemIn = (prompt: string) => {
-  const number = /"typed"\s*:\s*"(\d+)"/.exec(prompt)?.[1]
-  return number === undefined ? undefined : Number(number)
+// What the program's call in a prompt says.
+type AgentCall = { role: string; typed: string }
+
+// The first call counts, because the order stands under it and can hold anything.
+function callIn(prompt: string): AgentCall | undefined {
+  const sent = /cad-next agent <<'CADENCE'\n(.*?)\nCADENCE/s.exec(prompt)?.[1]
+  if (sent === undefined) return undefined
+  try {
+    // only these two, because a `result` sent along would hand something in
+    const { role, typed } = JSON.parse(sent) as Record<string, unknown>
+    return typeof role === 'string' && typeof typed === 'string' ? { role, typed } : undefined
+  } catch {
+    // it isn't JSON, so it isn't a call the program wrote
+    return undefined
+  }
+}
+
+// Puts an agent's whole order under the command in its prompt. Without an order it doesn't start.
+export async function startWithOrder($: EngineInterface, e: AgentSpawnInput, next: Next<'agent.spawn', AgentSpawnInput>): Promise<AgentSpawnResult> {
+  const call = isOurs(e.subagentType) ? callIn(e.prompt) : undefined
+  if (!call) return next(e)
+  const order = await program($, 'cad-next', 'agent', call)
+  if (!order.ok) return { deny: whyFailed(order) }
+  return next({ ...e, prompt: e.prompt + '\n\n' + JSON.stringify(order) })
 }
 
 export async function hearStart($: EngineInterface, agentId: string, prompt: string): Promise<void> {
-  const role = /"role"\s*:\s*"([^"]+)"/.exec(prompt)?.[1]
-  const name = role && NAMES.get(role)
+  const call = callIn(prompt)
+  const name = call && NAMES.get(call.role)
   // a message can wake an agent up again, and that one doesn't say who it is
-  if (name) await remember($, agentId, { name, ...(role === 'cad-executor' && { item: itemIn(prompt) }) })
+  if (name) await remember($, agentId, { name, ...(call.role === 'cad-executor' && { item: Number(call.typed) }) })
   // always, because it may not be on Claude Code's list yet
   startLooking($)
   await look($)

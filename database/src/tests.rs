@@ -1650,6 +1650,8 @@ fn no_header(_: &Path, _: &Settings, ask: &ToReview) -> Result<Review, Unavailab
     })
 }
 
+const HOW_TO_WRITE: &str = include_str!("../../cadence-core/references/how-to-write-the-code.md");
+
 #[test]
 fn an_item_goes_from_the_planner_to_saved_tasks() {
     let mut test = Test::new();
@@ -1671,6 +1673,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     let order = agent(&test, "cad-planner", None);
     assert_eq!(order["item"]["acceptance_criteria"], json!(["It works"]));
     assert_eq!(order["other_items"], json!(["Pick columns"]));
+    assert_eq!(order["pages"], json!([HOW_TO_WRITE]));
 
     // one that can't be used is refused, and the right one can still come
     let empty = agent(&test, "cad-planner", Some(json!({"tasks": []})));
@@ -1691,6 +1694,10 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     let run = looking["run"].as_str().unwrap();
     assert!(run.contains(r#"{"role":"outside","typed":"1"}"#), "{run}");
     let nothing = || json!({"findings": [], "choices": []});
+    for role in ["cad-plan-checker", "cad-reviewer"] {
+        let order = agent(&test, role, None);
+        assert_eq!(order["pages"], json!([HOW_TO_WRITE]), "{role}");
+    }
     hand_in(&test, "cad-plan-checker", nothing());
     hand_in(&test, "cad-reviewer", json!({"findings": []}));
     assert_eq!(agent(&test, "outside", None)["saved"], "Saved.");
@@ -1699,6 +1706,7 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     assert_eq!(starts(&judging), ["cadence:cad-reviewer"]);
     let order = agent(&test, "judge", None);
     assert_eq!(order["findings"][0]["what"], "No header.");
+    assert_eq!(order["pages"], json!([HOW_TO_WRITE]));
     let verdict = json!({"finding": 1, "wrong": false, "would": "Write the header.",
         "downside": "One more line.", "case": "everyday"});
     hand_in(&test, "judge", json!({"verdicts": [verdict]}));
@@ -2571,7 +2579,9 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     let item = json!({"id": 1, "type": "story", "title": "Write CSV", "description": "",
         "acceptance_criteria": ["It works"]});
     let epic = json!({"title": "Exports", "description": ""});
-    let hand_in_hint = "Run the same command again, with your result under \"result\" in its JSON.";
+    let hand_in_hint =
+        "Run the command you were given, with your result under \"result\" in its JSON.";
+    let building_small = include_str!("../../cadence-core/references/lean-build.md");
     let order = |role| agent(&test, role, None);
     assert_eq!(
         order("cad-executor"),
@@ -2579,7 +2589,8 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
             "tasks": [{"task": 1, "text": "Write the file", "done": false}],
             "repositories": [{"folder": ".", "branch": "cadence/1"},
                 {"folder": "tests", "branch": "cadence/1"}],
-            "write_tests": true, "settled": [], "fix": [], "told": [], "hand_in": hand_in_hint})
+            "write_tests": true, "settled": [], "fix": [], "told": [],
+            "pages": [HOW_TO_WRITE, building_small], "hand_in": hand_in_hint})
     );
 
     commit(&project, "export.txt", "rows\n");
@@ -2620,7 +2631,8 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
         order("page-reviewer"),
         json!({"ok": true, "saved": "", "item": item, "epic": epic,
             "tasks": ["Write the file"], "settled": [], "commands": commands,
-            "against_page": true, "write_tests": true, "hand_in": hand_in_hint})
+            "against_page": true, "write_tests": true, "pages": [HOW_TO_WRITE],
+            "hand_in": hand_in_hint})
     );
     let mut numbered = item.clone();
     numbered["acceptance_criteria"] = json!([{"criterion": 1, "text": "It works"}]);
