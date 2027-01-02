@@ -249,6 +249,7 @@ fn a_plan_is_checked_once_more_when_its_design_changed_after_a_check() {
         assert_eq!(planning.next(&settings), Step::Plan);
         planning.take_plan(plan(&["Write the file with a header"]));
         assert!(!planning.design_changed);
+        assert_eq!(planning.look.plan_changes, None);
         planning
     };
     let everybody = vec![Role::PlanChecker, Role::Reviewer];

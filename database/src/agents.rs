@@ -345,6 +345,8 @@ enum JobOrder<'a> {
         decided: Decided<'a>,
         #[serde(skip_serializing_if = "Option::is_none")]
         asked_for: Option<&'a [Problem]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        plan_changes: Option<&'a str>,
     },
     Review {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -552,6 +554,7 @@ impl<'a> Order<'a> {
                 answered,
                 decided,
                 asked_for,
+                plan_changes: look.plan_changes.as_deref(),
             },
             Errand::ReviewPlan | Errand::ReviewCode => JobOrder::Review { tasks, decided },
             Errand::ReadAgainstPage => JobOrder::ReadAgainstPage {

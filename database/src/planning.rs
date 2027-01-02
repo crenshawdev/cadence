@@ -253,12 +253,12 @@ impl Planning {
     /// A new plan in place of the old one. What you've ruled stays ruled, and nothing left out gets lost, unless
     /// the design changed: that can have settled it, and only the planner knows.
     pub fn take_plan(&mut self, new: Plan) {
-        let mut plan = match self.plan.take() {
+        let (mut plan, old) = match self.plan.take() {
             Some(mut plan) => {
-                plan.replace(new);
-                plan
+                let old = plan.replace(new);
+                (plan, Some(old))
             }
-            None => new,
+            None => (new, None),
         };
         let left_out = mem::take(&mut self.left_out);
         if !self.design_changed {
@@ -266,6 +266,10 @@ impl Planning {
                 plan.keep(task, choice);
             }
         }
+        // nobody has checked the old plan yet, or only against the old design
+        let needs_whole_check = self.look.is_first() || self.design_changed;
+        let checked = old.filter(|_| !needs_whole_check);
+        self.look.plan_changes = checked.map(|old| plan.changes_since(&old));
         self.plan = Some(plan);
         let fixes = mem::take(&mut self.to_fix).into_iter();
         self.look.asked_for = fixes.map(|fix| fix.problem).collect();

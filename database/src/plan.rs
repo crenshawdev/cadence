@@ -3,6 +3,8 @@
 use std::{iter, mem};
 
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use similar::{Algorithm, DiffOp, capture_diff_slices, capture_diff_slices_by_key};
 
 use crate::{case::Case, task::Task};
 
@@ -134,6 +136,66 @@ impl PlannedTask {
             format!("{}\n\nRulings:{ruled}", self.text)
         }
     }
+
+    /// Its text, and then each choice on a line of its own, so whatever changes in one is a changed line.
+    fn lines(&self) -> Vec<String> {
+        let text = self.text.lines().map(str::to_owned);
+        let choices = self.choices.iter().map(|choice| json!(choice).to_string());
+        text.chain(choices).collect()
+    }
+
+    /// How many of its lines the other one has too. Empty ones say nothing about which task it is.
+    fn lines_in_common(&self, other: &Self) -> usize {
+        let others = other.lines();
+        let lines = self.lines().into_iter();
+        let in_common = lines.filter(|line| !line.trim().is_empty() && others.contains(line));
+        in_common.count()
+    }
+}
+
+/// The lines that are gone, with a `-`, and the ones that are new, with a `+`.
+fn changed_lines(old: &[String], new: &[String]) -> Vec<String> {
+    let ops = capture_diff_slices(Algorithm::Myers, old, new);
+    let ops = ops.iter().filter(|op| !matches!(op, DiffOp::Equal { .. }));
+    let changes = ops.flat_map(|op| op.iter_changes(old, new));
+    changes
+        .map(|change| format!("{}{}", change.tag(), change.value_ref()))
+        .collect()
+}
+
+/// The heading of each of these tasks with what changed under it. A task comes with its number in its own plan.
+fn changed_tasks(old: &[(usize, &PlannedTask)], new: &[(usize, &PlannedTask)]) -> Vec<String> {
+    let in_common = |&(was, is): &(usize, usize)| old[was].1.lines_in_common(new[is].1);
+    let pairs = (0..old.len()).flat_map(|was| (0..new.len()).map(move |is| (was, is)));
+    // the last one wins a tie, so it goes backwards to get the first
+    let closest = pairs.rev().max_by_key(in_common);
+    if let Some((was, is)) = closest.filter(|pair| in_common(pair) > 0) {
+        // each side on its own, so no pair crosses this one
+        let before = changed_tasks(&old[..was], &new[..is]);
+        let pair = changed_task(old[was].1, new[is]);
+        let behind = changed_tasks(&old[was + 1..], &new[is + 1..]);
+        return [before, pair, behind].concat();
+    }
+    let by_place = old.iter().zip(new);
+    let by_place = by_place.flat_map(|((_, was), is)| changed_task(was, *is));
+    let gone = old
+        .iter()
+        .skip(new.len())
+        .flat_map(|(number, task)| under_heading(format!("-Task {number}:"), &task.lines(), &[]));
+    let added = new
+        .iter()
+        .skip(old.len())
+        .flat_map(|(number, task)| under_heading(format!("+Task {number}:"), &[], &task.lines()));
+    by_place.chain(gone).chain(added).collect()
+}
+
+/// The heading of a task that's in both plans, with its new number, and what changed in it.
+fn changed_task(old: &PlannedTask, (number, new): (usize, &PlannedTask)) -> Vec<String> {
+    under_heading(format!("Task {number}:"), &old.lines(), &new.lines())
+}
+
+fn under_heading(heading: String, old: &[String], new: &[String]) -> Vec<String> {
+    iter::once(heading).chain(changed_lines(old, new)).collect()
 }
 
 impl Plan {
@@ -173,10 +235,15 @@ impl Plan {
         })
     }
 
-    /// Every choice with the number of its task, counted from 1.
+    /// Its tasks with their numbers, counted from 1.
+    fn numbered(&self) -> impl Iterator<Item = (usize, &PlannedTask)> {
+        (1..).zip(&self.tasks)
+    }
+
+    /// Every choice with the number of its task.
     pub fn choices(&self) -> impl Iterator<Item = (usize, &Choice)> {
-        let tasks = (1..).zip(&self.tasks);
-        tasks.flat_map(|(number, task)| task.choices.iter().map(move |choice| (number, choice)))
+        self.numbered()
+            .flat_map(|(number, task)| task.choices.iter().map(move |choice| (number, choice)))
     }
 
     /// The one with this question.
@@ -221,13 +288,35 @@ impl Plan {
         Ok(())
     }
 
-    /// Put a new plan in place of this one. What you've ruled stays ruled.
-    pub fn replace(&mut self, new: Self) {
+    /// The heading of every task, and under it only the lines that changed since the old plan.
+    pub fn changes_since(&self, old: &Self) -> String {
+        let old: Vec<_> = old.numbered().collect();
+        let new: Vec<_> = self.numbered().collect();
+        // by what's in them, because a task that's put in between gives the ones behind it another number
+        let ops =
+            capture_diff_slices_by_key(Algorithm::Myers, &old, &new, |(_, task)| task.lines());
+        let changed = ops.iter().flat_map(|op| {
+            let (old, new) = (&old[op.old_range()], &new[op.new_range()]);
+            match op {
+                DiffOp::Equal { .. } => {
+                    let same = old.iter().zip(new);
+                    same.flat_map(|((_, was), is)| changed_task(was, *is))
+                        .collect()
+                }
+                _ => changed_tasks(old, new),
+            }
+        });
+        changed.collect::<Vec<_>>().join("\n")
+    }
+
+    /// Put a new plan in place of this one, and hand back the old one. What you've ruled stays ruled.
+    pub fn replace(&mut self, new: Self) -> Self {
         let old = mem::replace(self, new);
         let ruled = old.choices().filter(|(_, choice)| choice.ruling.is_some());
         for (task, choice) in ruled {
             self.keep(task, choice.clone());
         }
+        old
     }
 
     /// Make sure this choice is in it, under the last task when its own is gone.
