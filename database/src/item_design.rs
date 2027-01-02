@@ -4,14 +4,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::{look::Problem, plan::Choice};
 
-/// Saved with a started item. The text is all there is to one you've said yes to.
+/// What you're asked after a no. What you say to it is saved as your answer to it.
+pub const DIFFERENT: &str = "What would you do differently?";
+
+/// Saved with a started item.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct ItemDesign {
-    /// Which version this is, starting at 1. An answer only counts for the one it was given to.
+    /// Which version this is, starting at 1. An answer in the panel only counts for the one it was given to.
     pub number: u32,
     /// In Markdown.
     pub text: String,
     pub state: DesignState,
+    /// What you answered about it, over all its versions and in that order.
+    #[serde(default)]
+    pub answered: Vec<DesignAnswer>,
 }
 
 /// Where the design stands with you.
@@ -78,6 +84,23 @@ pub enum DesignNotTaken {
     NoReason,
     /// Tasks, while there's a design you haven't said yes to.
     NoYesYet,
+    /// It asks something you've answered, and this is what you said.
+    Answered(DesignAnswer),
+}
+
+impl DesignNotTaken {
+    /// Refuse when one of these questions has an answer already.
+    pub fn if_answered<'a>(
+        mut asked: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    ) -> Result<(), Self> {
+        let answered = asked.find_map(|(question, answer)| {
+            Some(DesignAnswer {
+                question: question.to_owned(),
+                answer: answer?.to_owned(),
+            })
+        });
+        answered.map_or(Ok(()), |answered| Err(Self::Answered(answered)))
+    }
 }
 
 impl NewDesign {
@@ -108,6 +131,10 @@ impl NewDesign {
             wrong: Some(wrong).filter(|wrong| !wrong.trim().is_empty()),
         })
     }
+
+    pub fn questions(&self) -> &[DesignQuestion] {
+        &self.questions
+    }
 }
 
 impl ItemDesign {
@@ -120,6 +147,7 @@ impl ItemDesign {
                 questions: new.questions,
                 was_wrong: None,
             },
+            answered: Vec::new(),
         }
     }
 
@@ -172,6 +200,13 @@ impl ItemDesign {
         }
     }
 
+    /// The newest answer you gave to this question, in exactly these words.
+    pub fn answer_to(&self, question: &str) -> Option<&str> {
+        let mut newest_first = self.answered.iter().rev();
+        let answered = newest_first.find(|one| one.question == question)?;
+        Some(&answered.answer)
+    }
+
     /// Take one answer for each open question, in order. No words means you said yes to it.
     pub fn answer(&mut self, answers: Vec<String>, words: Option<String>) {
         let Some(WaitingDesign { questions, .. }) = self.waiting() else {
@@ -179,18 +214,21 @@ impl ItemDesign {
         };
         let mut answered = questions.iter().zip(&answers);
         let is_all_picks = answered.all(|(one, answer)| one.choice.is_pick(answer));
+        let answers = questions.iter().zip(answers);
+        let answers = answers.map(|(one, answer)| DesignAnswer {
+            question: one.choice.question.clone(),
+            answer,
+        });
+        let answers: Vec<DesignAnswer> = answers.collect();
+        self.answered.extend_from_slice(&answers);
+        self.answered.extend(words.iter().map(|words| DesignAnswer {
+            question: DIFFERENT.to_owned(),
+            answer: words.clone(),
+        }));
         self.state = if words.is_none() && is_all_picks {
             DesignState::Agreed
         } else {
-            let answers = questions.iter().zip(answers);
-            let answers = answers.map(|(one, answer)| DesignAnswer {
-                question: one.choice.question.clone(),
-                answer,
-            });
-            DesignState::Different {
-                answers: answers.collect(),
-                words,
-            }
+            DesignState::Different { answers, words }
         };
     }
 }

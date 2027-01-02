@@ -4,7 +4,7 @@ use std::{iter, mem};
 
 use serde::{Deserialize, Serialize};
 
-use crate::case::Case;
+use crate::{case::Case, task::Task};
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Plan {
@@ -16,6 +16,9 @@ pub struct Plan {
 pub struct PlannedTask {
     pub text: String,
     pub choices: Vec<Choice>,
+    /// The built ones are always the first of the plan, and they don't change anymore.
+    #[serde(default)]
+    pub is_built: bool,
 }
 
 /// Something the story and the code don't settle.
@@ -52,7 +55,11 @@ pub enum PickError {
 #[derive(Debug, PartialEq)]
 pub enum AddChoiceError {
     NoSuchTask,
+    /// No builder would ever read the answer.
+    TaskIsBuilt,
     SameQuestion,
+    /// The one that's there has your ruling, which is this.
+    Answered(String),
 }
 
 impl Choice {
@@ -66,6 +73,11 @@ impl Choice {
             ruling: None,
             case,
         })
+    }
+
+    /// Whether this is the question it asks, in exactly these words.
+    fn asks(&self, question: &str) -> bool {
+        self.question == question
     }
 
     /// The case is rare and there's a pick, so you aren't asked. Once you've ruled, your ruling counts.
@@ -131,9 +143,33 @@ impl Plan {
         let tasks = tasks.into_iter().map(|text| PlannedTask {
             text,
             choices: Vec::new(),
+            is_built: false,
         });
         is_whole.then(|| Self {
             tasks: tasks.collect(),
+        })
+    }
+
+    /// How many of its tasks are built.
+    pub fn built(&self) -> usize {
+        self.tasks.iter().filter(|task| task.is_built).count()
+    }
+
+    /// Take over which of its tasks are built from the item's own, which are in the same order. The built ones go
+    /// first, because the rest counts on from them.
+    pub fn mark_built(&mut self, tasks: &[Task]) {
+        for (planned, task) in self.tasks.iter_mut().zip(tasks) {
+            planned.is_built = task.is_done;
+        }
+        self.tasks.sort_by_key(|task| !task.is_built);
+    }
+
+    /// The tasks that are built, with these behind them. None without a new one, or when one has no text.
+    pub fn with_rest(&self, tasks: Vec<String>) -> Option<Self> {
+        let rest = Self::new(tasks)?;
+        let built = self.tasks.iter().filter(|task| task.is_built).cloned();
+        Some(Self {
+            tasks: built.chain(rest.tasks).collect(),
         })
     }
 
@@ -146,7 +182,14 @@ impl Plan {
     /// The one with this question.
     pub fn choice_mut(&mut self, question: &str) -> Option<&mut Choice> {
         let mut choices = self.tasks.iter_mut().flat_map(|task| &mut task.choices);
-        choices.find(|one| one.question == question)
+        choices.find(|one| one.asks(question))
+    }
+
+    /// What you ruled on the choice with this question.
+    pub fn answer_to(&self, question: &str) -> Option<&str> {
+        let mut choices = self.choices().map(|(_, choice)| choice);
+        let choice = choices.find(|one| one.asks(question))?;
+        choice.ruling.as_deref()
     }
 
     /// The choices without an answer.
@@ -167,8 +210,12 @@ impl Plan {
         if !(1..=self.tasks.len()).contains(&task) {
             return Err(AddChoiceError::NoSuchTask);
         }
-        if self.choice_mut(&choice.question).is_some() {
-            return Err(AddChoiceError::SameQuestion);
+        if self.tasks[task - 1].is_built {
+            return Err(AddChoiceError::TaskIsBuilt);
+        }
+        if let Some(there) = self.choice_mut(&choice.question) {
+            let ruling = there.ruling.clone();
+            return Err(ruling.map_or(AddChoiceError::SameQuestion, AddChoiceError::Answered));
         }
         self.tasks[task - 1].choices.push(choice);
         Ok(())

@@ -17,10 +17,10 @@ done, the repositories with the item's branch, whether to write tests, and what 
 has settled, with their rulings under the tasks they belong to. You report by running
 the same command with your result under `result` in its JSON, on one line.
 
-`design` in the order is what the user agreed to, so build it that way. `told` is what
-the user answered about something you were stuck on, so do that. Never do or propose the
-opposite of anything under `settled`. When the order says not to write tests, write
-none.
+`design` in the order is what the user agreed to, so build it that way. `told` is
+what the user answered about something you were stuck on, so do that. Never do or
+propose the opposite of anything under `settled`, unless a task says that it no
+longer counts. When the order says not to write tests, write none.
 </order>
 
 <before_you_start>

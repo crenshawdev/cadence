@@ -1,11 +1,14 @@
 //! What's saved with an item from the day it gets its branch until it's ready to merge.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem,
+};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    look::{Look, Problem},
+    look::{Correction, DecidedBy, Look, Problem},
     task::OnTask,
     text::{BranchName, in_one_line},
 };
@@ -59,7 +62,9 @@ impl Doing {
 /// Something wrong with what was built.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Fix {
-    pub problem: Problem,
+    /// Saved under the name it had when it was only the problem.
+    #[serde(rename = "problem")]
+    pub correction: Correction,
     /// The criterion it's for, the way it was worded. None when it isn't for one.
     pub criterion: Option<String>,
     pub is_done: bool,
@@ -132,6 +137,8 @@ pub enum Answered {
 
 /// What a ruling changes of the item's own.
 pub enum ItemChange {
+    /// What you said to do about it.
+    Decide(String),
     LeaveIt(String),
     /// A criterion, in your words.
     Reword {
@@ -143,11 +150,6 @@ pub enum ItemChange {
 /// The one with this number, counted from 1.
 pub fn numbered<T>(list: &mut [T], number: usize) -> Option<&mut T> {
     number.checked_sub(1).and_then(|at| list.get_mut(at))
-}
-
-/// Your answer to something, the way the agents read it.
-fn do_this(what: &str, would: &str) -> String {
-    format!("{what} Do this: {would}")
 }
 
 /// What the builder's told about a task or a fix it isn't going to finish.
@@ -359,8 +361,6 @@ pub struct Building {
     pub to_fix: Vec<Fix>,
     /// Your answers, for the builder that asked.
     pub told: Vec<String>,
-    /// What you said to do, so no agent goes against it.
-    pub decided: Vec<String>,
     pub stuck: Option<Stuck>,
     /// None until it has run, and again after every fix.
     pub suite_run: Option<SuiteRun>,
@@ -391,6 +391,15 @@ impl Building {
             new_files: self.new_files,
             ..Self::default()
         }
+    }
+
+    /// Start over for a changed design. Gives back the fixes that aren't done, for the planner.
+    pub fn replan(&mut self) -> Vec<Correction> {
+        let mut old = mem::take(self);
+        let fixes = mem::take(&mut old.to_fix).into_iter();
+        *self = old.start_over();
+        let left = fixes.filter(|fix| !fix.is_done);
+        left.map(|fix| fix.correction).collect()
     }
 
     /// Whether it still goes back to some other branch than this one in any of these places.
@@ -522,17 +531,20 @@ impl Building {
         match answer {
             Answered::Failing(problem, reply) => match reply {
                 Reply::Do(words) => {
-                    self.decided.push(do_this(&problem.what, &words));
+                    let line = problem.do_this(&words);
                     // behind the others, so their numbers stay the same
                     self.to_fix.push(Fix {
-                        problem: Problem {
-                            fix: words,
-                            ..problem
+                        correction: Correction {
+                            problem: Problem {
+                                fix: words,
+                                ..problem
+                            },
+                            decided_by: DecidedBy::You,
                         },
                         criterion: None,
                         is_done: false,
                     });
-                    None
+                    Some(ItemChange::Decide(line))
                 }
                 Reply::LeaveIt => Some(ItemChange::LeaveIt(problem.what)),
                 // neither is ever offered for a test
@@ -546,25 +558,25 @@ impl Building {
     }
 
     fn settle(&mut self, stuck: Stuck, reply: Reply) -> Option<ItemChange> {
-        let what = stuck.problem.what;
+        let problem = stuck.problem;
         match (reply, stuck.about) {
             (Reply::Do(words), _) => {
-                let line = do_this(&what, &words);
+                let line = problem.do_this(&words);
                 self.told.push(line.clone());
-                self.decided.push(line);
-                None
+                Some(ItemChange::Decide(line))
             }
             (Reply::LeaveIt, About::Task(number)) => {
                 let line = clean_up(format!("Leave task {number} as it is"));
                 self.told.push(format!("{line}, then report the task."));
-                Some(ItemChange::LeaveIt(format!("Task {number}: {what}")))
+                let what = format!("Task {number}: {}", problem.what);
+                Some(ItemChange::LeaveIt(what))
             }
             (Reply::LeaveIt, About::Fix(number)) => {
                 let line = clean_up(format!("Leave fix {number} as it is"));
                 self.told.push(format!("{line}."));
                 // nobody works on it anymore, and it stays wrong without being asked about again
                 let fix = self.finish_fix(number)?;
-                Some(ItemChange::LeaveIt(fix.problem.what.clone()))
+                Some(ItemChange::LeaveIt(fix.correction.problem.what.clone()))
             }
             (Reply::Reword(new), About::Fix(number)) => {
                 let line = clean_up(format!("Fix {number} is off"));

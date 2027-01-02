@@ -16,12 +16,12 @@ use crate::{
         DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
     },
     look::{
-        CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
-        Verdict,
+        Correction, CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role,
+        Unavailable, Verdict,
     },
     outside::{Piece, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
-    planning::{PlanFix, Planning},
+    planning::Planning,
     program::at_once,
     project::Project,
     project_code::LookAlikes,
@@ -220,12 +220,6 @@ fn take_report(
     })
 }
 
-/// The planning of an item that's still getting its plan.
-fn planning_of(item: &mut Item) -> &mut Planning {
-    let unsettled = item.unsettled.get_or_insert_default();
-    unsettled.planning.get_or_insert_default()
-}
-
 fn take(handed_in: HandedIn, item: &mut Item, settings: &Settings) -> Result<(), DesignNotTaken> {
     match handed_in {
         // it's taken with what git says, in take_report
@@ -235,8 +229,14 @@ fn take(handed_in: HandedIn, item: &mut Item, settings: &Settings) -> Result<(),
             unsettled.take_plan(plan, settings)?;
         }
         HandedIn::Design(design) => item.take_design(design, settings)?,
-        HandedIn::TooBig(why) => planning_of(item).too_big = Some(why),
-        HandedIn::Check(check) => planning_of(item).look.plan_check = Some(check),
+        HandedIn::TooBig(why) => {
+            let unsettled = item.unsettled.get_or_insert_default();
+            unsettled.planning.get_or_insert_default().too_big = Some(why);
+        }
+        HandedIn::Check(check) => {
+            let unsettled = item.unsettled.get_or_insert_default();
+            unsettled.take_plan_check(check)?;
+        }
         HandedIn::Criteria(checks) => {
             item.take_check(&checks);
             item.look_mut().criteria = Some(checks);
@@ -303,11 +303,19 @@ enum JobOrder<'a> {
         changes: Option<Changes<'a>>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         plan_as_one: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        design_changed: bool,
+        settled: Vec<&'a String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         change_design: Option<ChangeDesign<'a>>,
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        answered: &'a [DesignAnswer],
     },
     Check {
-        dropped: &'a [String],
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        answered: &'a [DesignAnswer],
+        #[serde(flatten)]
+        decided: Decided<'a>,
         #[serde(skip_serializing_if = "Option::is_none")]
         asked_for: Option<&'a [Problem]>,
     },
@@ -424,10 +432,10 @@ impl<'a> ChangeDesign<'a> {
     }
 }
 
-/// What the planner has to change in the plan there is.
+/// What the planner has to put right, in the plan there is or in what's built.
 #[derive(Serialize)]
 struct Changes<'a> {
-    fix: &'a [PlanFix],
+    fix: &'a [Correction],
     left_out: Vec<SentChoice>,
 }
 
@@ -453,9 +461,10 @@ impl<'a> Order<'a> {
         folder: &Path,
     ) -> Outcome<Self> {
         let unsettled = item.unsettled.as_ref();
-        let left = unsettled.map_or(&[][..], |unsettled| &unsettled.left_as_it_is);
+        let settled = unsettled.into_iter();
+        let settled = settled.flat_map(|one| one.left_as_it_is.iter().chain(&one.decided));
         let decided = Decided {
-            settled: left.iter().chain(&building.decided).collect(),
+            settled: settled.collect(),
             dropped: unsettled.map_or(&[][..], |unsettled| &unsettled.dropped),
         };
         let write_tests = settings.writes_tests != Some(false);
@@ -463,6 +472,9 @@ impl<'a> Order<'a> {
         let tasks = item.tasks.all()?.iter();
         let tasks: Vec<&str> = tasks.map(|task| task.description.as_str()).collect();
         let tasks = Some(tasks).filter(|tasks| !tasks.is_empty());
+        let plan = planning.plan.as_ref().filter(|_| !item.has_tasks);
+        // without a plan there can still be fixes the builder hadn't done
+        let has_changes = planning.plan.is_some() || !planning.to_fix.is_empty();
         let look = item.look();
         // what the first look at a plan had fixed, for whoever looks at it the second time
         let is_replanned = !item.has_tasks && look.number > 1;
@@ -471,6 +483,9 @@ impl<'a> Order<'a> {
         let mut numbered = None;
         let design = item.design(settings);
         let agreed = agreed_design(item, settings);
+        // an answer still counts when designs have been turned off since
+        let answered = unsettled.and_then(|unsettled| unsettled.design.as_ref());
+        let answered = answered.map_or(&[][..], |design| &design.answered);
         let shown = match errand {
             // the planner works on it before you've said yes
             Errand::Plan => design,
@@ -489,7 +504,7 @@ impl<'a> Order<'a> {
                 write_tests,
                 show_designs: settings.shows_designs(),
                 change_design: design.and_then(ChangeDesign::of),
-                changes: planning.plan.as_ref().map(|_| {
+                changes: has_changes.then(|| {
                     let left_out = planning.left_out.iter();
                     let left_out = left_out.map(|one| SentChoice::of(one.task, &one.choice));
                     Changes {
@@ -498,9 +513,13 @@ impl<'a> Order<'a> {
                     }
                 }),
                 plan_as_one: planning.as_one,
+                design_changed: planning.design_changed,
+                settled: decided.settled,
+                answered,
             },
             Errand::Check => JobOrder::Check {
-                dropped: decided.dropped,
+                answered,
+                decided,
                 asked_for,
             },
             Errand::ReviewPlan => JobOrder::Review {
@@ -574,7 +593,8 @@ impl<'a> Order<'a> {
                 numbered,
             },
             epic: epic.texts(),
-            plan: planning.plan.as_ref().map(SentPlan::of),
+            // whoever builds or looks at the code only gets the tasks
+            plan: plan.map(SentPlan::of),
             design: shown.map(|design| design.text.as_str()),
             job,
             hand_in: HAND_IN,
@@ -610,8 +630,8 @@ impl<'a> ToFix<'a> {
     fn of(number: usize, fix: &'a Fix) -> Self {
         Self {
             fix: number,
-            what: &fix.problem.what,
-            would: &fix.problem.fix,
+            what: &fix.correction.problem.what,
+            would: &fix.correction.problem.fix,
         }
     }
 }
@@ -716,6 +736,9 @@ impl From<DesignNotTaken> for BadResult {
                 "the user hasn't said yes to the design, so hand in the design, not tasks"
                     .to_owned()
             }
+            DesignNotTaken::Answered(DesignAnswer { question, answer }) => {
+                return answered_already(&question, &answer);
+            }
         })
     }
 }
@@ -752,7 +775,7 @@ fn read(
     criteria: &[Criterion],
 ) -> Result<HandedIn, BadResult> {
     match errand {
-        Errand::Plan => read_plan(parse(result)?, planning.as_one),
+        Errand::Plan => read_plan(parse(result)?, planning),
         Errand::Check => read_check(parse(result)?, planning.plan.as_ref()),
         Errand::ReviewPlan => read_review(parse(result)?, NamesLine::Sometimes),
         Errand::ReviewCode => read_review(parse(result)?, NamesLine::Never),
@@ -774,6 +797,9 @@ fn read(
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct SentPlan {
+    /// How many of the tasks are built. It only goes out.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    built: Option<usize>,
     tasks: Vec<String>,
     choices: Vec<SentChoice>,
     #[serde(skip_serializing)]
@@ -810,6 +836,7 @@ impl SentPlan {
         let tasks = plan.tasks.iter().map(|task| task.text.clone());
         let choices = plan.choices();
         Self {
+            built: Some(plan.built()).filter(|&built| built > 0),
             tasks: tasks.collect(),
             choices: choices
                 .map(|(task, choice)| SentChoice::of(task, choice))
@@ -820,7 +847,7 @@ impl SentPlan {
     }
 }
 
-fn read_plan(sent: SentPlan, as_one: bool) -> Result<HandedIn, BadResult> {
+fn read_plan(sent: SentPlan, planning: &Planning) -> Result<HandedIn, BadResult> {
     if let Some(design) = sent.design {
         if !sent.tasks.is_empty() || !sent.choices.is_empty() || sent.too_big.is_some() {
             let why = "a design comes without tasks, choices or too_big";
@@ -829,7 +856,7 @@ fn read_plan(sent: SentPlan, as_one: bool) -> Result<HandedIn, BadResult> {
         return Ok(HandedIn::Design(design.read()?));
     }
     if let Some(why) = sent.too_big {
-        if as_one {
+        if planning.as_one {
             let why = "this story is planned as one, so it takes a plan";
             return Err(BadResult::new(why));
         }
@@ -840,7 +867,11 @@ fn read_plan(sent: SentPlan, as_one: bool) -> Result<HandedIn, BadResult> {
         return Ok(HandedIn::TooBig(why));
     }
     let no_tasks = || BadResult::new("a plan has at least one task, and each task has its text");
-    let mut plan = Plan::new(sent.tasks).ok_or_else(no_tasks)?;
+    let plan = match &planning.plan {
+        Some(plan) => plan.with_rest(sent.tasks),
+        None => Plan::new(sent.tasks),
+    };
+    let mut plan = plan.ok_or_else(no_tasks)?;
     for choice in sent.choices {
         choice.add_to(&mut plan)?;
     }
@@ -917,8 +948,14 @@ impl SentChoice {
         added.map_err(|why| {
             let what = match why {
                 AddChoiceError::NoSuchTask => "belongs to no task of the plan",
+                AddChoiceError::TaskIsBuilt => {
+                    "belongs to a task that's built already, so leave it out or put it under a later one"
+                }
                 AddChoiceError::SameQuestion => {
                     "is already the question of a choice, so each one takes its own"
+                }
+                AddChoiceError::Answered(answer) => {
+                    return answered_already(&choice.question, &answer);
                 }
             };
             bad_choice(&choice.question, what)
@@ -929,6 +966,12 @@ impl SentChoice {
 
 fn bad_choice(question: &str, what: &str) -> BadResult {
     BadResult::new(format!("\"{question}\" {what}"))
+}
+
+/// The user has answered it, whether that was about the design or the plan.
+fn answered_already(question: &str, answer: &str) -> BadResult {
+    let what = format!("isn't a question again, because the user answered it: {answer}");
+    bad_choice(question, &what)
 }
 
 #[derive(Deserialize)]

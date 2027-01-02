@@ -10,7 +10,7 @@ use crate::{
     edit::{Verdict, verdict},
     epic::Epic,
     item::Item,
-    item_design::{ItemDesign, WaitingDesign},
+    item_design::{DIFFERENT, ItemDesign, WaitingDesign},
     look::{Look, Problem, Role},
     plan::Plan,
     planning::{Open, Ruled, Step},
@@ -381,8 +381,7 @@ impl Run<'_> {
         let ruled: Vec<Ruled> = ruled.collect();
         self.here.change_item(self.number, |item| {
             let unsettled = item.unsettled.get_or_insert_default();
-            let planning = unsettled.planning.get_or_insert_default();
-            planning.rule(ruled, &mut unsettled.left_as_it_is);
+            unsettled.rule_on_plan(ruled);
             Ok(())
         })?;
         Ok(true)
@@ -440,9 +439,8 @@ impl Run<'_> {
             Verdict::Words(words) => Some(words.to_owned()),
         };
         self.here.change_item(number, |item| {
-            let design = item.unsettled.as_mut().and_then(|one| one.design.as_mut());
-            if let Some(design) = design {
-                design.answer(answers, words);
+            if let Some(unsettled) = &mut item.unsettled {
+                unsettled.answer_design(answers, words);
             }
             Ok(())
         })?;
@@ -454,9 +452,10 @@ impl Run<'_> {
     fn ask_about_build(&self, item: &Item, open: Vec<Open>, round: &mut Round) -> Outcome<bool> {
         let number = self.number;
         let mut questions = questions(&open);
-        // what you've answered on this build is in it, so an old answer doesn't count for the same words later
-        let decided = item.own_building().map(|building| &building.decided);
-        let left = item.unsettled.as_ref().map(|one| &one.left_as_it_is);
+        // what you've answered before is in it, so an old answer doesn't count for the same words later
+        let unsettled = item.unsettled.as_ref();
+        let decided = unsettled.map(|one| &one.decided);
+        let left = unsettled.map(|one| &one.left_as_it_is);
         let hash = hash_of(&json!([number, decided, left, questions]));
         // a criterion's new words are asked once you've said you'd change it, under the same hash,
         // or your first answer would stop counting and you'd be asked forever
@@ -676,11 +675,10 @@ fn design_question(version: u32, was_wrong: Option<&str>) -> Question {
 
 /// Numbered by the version, or your words about one would answer it for the next.
 fn different_question(version: u32) -> Question {
-    let ask = "What would you do differently?";
     Question {
-        title: Some(ask.to_owned()),
+        title: Some(DIFFERENT.to_owned()),
         required: true,
-        ..Question::new(format!("Different {version}"), ask)
+        ..Question::new(format!("Different {version}"), DIFFERENT)
     }
 }
 

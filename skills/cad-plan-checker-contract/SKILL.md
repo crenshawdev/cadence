@@ -26,13 +26,32 @@ choice asks it again. A finding that only wants another answer is wrong. One tha
 shows that the answer can't work in the code or leaves an acceptance criterion unmet
 isn't, and neither is one that the plan doesn't follow the answer.
 
+`answered` is what the user answered about the design, over all its versions and in
+that order. A later answer replaces an earlier one it goes against, and `design`
+goes before all of them. What's answered there is settled, so it's never a choice
+that was left out, in other words either.
+
 When the order holds `asked_for`, the plan was changed to fix those, and whether it
-does is part of what you check too.
+does is part of what you check too. One doesn't have to be fixed when a task says
+that it no longer counts, because the design or a newer answer replaced it.
+
+What the order lists under `settled` the user has decided, whether to leave
+something or what to do about it. Raise nothing that goes against it, and list no
+choice that asks it again, in other words either. That the plan doesn't carry it out
+is something to raise. An entry no longer counts when a task says so, because the
+design or a newer answer replaced it or a choice of the plan asks it again.
 
 What the order lists under `dropped` held up and was dropped, because it would
 hardly ever happen. Raise one of those again only when you can show that it happens
 in normal use, loses somebody's work, is about security or goes against the page,
 with that line as its `rule`.
+
+`built` in the plan is how many of its tasks are built already, always the first
+ones. Their code is on the branch you read, and those tasks don't change anymore.
+Where that code goes against the item or the design, a later task has to change it,
+and it's wrong when none does. It's also a later task that says when a `ruling`
+under one of them no longer counts. A choice left out goes under a task that isn't
+built.
 </order>
 
 <what_is_wrong>

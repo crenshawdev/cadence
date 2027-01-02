@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     building::{Building, Instead, Job, Stuck},
     item_design::{DesignNotTaken, ItemDesign, WaitingDesign},
-    look::{LeftOut, Look, LookStep, Problem, Role, Work},
+    look::{Correction, DecidedBy, LeftOut, Look, LookStep, PlanCheck, Problem, Role, Work},
     plan::{Choice, Plan},
     settings::Settings,
 };
@@ -19,10 +19,13 @@ pub struct Unsettled {
     pub waiting_for: Vec<Role>,
     /// What's wrong that you ruled to leave. The builder has to know it too.
     pub left_as_it_is: Vec<String>,
+    /// What you said to do about the plan or the build, oldest first, so no agent goes against it.
+    #[serde(default)]
+    pub decided: Vec<String>,
     /// What held up and was dropped as rare. You read it once the item is finished.
     #[serde(default)]
     pub dropped: Vec<String>,
-    /// None once its tasks are saved.
+    /// Kept once its tasks are saved, in case the design turns out wrong while they're built.
     pub planning: Option<Planning>,
     /// None until the item has its branch.
     pub building: Option<Building>,
@@ -51,13 +54,80 @@ impl Unsettled {
         if design.is_some_and(|design| !design.is_agreed()) {
             return Err(DesignNotTaken::NoYesYet);
         }
+        // what you've ruled on in the plan has to come back, so only what you said about the design counts
+        let design = self.design.as_ref();
+        // and the planner doesn't hand in the built tasks
+        let built = plan.built();
+        let handed_in = plan.choices().filter(|(task, _)| *task > built);
+        let asked = handed_in.map(|(_, choice)| &choice.question);
+        DesignNotTaken::if_answered(asked.map(|question| {
+            let answer = design.and_then(|design| design.answer_to(question));
+            (question.as_str(), answer)
+        }))?;
         self.planning.get_or_insert_default().take_plan(plan);
         Ok(())
     }
 
-    /// Close the look at the plan, and keep what it dropped.
+    /// Take what the plan checker found. A choice you've answered already wasn't left out.
+    pub fn take_plan_check(&mut self, check: PlanCheck) -> Result<(), DesignNotTaken> {
+        let asked = check.left_out.iter().map(|one| &one.choice.question);
+        DesignNotTaken::if_answered(
+            asked.map(|question| (question.as_str(), self.answer_to(question))),
+        )?;
+        self.planning.get_or_insert_default().look.plan_check = Some(check);
+        Ok(())
+    }
+
+    /// What you said to this question, about the design or the plan. It counts while designs are turned off too.
+    pub fn answer_to(&self, question: &str) -> Option<&str> {
+        let on_design = self.design.as_ref();
+        let on_design = on_design.and_then(|design| design.answer_to(question));
+        on_design.or_else(|| {
+            let plan = self.planning.as_ref()?.plan.as_ref()?;
+            plan.answer_to(question)
+        })
+    }
+
+    /// Take what you said about the design. A choice left out of the plan that's answered by it isn't asked again.
+    pub fn answer_design(&mut self, answers: Vec<String>, words: Option<String>) {
+        let Some(design) = &mut self.design else {
+            return;
+        };
+        design.answer(answers, words);
+        if let Some(planning) = &mut self.planning {
+            let left_out = &mut planning.left_out;
+            left_out.retain(|one| design.answer_to(&one.choice.question).is_none());
+        }
+    }
+
+    /// Take what you said to everything that was open in the plan, and keep it for whoever works on the item later.
+    pub fn rule_on_plan(&mut self, ruled: Vec<Ruled>) {
+        for one in &ruled {
+            match one {
+                Ruled::Fix(problem) => self.decided.push(problem.do_this(&problem.fix)),
+                Ruled::LeaveIt(problem) => self.left_as_it_is.push(problem.what.clone()),
+                // it stays in the plan
+                Ruled::Choice { .. } => {}
+            }
+        }
+        self.planning.get_or_insert_default().rule(ruled);
+    }
+
+    /// Give the item back to the planner, because its design turned out wrong. What's settled stays.
+    pub fn replan(&mut self) {
+        let building = self.building.as_mut();
+        let fixes = building.map(Building::replan).unwrap_or_default();
+        self.planning.get_or_insert_default().replan(fixes);
+    }
+
+    /// Close the look at the plan, and keep what it dropped. What you left as it is doesn't count.
     pub fn close_plan_look(&mut self) {
-        let done = self.planning.get_or_insert_default().close_look();
+        let done = self.planning.get_or_insert_default().look.close();
+        let problems = done.problems().into_iter();
+        let problems = problems.filter(|problem| !self.is_left(&problem.what));
+        let problems = problems.collect();
+        let planning = self.planning.get_or_insert_default();
+        planning.keep_look(&done, problems);
         self.keep_dropped(&done);
     }
 
@@ -88,27 +158,6 @@ pub enum Turn {
     You,
 }
 
-/// Who decided how something wrong with the plan gets fixed.
-#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
-pub enum DecidedBy {
-    /// It comes straight from the check, so you haven't read it.
-    #[default]
-    #[serde(rename = "check")]
-    Check,
-    #[serde(rename = "user")]
-    You,
-}
-
-/// Something the planner has to fix in the plan.
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub struct PlanFix {
-    #[serde(flatten)]
-    pub problem: Problem,
-    /// Left out in what was saved before it was kept.
-    #[serde(default)]
-    pub decided_by: DecidedBy,
-}
-
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Planning {
     pub turn: Turn,
@@ -119,8 +168,11 @@ pub struct Planning {
     /// You said no to splitting it.
     pub as_one: bool,
     /// What the planner is sent back with: what to fix, and the choices to add.
-    pub to_fix: Vec<PlanFix>,
+    pub to_fix: Vec<Correction>,
     pub left_out: Vec<LeftOut>,
+    /// The design changed since the plan was written, so each task has to be held against it.
+    #[serde(default)]
+    pub design_changed: bool,
     /// What's wrong after the planner has had its turn to fix it, so you get asked.
     pub still_wrong: Vec<Problem>,
     pub look: Look,
@@ -198,7 +250,8 @@ impl Planning {
         }
     }
 
-    /// A new plan in place of the old one. What you've ruled stays ruled, and nothing left out gets lost.
+    /// A new plan in place of the old one. What you've ruled stays ruled, and nothing left out gets lost, unless
+    /// the design changed: that can have settled it, and only the planner knows.
     pub fn take_plan(&mut self, new: Plan) {
         let mut plan = match self.plan.take() {
             Some(mut plan) => {
@@ -207,13 +260,26 @@ impl Planning {
             }
             None => new,
         };
-        for LeftOut { task, choice } in mem::take(&mut self.left_out) {
-            plan.keep(task, choice);
+        let left_out = mem::take(&mut self.left_out);
+        if !self.design_changed {
+            for LeftOut { task, choice } in left_out {
+                plan.keep(task, choice);
+            }
         }
         self.plan = Some(plan);
         let fixes = mem::take(&mut self.to_fix).into_iter();
         self.look.asked_for = fixes.map(|fix| fix.problem).collect();
+        self.design_changed = false;
         self.pass_on();
+    }
+
+    /// Back to the planner for a changed design, with these fixes behind the ones there are. A plan that was
+    /// looked at gets one more look, by the plan checker only.
+    pub fn replan(&mut self, fixes: Vec<Correction>) {
+        self.to_fix.extend(fixes);
+        self.turn = Turn::Planner;
+        self.design_changed = self.plan.is_some();
+        self.look.number = self.look.number.min(MOST_CHECKS);
     }
 
     /// Give the turn to whoever's next with a plan that nobody has to change first.
@@ -238,10 +304,8 @@ impl Planning {
     }
 
     /// What the first look finds goes to the planner without asking you. What the second one finds, you get asked.
-    /// Choices that take their pick don't send it back by themselves. Gives back the look it closed.
-    pub fn close_look(&mut self) -> Look {
-        let done = self.look.close();
-        let problems = done.problems();
+    /// Choices that take their pick don't send it back by themselves.
+    pub fn keep_look(&mut self, done: &Look, problems: Vec<Problem>) {
         let checked = done.plan_check.iter();
         let left_out = checked.flat_map(|check| check.left_out.clone());
         let left_out: Vec<LeftOut> = left_out.collect();
@@ -250,13 +314,13 @@ impl Planning {
             let mut choices = left_out.iter().map(|one| &one.choice);
             if !problems.is_empty() || !choices.all(Choice::takes_its_pick) {
                 self.turn = Turn::Planner;
-                let fixes = problems.into_iter().map(|problem| PlanFix {
+                let fixes = problems.into_iter().map(|problem| Correction {
                     problem,
                     decided_by: DecidedBy::Check,
                 });
                 self.to_fix = fixes.collect();
                 self.left_out = left_out;
-                return done;
+                return;
             }
         } else {
             for problem in problems {
@@ -271,12 +335,11 @@ impl Planning {
                 plan.keep(task, choice);
             }
         }
-        done
     }
 
     /// Take what you said to everything that was open. The planner gets another turn when the plan has to change,
     /// and otherwise it's passed on as it is.
-    pub fn rule(&mut self, ruled: Vec<Ruled>, left_as_it_is: &mut Vec<String>) {
+    fn rule(&mut self, ruled: Vec<Ruled>) {
         self.still_wrong.clear();
         let mut has_to_change = false;
         for one in ruled {
@@ -291,12 +354,12 @@ impl Planning {
                 }
                 Ruled::Fix(problem) => {
                     has_to_change = true;
-                    self.to_fix.push(PlanFix {
+                    self.to_fix.push(Correction {
                         problem,
                         decided_by: DecidedBy::You,
                     });
                 }
-                Ruled::LeaveIt(problem) => left_as_it_is.push(problem.what),
+                Ruled::LeaveIt(_) => {}
             }
         }
         if has_to_change {

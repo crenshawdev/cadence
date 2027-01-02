@@ -1,5 +1,6 @@
 //! One test for each acceptance criterion.
 
+mod changed_design;
 mod clearing;
 mod config;
 mod doing;
@@ -43,13 +44,13 @@ use crate::{
         DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
     },
     look::{
-        CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
-        Verdict,
+        Correction, CriterionCheck, DecidedBy, Finding, LeftOut, Look, PlanCheck, Problem, Review,
+        Role, Unavailable, Verdict,
     },
     next,
     outside::{Session, ToReview},
-    plan::{AddChoiceError, Choice, Pick, PickError, Plan},
-    planning::{DecidedBy, Open, PlanFix, Planning, Ruled, Step, Unsettled},
+    plan::{AddChoiceError, Choice, Pick, PickError, Plan, PlannedTask},
+    planning::{Open, Planning, Ruled, Step, Unsettled},
     progress::{Line, Progress, ReleaseJob, ReleaseStep},
     project::{MoveError, Places, Project},
     project_code::{LookAlikes, Pair, ProjectCode},
@@ -1427,11 +1428,21 @@ fn holds_as(case: Case) -> Verdict {
     }
 }
 
-fn to_fix(problem: Problem, decided_by: DecidedBy) -> PlanFix {
-    PlanFix {
+fn to_fix(problem: Problem, decided_by: DecidedBy) -> Correction {
+    Correction {
         problem,
         decided_by,
     }
+}
+
+/// Close the look at a plan of which you've left nothing as it is.
+fn close_look(planning: &mut Planning) {
+    let mut unsettled = Unsettled {
+        planning: Some(planning.clone()),
+        ..Unsettled::default()
+    };
+    unsettled.close_plan_look();
+    *planning = unsettled.planning.unwrap();
 }
 
 /// Settings with OpenAI beside Claude.
@@ -1513,12 +1524,12 @@ fn everyone_looks_at_a_plan_first_and_without_choices_its_tasks_are_saved() {
         why: "no key".into(),
     });
     assert_eq!(planning.next(&settings), Step::CloseLook);
-    planning.close_look();
+    close_look(&mut planning);
     assert_eq!(planning.next(&settings), Step::SaveTasks);
 }
 
 #[test]
-fn saved_tasks_end_the_planning_and_keep_what_you_left() {
+fn saved_tasks_keep_the_plan_and_what_you_left() {
     let test = Test::new();
     stories(&test, &["Write CSV"]);
     let unsettled = Unsettled {
@@ -1531,7 +1542,7 @@ fn saved_tasks_end_the_planning_and_keep_what_you_left() {
     };
     let saved = test.here(|here| {
         here.change_item("1", |item| {
-            item.unsettled = Some(unsettled);
+            item.unsettled = Some(unsettled.clone());
             Ok(())
         })
         .unwrap();
@@ -1539,8 +1550,7 @@ fn saved_tasks_end_the_planning_and_keep_what_you_left() {
             .unwrap();
         here.look().unwrap().item("1").unwrap().unwrap()
     });
-    let left = saved.unsettled.unwrap();
-    assert_eq!((left.planning, left.left_as_it_is.len()), (None, 1));
+    assert_eq!(saved.unsettled, Some(unsettled));
     assert!(saved.has_tasks);
     assert_eq!(
         test.rows("backlog_id, state_id, \"order\", description", "task"),
@@ -1719,6 +1729,11 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     );
     assert_eq!(starts(&saved), ["cadence:cad-executor-medium"]);
     assert_eq!(saved["done"], Value::Null);
+    let order = agent(&test, "cad-executor", None);
+    assert_eq!(
+        (&order["tasks"][0]["done"], &order["plan"]),
+        (&json!(false), &Value::Null)
+    );
     assert_eq!(
         test.rows("description", "task"),
         [json!([
@@ -2121,7 +2136,7 @@ fn a_full_builder_hands_the_tasks_that_are_left_to_a_fresh_one() {
 
 fn fix(what: &str, criterion: Option<&str>) -> Fix {
     Fix {
-        problem: problem(what),
+        correction: to_fix(problem(what), DecidedBy::Check),
         criterion: criterion.map(str::to_owned),
         is_done: false,
     }
@@ -2250,14 +2265,14 @@ fn a_stuck_builder_is_asked_about_and_a_criterion_cannot_be_left() {
         let answer = Answered::Stuck(stuck_on(about), reply);
         let ((), ruled) = with_building(&mut item, &mut building, |item| item.rule(vec![answer]));
         assert_eq!(building.stuck, None);
-        (building, ruled.left_as_it_is)
+        (building, ruled.left_as_it_is, ruled.decided)
     };
-    let (stopped, left) = settle(About::Neither, Reply::Stop);
+    let (stopped, left, _) = settle(About::Neither, Reply::Stop);
     assert_eq!((stopped.told.len(), left.len()), (0, 0));
-    let (told, _) = settle(About::Neither, Reply::Do("Use a fake one.".into()));
+    let (told, _, decided) = settle(About::Neither, Reply::Do("Use a fake one.".into()));
     assert_eq!(told.told, ["No key. Do this: Use a fake one."]);
-    assert_eq!(told.decided, told.told);
-    let (task, left) = settle(About::Task(1), Reply::LeaveIt);
+    assert_eq!(decided, told.told);
+    let (task, left, _) = settle(About::Task(1), Reply::LeaveIt);
     assert_eq!(left, ["Task 1: No key."]);
     assert_eq!(
         task.told,
@@ -2265,7 +2280,7 @@ fn a_stuck_builder_is_asked_about_and_a_criterion_cannot_be_left() {
             "Leave task 1 as it is: commit what works of it and take out the rest of your own work, then report the task."
         ]
     );
-    let (reworded, left) = settle(About::Fix(1), Reply::Reword("It writes a file".into()));
+    let (reworded, left, _) = settle(About::Fix(1), Reply::Reword("It writes a file".into()));
     assert!(reworded.to_fix[0].is_done && left.is_empty());
     assert_eq!(
         reworded.told,
@@ -2360,7 +2375,11 @@ fn after_the_one_look_come_the_fixes_and_the_suite_and_then_the_merge() {
     assert_eq!(criteria, [None, None, Some("It works")]);
     let page = &building.to_fix[1];
     let line = "It goes against: A function does one job.";
-    assert!(page.problem.what.ends_with(line), "{}", page.problem.what);
+    assert!(
+        page.correction.problem.what.ends_with(line),
+        "{}",
+        page.correction.problem.what
+    );
     assert_eq!(next_of(&mut item, &building, &one), build(Job::Fixes));
     for number in 1..=3 {
         let report = read(SentReport {
@@ -2504,9 +2523,11 @@ fn with_a_plan(test: &Test, written: Plan) {
     test.here(|here| {
         here.change_item("1", |item| {
             let unsettled = item.unsettled.get_or_insert_default();
-            let planning = unsettled.planning.get_or_insert_default();
-            planning.take_plan(written);
-            planning.close_look();
+            unsettled
+                .planning
+                .get_or_insert_default()
+                .take_plan(written);
+            unsettled.close_plan_look();
             Ok(())
         })
         .unwrap();
@@ -3156,7 +3177,6 @@ fn new_text_starts_a_started_item_over_and_keeps_where_its_branch_goes() {
     let mut built = fresh();
     built.job = Job::Fixes;
     built.to_fix = vec![fix("No header.", None)];
-    built.decided = vec!["Use commas.".into()];
     built.looking_at = Commits::from([(String::new(), "abc".into())]);
     let mut item = Item::new(ItemType::Story, title("Write CSV"));
     item.tasks
@@ -3166,6 +3186,7 @@ fn new_text_starts_a_started_item_over_and_keeps_where_its_branch_goes() {
     item.unsettled = Some(Unsettled {
         waiting_for: vec![Role::Builder],
         left_as_it_is: vec!["No check.".into()],
+        decided: vec!["Use commas.".into()],
         dropped: vec!["No footer.".into()],
         planning: None,
         building: Some(built),
@@ -3257,6 +3278,7 @@ fn shown_design(number: u32, questions: Vec<DesignQuestion>) -> ItemDesign {
             questions,
             was_wrong: None,
         },
+        answered: Vec::new(),
     }
 }
 
@@ -3381,50 +3403,6 @@ fn a_design_or_tasks_that_cant_be_taken_are_refused_with_why() {
 }
 
 #[test]
-fn a_changed_design_in_place_of_an_agreed_one_takes_the_plan_and_keeps_the_branch() {
-    let merges_into = BTreeMap::from([(String::new(), branch_name("v7"))]);
-    let building = Building::new(merges_into, BTreeSet::new());
-    // the same text again counts too, and an item can be without a branch
-    for (text, building) in [
-        ("It writes no header row.", Some(building)),
-        (DESIGNED, None),
-    ] {
-        let mut item = Item::new(ItemType::Story, title("Write CSV"));
-        item.tasks
-            .add(Task::new("Write the file".into(), 1))
-            .unwrap();
-        item.has_tasks = true;
-        item.unsettled = Some(Unsettled {
-            planning: Some(Planning::default()),
-            building: building.clone(),
-            design: Some(ItemDesign {
-                state: DesignState::Agreed,
-                ..shown_design(1, Vec::new())
-            }),
-            ..Unsettled::default()
-        });
-
-        item.take_design(new_design(text, "No rows."), &Settings::default())
-            .unwrap();
-
-        assert!(!item.has_tasks && item.tasks.is_cleared());
-        let left = Unsettled {
-            building: building.map(Building::start_over),
-            design: Some(ItemDesign {
-                number: 2,
-                text: text.into(),
-                state: DesignState::Waiting {
-                    questions: Vec::new(),
-                    was_wrong: Some("No rows.".into()),
-                },
-            }),
-            ..Unsettled::default()
-        };
-        assert_eq!(item.unsettled, Some(left));
-    }
-}
-
-#[test]
 fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() {
     let mut test = Test::new();
     ready(&test, &["Write CSV"]);
@@ -3437,7 +3415,7 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
     let header = json!({"question": "A header row?", "pick": "Yes", "others": ["No"],
         "why": "It's less code.", "downside": "It's harder to change.",
         "sentence": "It writes a header row."});
-    let designed = |text: &str| json!({"design": {"text": text, "questions": [header]}});
+    let asking = json!({"design": {"text": DESIGNED, "questions": [header]}});
 
     go_on(json!({"typed": "1", "isFirst": true}));
     let order = agent(&test, "cad-planner", None);
@@ -3446,11 +3424,11 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
         (&json!(true), &Value::Null)
     );
     // a design comes on its own
-    let mut both = designed(DESIGNED);
+    let mut both = asking.clone();
     both["tasks"] = json!(["Write the file"]);
     let refused = agent(&test, "cad-planner", Some(both));
     assert_eq!(refused["reason"], "bad-result", "{refused}");
-    hand_in(&test, "cad-planner", designed(DESIGNED));
+    hand_in(&test, "cad-planner", asking.clone());
 
     let first = go_on(typed());
     let no = json!({"Choice 1": "Yes", "Design": "No"});
@@ -3473,8 +3451,14 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
         early["detail"],
         "the user hasn't said yes to the design, so hand in the design, not tasks"
     );
+    let again = agent(&test, "cad-planner", Some(asking));
+    assert_eq!(
+        again["detail"],
+        "\"A header row?\" isn't a question again, because the user answered it: Yes"
+    );
     let tabs = format!("{DESIGNED}\nIt uses tabs.");
-    hand_in(&test, "cad-planner", designed(&tabs));
+    let with_tabs = json!({"design": {"text": tabs}});
+    hand_in(&test, "cad-planner", with_tabs.clone());
 
     let second = go_on(typed());
     assert_eq!(
@@ -3489,10 +3473,10 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
     answer(&second, said);
     let order = agent(&test, "cad-planner", None);
     assert_eq!(order["change_design"]["words"], "Name the columns.");
-    hand_in(&test, "cad-planner", designed(&tabs));
+    hand_in(&test, "cad-planner", with_tabs);
 
     let third = go_on(typed());
-    let writing = answer(&third, json!({"Choice 1": "Yes", "Design": "Yes"}));
+    let writing = answer(&third, json!({"Design": "Yes"}));
     assert_eq!(writing["saved"], "Planning item 1.");
     assert_eq!(starts(&writing), ["cadence:cad-planner"]);
     let order = agent(&test, "cad-planner", None);
@@ -3623,6 +3607,7 @@ fn a_builder_stuck_on_the_design_sends_the_item_back_for_a_new_one() {
     report(&mut item, &on).unwrap();
     assert!(!item.has_tasks && item.tasks.is_cleared());
     let left = Unsettled {
+        planning: Some(Planning::default()),
         building: Some(building.clone().start_over()),
         design: Some(ItemDesign {
             state: DesignState::Wrong(stuck_on_the_design()),
@@ -3647,6 +3632,7 @@ fn a_builder_stuck_on_the_design_sends_the_item_back_for_a_new_one() {
             questions: Vec::new(),
             was_wrong: Some("The host can't say that.".into()),
         },
+        answered: Vec::new(),
     };
     assert_eq!(unsettled.design, Some(next));
     assert_eq!(unsettled.take_plan(tasks(), &on), refused);

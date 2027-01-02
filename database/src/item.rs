@@ -14,7 +14,7 @@ use crate::{
         Transaction, is_number_of, is_open, number_of,
     },
     item_design::{DesignNotTaken, ItemDesign, NewDesign},
-    look::{CriterionCheck, Look, Problem, Role, Work},
+    look::{Correction, CriterionCheck, DecidedBy, Look, Problem, Role, Work},
     plan::Plan,
     planning::{Open, Planning, Step, Unsettled},
     settings::{Settings, named},
@@ -483,10 +483,15 @@ impl Item {
         }
         // the whole report has been taken by now, so the item can go back to the planner
         if let Some(problem) = design_stuck
-            && let Some(mut design) = unsettled.design.take()
+            && let Some(design) = &mut unsettled.design
         {
             design.turn_out_wrong(problem);
-            self.start_over(Some(design));
+            let planning = unsettled.planning.as_mut();
+            if let Some(plan) = planning.and_then(|planning| planning.plan.as_mut()) {
+                plan.mark_built(self.tasks.all()?);
+            }
+            unsettled.replan();
+            self.clear_tasks();
         }
         Ok(after)
     }
@@ -497,6 +502,7 @@ impl Item {
         let building = unsettled.building.get_or_insert_default();
         for answer in answers {
             match building.rule(answer) {
+                Some(ItemChange::Decide(line)) => unsettled.decided.push(line),
                 Some(ItemChange::LeaveIt(what)) => unsettled.left_as_it_is.push(what),
                 Some(ItemChange::Reword { old, new }) => {
                     for one in self.criteria.iter_mut().filter(|one| one.text == old) {
@@ -528,7 +534,10 @@ impl Item {
         let wrong = wrong.filter(|(problem, _)| !unsettled.is_left(&problem.what));
         let wrong: Vec<Fix> = wrong
             .map(|(problem, criterion)| Fix {
-                problem,
+                correction: Correction {
+                    problem,
+                    decided_by: DecidedBy::Check,
+                },
                 criterion,
                 is_done: false,
             })
@@ -586,12 +595,14 @@ impl Item {
         Ok(self.finish())
     }
 
-    /// The plan's tasks become the item's own, each with its answers under it. Gives back the plan.
+    /// The plan's tasks become the item's own, each with its answers under it. Gives back a copy of the plan,
+    /// which stays with the item.
     pub fn save_tasks(&mut self) -> Result<Option<Plan>, DatabaseError> {
-        let planning = self.unsettled.as_mut().and_then(|one| one.planning.take());
-        let plan = planning.and_then(|planning| planning.plan);
+        let plan = self.planning().plan;
         for (order, planned) in (1..).zip(plan.iter().flat_map(|plan| &plan.tasks)) {
-            self.tasks.add(Task::new(planned.with_rulings(), order))?;
+            let mut task = Task::new(planned.with_rulings(), order);
+            task.is_done = planned.is_built;
+            self.tasks.add(task)?;
         }
         self.has_tasks = !self.tasks.all()?.is_empty();
         Ok(plan)
@@ -602,23 +613,25 @@ impl Item {
         self.description != changed.description || self.criteria != changed.criteria
     }
 
-    /// Its tasks and its plan go. Its branch doesn't, so git still has to know where that goes back to.
-    /// The design goes too, unless it's handed back in here.
-    fn start_over(&mut self, design: Option<ItemDesign>) {
+    /// The saved ones get deleted once it's saved.
+    fn clear_tasks(&mut self) {
         self.tasks.clear();
         self.has_tasks = false;
+    }
+
+    /// It has new text, so its tasks, its plan, its design and your answers go. Its branch doesn't, so git still
+    /// has to know where that goes back to.
+    fn start_over(&mut self) {
+        self.clear_tasks();
         let building = self.unsettled.take().and_then(|one| one.building);
-        let building = building.map(Building::start_over);
-        let is_left = building.is_some() || design.is_some();
-        self.unsettled = is_left.then(|| Unsettled {
-            building,
-            design,
+        self.unsettled = building.map(|building| Unsettled {
+            building: Some(building.start_over()),
             ..Unsettled::default()
         });
     }
 
     /// Take the planner's design, the first one or a new version. A change to one you had agreed to
-    /// starts the item over.
+    /// means that the plan has to change too, and everything that's settled stays.
     pub fn take_design(
         &mut self,
         new: NewDesign,
@@ -627,18 +640,21 @@ impl Item {
         if !settings.shows_designs() {
             return Err(DesignNotTaken::TurnedOff);
         }
-        let old = self.unsettled.as_ref().and_then(|one| one.design.clone());
-        let Some(mut design) = old else {
-            let unsettled = self.unsettled.get_or_insert_default();
+        if let Some(unsettled) = &self.unsettled {
+            let asked = new.questions().iter().map(|one| &one.choice.question);
+            DesignNotTaken::if_answered(
+                asked.map(|question| (question.as_str(), unsettled.answer_to(question))),
+            )?;
+        }
+        let unsettled = self.unsettled.get_or_insert_default();
+        let Some(design) = &mut unsettled.design else {
             unsettled.design = Some(ItemDesign::first(new));
             return Ok(());
         };
         let was_agreed = design.is_agreed();
         design.change(new)?;
         if was_agreed {
-            self.start_over(Some(design));
-        } else {
-            self.unsettled.get_or_insert_default().design = Some(design);
+            unsettled.replan();
         }
         Ok(())
     }
@@ -817,7 +833,7 @@ impl Editable for Item {
             ..self.clone()
         };
         if self.needs_new_plan(&changed) {
-            changed.start_over(None);
+            changed.start_over();
         }
         Ok(changed)
     }
