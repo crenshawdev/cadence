@@ -7,7 +7,7 @@ import { atom, read, update } from 'claude-code'
 import type { AgentSpawnInput, AgentSpawnResult, Caught, EngineInterface, Next, RenderInput, Timer, TurnUsage } from 'claude-code'
 
 import type { AtWork, Heard } from '../types'
-import { agentsAtWork, isInTerminal, isOurs, program, whyBroken, whyFailed, wordsOf } from './program'
+import { agentsAtWork, areAgentsWorking, isInTerminal, isOurs, program, tell, whyBroken, whyFailed, wordsOf } from './program'
 
 // By the role the program gives each one. An agent's type starts with it too, but three of them run as cad-reviewer.
 const NAMES = new Map([
@@ -135,12 +135,21 @@ async function pointAt($: EngineInterface, copy: string | undefined): Promise<st
   }
 }
 
-const noCopy = (why: string) => ({ deny: "Cadence couldn't give this agent its copy of the database, so it didn't start: " + why })
+const noCopy = (why: string) => ({ deny: "Cadence couldn't give this agent its copy of the database: " + why })
 
-// Starts an agent once the session points at its copy. Without that it would work on your own database.
-async function startOnCopy($: EngineInterface, copy: string, start: () => Promise<AgentSpawnResult>): Promise<AgentSpawnResult> {
+const otherItem = (then: string) => ({ deny: "An agent of another item is still at work on its own copy of the database. Once it's done, " + then })
+
+const carriesOn = (item = '') => ('/cad-next ' + item).trim() + ' carries on.'
+
+// Starts an agent, or wakes one up, once the session points at its copy. Without that it would work on your own database.
+// The whole session has one copy, so agents of two items can't be at work together. `then` is what to do after that.
+async function startOnCopy($: EngineInterface, copy: string, then: string, start: () => Promise<AgentSpawnResult>): Promise<AgentSpawnResult> {
+  // no await between these two, or two that start at the same moment don't see each other
+  if (starting.some(other => other !== copy)) return otherItem(then)
   starting.push(copy)
   try {
+    const now = await $.env.get('CADENCE_COPY')
+    if (now && now !== copy && (await areAgentsWorking($))) return otherItem(then)
     const why = await pointAt($, copy)
     if (why !== undefined) return noCopy(why)
     const started = await start()
@@ -170,22 +179,47 @@ function callIn(prompt: string): AgentCall | undefined {
   }
 }
 
+// The item in an agent's first prompt.
+async function itemOf($: EngineInterface, agentId: string): Promise<string | undefined> {
+  const messages = await $.session.messages({ agentId })
+  if ('deny' in messages) return undefined
+  for (const { text } of messages) {
+    const call = callIn(text)
+    if (call) return call.typed
+  }
+  return undefined
+}
+
+// A message wakes up an agent that's done. After a restart or a /clear nobody knows which copy it had.
+async function wakeUp($: EngineInterface, agentId: string, start: () => Promise<AgentSpawnResult>): Promise<AgentSpawnResult> {
+  const copy = (await read($, heard))[agentId]?.copy
+  const woken = copy
+    ? await startOnCopy($, copy, 'send the message again.', start)
+    : { deny: "Cadence doesn't know this agent's copy of the database anymore, so it isn't woken up. " + carriesOn(await itemOf($, agentId)) }
+  // only whoever sent the message hears of a deny
+  if (woken.deny !== undefined) tell($, woken.deny)
+  return woken
+}
+
 // Puts an agent's whole order under the command in its prompt and starts it on its copy of the database. Without an
 // order or a copy it doesn't start.
 export async function startWithOrder($: EngineInterface, e: AgentSpawnInput, next: Next<'agent.spawn', AgentSpawnInput>): Promise<AgentSpawnResult> {
-  if (!isOurs(e.subagentType) || e.resume) return next(e)
+  if (!isOurs(e.subagentType)) return next(e)
+  if (e.resume) return wakeUp($, e.resume.agentId, () => next(e))
   const call = callIn(e.prompt)
   if (!call) return { deny: "Its prompt doesn't have the command from /cad-next that names the item, so it didn't start." }
   const order = await program($, 'cad-next', 'agent', call)
   if (!order.ok) return { deny: whyFailed(order) }
   if (!order.copy) return noCopy("its order doesn't say where that is")
-  return startOnCopy($, order.copy, () => next({ ...e, prompt: e.prompt + '\n\n' + JSON.stringify(order) }))
+  return startOnCopy($, order.copy, carriesOn(call.typed), () => next({ ...e, prompt: e.prompt + '\n\n' + JSON.stringify(order) }))
 }
 
 // When the hook above breaks. Anybody else's agent can start without it.
 export async function refuseWhenBroken($: EngineInterface, e: AgentSpawnInput, next: Next<'agent.spawn', AgentSpawnInput> & Caught): Promise<AgentSpawnResult> {
   if (next.called || !isOurs(e.subagentType)) return next(e)
-  return noCopy(whyBroken(next.error))
+  const refused = noCopy(whyBroken(next.error))
+  if (e.resume) tell($, refused.deny)
+  return refused
 }
 
 export async function hearStart($: EngineInterface, agentId: string, prompt: string): Promise<void> {
