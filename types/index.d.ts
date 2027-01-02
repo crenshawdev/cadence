@@ -68,6 +68,10 @@ export type SettingsPanel = {
   isRefused: boolean
   isSaving: boolean
 }
+// One of Cadence's agents at work. `doing` is the builder's, in the program's words.
+export type AtWork = { id: string; type: string; doing?: string }
+// What was heard of an agent. Only a builder has an `item`, which the program is asked about.
+export type Heard = { name?: string; item?: number; percent?: number }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -84,6 +88,10 @@ declare module 'claude-code' {
       settings: SettingsPanel | null
       release: ReleasePanel | null
       ticked: number
+      // the oldest first
+      at_work: AtWork[]
+      // by the agent's id, also of those that are done, because a message can wake one up again
+      heard: Record<string, Heard>
       // under the tool_use_id of each call, the oldest first
       exchanges: Record<string, Exchange[]>
     }

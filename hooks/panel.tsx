@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, UiOpenResult } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
-import { AGENT_CALL, hearAnswer, hearDoing, hearStart, show as showAgents } from './agents'
+import { drawAgents, hearAnswer, hearStart, look as lookForAgents } from './agents'
 import { drawCall, drawResult, inWords, remember } from './answers'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { BOARD, SETTINGS, isPerson, openWindow, program, replyOf, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
@@ -454,8 +454,9 @@ export const register: Register = on => {
         },
       })
     }
-    // last, so a failure here can't cost the tools. After a reload the old line is still there.
-    await showAgents($)
+    // last, so a failure here can't cost the tools. After a reload a release's old line is still there.
+    $.ui.status(undefined)
+    await lookForAgents($)
     return next(e)
   })
 
@@ -465,18 +466,7 @@ export const register: Register = on => {
     await passOnFill($)
     const ran = await next(e)
     const reply = replyOf(ran)
-    if (reply) {
-      take(reply)
-      hearDoing(reply)
-    }
-    return ran
-  })
-
-  // An agent's calls of the program, which says what the builder does next.
-  on('tool.call', { tool: 'Bash', command: AGENT_CALL }, async (_, e, next) => {
-    const ran = await next(e)
-    const reply = replyOf(ran)
-    if (reply) hearDoing(reply)
+    if (reply) take(reply)
     return ran
   })
 
@@ -763,6 +753,8 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: SETTINGS }, ($, e) => drawSettings($, e))
 
   on('ui.render', { component: 'Pane', requestId: RELEASE }, ($, e) => drawRelease($, e))
+
+  on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => drawAgents($, e, next))
 
   on('ui.render', { component: 'ToolUse', props: { tool: TOOL } }, ($, e, next) => drawCall($, e, next))
 

@@ -284,6 +284,13 @@ impl<'a> Here<'a> {
         })
     }
 
+    /// What the builder of an open item is doing. None when the item isn't waiting for one.
+    pub fn doing(&self, number: &str) -> Outcome<Option<Doing>> {
+        let project = self.look()?;
+        let (_, item) = open_item(&project, number)?;
+        Ok(item.doing()?)
+    }
+
     /// Where the folder is in this project, and whether that's its own repository. None when it isn't saved.
     fn in_project(&self, project: &Project) -> Option<InProject> {
         project.id?;
@@ -344,10 +351,32 @@ pub struct GuardAnswer {
     pub guard_bypass: bool,
 }
 
+/// What the builder is doing, in the program's words. The plugin reads this name.
+#[derive(Serialize)]
+pub struct BuilderAnswer {
+    pub doing: Option<String>,
+}
+
 /// What `cadence-database project` prints for the folder in `outside`. It saves nothing.
 pub fn which_project(outside: &Outside) -> Value {
-    let found = || -> Outcome<_> { Ok(Here::new(outside, false)?.guard_answer()?) };
-    match found() {
+    let found = || Ok(Here::new(outside, false)?.guard_answer()?);
+    answer_to(found())
+}
+
+/// What `cadence-database doing` prints for an item's number. It saves nothing either.
+pub fn doing(outside: &Outside, number: &str) -> Value {
+    let found = || {
+        let doing = Here::new(outside, false)?.doing(number)?;
+        Ok(BuilderAnswer {
+            doing: doing.map(|doing| doing.in_words()),
+        })
+    };
+    answer_to(found())
+}
+
+/// What was found as JSON, or why it wasn't.
+fn answer_to(found: Outcome<impl Serialize>) -> Value {
+    match found {
         Ok(found) => {
             let mut answer = json!(found);
             answer["ok"] = true.into();
@@ -785,12 +814,6 @@ impl Round {
             self.end();
         }
         clears
-    }
-
-    /// Say what the builder is doing, for the line under the prompt. None says there's no builder to wait for.
-    pub fn tell_doing(&mut self, doing: Option<Doing>) {
-        let words = doing.map(|doing| doing.in_words());
-        self.told.insert("doing".into(), json!(words));
     }
 
     /// What it saved goes above why it stopped, because you won't get to read it anywhere else.

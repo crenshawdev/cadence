@@ -1,11 +1,11 @@
 // Clearing the session at a safe point, once Claude's turn is over. panel.tsx holds its hooks, because `on` stays in one file.
 import type { EngineInterface, PromptSubmitInput, TurnCompleteReason } from 'claude-code'
 
-import { areAgentsWorking, callPattern, isInTerminal, isPerson, start, takeFirstLines, tell, type Reply } from './program'
+import { areAgentsWorking, isInTerminal, isPerson, start, takeFirstLines, tell, type Reply } from './program'
 import { isFollowing } from './release'
 
 // Claude's own calls of the program. An agent's say `agent`, so they don't match.
-export const NEXT_CALL = callPattern('panel', 'box', 'print')
+export const NEXT_CALL = /cadence-database(\.exe)?["']?\s+cad-next\s+(panel|box|print)\b/
 
 type Due = { item?: string; percent: number; lines: string[] }
 
