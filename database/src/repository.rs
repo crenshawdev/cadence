@@ -227,7 +227,7 @@ pub fn is_branch_name(folder: &Path, branch: &BranchName) -> Result<bool, GitErr
 }
 
 /// The range for what `branch` changed since it left `back`.
-pub fn since_left(back: &BranchName, branch: &BranchName) -> String {
+fn since_left(back: &BranchName, branch: &BranchName) -> String {
     format!("{back}...{branch}")
 }
 

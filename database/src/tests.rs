@@ -1,6 +1,7 @@
 //! One test for each acceptance criterion.
 
 mod changed_design;
+mod changes;
 mod clearing;
 mod config;
 mod doing;
@@ -2616,21 +2617,26 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     );
     let prompt = looking["agents"][1]["prompt"].as_str().unwrap();
     assert!(prompt.contains(r#""role":"page-reviewer""#), "{prompt}");
-    let diff = |folder: &Path| format!("git -C '{}' diff", folder.display());
-    let commands = [
-        format!("{} v7...cadence/1", diff(&project.join(""))),
-        format!("{} side...cadence/1", diff(&inner)),
+    let inner_diff = [
+        "diff",
+        "--src-prefix=a/tests/",
+        "--dst-prefix=b/tests/",
+        "side...cadence/1",
     ];
+    let changed = json!([
+        {"folder": ".", "diff": git(&project, &["diff", "v7...cadence/1"])},
+        {"folder": "tests", "diff": git(&inner, &inner_diff)}
+    ]);
     assert_eq!(
         order("cad-reviewer"),
         json!({"ok": true, "saved": "", "item": item, "epic": epic,
-            "tasks": ["Write the file"], "settled": [], "dropped": [], "commands": commands,
+            "tasks": ["Write the file"], "settled": [], "dropped": [], "changed": changed,
             "hand_in": hand_in_hint})
     );
     assert_eq!(
         order("page-reviewer"),
         json!({"ok": true, "saved": "", "item": item, "epic": epic,
-            "tasks": ["Write the file"], "settled": [], "commands": commands,
+            "tasks": ["Write the file"], "settled": [], "changed": changed,
             "against_page": true, "write_tests": true, "pages": [HOW_TO_WRITE],
             "hand_in": hand_in_hint})
     );
@@ -6764,42 +6770,6 @@ fn the_diff_of_a_branch_has_a_deleted_file_by_name_only_and_names_files_from_the
         assert!(diff.contains(part), "{diff}");
     }
     assert!(!diff.contains("what was in it"), "{diff}");
-}
-
-#[test]
-fn the_changes_of_an_item_are_those_of_the_repositories_it_changed_something_in() {
-    let test = Test::new();
-    let project = test.project();
-    on_main(&project);
-    let docs = inside(&project, "docs");
-    for folder in [&project, &docs] {
-        git(folder, &["switch", "-q", "-c", "cadence/1"]);
-    }
-    let merges_into = [("", "main"), ("docs", "side")];
-    let merges_into = merges_into.map(|(place, back)| (place.to_owned(), branch_name(back)));
-    let building = Building::new(merges_into.into(), BTreeSet::new());
-    let branch = ItemBranch::new(&project, branch_name("cadence/1"), Some(&building)).unwrap();
-    let changed = || {
-        let changes = branch.changes().unwrap().into_iter();
-        let changes = changes.map(|one| (one.repository.place().to_owned(), one.diff));
-        changes.collect::<Vec<_>>()
-    };
-
-    commit(&docs, "guide.md", "how\n");
-    let only_docs = changed();
-    let [(place, diff)] = &only_docs[..] else {
-        panic!("{only_docs:?}");
-    };
-    assert_eq!(place, "docs");
-    assert!(diff.contains("+++ b/docs/guide.md\n"), "{diff}");
-
-    commit(&project, "export.txt", "rows\n");
-    let both = changed();
-    let places: Vec<&str> = both.iter().map(|(place, _)| place.as_str()).collect();
-    assert_eq!(places, ["", "docs"]);
-
-    git(&project, &["branch", "-q", "-D", "main"]);
-    assert!(branch.changes().is_err());
 }
 
 #[test]
