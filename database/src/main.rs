@@ -146,7 +146,7 @@ fn answer(command: &str, call: &str) -> Option<Value> {
         },
         // panel.tsx sets it before each of Claude's calls
         fill: fill_in("CADENCE_SESSION_FILL"),
-        // hooks/builder.ts sets it after each of a builder's answers
+        // hooks/agents.ts sets it after each of a builder's answers
         builder_fill: fill_in("CADENCE_BUILDER_FILL"),
         // clear.ts sets it before it starts the item again
         is_after_clear: env::var_os("CADENCE_AFTER_CLEAR").is_some(),

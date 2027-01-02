@@ -2,10 +2,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, UiOpenResult } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
+import { AGENT_CALL, hearAnswer, hearDoing, hearStart, show as showAgents } from './agents'
 import { drawCall, drawResult, inWords, remember } from './answers'
-import { passOnBuilderFill } from './builder'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
-import { BOARD, SETTINGS, isPerson, openWindow, program, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
+import { BOARD, SETTINGS, isPerson, openWindow, program, replyOf, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { pastFirst, remind } from './reminder'
 import { drawSettings, hearKeys, leaveText, openSettings, showChanged, takeKey } from './settings'
@@ -454,6 +454,8 @@ export const register: Register = on => {
         },
       })
     }
+    // last, so a failure here can't cost the tools. After a reload the old line is still there.
+    await showAgents($)
     return next(e)
   })
 
@@ -462,8 +464,19 @@ export const register: Register = on => {
     if (e.agentId) return next(e)
     await passOnFill($)
     const ran = await next(e)
-    // a call that failed brings no safe point
-    if (ran.deny === undefined && !ran.isError) take(ran.result.stdout)
+    const reply = replyOf(ran)
+    if (reply) {
+      take(reply)
+      hearDoing(reply)
+    }
+    return ran
+  })
+
+  // An agent's calls of the program, which says what the builder does next.
+  on('tool.call', { tool: 'Bash', command: AGENT_CALL }, async (_, e, next) => {
+    const ran = await next(e)
+    const reply = replyOf(ran)
+    if (reply) hearDoing(reply)
     return ran
   })
 
@@ -644,11 +657,16 @@ export const register: Register = on => {
     return next(noted(isOurCommand ? 'This session has the tool ' + TOOL + '.' : ''))
   })
 
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId) await hearStart($, e.agentId, e.text)
+    return next(e)
+  })
+
   on('turn.step', async function* ($, e, next) {
     // a session that was compacted or rewound can be past 33% again by the end of the turn
     if (!e.agentId) await pastFirst($)
     const answered = yield* next(e)
-    if (e.agentId) await passOnBuilderFill($, e.agentId, answered.usage)
+    if (e.agentId) await hearAnswer($, e.agentId, answered.usage)
     return answered
   })
 

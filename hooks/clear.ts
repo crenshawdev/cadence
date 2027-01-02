@@ -1,11 +1,11 @@
 // Clearing the session at a safe point, once Claude's turn is over. panel.tsx holds its hooks, because `on` stays in one file.
 import type { EngineInterface, PromptSubmitInput, TurnCompleteReason } from 'claude-code'
 
-import { areAgentsWorking, isPerson, start, takeFirstLines, tell, type Reply } from './program'
+import { areAgentsWorking, callPattern, isInTerminal, isPerson, start, takeFirstLines, tell, type Reply } from './program'
 import { isFollowing } from './release'
 
 // Claude's own calls of the program. An agent's say `agent`, so they don't match.
-export const NEXT_CALL = /cadence-database(\.exe)?["']?\s+cad-next\s+(panel|box|print)\b/
+export const NEXT_CALL = callPattern('panel', 'box', 'print')
 
 type Due = { item?: string; percent: number; lines: string[] }
 
@@ -24,7 +24,7 @@ export async function passOnFill($: EngineInterface): Promise<void> {
   percent = context.percent ?? 0
   // without a number the program goes straight on. A claude -p run has no terminal.
   const isHeld = context.percent === undefined
-    || !(await $.session.surfaces()).includes('terminal')
+    || !(await isInTerminal($))
     || (await areAgentsWorking($))
     || (await $.ui.panes()).length > 0
     || isFollowing()
@@ -42,15 +42,7 @@ function begin(first = ''): void {
   lines = [first].filter(Boolean)
 }
 
-export function take(printed: string): void {
-  let reply: Reply
-  try {
-    reply = JSON.parse(printed) as Reply
-  } catch {
-    // the program never ran, so there's nothing to hear
-    return
-  }
-  const { saved = '', safe_point: point } = reply
+export function take({ saved = '', safe_point: point }: Reply): void {
   // most calls say nothing, and that mustn't come back as a blank line
   if (saved) lines.push(saved)
   if (!point) return

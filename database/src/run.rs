@@ -350,11 +350,12 @@ impl Run<'_> {
             return Ok(false);
         }
         agents::start(self.here, project, roles, self.number, round)?;
-        self.here.change_item(self.number, |item| {
+        let doing = self.here.change_item(self.number, |item| {
             let unsettled = item.unsettled.get_or_insert_default();
             unsettled.waiting_for = roles.to_vec();
-            Ok(())
+            Ok(item.doing()?)
         })?;
+        round.tell_doing(doing);
         round.saved.push(line);
         Ok(false)
     }

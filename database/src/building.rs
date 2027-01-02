@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     look::{Look, Problem},
+    task::OnTask,
     text::{BranchName, in_one_line},
 };
 
@@ -31,6 +32,28 @@ pub enum Job {
     Tasks,
     Fixes,
     Suite,
+}
+
+/// What the builder is doing right now. One that was started for the tasks or the fixes runs the suite after them.
+pub enum Doing {
+    Task(OnTask),
+    Fixes,
+    Clash,
+    Leftovers,
+    Suite,
+}
+
+impl Doing {
+    /// As the line under the prompt has it.
+    pub fn in_words(&self) -> String {
+        match self {
+            Self::Task(OnTask { task, of }) => format!("task {task} of {of}"),
+            Self::Fixes => "fixing".into(),
+            Self::Clash => "settling a clash".into(),
+            Self::Leftovers => "committing what was left".into(),
+            Self::Suite => "test suite".into(),
+        }
+    }
 }
 
 /// Something wrong with what was built.

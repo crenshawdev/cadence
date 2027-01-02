@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use crate::{
     branch::PatchBranch,
     building::{
-        About, Answered, Building, Commits, Done, Fix, ItemChange, Job, LastLook, Report,
+        About, Answered, Building, Commits, Doing, Done, Fix, ItemChange, Job, LastLook, Report,
         ReportError, Standing, numbered,
     },
     clearing::Fill,
@@ -345,6 +345,21 @@ impl Item {
     /// Its building as it stands, or a new one.
     pub fn building(&self) -> Building {
         self.saved_or_new(|unsettled| &unsettled.building)
+    }
+
+    /// What its builder is doing. None when it isn't waiting for one.
+    pub fn doing(&self) -> Result<Option<Doing>, DatabaseError> {
+        let building = self.own_building();
+        let Some(building) = building.filter(|_| self.waits_for(Role::Builder)) else {
+            return Ok(None);
+        };
+        Ok(Some(match building.job {
+            Job::Clash => Doing::Clash,
+            Job::Leftovers => Doing::Leftovers,
+            Job::Tasks => self.tasks.on_task()?.map_or(Doing::Suite, Doing::Task),
+            Job::Fixes if building.has_left_to_fix() => Doing::Fixes,
+            Job::Fixes | Job::Suite => Doing::Suite,
+        }))
     }
 
     /// The look under way: at the code once there are tasks, and at the plan until then.
