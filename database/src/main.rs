@@ -74,17 +74,27 @@ fn fill_in(variable: &str) -> Option<Fill> {
         .and_then(|percent| Fill::read(&percent))
 }
 
-/// One call of one command, such as cad-backlog panel, design with its file, or project with a folder.
+/// What a call asks the database.
+enum Asks {
+    Command(&'static round::Command),
+    /// The guard's question, which has no round.
+    WhichProject,
+    /// The plugin's question about an item's builder, which has none either.
+    Doing,
+}
+
+/// One call of one command, such as cad-backlog panel, design with its file, doing with an item's number,
+/// or project with a folder.
 /// None means a design's window already said its piece.
 fn answer(command: &str, call: &str) -> Option<Value> {
-    let command = match command {
-        "cad-agile" => Some(&agile::COMMAND),
-        "cad-backlog" => Some(&backlog::COMMAND),
-        "cad-config" => Some(&config::COMMAND),
-        "cad-next" => Some(&next::COMMAND),
-        "cad-release" => Some(&releasing::COMMAND),
-        // the guard's question, which has no round
-        "project" if !call.is_empty() => None,
+    let asks = match command {
+        "cad-agile" => Asks::Command(&agile::COMMAND),
+        "cad-backlog" => Asks::Command(&backlog::COMMAND),
+        "cad-config" => Asks::Command(&config::COMMAND),
+        "cad-next" => Asks::Command(&next::COMMAND),
+        "cad-release" => Asks::Command(&releasing::COMMAND),
+        "doing" => Asks::Doing,
+        "project" if !call.is_empty() => Asks::WhichProject,
         "project" => {
             let hint = "name it, as in cadence-database project <folder>";
             return Some(round::Refusal::new("usage", "project takes a folder", hint).to_json());
@@ -102,6 +112,7 @@ fn answer(command: &str, call: &str) -> Option<Value> {
                 "cad-next",
                 "cad-release",
                 "design",
+                "doing",
                 "project",
             ];
             return Some(round::usage("commands", &known));
@@ -111,7 +122,7 @@ fn answer(command: &str, call: &str) -> Option<Value> {
         let detail = "can't find your home folder";
         return Some(round::Refusal::new("database", detail, round::FIX_IT).to_json());
     };
-    if command.is_none() {
+    if matches!(asks, Asks::WhichProject) {
         // a command can name a folder it only makes when it runs
         let named = folder.join(call);
         let is_there = named.ancestors().find(|folder| folder.is_dir());
@@ -151,8 +162,9 @@ fn answer(command: &str, call: &str) -> Option<Value> {
         // clear.ts sets it before it starts the item again
         is_after_clear: env::var_os("CADENCE_AFTER_CLEAR").is_some(),
     };
-    Some(match command {
-        Some(command) => round::answer(&outside, command, call, io::stdin()),
-        None => round::which_project(&outside),
+    Some(match asks {
+        Asks::Command(command) => round::answer(&outside, command, call, io::stdin()),
+        Asks::WhichProject => round::which_project(&outside),
+        Asks::Doing => round::doing(&outside, call),
     })
 }

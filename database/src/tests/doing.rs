@@ -43,14 +43,18 @@ fn an_item_that_waits_for_its_reviewer_has_no_builder_at_work() {
 }
 
 #[test]
-fn the_start_of_the_builder_and_each_of_its_reports_say_what_it_is_doing() {
+fn the_program_says_what_the_builder_of_an_item_is_doing_whenever_it_is_asked() {
+    let says = |test: &Test, words: Option<&str>| {
+        let answer = test.outside(&test.project(), |outside| round::doing(outside, "1"));
+        assert_eq!(answer, json!({"ok": true, "doing": words}));
+    };
     let build = |builder_fill| {
         let mut test = Test::new();
         let project = ready(&test, &["Write CSV"]);
         knows_who(&project);
         let planner = go_on_with(&test, true);
         assert_eq!(starts(&planner), ["cadence:cad-planner"], "{planner}");
-        assert_eq!(planner.get("doing"), Some(&Value::Null), "{planner}");
+        says(&test, None);
 
         with_a_plan(&test, plan(&["Write the file", "Write the header"]));
         test.here(|here| {
@@ -60,28 +64,20 @@ fn the_start_of_the_builder_and_each_of_its_reports_say_what_it_is_doing() {
             })
             .unwrap();
         });
-        let started = go_on_with(&test, false);
-        assert_eq!(started["doing"], "task 1 of 2", "{started}");
+        go_on_with(&test, false);
+        says(&test, Some("task 1 of 2"));
         commit(&project, "export.txt", "rows\n");
         test.builder_fill = Some(builder_fill);
-        let after_task_1 = agent(&test, "cad-executor", Some(json!({"task": 1})));
-        (test, after_task_1)
+        agent(&test, "cad-executor", Some(json!({"task": 1})));
+        test
     };
-    let (test, after_task_1) = build(ROOMY);
-    assert_eq!(after_task_1["doing"], "task 2 of 2", "{after_task_1}");
-    let after_task_2 = agent(&test, "cad-executor", Some(json!({"task": 2})));
-    assert_eq!(after_task_2["doing"], "test suite", "{after_task_2}");
-    let after_suite = agent(&test, "cad-executor", Some(json!({"suite": "passed"})));
-    assert_eq!(
-        after_suite.get("doing"),
-        Some(&Value::Null),
-        "{after_suite}"
-    );
+    let test = build(ROOMY);
+    says(&test, Some("task 2 of 2"));
+    agent(&test, "cad-executor", Some(json!({"task": 2})));
+    says(&test, Some("test suite"));
+    agent(&test, "cad-executor", Some(json!({"suite": "passed"})));
+    says(&test, None);
 
-    let (_test, handed_over) = build(FULL);
-    assert_eq!(
-        handed_over.get("doing"),
-        Some(&Value::Null),
-        "{handed_over}"
-    );
+    // a fresh builder takes over
+    says(&build(FULL), None);
 }
