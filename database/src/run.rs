@@ -440,9 +440,8 @@ impl Run<'_> {
             Verdict::Words(words) => Some(words.to_owned()),
         };
         self.here.change_item(number, |item| {
-            let design = item.unsettled.as_mut().and_then(|one| one.design.as_mut());
-            if let Some(design) = design {
-                design.answer(answers, words);
+            if let Some(unsettled) = &mut item.unsettled {
+                unsettled.answer_design(answers, words);
             }
             Ok(())
         })?;

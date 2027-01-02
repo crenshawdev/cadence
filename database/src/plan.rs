@@ -53,6 +53,8 @@ pub enum PickError {
 pub enum AddChoiceError {
     NoSuchTask,
     SameQuestion,
+    /// The one that's there has your ruling, which is this.
+    Answered(String),
 }
 
 impl Choice {
@@ -167,8 +169,9 @@ impl Plan {
         if !(1..=self.tasks.len()).contains(&task) {
             return Err(AddChoiceError::NoSuchTask);
         }
-        if self.choice_mut(&choice.question).is_some() {
-            return Err(AddChoiceError::SameQuestion);
+        if let Some(there) = self.choice_mut(&choice.question) {
+            let ruling = there.ruling.clone();
+            return Err(ruling.map_or(AddChoiceError::SameQuestion, AddChoiceError::Answered));
         }
         self.tasks[task - 1].choices.push(choice);
         Ok(())

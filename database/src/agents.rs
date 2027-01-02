@@ -220,12 +220,6 @@ fn take_report(
     })
 }
 
-/// The planning of an item that's still getting its plan.
-fn planning_of(item: &mut Item) -> &mut Planning {
-    let unsettled = item.unsettled.get_or_insert_default();
-    unsettled.planning.get_or_insert_default()
-}
-
 fn take(handed_in: HandedIn, item: &mut Item, settings: &Settings) -> Result<(), DesignNotTaken> {
     match handed_in {
         // it's taken with what git says, in take_report
@@ -235,8 +229,14 @@ fn take(handed_in: HandedIn, item: &mut Item, settings: &Settings) -> Result<(),
             unsettled.take_plan(plan, settings)?;
         }
         HandedIn::Design(design) => item.take_design(design, settings)?,
-        HandedIn::TooBig(why) => planning_of(item).too_big = Some(why),
-        HandedIn::Check(check) => planning_of(item).look.plan_check = Some(check),
+        HandedIn::TooBig(why) => {
+            let unsettled = item.unsettled.get_or_insert_default();
+            unsettled.planning.get_or_insert_default().too_big = Some(why);
+        }
+        HandedIn::Check(check) => {
+            let unsettled = item.unsettled.get_or_insert_default();
+            unsettled.take_plan_check(check)?;
+        }
         HandedIn::Criteria(checks) => {
             item.take_check(&checks);
             item.look_mut().criteria = Some(checks);
@@ -727,6 +727,9 @@ impl From<DesignNotTaken> for BadResult {
                 "the user hasn't said yes to the design, so hand in the design, not tasks"
                     .to_owned()
             }
+            DesignNotTaken::Answered(DesignAnswer { question, answer }) => {
+                return answered_already(&question, &answer);
+            }
         })
     }
 }
@@ -931,6 +934,9 @@ impl SentChoice {
                 AddChoiceError::SameQuestion => {
                     "is already the question of a choice, so each one takes its own"
                 }
+                AddChoiceError::Answered(answer) => {
+                    return answered_already(&choice.question, &answer);
+                }
             };
             bad_choice(&choice.question, what)
         })?;
@@ -940,6 +946,12 @@ impl SentChoice {
 
 fn bad_choice(question: &str, what: &str) -> BadResult {
     BadResult::new(format!("\"{question}\" {what}"))
+}
+
+/// The user has answered it, whether that was about the design or the plan.
+fn answered_already(question: &str, answer: &str) -> BadResult {
+    let what = format!("isn't a question again, because the user answered it: {answer}");
+    bad_choice(question, &what)
 }
 
 #[derive(Deserialize)]

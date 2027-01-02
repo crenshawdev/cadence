@@ -84,6 +84,23 @@ pub enum DesignNotTaken {
     NoReason,
     /// Tasks, while there's a design you haven't said yes to.
     NoYesYet,
+    /// It asks something you've answered, and this is what you said.
+    Answered(DesignAnswer),
+}
+
+impl DesignNotTaken {
+    /// Refuse when one of these questions has an answer already.
+    pub fn if_answered<'a>(
+        mut asked: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    ) -> Result<(), Self> {
+        let answered = asked.find_map(|(question, answer)| {
+            Some(DesignAnswer {
+                question: question.to_owned(),
+                answer: answer?.to_owned(),
+            })
+        });
+        answered.map_or(Ok(()), |answered| Err(Self::Answered(answered)))
+    }
 }
 
 impl NewDesign {
@@ -113,6 +130,10 @@ impl NewDesign {
             questions,
             wrong: Some(wrong).filter(|wrong| !wrong.trim().is_empty()),
         })
+    }
+
+    pub fn questions(&self) -> &[DesignQuestion] {
+        &self.questions
     }
 }
 
@@ -177,6 +198,13 @@ impl ItemDesign {
             }),
             DesignState::Different { .. } | DesignState::Agreed | DesignState::Wrong(_) => None,
         }
+    }
+
+    /// The newest answer you gave to this question, in exactly these words.
+    pub fn answer_to(&self, question: &str) -> Option<&str> {
+        let mut newest_first = self.answered.iter().rev();
+        let answered = newest_first.find(|one| one.question == question)?;
+        Some(&answered.answer)
     }
 
     /// Take one answer for each open question, in order. No words means you said yes to it.

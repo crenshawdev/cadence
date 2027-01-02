@@ -627,6 +627,12 @@ impl Item {
         if !settings.shows_designs() {
             return Err(DesignNotTaken::TurnedOff);
         }
+        if let Some(unsettled) = &self.unsettled {
+            let asked = new.questions().iter().map(|one| &one.choice.question);
+            DesignNotTaken::if_answered(
+                asked.map(|question| (question.as_str(), unsettled.answer_to(question))),
+            )?;
+        }
         let old = self.unsettled.as_ref().and_then(|one| one.design.clone());
         let Some(mut design) = old else {
             let unsettled = self.unsettled.get_or_insert_default();

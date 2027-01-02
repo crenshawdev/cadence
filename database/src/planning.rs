@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     building::{Building, Instead, Job, Stuck},
     item_design::{DesignNotTaken, ItemDesign, WaitingDesign},
-    look::{LeftOut, Look, LookStep, Problem, Role, Work},
+    look::{LeftOut, Look, LookStep, PlanCheck, Problem, Role, Work},
     plan::{Choice, Plan},
     settings::Settings,
 };
@@ -51,8 +51,49 @@ impl Unsettled {
         if design.is_some_and(|design| !design.is_agreed()) {
             return Err(DesignNotTaken::NoYesYet);
         }
+        // what you've ruled on in the plan has to come back, so only what you said about the design counts
+        let design = self.design.as_ref();
+        let asked = plan.choices().map(|(_, choice)| &choice.question);
+        DesignNotTaken::if_answered(asked.map(|question| {
+            let answer = design.and_then(|design| design.answer_to(question));
+            (question.as_str(), answer)
+        }))?;
         self.planning.get_or_insert_default().take_plan(plan);
         Ok(())
+    }
+
+    /// Take what the plan checker found. A choice you've answered already wasn't left out.
+    pub fn take_plan_check(&mut self, check: PlanCheck) -> Result<(), DesignNotTaken> {
+        let asked = check.left_out.iter().map(|one| &one.choice.question);
+        DesignNotTaken::if_answered(
+            asked.map(|question| (question.as_str(), self.answer_to(question))),
+        )?;
+        self.planning.get_or_insert_default().look.plan_check = Some(check);
+        Ok(())
+    }
+
+    /// What you said to this question, about the design or the plan. It counts while designs are turned off too.
+    pub fn answer_to(&self, question: &str) -> Option<&str> {
+        let on_design = self.design.as_ref();
+        let on_design = on_design.and_then(|design| design.answer_to(question));
+        on_design.or_else(|| {
+            let plan = self.planning.as_ref()?.plan.as_ref()?;
+            let mut choices = plan.choices().map(|(_, choice)| choice);
+            let choice = choices.find(|choice| choice.question == question)?;
+            choice.ruling.as_deref()
+        })
+    }
+
+    /// Take what you said about the design. A choice left out of the plan that's answered by it isn't asked again.
+    pub fn answer_design(&mut self, answers: Vec<String>, words: Option<String>) {
+        let Some(design) = &mut self.design else {
+            return;
+        };
+        design.answer(answers, words);
+        if let Some(planning) = &mut self.planning {
+            let left_out = &mut planning.left_out;
+            left_out.retain(|one| design.answer_to(&one.choice.question).is_none());
+        }
     }
 
     /// Close the look at the plan, and keep what it dropped.

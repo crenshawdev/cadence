@@ -44,3 +44,83 @@ fn what_you_answer_about_a_design_is_kept_over_its_versions_and_goes_to_who_plan
         assert_eq!(agent(&test, role, None)["answered"], all, "{role}");
     }
 }
+
+/// What the program refuses a question with that you've answered this way.
+fn answered(question: &str, answer: &str) -> Result<(), DesignNotTaken> {
+    Err(DesignNotTaken::Answered(DesignAnswer {
+        question: question.into(),
+        answer: answer.into(),
+    }))
+}
+
+fn left_out(question: &str) -> LeftOut {
+    LeftOut {
+        task: 1,
+        choice: choice(question, "Yes", "No"),
+    }
+}
+
+/// A plan of one task, with this choice under it.
+fn plan_asking(question: &str) -> Plan {
+    let mut plan = plan(&["Write the file"]);
+    plan.add(1, choice(question, "Yes", "No")).unwrap();
+    plan
+}
+
+/// A design you've said yes to, which asked about the header row.
+fn agreed() -> ItemDesign {
+    let mut design = shown_design(1, vec![about_the_header()]);
+    design.answer(vec!["Yes".into()], None);
+    design
+}
+
+#[test]
+fn a_question_you_have_answered_is_refused_with_your_answer() {
+    let settings = Settings::default();
+    let mut ruled = plan_asking("A footer?");
+    ruled.choice_mut("A footer?").unwrap().ruling = Some("No".into());
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    item.unsettled = Some(Unsettled {
+        design: Some(agreed()),
+        planning: Some(Planning {
+            plan: Some(ruled.clone()),
+            ..Planning::default()
+        }),
+        ..Unsettled::default()
+    });
+    for (question, answer) in [("A header row?", "Yes"), ("A footer?", "No")] {
+        let refused = item.take_design(design_asking(question), &settings);
+        assert_eq!(refused, answered(question, answer));
+    }
+
+    let unsettled = item.unsettled.as_mut().unwrap();
+    let on_design = answered("A header row?", "Yes");
+    let check = PlanCheck {
+        findings: Vec::new(),
+        left_out: vec![left_out("A header row?")],
+    };
+    assert_eq!(unsettled.take_plan_check(check), on_design);
+    let taken = unsettled.take_plan(plan_asking("A header row?"), &settings);
+    assert_eq!(taken, on_design);
+    let taken = unsettled.take_plan(plan_asking("A footer?"), &settings);
+    assert_eq!(taken, Ok(()));
+    assert_eq!(item.planning().plan, Some(ruled.clone()));
+
+    let again = ruled.add(1, choice("A footer?", "Yes", "No"));
+    assert_eq!(again, Err(AddChoiceError::Answered("No".into())));
+}
+
+#[test]
+fn a_choice_left_out_of_the_plan_is_gone_once_the_design_has_your_answer_to_it() {
+    let mut unsettled = Unsettled {
+        design: Some(shown_design(1, vec![about_the_header()])),
+        planning: Some(Planning {
+            left_out: vec![left_out("A header row?"), left_out("A footer?")],
+            ..Planning::default()
+        }),
+        ..Unsettled::default()
+    };
+    unsettled.answer_design(vec!["No".into()], None);
+    let planning = unsettled.planning.unwrap();
+    assert_eq!(planning.left_out, [left_out("A footer?")]);
+}

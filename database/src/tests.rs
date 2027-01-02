@@ -3444,7 +3444,7 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
     let header = json!({"question": "A header row?", "pick": "Yes", "others": ["No"],
         "why": "It's less code.", "downside": "It's harder to change.",
         "sentence": "It writes a header row."});
-    let designed = |text: &str| json!({"design": {"text": text, "questions": [header]}});
+    let asking = json!({"design": {"text": DESIGNED, "questions": [header]}});
 
     go_on(json!({"typed": "1", "isFirst": true}));
     let order = agent(&test, "cad-planner", None);
@@ -3453,11 +3453,11 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
         (&json!(true), &Value::Null)
     );
     // a design comes on its own
-    let mut both = designed(DESIGNED);
+    let mut both = asking.clone();
     both["tasks"] = json!(["Write the file"]);
     let refused = agent(&test, "cad-planner", Some(both));
     assert_eq!(refused["reason"], "bad-result", "{refused}");
-    hand_in(&test, "cad-planner", designed(DESIGNED));
+    hand_in(&test, "cad-planner", asking.clone());
 
     let first = go_on(typed());
     let no = json!({"Choice 1": "Yes", "Design": "No"});
@@ -3480,8 +3480,14 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
         early["detail"],
         "the user hasn't said yes to the design, so hand in the design, not tasks"
     );
+    let again = agent(&test, "cad-planner", Some(asking));
+    assert_eq!(
+        again["detail"],
+        "\"A header row?\" isn't a question again, because the user answered it: Yes"
+    );
     let tabs = format!("{DESIGNED}\nIt uses tabs.");
-    hand_in(&test, "cad-planner", designed(&tabs));
+    let with_tabs = json!({"design": {"text": tabs}});
+    hand_in(&test, "cad-planner", with_tabs.clone());
 
     let second = go_on(typed());
     assert_eq!(
@@ -3496,10 +3502,10 @@ fn the_planner_changes_the_design_until_you_say_yes_and_then_writes_the_tasks() 
     answer(&second, said);
     let order = agent(&test, "cad-planner", None);
     assert_eq!(order["change_design"]["words"], "Name the columns.");
-    hand_in(&test, "cad-planner", designed(&tabs));
+    hand_in(&test, "cad-planner", with_tabs);
 
     let third = go_on(typed());
-    let writing = answer(&third, json!({"Choice 1": "Yes", "Design": "Yes"}));
+    let writing = answer(&third, json!({"Design": "Yes"}));
     assert_eq!(writing["saved"], "Planning item 1.");
     assert_eq!(starts(&writing), ["cadence:cad-planner"]);
     let order = agent(&test, "cad-planner", None);
