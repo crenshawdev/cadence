@@ -1518,7 +1518,7 @@ fn everyone_looks_at_a_plan_first_and_without_choices_its_tasks_are_saved() {
 }
 
 #[test]
-fn saved_tasks_end_the_planning_and_keep_what_you_left() {
+fn saved_tasks_keep_the_plan_and_what_you_left() {
     let test = Test::new();
     stories(&test, &["Write CSV"]);
     let unsettled = Unsettled {
@@ -1531,7 +1531,7 @@ fn saved_tasks_end_the_planning_and_keep_what_you_left() {
     };
     let saved = test.here(|here| {
         here.change_item("1", |item| {
-            item.unsettled = Some(unsettled);
+            item.unsettled = Some(unsettled.clone());
             Ok(())
         })
         .unwrap();
@@ -1539,8 +1539,7 @@ fn saved_tasks_end_the_planning_and_keep_what_you_left() {
             .unwrap();
         here.look().unwrap().item("1").unwrap().unwrap()
     });
-    let left = saved.unsettled.unwrap();
-    assert_eq!((left.planning, left.left_as_it_is.len()), (None, 1));
+    assert_eq!(saved.unsettled, Some(unsettled));
     assert!(saved.has_tasks);
     assert_eq!(
         test.rows("backlog_id, state_id, \"order\", description", "task"),
@@ -1719,6 +1718,11 @@ fn an_item_goes_from_the_planner_to_saved_tasks() {
     );
     assert_eq!(starts(&saved), ["cadence:cad-executor-medium"]);
     assert_eq!(saved["done"], Value::Null);
+    let order = agent(&test, "cad-executor", None);
+    assert_eq!(
+        (&order["tasks"][0]["done"], &order["plan"]),
+        (&json!(false), &Value::Null)
+    );
     assert_eq!(
         test.rows("description", "task"),
         [json!([

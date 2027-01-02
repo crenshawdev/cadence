@@ -22,7 +22,7 @@ pub struct Unsettled {
     /// What held up and was dropped as rare. You read it once the item is finished.
     #[serde(default)]
     pub dropped: Vec<String>,
-    /// None once its tasks are saved.
+    /// Kept once its tasks are saved, in case the design turns out wrong while they're built.
     pub planning: Option<Planning>,
     /// None until the item has its branch.
     pub building: Option<Building>,

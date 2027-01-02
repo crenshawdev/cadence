@@ -463,6 +463,7 @@ impl<'a> Order<'a> {
         let tasks = item.tasks.all()?.iter();
         let tasks: Vec<&str> = tasks.map(|task| task.description.as_str()).collect();
         let tasks = Some(tasks).filter(|tasks| !tasks.is_empty());
+        let plan = planning.plan.as_ref().filter(|_| !item.has_tasks);
         let look = item.look();
         // what the first look at a plan had fixed, for whoever looks at it the second time
         let is_replanned = !item.has_tasks && look.number > 1;
@@ -574,7 +575,8 @@ impl<'a> Order<'a> {
                 numbered,
             },
             epic: epic.texts(),
-            plan: planning.plan.as_ref().map(SentPlan::of),
+            // whoever builds or looks at the code only gets the tasks
+            plan: plan.map(SentPlan::of),
             design: shown.map(|design| design.text.as_str()),
             job,
             hand_in: HAND_IN,

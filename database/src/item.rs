@@ -586,10 +586,10 @@ impl Item {
         Ok(self.finish())
     }
 
-    /// The plan's tasks become the item's own, each with its answers under it. Gives back the plan.
+    /// The plan's tasks become the item's own, each with its answers under it. Gives back a copy of the plan,
+    /// which stays with the item.
     pub fn save_tasks(&mut self) -> Result<Option<Plan>, DatabaseError> {
-        let planning = self.unsettled.as_mut().and_then(|one| one.planning.take());
-        let plan = planning.and_then(|planning| planning.plan);
+        let plan = self.planning().plan;
         for (order, planned) in (1..).zip(plan.iter().flat_map(|plan| &plan.tasks)) {
             self.tasks.add(Task::new(planned.with_rulings(), order))?;
         }
