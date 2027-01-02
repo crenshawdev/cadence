@@ -127,6 +127,21 @@ fn a_choice_left_out_of_the_plan_is_gone_once_the_design_has_your_answer_to_it()
     assert_eq!(planning.left_out, [left_out("A footer?")]);
 }
 
+#[test]
+fn a_left_out_choice_the_planner_does_not_bring_back_is_only_dropped_when_the_design_changed() {
+    for (design_changed, asked) in [(true, 0), (false, 1)] {
+        let mut planning = Planning {
+            plan: Some(plan(&["Write the file"])),
+            left_out: vec![left_out("A header row?")],
+            design_changed,
+            ..Planning::default()
+        };
+        planning.take_plan(plan(&["Write the file with a header"]));
+        assert!(planning.left_out.is_empty());
+        assert_eq!(planning.plan.unwrap().open().len(), asked);
+    }
+}
+
 /// The plan asked about a footer, and you said no.
 fn ruled_plan() -> Plan {
     let mut plan = plan_asking("A footer?");

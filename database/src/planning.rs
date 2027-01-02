@@ -260,7 +260,8 @@ impl Planning {
         }
     }
 
-    /// A new plan in place of the old one. What you've ruled stays ruled, and nothing left out gets lost.
+    /// A new plan in place of the old one. What you've ruled stays ruled, and nothing left out gets lost, unless
+    /// the design changed: that can have settled it, and only the planner knows.
     pub fn take_plan(&mut self, new: Plan) {
         let mut plan = match self.plan.take() {
             Some(mut plan) => {
@@ -269,8 +270,11 @@ impl Planning {
             }
             None => new,
         };
-        for LeftOut { task, choice } in mem::take(&mut self.left_out) {
-            plan.keep(task, choice);
+        let left_out = mem::take(&mut self.left_out);
+        if !self.design_changed {
+            for LeftOut { task, choice } in left_out {
+                plan.keep(task, choice);
+            }
         }
         self.plan = Some(plan);
         let fixes = mem::take(&mut self.to_fix).into_iter();

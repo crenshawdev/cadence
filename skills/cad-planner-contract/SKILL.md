@@ -24,7 +24,9 @@ around it, and keep it in your choices under the same question. Fix everything u
 
 With `design_changed`, the design changed after that plan was written. Hold every
 task against `design`, also one that nothing under `fix` is about, and change what
-doesn't fit.
+doesn't fit. Leave out a choice under `left_out` that the agreed design or an answer
+about it already settles, in other words too. Add every other one: the program
+doesn't put back what you forget.
 
 `built` in the plan is how many of its tasks are built, always the first ones. They
 stay done, and what they made is on the branch you read. Hand in only the tasks
