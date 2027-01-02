@@ -325,9 +325,15 @@ impl<'a> Here<'a> {
         (self.outside.window)(&file)
     }
 
-    pub fn forget_design(&self, number: &str) {
-        // the item is finished or dropped by now, so a leftover file isn't worth a fuss
-        let _ = fs::remove_file(self.outside.cadence.design_file(number));
+    /// Give the item's agents a new copy of the database to work on.
+    pub fn copy_for_agents(&self, number: &str) -> Result<(), DatabaseError> {
+        self.database()?
+            .copy_to(&self.outside.cadence.copy_for(number))
+    }
+
+    /// Remove the files of an item that's finished or dropped.
+    pub fn forget_item(&self, number: &str) {
+        self.outside.cadence.forget(number);
     }
 }
 

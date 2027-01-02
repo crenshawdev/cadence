@@ -234,7 +234,7 @@ impl Run<'_> {
             .here
             .change_item(self.number, |item| Ok(item.finish()))?;
         branch.delete();
-        self.here.forget_design(self.number);
+        self.here.forget_item(self.number);
         round.saved.extend(finished.lines());
         round.reach(self.here.safe_point(None));
         Ok(())
@@ -350,6 +350,8 @@ impl Run<'_> {
             return Ok(false);
         }
         agents::start(self.here, project, roles, self.number, round)?;
+        // before they're waited for, so the next /cad-next tries again when it can't be made
+        self.here.copy_for_agents(self.number)?;
         self.here.change_item(self.number, |item| {
             let unsettled = item.unsettled.get_or_insert_default();
             unsettled.waiting_for = roles.to_vec();

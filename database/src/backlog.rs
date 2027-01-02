@@ -229,7 +229,7 @@ fn drop_item(here: &Here, asked: &Asked, number: &str) -> Outcome<Round> {
             let (_, item) = open_item(project, number)?;
             Ok(item.delete(db)?)
         })?;
-        here.forget_design(number);
+        here.forget_item(number);
         round.saved = vec![format!("Dropped item {name}")];
         round.saved.extend(left);
         round.window = Some(window(&here.look()?)?);

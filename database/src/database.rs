@@ -1,6 +1,8 @@
 //! The database: reading it, changing it whole or not at all, and what an object needs to save itself.
 
-use std::{cell::OnceCell, error::Error, fmt, fs, ops::Deref, path::PathBuf, rc::Rc};
+use std::{
+    cell::OnceCell, error::Error, fmt, fs, io::ErrorKind, ops::Deref, path::PathBuf, rc::Rc,
+};
 
 use rusqlite::{
     Connection, Params, ToSql, TransactionBehavior,
@@ -96,6 +98,15 @@ impl fmt::Display for DatabaseError {
 
 impl Error for DatabaseError {}
 
+impl DatabaseError {
+    fn not_made(folder: &CadenceFolder, cause: Box<dyn Error>) -> Self {
+        Self::NotMade {
+            folder: folder.path().to_path_buf(),
+            cause,
+        }
+    }
+}
+
 impl From<rusqlite::Error> for DatabaseError {
     fn from(cause: rusqlite::Error) -> Self {
         Self::Failed(cause)
@@ -117,11 +128,14 @@ impl Deref for Database {
 impl Database {
     /// It's made when there's none yet.
     pub fn open(folder: &CadenceFolder) -> Result<Self, DatabaseError> {
-        let made = make_database(folder).map_err(|cause| DatabaseError::NotMade {
-            folder: folder.path().to_path_buf(),
-            cause,
-        });
+        let made = make_database(folder).map_err(|cause| DatabaseError::not_made(folder, cause));
         Ok(Self(Rc::new(made?)))
+    }
+
+    /// Put a copy of it in this folder, in place of whatever is in there. It can't be done inside a transaction.
+    pub fn copy_to(&self, folder: &CadenceFolder) -> Result<(), DatabaseError> {
+        let copied = make_copy(self, folder);
+        copied.map_err(|cause| DatabaseError::not_made(folder, cause))
     }
 
     /// Make one change whole or not at all. It locks before it looks, so what it reads is still true when it writes.
@@ -380,4 +394,16 @@ fn make_database(folder: &CadenceFolder) -> Result<Connection, Box<dyn Error>> {
     }
     transaction.commit()?;
     Ok(database)
+}
+
+fn make_copy(database: &Connection, folder: &CadenceFolder) -> Result<(), Box<dyn Error>> {
+    // SQLite refuses a file that's there already, so the old copy goes first
+    match fs::remove_dir_all(folder.path()) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+        _ => fs::create_dir_all(folder.path())?,
+    }
+    let file = folder.database_file();
+    let file = file.to_str().ok_or("its path isn't UTF-8")?;
+    database.execute("VACUUM INTO ?1", [file])?;
+    Ok(())
 }

@@ -1,5 +1,6 @@
 //! One test for each acceptance criterion.
 
+mod agents_copy;
 mod changed_design;
 mod changes;
 mod clearing;
@@ -191,12 +192,7 @@ impl Test {
         if !self.has_database() {
             return Vec::new();
         }
-        let database = rusqlite::Connection::open(self.cadence().database_file()).unwrap();
-        let query = format!("SELECT json_array({columns}) FROM {table} ORDER BY id");
-        let mut query = database.prepare(&query).unwrap();
-        let rows = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
-        rows.map(|row| serde_json::from_str(&row.unwrap()).unwrap())
-            .collect()
+        rows_in(&self.cadence(), columns, table)
     }
 
     /// Add an epic with this title that finishes and has no initiative.
@@ -211,6 +207,16 @@ impl Drop for Test {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
     }
+}
+
+/// These columns of every row of a table in the database in this folder.
+fn rows_in(folder: &CadenceFolder, columns: &str, table: &str) -> Vec<Value> {
+    let database = rusqlite::Connection::open(folder.database_file()).unwrap();
+    let query = format!("SELECT json_array({columns}) FROM {table} ORDER BY id");
+    let mut query = database.prepare(&query).unwrap();
+    let rows = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
+    rows.map(|row| serde_json::from_str(&row.unwrap()).unwrap())
+        .collect()
 }
 
 fn every_reviewer(answer: impl Fn(Reviewer) -> Value) -> Lookups {
@@ -2583,6 +2589,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     let hand_in_hint =
         "Run the command you were given, with your result under \"result\" in its JSON.";
     let building_small = include_str!("../../cadence-core/references/lean-build.md");
+    let copy = test.cadence().copy_for("1");
     let order = |role| agent(&test, role, None);
     assert_eq!(
         order("cad-executor"),
@@ -2591,7 +2598,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
             "repositories": [{"folder": ".", "branch": "cadence/1"},
                 {"folder": "tests", "branch": "cadence/1"}],
             "write_tests": true, "settled": [], "fix": [], "told": [],
-            "pages": [HOW_TO_WRITE, building_small], "hand_in": hand_in_hint})
+            "pages": [HOW_TO_WRITE, building_small], "copy": copy, "hand_in": hand_in_hint})
     );
 
     commit(&project, "export.txt", "rows\n");
@@ -2631,14 +2638,14 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
         order("cad-reviewer"),
         json!({"ok": true, "saved": "", "item": item, "epic": epic,
             "tasks": ["Write the file"], "settled": [], "dropped": [], "changed": changed,
-            "hand_in": hand_in_hint})
+            "copy": copy, "hand_in": hand_in_hint})
     );
     assert_eq!(
         order("page-reviewer"),
         json!({"ok": true, "saved": "", "item": item, "epic": epic,
             "tasks": ["Write the file"], "settled": [], "changed": changed,
             "against_page": true, "write_tests": true, "pages": [HOW_TO_WRITE],
-            "hand_in": hand_in_hint})
+            "copy": copy, "hand_in": hand_in_hint})
     );
     let mut numbered = item.clone();
     numbered["acceptance_criteria"] = json!([{"criterion": 1, "text": "It works"}]);
@@ -2646,7 +2653,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
         order("cad-verifier"),
         json!({"ok": true, "saved": "", "item": numbered, "epic": epic,
             "tasks": ["Write the file"], "settled": [], "changed": changed,
-            "hand_in": hand_in_hint})
+            "copy": copy, "hand_in": hand_in_hint})
     );
     hand_in(&test, "cad-reviewer", json!({"findings": []}));
     hand_in(&test, "page-reviewer", json!({"findings": []}));
@@ -2669,6 +2676,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     };
     put_design(&test, agreed.clone());
     let design_file = test.here(|here| here.write_design("1", &agreed.text).unwrap());
+    assert!(copy.path().exists());
 
     let hook = refusing_hook(&project, "pre-merge-commit");
     let refused = go_on_with(&test, false);
@@ -2688,6 +2696,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
 
     let end = go_on_with(&test, true);
     assert!(!design_file.exists());
+    assert!(!copy.path().exists());
     let came_to = "Item 1 is finished and merged into v7.\n\
         Met: It works - It wrote the rows.\n\
         Left as it is: No header.\n\
@@ -3976,6 +3985,7 @@ fn dropping_a_started_item_leaves_its_branch_and_then_deletes_it() {
     };
     let left = || (test.rows("id", "backlog"), test.rows("backlog_id", "task"));
     let design_file = test.here(|here| here.write_design("2", "# Slow page").unwrap());
+    let copy = test.cadence().copy_for("2");
 
     fs::write(project.join("notes.txt"), "half").unwrap();
     assert_eq!(
@@ -3984,6 +3994,7 @@ fn dropping_a_started_item_leaves_its_branch_and_then_deletes_it() {
     );
     assert_eq!(left(), (vec![json!([1]), json!([2])], vec![json!([2])]));
     assert!(design_file.exists());
+    assert!(copy.path().exists());
     git(&project, &["checkout", "-q", "notes.txt"]);
 
     assert_eq!(
@@ -3992,6 +4003,7 @@ fn dropping_a_started_item_leaves_its_branch_and_then_deletes_it() {
     );
     assert_eq!(left(), (vec![json!([1])], Vec::new()));
     assert!(!design_file.exists());
+    assert!(!copy.path().exists());
     for (folder, back) in [(&project, "v7"), (&inner, "side")] {
         assert_eq!(git(folder, &["branch", "--show-current"]), back);
         assert!(!git(folder, &["branch", "--list", "cadence/2"]).is_empty());
