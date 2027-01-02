@@ -84,9 +84,7 @@ impl Unsettled {
         let on_design = on_design.and_then(|design| design.answer_to(question));
         on_design.or_else(|| {
             let plan = self.planning.as_ref()?.plan.as_ref()?;
-            let mut choices = plan.choices().map(|(_, choice)| choice);
-            let choice = choices.find(|choice| choice.question == question)?;
-            choice.ruling.as_deref()
+            plan.answer_to(question)
         })
     }
 

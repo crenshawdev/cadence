@@ -75,6 +75,11 @@ impl Choice {
         })
     }
 
+    /// Whether this is the question it asks, in exactly these words.
+    fn asks(&self, question: &str) -> bool {
+        self.question == question
+    }
+
     /// The case is rare and there's a pick, so you aren't asked. Once you've ruled, your ruling counts.
     pub fn takes_its_pick(&self) -> bool {
         self.case == Case::Rare && self.pick.is_some() && self.ruling.is_none()
@@ -177,7 +182,14 @@ impl Plan {
     /// The one with this question.
     pub fn choice_mut(&mut self, question: &str) -> Option<&mut Choice> {
         let mut choices = self.tasks.iter_mut().flat_map(|task| &mut task.choices);
-        choices.find(|one| one.question == question)
+        choices.find(|one| one.asks(question))
+    }
+
+    /// What you ruled on the choice with this question.
+    pub fn answer_to(&self, question: &str) -> Option<&str> {
+        let mut choices = self.choices().map(|(_, choice)| choice);
+        let choice = choices.find(|one| one.asks(question))?;
+        choice.ruling.as_deref()
     }
 
     /// The choices without an answer.
