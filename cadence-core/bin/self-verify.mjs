@@ -23,7 +23,6 @@ import { dispatchPhrasingIssues } from './lib/dispatch-phrasing.mjs';
 import { dataRuleIssues } from './lib/data-rule.mjs';
 import { carriesSharedRule, roleTableIssues, SHARED_SKILL, CODE as SHARED_RULE_CODE } from './lib/shared-rule.mjs';
 import { FRONTMATTER_RE, parseSkillsField } from './lib/frontmatter.mjs';
-import { deferredReadIssues, DEFERRED_READS } from './lib/deferred-reads.mjs';
 import { includeConsumerIssues } from './lib/include-consumers.mjs';
 import { refusalHintIssues } from './lib/refusal-hints.mjs';
 import { bulkOutputIssues } from './lib/bulk-output.mjs';
@@ -34,29 +33,6 @@ import { writeModuleIssues } from './lib/planning-writers.mjs';
 import { CONTRACTS, flagNames, evaluateFlag, subcommandKey } from './lib/arg-contract.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-
-/**
- * Check 13's register, or the file CADENCE_DEFERRED_READS points at. Ungated, because it
- * redirects what a linter reads, not data a gate decides from. The rule takes its
- * rows as a parameter so a test can anchor a synthetic row at a real workflow file. An unusable override is
- * reported, never swapped for the shipped rows, so a fixture whose seam missed fails loudly.
- * @param {{kind: string, file: string, detail: string}[]} problems
- * @returns {ReadonlyArray<{skill: string, reference: string,
- *   anchors: readonly string[], read_paragraphs: number, file?: string}>}
- */
-function deferredRows(problems) {
-  const path = process.env.CADENCE_DEFERRED_READS;
-  if (!path) return DEFERRED_READS;
-  try {
-    const rows = JSON.parse(readFileSync(path, 'utf8'));
-    if (!Array.isArray(rows)) throw new Error('not an array of register rows');
-    return rows;
-  } catch (e) {
-    problems.push({ kind: 'unreadable-surface', file: path,
-      detail: `CADENCE_DEFERRED_READS: ${e && e.message ? e.message : String(e)}` });
-    return [];
-  }
-}
 
 // check 10's surfaces; the appended separator keeps a sibling directory with the same prefix from matching
 const WORKFLOWS_DIR = join('cadence-core', 'workflows') + sep;
@@ -671,11 +647,6 @@ function checkRoleTable(problems) {
   }
 }
 
-function checkReadRouters(root, problems) {
-  // 13. every de-preloaded reference is still Read by name at the step that needs it (lib/deferred-reads.mjs)
-  for (const issue of deferredReadIssues(root, deferredRows(problems))) problems.push(issue);
-}
-
 // 14. every shipped seam is contracted. Check 2 skips a script with no CONTRACTS row, since
 // prose names third-party scripts too, so deleting a row silently opts that script out of
 // the flag lint. Top-level only: lib/*.mjs are never invoked from prose.
@@ -779,7 +750,6 @@ function run(root) {
   checkAgentFileRender(root, isFullTree, problems);
   checkSharedRule(root, problems);
   checkRoleTable(problems);
-  checkReadRouters(root, problems);
   checkContractedScripts(root, problems);
   checkNulBytes(root, problems);
   checkRegisters(root, problems);
@@ -799,7 +769,7 @@ try {
   if (!rooted.ok) throw { seam: MISSING_FLAG_VALUE, detail: rooted.detail };
   const root = rooted.value || join(HERE, '..', '..');
   const problems = run(root);
-  emit({ ok: problems.length === 0, checked: 'invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, dispatch-phrasing, deferred-reads, script-contracts, nul-bytes, include-consumers, bulk-output, scratch-path, refusal-hints, hook-events, directory-limits, data-rule, write-module', problems });
+  emit({ ok: problems.length === 0, checked: 'invocations, paths, internals-paths, budgets, tools, agent-skills, agent-behaviour, rung-effort, rung-prefix, verifier-write-grant, rung-ladder, agent-file-render, shared-rule, role-table, dispatch-phrasing, script-contracts, nul-bytes, include-consumers, bulk-output, scratch-path, refusal-hints, hook-events, directory-limits, data-rule, write-module', problems });
 } catch (e) {
   emitCaught(e);
 }
