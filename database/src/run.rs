@@ -10,7 +10,7 @@ use crate::{
     edit::{Verdict, verdict},
     epic::Epic,
     item::Item,
-    item_design::{ItemDesign, WaitingDesign},
+    item_design::{DIFFERENT, ItemDesign, WaitingDesign},
     look::{Look, Problem, Role},
     plan::Plan,
     planning::{Open, Ruled, Step},
@@ -676,11 +676,10 @@ fn design_question(version: u32, was_wrong: Option<&str>) -> Question {
 
 /// Numbered by the version, or your words about one would answer it for the next.
 fn different_question(version: u32) -> Question {
-    let ask = "What would you do differently?";
     Question {
-        title: Some(ask.to_owned()),
+        title: Some(DIFFERENT.to_owned()),
         required: true,
-        ..Question::new(format!("Different {version}"), ask)
+        ..Question::new(format!("Different {version}"), DIFFERENT)
     }
 }
 

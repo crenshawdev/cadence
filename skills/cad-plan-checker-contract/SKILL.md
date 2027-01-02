@@ -26,6 +26,11 @@ choice asks it again. A finding that only wants another answer is wrong. One tha
 shows that the answer can't work in the code or leaves an acceptance criterion unmet
 isn't, and neither is one that the plan doesn't follow the answer.
 
+`answered` is what the user answered about the design, over all its versions and in
+that order. A later answer replaces an earlier one it goes against, and `design`
+goes before all of them. What's answered there is settled, so it's never a choice
+that was left out, in other words either.
+
 When the order holds `asked_for`, the plan was changed to fix those, and whether it
 does is part of what you check too.
 

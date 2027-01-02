@@ -1,5 +1,6 @@
 //! One test for each acceptance criterion.
 
+mod changed_design;
 mod clearing;
 mod config;
 mod doing;
@@ -3261,6 +3262,7 @@ fn shown_design(number: u32, questions: Vec<DesignQuestion>) -> ItemDesign {
             questions,
             was_wrong: None,
         },
+        answered: Vec::new(),
     }
 }
 
@@ -3421,6 +3423,7 @@ fn a_changed_design_in_place_of_an_agreed_one_takes_the_plan_and_keeps_the_branc
                     questions: Vec::new(),
                     was_wrong: Some("No rows.".into()),
                 },
+                answered: Vec::new(),
             }),
             ..Unsettled::default()
         };
@@ -3651,6 +3654,7 @@ fn a_builder_stuck_on_the_design_sends_the_item_back_for_a_new_one() {
             questions: Vec::new(),
             was_wrong: Some("The host can't say that.".into()),
         },
+        answered: Vec::new(),
     };
     assert_eq!(unsettled.design, Some(next));
     assert_eq!(unsettled.take_plan(tasks(), &on), refused);

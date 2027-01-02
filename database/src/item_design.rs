@@ -4,14 +4,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::{look::Problem, plan::Choice};
 
-/// Saved with a started item. The text is all there is to one you've said yes to.
+/// What you're asked after a no. What you say to it is saved as your answer to it.
+pub const DIFFERENT: &str = "What would you do differently?";
+
+/// Saved with a started item.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct ItemDesign {
-    /// Which version this is, starting at 1. An answer only counts for the one it was given to.
+    /// Which version this is, starting at 1. An answer in the panel only counts for the one it was given to.
     pub number: u32,
     /// In Markdown.
     pub text: String,
     pub state: DesignState,
+    /// What you answered about it, over all its versions and in that order.
+    #[serde(default)]
+    pub answered: Vec<DesignAnswer>,
 }
 
 /// Where the design stands with you.
@@ -120,6 +126,7 @@ impl ItemDesign {
                 questions: new.questions,
                 was_wrong: None,
             },
+            answered: Vec::new(),
         }
     }
 
@@ -179,18 +186,21 @@ impl ItemDesign {
         };
         let mut answered = questions.iter().zip(&answers);
         let is_all_picks = answered.all(|(one, answer)| one.choice.is_pick(answer));
+        let answers = questions.iter().zip(answers);
+        let answers = answers.map(|(one, answer)| DesignAnswer {
+            question: one.choice.question.clone(),
+            answer,
+        });
+        let answers: Vec<DesignAnswer> = answers.collect();
+        self.answered.extend_from_slice(&answers);
+        self.answered.extend(words.iter().map(|words| DesignAnswer {
+            question: DIFFERENT.to_owned(),
+            answer: words.clone(),
+        }));
         self.state = if words.is_none() && is_all_picks {
             DesignState::Agreed
         } else {
-            let answers = questions.iter().zip(answers);
-            let answers = answers.map(|(one, answer)| DesignAnswer {
-                question: one.choice.question.clone(),
-                answer,
-            });
-            DesignState::Different {
-                answers: answers.collect(),
-                words,
-            }
+            DesignState::Different { answers, words }
         };
     }
 }

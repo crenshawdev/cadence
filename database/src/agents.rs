@@ -305,8 +305,12 @@ enum JobOrder<'a> {
         plan_as_one: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         change_design: Option<ChangeDesign<'a>>,
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        answered: &'a [DesignAnswer],
     },
     Check {
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        answered: &'a [DesignAnswer],
         dropped: &'a [String],
         #[serde(skip_serializing_if = "Option::is_none")]
         asked_for: Option<&'a [Problem]>,
@@ -472,6 +476,9 @@ impl<'a> Order<'a> {
         let mut numbered = None;
         let design = item.design(settings);
         let agreed = agreed_design(item, settings);
+        // an answer still counts when designs have been turned off since
+        let answered = unsettled.and_then(|unsettled| unsettled.design.as_ref());
+        let answered = answered.map_or(&[][..], |design| &design.answered);
         let shown = match errand {
             // the planner works on it before you've said yes
             Errand::Plan => design,
@@ -499,8 +506,10 @@ impl<'a> Order<'a> {
                     }
                 }),
                 plan_as_one: planning.as_one,
+                answered,
             },
             Errand::Check => JobOrder::Check {
+                answered,
                 dropped: decided.dropped,
                 asked_for,
             },

@@ -35,6 +35,15 @@ Whenever a fix goes against a `ruling`, the old choice stays in the plan with th
 ruling, and the builder reads it under its task. So have that task say that the old
 answer no longer counts, and what does.
 
+`answered` is what the user answered about the design, over all its versions and in
+that order. A later answer replaces an earlier one it goes against, and the agreed
+design goes before all of them, so an answer the user took back isn't asked about
+again. The others still count, and so do the rulings in `plan`: go by them and ask
+none of it again, in other words either. When one that still counts can't work with
+the new design, ask a new question that names the old answer and says what's wrong
+with it. In a plan that's a choice with `everyday` as its `case`, and the tasks
+follow its pick.
+
 With `change_design`, hand in the design again, changed. Its `answers` and `words`
 are what the user wants different: work them into its text, and what was answered
 isn't a question again. Its `wrong` is what the builder found: the changed design
