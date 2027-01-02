@@ -16,12 +16,12 @@ use crate::{
         DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
     },
     look::{
-        CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
-        Verdict,
+        Correction, CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role,
+        Unavailable, Verdict,
     },
     outside::{Piece, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan},
-    planning::{PlanFix, Planning},
+    planning::Planning,
     program::at_once,
     project::Project,
     project_code::LookAlikes,
@@ -435,7 +435,7 @@ impl<'a> ChangeDesign<'a> {
 /// What the planner has to put right, in the plan there is or in what's built.
 #[derive(Serialize)]
 struct Changes<'a> {
-    fix: &'a [PlanFix],
+    fix: &'a [Correction],
     left_out: Vec<SentChoice>,
 }
 
@@ -630,8 +630,8 @@ impl<'a> ToFix<'a> {
     fn of(number: usize, fix: &'a Fix) -> Self {
         Self {
             fix: number,
-            what: &fix.problem.what,
-            would: &fix.problem.fix,
+            what: &fix.correction.problem.what,
+            would: &fix.correction.problem.fix,
         }
     }
 }

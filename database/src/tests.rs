@@ -44,13 +44,13 @@ use crate::{
         DesignAnswer, DesignNotTaken, DesignQuestion, DesignState, ItemDesign, NewDesign,
     },
     look::{
-        CriterionCheck, Finding, LeftOut, Look, PlanCheck, Problem, Review, Role, Unavailable,
-        Verdict,
+        Correction, CriterionCheck, DecidedBy, Finding, LeftOut, Look, PlanCheck, Problem, Review,
+        Role, Unavailable, Verdict,
     },
     next,
     outside::{Session, ToReview},
     plan::{AddChoiceError, Choice, Pick, PickError, Plan, PlannedTask},
-    planning::{DecidedBy, Open, PlanFix, Planning, Ruled, Step, Unsettled},
+    planning::{Open, Planning, Ruled, Step, Unsettled},
     progress::{Line, Progress, ReleaseJob, ReleaseStep},
     project::{MoveError, Places, Project},
     project_code::{LookAlikes, Pair, ProjectCode},
@@ -1428,8 +1428,8 @@ fn holds_as(case: Case) -> Verdict {
     }
 }
 
-fn to_fix(problem: Problem, decided_by: DecidedBy) -> PlanFix {
-    PlanFix {
+fn to_fix(problem: Problem, decided_by: DecidedBy) -> Correction {
+    Correction {
         problem,
         decided_by,
     }
@@ -2136,10 +2136,9 @@ fn a_full_builder_hands_the_tasks_that_are_left_to_a_fresh_one() {
 
 fn fix(what: &str, criterion: Option<&str>) -> Fix {
     Fix {
-        problem: problem(what),
+        correction: to_fix(problem(what), DecidedBy::Check),
         criterion: criterion.map(str::to_owned),
         is_done: false,
-        decided_by: DecidedBy::Check,
     }
 }
 
@@ -2376,7 +2375,11 @@ fn after_the_one_look_come_the_fixes_and_the_suite_and_then_the_merge() {
     assert_eq!(criteria, [None, None, Some("It works")]);
     let page = &building.to_fix[1];
     let line = "It goes against: A function does one job.";
-    assert!(page.problem.what.ends_with(line), "{}", page.problem.what);
+    assert!(
+        page.correction.problem.what.ends_with(line),
+        "{}",
+        page.correction.problem.what
+    );
     assert_eq!(next_of(&mut item, &building, &one), build(Job::Fixes));
     for number in 1..=3 {
         let report = read(SentReport {

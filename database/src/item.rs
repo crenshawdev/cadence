@@ -14,9 +14,9 @@ use crate::{
         Transaction, is_number_of, is_open, number_of,
     },
     item_design::{DesignNotTaken, ItemDesign, NewDesign},
-    look::{CriterionCheck, Look, Problem, Role, Work},
+    look::{Correction, CriterionCheck, DecidedBy, Look, Problem, Role, Work},
     plan::Plan,
-    planning::{DecidedBy, Open, Planning, Step, Unsettled},
+    planning::{Open, Planning, Step, Unsettled},
     settings::{Settings, named},
     task::Task,
     text::{
@@ -534,10 +534,12 @@ impl Item {
         let wrong = wrong.filter(|(problem, _)| !unsettled.is_left(&problem.what));
         let wrong: Vec<Fix> = wrong
             .map(|(problem, criterion)| Fix {
-                problem,
+                correction: Correction {
+                    problem,
+                    decided_by: DecidedBy::Check,
+                },
                 criterion,
                 is_done: false,
-                decided_by: DecidedBy::Check,
             })
             .collect();
         let last = LastLook {

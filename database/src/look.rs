@@ -91,6 +91,27 @@ impl Problem {
     }
 }
 
+/// Who decided how something wrong with the plan or the code gets fixed.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum DecidedBy {
+    /// It comes straight from whoever looked at it, so you haven't read it.
+    #[default]
+    #[serde(rename = "check")]
+    Check,
+    #[serde(rename = "user")]
+    You,
+}
+
+/// Something wrong with the plan or the code that has to be fixed, and who decided how.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Correction {
+    #[serde(flatten)]
+    pub problem: Problem,
+    /// Left out in what was saved before it was kept.
+    #[serde(default)]
+    pub decided_by: DecidedBy,
+}
+
 /// What a reviewer found. Empty means there's nothing wrong, and never that it couldn't look.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Review {

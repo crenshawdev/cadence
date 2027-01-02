@@ -169,7 +169,10 @@ fn a_rare_finding_in_code_is_dropped_unless_its_serious_or_against_the_page() {
     look.judge(cases.map(holds_as).to_vec());
     item.close_look();
     let to_fix = item.building().to_fix;
-    let to_fix: Vec<&str> = to_fix.iter().map(|fix| &*fix.problem.what).collect();
+    let to_fix: Vec<&str> = to_fix
+        .iter()
+        .map(|fix| &*fix.correction.problem.what)
+        .collect();
     let page = "export.rs:1: It writes and sends. A change has to be made twice. It goes against: A function does one job.";
     assert_eq!(
         to_fix,
@@ -438,7 +441,7 @@ fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
     let saved = json!({"waiting_for": [], "left_as_it_is": [], "building": null, "design": null,
         "planning": {"turn": "Lookers",
             "plan": {"tasks": [{"text": "Write the file", "choices": [choice]}]},
-            "too_big": null, "as_one": false, "to_fix": [fix], "left_out": [], "still_wrong": [],
+            "too_big": null, "as_one": false, "to_fix": [&fix], "left_out": [], "still_wrong": [],
             "look": look}});
     let unsettled: Unsettled = serde_json::from_value(saved).unwrap();
     assert_eq!(
@@ -451,6 +454,9 @@ fn what_was_saved_in_the_old_shape_is_read_and_a_plan_check_is_done_again() {
         planning.to_fix,
         [to_fix(problem("No rows."), DecidedBy::Check)]
     );
+    let in_code = json!({"problem": fix, "criterion": null, "is_done": false});
+    let in_code: Fix = serde_json::from_value(in_code).unwrap();
+    assert_eq!(in_code, super::fix("No rows.", None));
     assert_eq!(
         planning.plan.unwrap().tasks[0].choices[0].case,
         Case::Everyday

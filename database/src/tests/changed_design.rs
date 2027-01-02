@@ -171,7 +171,7 @@ fn a_design_the_planner_changes_keeps_everything_youve_settled() {
         ..fix("No header.", None)
     };
     let yours = Fix {
-        decided_by: DecidedBy::You,
+        correction: to_fix(problem("No end."), DecidedBy::You),
         ..fix("No end.", None)
     };
     let before = Unsettled {

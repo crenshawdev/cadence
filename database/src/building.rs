@@ -8,8 +8,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    look::{Look, Problem},
-    planning::{DecidedBy, PlanFix},
+    look::{Correction, DecidedBy, Look, Problem},
     task::OnTask,
     text::{BranchName, in_one_line},
 };
@@ -63,12 +62,12 @@ impl Doing {
 /// Something wrong with what was built.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Fix {
-    pub problem: Problem,
+    /// Saved under the name it had when it was only the problem.
+    #[serde(rename = "problem")]
+    pub correction: Correction,
     /// The criterion it's for, the way it was worded. None when it isn't for one.
     pub criterion: Option<String>,
     pub is_done: bool,
-    #[serde(default)]
-    pub decided_by: DecidedBy,
 }
 
 /// What you're offered beside what Claude would do.
@@ -395,15 +394,12 @@ impl Building {
     }
 
     /// Start over for a changed design. Gives back the fixes that aren't done, for the planner.
-    pub fn replan(&mut self) -> Vec<PlanFix> {
+    pub fn replan(&mut self) -> Vec<Correction> {
         let mut old = mem::take(self);
         let fixes = mem::take(&mut old.to_fix).into_iter();
         *self = old.start_over();
-        let left = fixes.filter(|fix| !fix.is_done).map(|fix| PlanFix {
-            problem: fix.problem,
-            decided_by: fix.decided_by,
-        });
-        left.collect()
+        let left = fixes.filter(|fix| !fix.is_done);
+        left.map(|fix| fix.correction).collect()
     }
 
     /// Whether it still goes back to some other branch than this one in any of these places.
@@ -538,13 +534,15 @@ impl Building {
                     let line = problem.do_this(&words);
                     // behind the others, so their numbers stay the same
                     self.to_fix.push(Fix {
-                        problem: Problem {
-                            fix: words,
-                            ..problem
+                        correction: Correction {
+                            problem: Problem {
+                                fix: words,
+                                ..problem
+                            },
+                            decided_by: DecidedBy::You,
                         },
                         criterion: None,
                         is_done: false,
-                        decided_by: DecidedBy::You,
                     });
                     Some(ItemChange::Decide(line))
                 }
@@ -578,7 +576,7 @@ impl Building {
                 self.told.push(format!("{line}."));
                 // nobody works on it anymore, and it stays wrong without being asked about again
                 let fix = self.finish_fix(number)?;
-                Some(ItemChange::LeaveIt(fix.problem.what.clone()))
+                Some(ItemChange::LeaveIt(fix.correction.problem.what.clone()))
             }
             (Reply::Reword(new), About::Fix(number)) => {
                 let line = clean_up(format!("Fix {number} is off"));

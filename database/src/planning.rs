@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     building::{Building, Instead, Job, Stuck},
     item_design::{DesignNotTaken, ItemDesign, WaitingDesign},
-    look::{LeftOut, Look, LookStep, PlanCheck, Problem, Role, Work},
+    look::{Correction, DecidedBy, LeftOut, Look, LookStep, PlanCheck, Problem, Role, Work},
     plan::{Choice, Plan},
     settings::Settings,
 };
@@ -158,27 +158,6 @@ pub enum Turn {
     You,
 }
 
-/// Who decided how something wrong with the plan or the code gets fixed.
-#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
-pub enum DecidedBy {
-    /// It comes straight from whoever looked at it, so you haven't read it.
-    #[default]
-    #[serde(rename = "check")]
-    Check,
-    #[serde(rename = "user")]
-    You,
-}
-
-/// Something the planner has to fix in the plan.
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-pub struct PlanFix {
-    #[serde(flatten)]
-    pub problem: Problem,
-    /// Left out in what was saved before it was kept.
-    #[serde(default)]
-    pub decided_by: DecidedBy,
-}
-
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct Planning {
     pub turn: Turn,
@@ -189,7 +168,7 @@ pub struct Planning {
     /// You said no to splitting it.
     pub as_one: bool,
     /// What the planner is sent back with: what to fix, and the choices to add.
-    pub to_fix: Vec<PlanFix>,
+    pub to_fix: Vec<Correction>,
     pub left_out: Vec<LeftOut>,
     /// The design changed since the plan was written, so each task has to be held against it.
     #[serde(default)]
@@ -296,7 +275,7 @@ impl Planning {
 
     /// Back to the planner for a changed design, with these fixes behind the ones there are. A plan that was
     /// looked at gets one more look, by the plan checker only.
-    pub fn replan(&mut self, fixes: Vec<PlanFix>) {
+    pub fn replan(&mut self, fixes: Vec<Correction>) {
         self.to_fix.extend(fixes);
         self.turn = Turn::Planner;
         self.design_changed = self.plan.is_some();
@@ -335,7 +314,7 @@ impl Planning {
             let mut choices = left_out.iter().map(|one| &one.choice);
             if !problems.is_empty() || !choices.all(Choice::takes_its_pick) {
                 self.turn = Turn::Planner;
-                let fixes = problems.into_iter().map(|problem| PlanFix {
+                let fixes = problems.into_iter().map(|problem| Correction {
                     problem,
                     decided_by: DecidedBy::Check,
                 });
@@ -375,7 +354,7 @@ impl Planning {
                 }
                 Ruled::Fix(problem) => {
                     has_to_change = true;
-                    self.to_fix.push(PlanFix {
+                    self.to_fix.push(Correction {
                         problem,
                         decided_by: DecidedBy::You,
                     });
