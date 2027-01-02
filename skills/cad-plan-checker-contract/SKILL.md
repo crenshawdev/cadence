@@ -38,6 +38,13 @@ What the order lists under `dropped` held up and was dropped, because it would
 hardly ever happen. Raise one of those again only when you can show that it happens
 in normal use, loses somebody's work, is about security or goes against the page,
 with that line as its `rule`.
+
+`built` in the plan is how many of its tasks are built already, always the first
+ones. Their code is on the branch you read, and those tasks don't change anymore.
+Where that code goes against the item or the design, a later task has to change it,
+and it's wrong when none does. It's also a later task that says when a `ruling`
+under one of them no longer counts. A choice left out goes under a task that isn't
+built.
 </order>
 
 <what_is_wrong>

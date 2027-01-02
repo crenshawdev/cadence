@@ -285,3 +285,86 @@ fn after_your_yes_the_planner_gets_the_plan_back_with_your_answers_and_what_to_f
     assert_eq!(order["fix"][0]["what"], "No button.");
     assert_eq!(order["design_changed"], true);
 }
+
+/// A plan of two tasks, where the first is built and the footer was ruled on in it.
+fn half_built() -> Plan {
+    let mut plan = plan(&["Write the file", "Add the button"]);
+    plan.tasks[0] = PlannedTask {
+        is_built: true,
+        ..ruled_plan().tasks.remove(0)
+    };
+    plan
+}
+
+fn two_tasks() -> Vec<String> {
+    vec!["Take out the footer".into(), "Add the menu".into()]
+}
+
+#[test]
+fn new_tasks_go_behind_the_built_ones_and_so_do_their_choices() {
+    let built = half_built();
+    let mut whole = built.with_rest(two_tasks()).unwrap();
+    assert_eq!((whole.tasks.len(), whole.built()), (3, 1));
+    assert_eq!(whole.tasks[0], built.tasks[0]);
+    let menu = || choice("A tick box?", "Yes", "No");
+    assert_eq!(whole.add(1, menu()), Err(AddChoiceError::TaskIsBuilt));
+    assert_eq!(whole.add(3, menu()), Ok(()));
+    assert_eq!(whole.tasks[2].choices, [menu()]);
+    assert_eq!(built.with_rest(Vec::new()), None);
+}
+
+#[test]
+fn a_changed_plan_keeps_its_rulings_and_only_its_built_tasks_are_saved_as_done() {
+    let mut old = half_built();
+    old.add(2, choice("A tick box?", "Yes", "No")).unwrap();
+    old.choice_mut("A tick box?").unwrap().ruling = Some("Yes".into());
+    let new = old.with_rest(two_tasks()).unwrap();
+    // the design has an answer to what's asked under the built task, which isn't the planner's to take out
+    let mut design = agreed();
+    design.answered[0].question = "A footer?".into();
+    let mut item = Item::new(ItemType::Story, title("Write CSV"));
+    let unsettled = item.unsettled.insert(Unsettled {
+        design: Some(design),
+        planning: Some(Planning {
+            plan: Some(old),
+            ..Planning::default()
+        }),
+        ..Unsettled::default()
+    });
+    unsettled.take_plan(new, &Settings::default()).unwrap();
+
+    let plan = item.save_tasks().unwrap().unwrap();
+    let kept = &plan.tasks[1].choices[0];
+    assert_eq!(
+        (kept.question.as_str(), kept.ruling.as_deref()),
+        ("A tick box?", Some("Yes"))
+    );
+    let tasks = item.tasks.all().unwrap().iter();
+    let are_done: Vec<bool> = tasks.map(|task| task.is_done).collect();
+    assert_eq!(are_done, [true, false, false]);
+}
+
+#[test]
+fn the_planner_reads_how_many_tasks_are_built_and_hands_in_the_rest() {
+    let test = Test::new();
+    ready(&test, &["Write CSV"]);
+    test.here(|here| {
+        here.change_item("1", |item| {
+            item.unsettled = Some(Unsettled {
+                waiting_for: vec![Role::Planner],
+                planning: Some(Planning {
+                    plan: Some(half_built()),
+                    ..Planning::default()
+                }),
+                ..Unsettled::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+    });
+    assert_eq!(agent(&test, "cad-planner", None)["plan"]["built"], 1);
+    let menu = json!({"question": "A tick box?", "pick": "Yes", "others": ["No"],
+        "why": "It's less code.", "downside": "It's harder to change.", "task": 3});
+    let rest = json!({"tasks": two_tasks(), "choices": [menu]});
+    hand_in(&test, "cad-planner", rest);
+}

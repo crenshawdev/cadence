@@ -17,14 +17,21 @@ tests, and whether the user sees designs. The other items aren't yours to delive
 `answered_spikes` is what was found out for this epic, each question with its
 answer: plan by it.
 
-When the order holds `plan`, that is the plan so far, and yours replaces it whole. A
-choice with a `ruling` is settled: plan around it, and keep it in your choices under
-the same question. Fix everything under `fix`, and add each choice under `left_out`
-to your choices under its own question.
+When the order holds `plan`, that is the plan so far, and yours replaces it whole,
+apart from the tasks that are built. A choice with a `ruling` is settled: plan
+around it, and keep it in your choices under the same question. Fix everything under
+`fix`, and add each choice under `left_out` to your choices under its own question.
 
 With `design_changed`, the design changed after that plan was written. Hold every
 task against `design`, also one that nothing under `fix` is about, and change what
 doesn't fit.
+
+`built` in the plan is how many of its tasks are built, always the first ones. They
+stay done, and what they made is on the branch you read. Hand in only the tasks
+after them, and only the choices under those. The numbers count on: with 2 built
+your first task is 3, also as a choice's `task`. What has to be different in code
+that's built is a new task, and it says what of the earlier task no longer counts,
+the answers under it too, because the builder and the reviewers read both.
 
 Each fix says in `decided_by` who decided it. One with `user` is what the user
 decided about it, so do it and never ask it again, also when it goes against a

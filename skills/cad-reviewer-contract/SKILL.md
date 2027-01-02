@@ -157,7 +157,9 @@ names, and a `rule` is then about the code the task asks for. With `asked_for`
 beside `findings`, the plan was changed to fix those. A finding that one of them
 wasn't done is only wrong when the plan does what its `would` says, or something
 that comes to the same. That the plan would work without it doesn't prove the
-finding wrong.
+finding wrong. `built` in the plan is how many of its tasks are built already,
+always the first ones. A finding about one of those is wrong when a later task puts
+it right.
 
 A finding with `rule` is about how the code is written. It goes against that line of
 the same page. It needs a `case` too, and is fixed whatever that says. That the code

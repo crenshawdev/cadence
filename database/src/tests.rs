@@ -49,7 +49,7 @@ use crate::{
     },
     next,
     outside::{Session, ToReview},
-    plan::{AddChoiceError, Choice, Pick, PickError, Plan},
+    plan::{AddChoiceError, Choice, Pick, PickError, Plan, PlannedTask},
     planning::{DecidedBy, Open, PlanFix, Planning, Ruled, Step, Unsettled},
     progress::{Line, Progress, ReleaseJob, ReleaseStep},
     project::{MoveError, Places, Project},

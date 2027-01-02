@@ -16,6 +16,9 @@ pub struct Plan {
 pub struct PlannedTask {
     pub text: String,
     pub choices: Vec<Choice>,
+    /// The built ones are always the first of the plan, and they don't change anymore.
+    #[serde(default)]
+    pub is_built: bool,
 }
 
 /// Something the story and the code don't settle.
@@ -52,6 +55,8 @@ pub enum PickError {
 #[derive(Debug, PartialEq)]
 pub enum AddChoiceError {
     NoSuchTask,
+    /// No builder would ever read the answer.
+    TaskIsBuilt,
     SameQuestion,
     /// The one that's there has your ruling, which is this.
     Answered(String),
@@ -133,9 +138,24 @@ impl Plan {
         let tasks = tasks.into_iter().map(|text| PlannedTask {
             text,
             choices: Vec::new(),
+            is_built: false,
         });
         is_whole.then(|| Self {
             tasks: tasks.collect(),
+        })
+    }
+
+    /// How many of its tasks are built.
+    pub fn built(&self) -> usize {
+        self.tasks.iter().filter(|task| task.is_built).count()
+    }
+
+    /// The tasks that are built, with these behind them. None without a new one, or when one has no text.
+    pub fn with_rest(&self, tasks: Vec<String>) -> Option<Self> {
+        let rest = Self::new(tasks)?;
+        let built = self.tasks.iter().filter(|task| task.is_built).cloned();
+        Some(Self {
+            tasks: built.chain(rest.tasks).collect(),
         })
     }
 
@@ -168,6 +188,9 @@ impl Plan {
     pub fn add(&mut self, task: usize, choice: Choice) -> Result<(), AddChoiceError> {
         if !(1..=self.tasks.len()).contains(&task) {
             return Err(AddChoiceError::NoSuchTask);
+        }
+        if self.tasks[task - 1].is_built {
+            return Err(AddChoiceError::TaskIsBuilt);
         }
         if let Some(there) = self.choice_mut(&choice.question) {
             let ruling = there.ruling.clone();

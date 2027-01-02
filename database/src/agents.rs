@@ -769,7 +769,7 @@ fn read(
     criteria: &[Criterion],
 ) -> Result<HandedIn, BadResult> {
     match errand {
-        Errand::Plan => read_plan(parse(result)?, planning.as_one),
+        Errand::Plan => read_plan(parse(result)?, planning),
         Errand::Check => read_check(parse(result)?, planning.plan.as_ref()),
         Errand::ReviewPlan => read_review(parse(result)?, NamesLine::Sometimes),
         Errand::ReviewCode => read_review(parse(result)?, NamesLine::Never),
@@ -791,6 +791,9 @@ fn read(
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct SentPlan {
+    /// How many of the tasks are built. It only goes out.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    built: Option<usize>,
     tasks: Vec<String>,
     choices: Vec<SentChoice>,
     #[serde(skip_serializing)]
@@ -827,6 +830,7 @@ impl SentPlan {
         let tasks = plan.tasks.iter().map(|task| task.text.clone());
         let choices = plan.choices();
         Self {
+            built: Some(plan.built()).filter(|&built| built > 0),
             tasks: tasks.collect(),
             choices: choices
                 .map(|(task, choice)| SentChoice::of(task, choice))
@@ -837,7 +841,7 @@ impl SentPlan {
     }
 }
 
-fn read_plan(sent: SentPlan, as_one: bool) -> Result<HandedIn, BadResult> {
+fn read_plan(sent: SentPlan, planning: &Planning) -> Result<HandedIn, BadResult> {
     if let Some(design) = sent.design {
         if !sent.tasks.is_empty() || !sent.choices.is_empty() || sent.too_big.is_some() {
             let why = "a design comes without tasks, choices or too_big";
@@ -846,7 +850,7 @@ fn read_plan(sent: SentPlan, as_one: bool) -> Result<HandedIn, BadResult> {
         return Ok(HandedIn::Design(design.read()?));
     }
     if let Some(why) = sent.too_big {
-        if as_one {
+        if planning.as_one {
             let why = "this story is planned as one, so it takes a plan";
             return Err(BadResult::new(why));
         }
@@ -857,7 +861,11 @@ fn read_plan(sent: SentPlan, as_one: bool) -> Result<HandedIn, BadResult> {
         return Ok(HandedIn::TooBig(why));
     }
     let no_tasks = || BadResult::new("a plan has at least one task, and each task has its text");
-    let mut plan = Plan::new(sent.tasks).ok_or_else(no_tasks)?;
+    let plan = match &planning.plan {
+        Some(plan) => plan.with_rest(sent.tasks),
+        None => Plan::new(sent.tasks),
+    };
+    let mut plan = plan.ok_or_else(no_tasks)?;
     for choice in sent.choices {
         choice.add_to(&mut plan)?;
     }
@@ -934,6 +942,9 @@ impl SentChoice {
         added.map_err(|why| {
             let what = match why {
                 AddChoiceError::NoSuchTask => "belongs to no task of the plan",
+                AddChoiceError::TaskIsBuilt => {
+                    "belongs to a task that's built already, so leave it out or put it under a later one"
+                }
                 AddChoiceError::SameQuestion => {
                     "is already the question of a choice, so each one takes its own"
                 }

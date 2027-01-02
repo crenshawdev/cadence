@@ -53,7 +53,10 @@ impl Unsettled {
         }
         // what you've ruled on in the plan has to come back, so only what you said about the design counts
         let design = self.design.as_ref();
-        let asked = plan.choices().map(|(_, choice)| &choice.question);
+        // and the planner doesn't hand in the built tasks
+        let built = plan.built();
+        let handed_in = plan.choices().filter(|(task, _)| *task > built);
+        let asked = handed_in.map(|(_, choice)| &choice.question);
         DesignNotTaken::if_answered(asked.map(|question| {
             let answer = design.and_then(|design| design.answer_to(question));
             (question.as_str(), answer)

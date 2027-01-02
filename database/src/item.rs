@@ -592,7 +592,9 @@ impl Item {
     pub fn save_tasks(&mut self) -> Result<Option<Plan>, DatabaseError> {
         let plan = self.planning().plan;
         for (order, planned) in (1..).zip(plan.iter().flat_map(|plan| &plan.tasks)) {
-            self.tasks.add(Task::new(planned.with_rulings(), order))?;
+            let mut task = Task::new(planned.with_rulings(), order);
+            task.is_done = planned.is_built;
+            self.tasks.add(task)?;
         }
         self.has_tasks = !self.tasks.all()?.is_empty();
         Ok(plan)
