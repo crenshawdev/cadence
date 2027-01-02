@@ -25,7 +25,7 @@ export type Reply = {
   failed?: FailedCheck
   clash?: Clash
   safe_point?: SafePoint
-  // What the builder is doing, as it goes on the line under the prompt. Null when there's no builder to wait for.
+  // The answer to `doing`: what the item's builder is on. Null when there's no builder to wait for.
   doing?: string | null
   // What /cad-config can change, which comes with every answer but a refusal.
   settings?: SettingsWindow
@@ -79,7 +79,7 @@ async function ofSession($: EngineInterface) {
 }
 
 // Two minutes, because looking up one reviewer alone can take 30 seconds.
-export async function program($: EngineInterface, name: string, call: 'panel' | 'print' | 'line', request: object): Promise<Reply> {
+export async function program($: EngineInterface, name: string, call: 'panel' | 'print' | 'line' | number, request: object): Promise<Reply> {
   const database = $.plugin.root + '/database'
   let path = ''
   try {
@@ -89,7 +89,7 @@ export async function program($: EngineInterface, name: string, call: 'panel' | 
     const isRelease = name === 'cad-release'
     const isMine = call === 'line' || (isRelease && call === 'panel')
     const sent = isMine ? { ...request, ...(await ofSession($)) } : request
-    const ran = await $.process.run([path, name, call], { stdin: JSON.stringify(sent), timeoutMs: isRelease ? 600_000 : 120_000 })
+    const ran = await $.process.run([path, name, String(call)], { stdin: JSON.stringify(sent), timeoutMs: isRelease ? 600_000 : 120_000 })
     if (ran.stdout.trim() === '') throw new Error(ran.stderr.trim() || 'the program gave no answer')
     return JSON.parse(ran.stdout) as Reply
   } catch (error) {
@@ -99,16 +99,11 @@ export async function program($: EngineInterface, name: string, call: 'panel' | 
   }
 }
 
-// A Bash command in which the program gets one of these calls of cad-next.
-export function callPattern(...calls: string[]): RegExp {
-  return new RegExp('cadence-database(\\.exe)?["\']?\\s+cad-next\\s+(' + calls.join('|') + ')\\b')
-}
-
 // What the program said to a call in Bash. Null when the call was denied or failed, or has no answer in it.
 export function replyOf(ran: ToolCallResult<'Bash'>): Reply | null {
   if (ran.deny !== undefined || ran.isError) return null
   try {
-    // a builder often commits in the same command, and git prints before it
+    // whatever else ran in the same command prints before it
     const reply: unknown = JSON.parse(ran.result.stdout.trimEnd().split('\n').at(-1) ?? '')
     return typeof reply === 'object' ? (reply as Reply | null) : null
   } catch {

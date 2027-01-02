@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, UiOpenResult } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
-import { AGENT_CALL, hearAnswer, hearDoing, hearStart, show as showAgents } from './agents'
+import { hearAnswer, hearStart, show as showAgents } from './agents'
 import { drawCall, drawResult, inWords, remember } from './answers'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { BOARD, SETTINGS, isPerson, openWindow, program, replyOf, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
@@ -465,18 +465,7 @@ export const register: Register = on => {
     await passOnFill($)
     const ran = await next(e)
     const reply = replyOf(ran)
-    if (reply) {
-      take(reply)
-      hearDoing(reply)
-    }
-    return ran
-  })
-
-  // An agent's calls of the program, which says what the builder does next.
-  on('tool.call', { tool: 'Bash', command: AGENT_CALL }, async (_, e, next) => {
-    const ran = await next(e)
-    const reply = replyOf(ran)
-    if (reply) hearDoing(reply)
+    if (reply) take(reply)
     return ran
   })
 
