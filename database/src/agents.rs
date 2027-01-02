@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     branch::{ItemBranch, NotCounted, RepositoryChange},
     building::{About, Building, Fix, Job, Report, ReportError, SentReport},
+    cadence_folder::CadenceFolder,
     case::Case,
     database::{DatabaseError, ItemId, number_of},
     epic::{AnsweredSpike, Epic},
@@ -168,8 +169,15 @@ pub fn call(here: &Here, asked: &Asked, role: &str, result: Option<Value>) -> Ou
         }
         (Some(errand), Some(result)) => read(errand, result, &planning, look, &item.criteria)?,
         (Some(errand), None) => {
+            let copy = here.outside.cadence.copy_for(&number_of(item.id));
             let order = Order::new(
-                errand, &settings, epic, &item, &planning, &building, &branch,
+                errand,
+                &settings,
+                (epic, &item),
+                &planning,
+                &building,
+                &branch,
+                copy,
             )?;
             if let Value::Object(order) = json!(order) {
                 round.told = order;
@@ -289,6 +297,8 @@ struct Order<'a> {
     job: JobOrder<'a>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pages: &'static [&'static str],
+    /// The database that the agent's own commands work on.
+    copy: CadenceFolder,
     hand_in: &'static str,
 }
 
@@ -467,11 +477,11 @@ impl<'a> Order<'a> {
     fn new(
         errand: Errand,
         settings: &'a Settings,
-        epic: &Epic,
-        item: &'a Item,
+        (epic, item): (&Epic, &'a Item),
         planning: &'a Planning,
         building: &'a Building,
         branch: &'a ItemBranch,
+        copy: CadenceFolder,
     ) -> Outcome<Self> {
         let unsettled = item.unsettled.as_ref();
         let settled = unsettled.into_iter();
@@ -609,6 +619,7 @@ impl<'a> Order<'a> {
             changed,
             job,
             pages: errand.pages(),
+            copy,
             hand_in: HAND_IN,
         })
     }

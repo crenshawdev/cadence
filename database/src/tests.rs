@@ -1,9 +1,11 @@
 //! One test for each acceptance criterion.
 
+mod agents_copy;
 mod changed_design;
 mod changes;
 mod clearing;
 mod config;
+mod design_window;
 mod doing;
 mod in_project;
 mod outside;
@@ -22,20 +24,20 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use eframe::egui::{Color32, FontFamily, FontId, vec2};
 use serde_json::{Value, json};
 
 use crate::{
-    agile, answer, backlog,
+    Asks, agile, answer, backlog,
     branch::{ItemBranch, MainBranch, PatchBranch},
     building::{
         About, Answered, Building, Commits, Done, Fix, Instead, Job, LastLook, Reply, Report,
         ReportError, SentReport, SentStuck, Standing, Stuck, SuiteRun,
     },
+    cadence_folder::CadenceFolder,
     case::Case,
     clearing::Fill,
     database::{ItemId, Save, SaveError},
-    design::{BRIGHT, Block, CODE, Design, DesignError, Diagram, INK, shown_size, styled},
+    design::DesignError,
     epic::{Epic, EpicKind},
     github::{Gh, GitHub, GitHubError, HostJob, JobState, MainRules, PullRequest, Workflow},
     item::{
@@ -67,6 +69,8 @@ use crate::{
 /// A test's own folders: a project to type in, and a database beside it.
 struct Test {
     base: PathBuf,
+    /// The item whose copy of the database its calls work on, in place of your own.
+    copy_of: Option<&'static str>,
     /// What git says about who commits.
     who: fn(&Repository) -> Result<Option<Who>, GitError>,
     /// What the reviewers answer.
@@ -107,6 +111,7 @@ impl Test {
         fs::create_dir_all(base.join("project")).unwrap();
         Self {
             base: dunce::canonicalize(base).unwrap(),
+            copy_of: None,
             who: |_| Ok(None),
             reviewers: no_keys,
             script: Box::new(|_, name, args, _| panic!("no script was expected: {name} {args:?}")),
@@ -125,12 +130,12 @@ impl Test {
         self.base.join("project")
     }
 
-    fn cadence(&self) -> PathBuf {
-        self.base.join("cadence")
+    fn cadence(&self) -> CadenceFolder {
+        CadenceFolder::in_home(&self.base)
     }
 
     fn has_database(&self) -> bool {
-        self.cadence().join("cadence.db").exists()
+        self.cadence().database_file().exists()
     }
 
     /// One call of a command as main makes it, typed in this folder.
@@ -142,10 +147,10 @@ impl Test {
 
     /// Run something with what a round gets from outside, as typed in this folder.
     fn outside<T>(&self, folder: &Path, run: impl FnOnce(&round::Outside) -> T) -> T {
-        let cadence = self.cadence();
+        let own = self.cadence();
         let outside = round::Outside {
             folder,
-            cadence: &cadence,
+            cadence: self.copy_of.map_or(own.clone(), |item| own.copy_for(item)),
             who: &self.who,
             reviewers: &self.reviewers,
             review: &self.review,
@@ -186,17 +191,12 @@ impl Test {
         assert!(saved["saved"] != "", "{saved}");
     }
 
-    /// These columns of every row of a table.
+    /// These columns of every row of a table in your own database.
     fn rows(&self, columns: &str, table: &str) -> Vec<Value> {
         if !self.has_database() {
             return Vec::new();
         }
-        let database = rusqlite::Connection::open(self.cadence().join("cadence.db")).unwrap();
-        let query = format!("SELECT json_array({columns}) FROM {table} ORDER BY id");
-        let mut query = database.prepare(&query).unwrap();
-        let rows = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
-        rows.map(|row| serde_json::from_str(&row.unwrap()).unwrap())
-            .collect()
+        rows_in(&self.cadence(), columns, table)
     }
 
     /// Add an epic with this title that finishes and has no initiative.
@@ -211,6 +211,16 @@ impl Drop for Test {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
     }
+}
+
+/// These columns of every row of a table in the database in this folder.
+fn rows_in(folder: &CadenceFolder, columns: &str, table: &str) -> Vec<Value> {
+    let database = rusqlite::Connection::open(folder.database_file()).unwrap();
+    let query = format!("SELECT json_array({columns}) FROM {table} ORDER BY id");
+    let mut query = database.prepare(&query).unwrap();
+    let rows = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
+    rows.map(|row| serde_json::from_str(&row.unwrap()).unwrap())
+        .collect()
 }
 
 fn every_reviewer(answer: impl Fn(Reviewer) -> Value) -> Lookups {
@@ -874,7 +884,7 @@ fn one_line_moves_an_item_or_says_why_it_changes_nothing() {
 fn a_deleted_item_takes_its_tasks_with_it_and_nothing_else() {
     let test = Test::new();
     stories(&test, &["One", "Two"]);
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     let tasks = "INSERT INTO task (backlog_id, state_id, description)
                  VALUES (1, 1, 'Measure it'), (1, 2, 'Fix it'), (2, 1, 'Not its own')";
     database.execute_batch(tasks).unwrap();
@@ -920,7 +930,7 @@ fn an_item_only_moves_to_an_open_epic() {
     item.epic = logins;
     let mut save = || test.here(|here| here.change(|_, db| item.save(db)));
 
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     let state = |id: i64| database.execute("UPDATE epic SET state_id = ?1 WHERE id = 2", [id]);
     state(2).unwrap();
     assert!(matches!(save(), Err(SaveError::EpicNotOpen(id)) if Some(id) == logins));
@@ -1020,7 +1030,7 @@ fn a_list_that_cannot_be_read_is_an_error_and_never_empty() {
     let test = Test::new();
     stories(&test, &["One"]);
     let project = test.here(|here| here.look().unwrap());
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     database
         .execute_batch("ALTER TABLE backlog RENAME TO gone")
         .unwrap();
@@ -1063,7 +1073,7 @@ fn an_epic_is_broken_up_once_even_when_its_stories_are_finished() {
         let project = test.here(|here| here.look().unwrap());
         project.epics.all().unwrap()[0].check_break_up()
     };
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     let run = |change: &str| database.execute(change, []).unwrap();
     assert!(matches!(check(), Err(CantStart::HasStories(_))));
     run("UPDATE backlog SET state_id = 2");
@@ -1090,7 +1100,7 @@ fn what_can_be_started_is_listed_with_the_one_to_pick() {
     );
     stories(&test, &["Write CSV", "Pick columns"]);
     test.epic("Logins");
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     let run = |change: &str| database.execute(change, []).unwrap();
     run(
         r#"UPDATE backlog SET acceptance_criteria = '[{"text":"It opens","is_met":false}]' WHERE id = 2"#,
@@ -2583,6 +2593,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     let hand_in_hint =
         "Run the command you were given, with your result under \"result\" in its JSON.";
     let building_small = include_str!("../../cadence-core/references/lean-build.md");
+    let copy = test.cadence().copy_for("1");
     let order = |role| agent(&test, role, None);
     assert_eq!(
         order("cad-executor"),
@@ -2591,7 +2602,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
             "repositories": [{"folder": ".", "branch": "cadence/1"},
                 {"folder": "tests", "branch": "cadence/1"}],
             "write_tests": true, "settled": [], "fix": [], "told": [],
-            "pages": [HOW_TO_WRITE, building_small], "hand_in": hand_in_hint})
+            "pages": [HOW_TO_WRITE, building_small], "copy": copy, "hand_in": hand_in_hint})
     );
 
     commit(&project, "export.txt", "rows\n");
@@ -2631,14 +2642,14 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
         order("cad-reviewer"),
         json!({"ok": true, "saved": "", "item": item, "epic": epic,
             "tasks": ["Write the file"], "settled": [], "dropped": [], "changed": changed,
-            "hand_in": hand_in_hint})
+            "copy": copy, "hand_in": hand_in_hint})
     );
     assert_eq!(
         order("page-reviewer"),
         json!({"ok": true, "saved": "", "item": item, "epic": epic,
             "tasks": ["Write the file"], "settled": [], "changed": changed,
             "against_page": true, "write_tests": true, "pages": [HOW_TO_WRITE],
-            "hand_in": hand_in_hint})
+            "copy": copy, "hand_in": hand_in_hint})
     );
     let mut numbered = item.clone();
     numbered["acceptance_criteria"] = json!([{"criterion": 1, "text": "It works"}]);
@@ -2646,7 +2657,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
         order("cad-verifier"),
         json!({"ok": true, "saved": "", "item": numbered, "epic": epic,
             "tasks": ["Write the file"], "settled": [], "changed": changed,
-            "hand_in": hand_in_hint})
+            "copy": copy, "hand_in": hand_in_hint})
     );
     hand_in(&test, "cad-reviewer", json!({"findings": []}));
     hand_in(&test, "page-reviewer", json!({"findings": []}));
@@ -2669,6 +2680,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
     };
     put_design(&test, agreed.clone());
     let design_file = test.here(|here| here.write_design("1", &agreed.text).unwrap());
+    assert!(copy.path().exists());
 
     let hook = refusing_hook(&project, "pre-merge-commit");
     let refused = go_on_with(&test, false);
@@ -2688,6 +2700,7 @@ fn an_item_goes_from_saved_tasks_to_finished_and_merged() {
 
     let end = go_on_with(&test, true);
     assert!(!design_file.exists());
+    assert!(!copy.path().exists());
     let came_to = "Item 1 is finished and merged into v7.\n\
         Met: It works - It wrote the rows.\n\
         Left as it is: No header.\n\
@@ -3744,7 +3757,7 @@ fn a_waiting_design_opens_in_the_window_and_only_answers_to_this_version_count()
     );
     let whether = question(&first, "Design");
     assert_eq!(whether["reasons"], "It's made from the story and the code.");
-    let file = test.cadence().join("designs/item-1.md");
+    let file = test.cadence().design_file("1");
     assert_eq!(*opened.borrow(), [(file, DESIGNED.to_owned())]);
     // you closed the panel, and pick it again
     assert_eq!(asked(&pick()), ["Choice 1", "Design"]);
@@ -3808,7 +3821,7 @@ fn without_the_panel_the_designs_text_comes_with_the_question_and_no_window_open
     let test = Test::new();
     let project = ready(&test, &["Write CSV"]);
     put_design(&test, shown_design(1, vec![about_the_header()]));
-    let file = test.cadence().join("designs/item-1.md");
+    let file = test.cadence().design_file("1");
     let without = format!(
         "# Exports\n\nIt writes a header row.\n\nThe diagram isn't shown here. It's in {} on your computer.\n\nThat is all.",
         file.display()
@@ -3976,6 +3989,7 @@ fn dropping_a_started_item_leaves_its_branch_and_then_deletes_it() {
     };
     let left = || (test.rows("id", "backlog"), test.rows("backlog_id", "task"));
     let design_file = test.here(|here| here.write_design("2", "# Slow page").unwrap());
+    let copy = test.cadence().copy_for("2");
 
     fs::write(project.join("notes.txt"), "half").unwrap();
     assert_eq!(
@@ -3984,6 +3998,7 @@ fn dropping_a_started_item_leaves_its_branch_and_then_deletes_it() {
     );
     assert_eq!(left(), (vec![json!([1]), json!([2])], vec![json!([2])]));
     assert!(design_file.exists());
+    assert!(copy.path().exists());
     git(&project, &["checkout", "-q", "notes.txt"]);
 
     assert_eq!(
@@ -3992,156 +4007,11 @@ fn dropping_a_started_item_leaves_its_branch_and_then_deletes_it() {
     );
     assert_eq!(left(), (vec![json!([1])], Vec::new()));
     assert!(!design_file.exists());
+    assert!(!copy.path().exists());
     for (folder, back) in [(&project, "v7"), (&inner, "side")] {
         assert_eq!(git(folder, &["branch", "--show-current"]), back);
         assert!(!git(folder, &["branch", "--list", "cadence/2"]).is_empty());
     }
-}
-
-/// The design that's in these words, read from a file of the test's own.
-fn design(test: &Test, words: &str) -> Design {
-    let file = test.project().join("design.md");
-    fs::write(&file, words).unwrap();
-    Design::read(&file).unwrap()
-}
-
-#[test]
-fn a_design_is_read_into_its_headings_paragraphs_and_points() {
-    let test = Test::new();
-    let words = "# A window\n\nIt shows a design.\n- one of them\n12. the twelfth\n";
-    let read = design(&test, words);
-    let [
-        Block::Heading { level: 1, text },
-        Block::Paragraph(paragraph),
-        Block::Point {
-            mark: bullet,
-            text: first,
-        },
-        Block::Point {
-            mark: number,
-            text: second,
-        },
-    ] = &read.blocks[..]
-    else {
-        panic!("{} blocks", read.blocks.len());
-    };
-    assert_eq!(
-        [text, paragraph, bullet, first, number, second],
-        [
-            "A window",
-            "It shows a design.",
-            "•",
-            "one of them",
-            "12.",
-            "the twelfth"
-        ]
-    );
-    assert_eq!(read.title(), "A window");
-    assert_eq!(design(&test, "No heading here.").title(), "Design");
-}
-
-#[test]
-fn a_line_shows_bold_in_the_bright_color_and_code_in_the_code_font() {
-    let job = styled("Say **why** with `answer()`.", 900.0);
-    let shown: Vec<(&str, Color32, FontFamily)> = job
-        .sections
-        .iter()
-        .map(|part| {
-            let FontId { family, .. } = part.format.font_id.clone();
-            let range = part.byte_range.start.0..part.byte_range.end.0;
-            (&job.text[range], part.format.color, family)
-        })
-        .collect();
-    let plain = FontFamily::Proportional;
-    assert_eq!(
-        shown,
-        [
-            ("Say ", INK, plain.clone()),
-            ("why", BRIGHT, plain.clone()),
-            (" with ", INK, plain.clone()),
-            ("answer()", CODE, FontFamily::Monospace),
-            (".", INK, plain),
-        ]
-    );
-}
-
-#[test]
-fn all_six_kinds_of_diagram_are_drawn() {
-    // a kind that's missing from Cargo.toml only shows when one is drawn
-    let sources = [
-        "classDiagram\nA --> B",
-        "sequenceDiagram\nA->>B: hello",
-        "erDiagram\nA ||--o{ B : has",
-        "flowchart TB\nA --> B",
-        "swimlane-beta LR\nsubgraph You\nA[One]\nend\nsubgraph Them\nB[Two]\nend\nA --> B",
-        "stateDiagram-v2\n[*] --> A\nA --> [*]",
-    ];
-    let words = sources.map(|source| format!("```mermaid\n{source}\n```\n"));
-    let read = design(&Test::new(), &words.concat());
-    assert_eq!(read.blocks.len(), sources.len());
-    for (block, source) in read.blocks.iter().zip(sources) {
-        let Block::Diagram(Diagram { drawn, .. }) = block else {
-            panic!("{source} isn't a diagram");
-        };
-        assert!(drawn.is_ok(), "{source}: {:?}", drawn.as_ref().err());
-    }
-}
-
-#[test]
-fn a_diagram_gets_smaller_to_fit_its_room_and_never_larger() {
-    let picture = vec2(1000.0, 400.0);
-    assert_eq!(shown_size(picture, 425.0), vec2(425.0, 170.0));
-    assert_eq!(shown_size(picture, 2000.0), vec2(850.0, 340.0));
-}
-
-#[test]
-fn a_diagram_that_cant_be_drawn_keeps_mermans_words_and_what_follows_it() {
-    let words = "Before.\n```mermaid\nnot a diagram\n```\nAfter.\n";
-    let read = design(&Test::new(), words);
-    let [
-        Block::Paragraph(before),
-        Block::Diagram(Diagram {
-            drawn: Err(why), ..
-        }),
-        Block::Paragraph(after),
-    ] = &read.blocks[..]
-    else {
-        panic!("{} blocks", read.blocks.len());
-    };
-    assert_eq!([before.as_str(), after], ["Before.", "After."]);
-    assert_eq!(why.to_string(), "no Mermaid diagram detected");
-}
-
-#[test]
-fn a_design_that_cant_be_read_is_refused_with_the_systems_words() {
-    let test = Test::new();
-    let missing = test.project().join("design.md");
-    for file in [missing.to_str().unwrap(), ""] {
-        let words = fs::read_to_string(file).unwrap_err();
-        assert_eq!(
-            answer("design", file).unwrap(),
-            json!({
-                "ok": false,
-                "reason": "design",
-                "detail": format!("can't read {file}: {words}"),
-                "hint": round::FIX_IT,
-            })
-        );
-    }
-}
-
-#[test]
-fn a_window_that_cant_open_is_refused_with_eframes_words() {
-    let error = DesignError::NoWindow(eframe::Error::AppCreation("no screen".into()));
-    assert_eq!(
-        round::Refusal::from(error).to_json(),
-        json!({
-            "ok": false,
-            "reason": "window",
-            "detail": "app creation error: no screen",
-            "hint": round::FIX_IT,
-        })
-    );
 }
 
 #[test]
@@ -5520,7 +5390,7 @@ fn shipped(release: &Release) -> Vec<String> {
 
 /// Change the database behind Cadence's back.
 fn behind(test: &Test, change: &str) {
-    let database = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    let database = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     database.execute(change, []).unwrap();
 }
 

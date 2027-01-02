@@ -2,10 +2,11 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, UiOpenResult } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
-import { drawAgents, hearAnswer, hearStart, look as lookForAgents, startWithOrder } from './agents'
+import { drawAgents, hearAnswer, hearEnd, hearStart, look as lookForAgents, refuseWhenBroken, startWithOrder } from './agents'
 import { drawCall, drawResult, inWords, remember } from './answers'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
-import { BOARD, SETTINGS, isPerson, openWindow, program, replyOf, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
+import { offTheCopy } from './copy'
+import { BOARD, SETTINGS, inheritedCopy, isPerson, openWindow, program, replyOf, start as startItem, submit, tell, tellFirstLines, whyBroken, whyFailed, type Asked, type Reply } from './program'
 import { RELEASE, closeRelease, drawRelease, ended, followRelease, isOnItsWay, look, openRelease, showRelease, takeNews, toRunAgain, type Following } from './release'
 import { pastFirst, remind } from './reminder'
 import { drawSettings, hearKeys, leaveText, openSettings, showChanged, takeKey } from './settings'
@@ -456,6 +457,7 @@ export const register: Register = on => {
     }
     // last, so a failure here can't cost the tools. After a reload a release's old line is still there.
     $.ui.status(undefined)
+    await inheritedCopy($)
     await lookForAgents($)
     return next(e)
   })
@@ -469,6 +471,14 @@ export const register: Register = on => {
     if (reply) take(reply)
     return ran
   })
+
+  // Claude Code skips a hook that breaks and runs the command as it was. What Claude saves for you would end up in an
+  // agent's copy then, and be gone with the next one, so the catch refuses it.
+  on('tool.call', { tool: 'Bash', command: /cadence-database/ }, async ($, e, next) =>
+    next({ ...e, command: await offTheCopy($, e.command, e.agentId) }),
+  ).catch(($, e, next) =>
+    next.called ? next(e) : { deny: "Cadence couldn't find out whose database this command is for, so it didn't run: " + whyBroken(next.error) },
+  )
 
   // Before `ask`'s hook, and it does what typing the command does. You said yes to the fix already.
   on('tool.call', { tool: RELEASE_TOOL }, async $ => {
@@ -647,8 +657,9 @@ export const register: Register = on => {
     return next(noted(isOurCommand ? 'This session has the tool ' + TOOL + '.' : ''))
   })
 
-  // no catch: when this breaks, the agent runs the command for its order
-  on('agent.spawn', ($, e, next) => startWithOrder($, e, next))
+  // Claude Code skips a hook that breaks and starts the agent anyway. It would run the command for its order itself and
+  // then work on your own database, so the catch refuses it.
+  on('agent.spawn', ($, e, next) => startWithOrder($, e, next)).catch(($, e, next) => refuseWhenBroken($, e, next))
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId) await hearStart($, e.agentId, e.text)
@@ -668,7 +679,7 @@ export const register: Register = on => {
       // first, because turnEnded forgets that a clear is due and sets the timer for it
       await remind($, e.reason)
       turnEnded($, e.reason)
-    }
+    } else hearEnd(e.agentId)
     return next(e)
   })
 

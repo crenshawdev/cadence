@@ -70,8 +70,9 @@ export type SettingsPanel = {
 }
 // One of Cadence's agents at work. `doing` is the builder's, in the program's words.
 export type AtWork = { id: string; type: string; doing?: string }
-// What was heard of an agent. Only a builder has an `item`, which the program is asked about.
-export type Heard = { name?: string; item?: number; percent?: number }
+// What was heard of an agent. Only a builder has an `item`, which the program is asked about. `copy` is the folder of
+// the copy of the database it works on.
+export type Heard = { name?: string; item?: number; percent?: number; copy?: string }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -90,6 +91,8 @@ declare module 'claude-code' {
       ticked: number
       // the oldest first
       at_work: AtWork[]
+      // the copy of the database the session started with, '' without one and null when nobody looked yet
+      inherited: string | null
       // by the agent's id, also of those that are done, because a message can wake one up again
       heard: Record<string, Heard>
       // under the tool_use_id of each call, the oldest first

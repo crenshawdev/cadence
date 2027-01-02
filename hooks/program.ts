@@ -1,6 +1,7 @@
 // Running Cadence's program and saying what it said, for both panels.
 // Claude Code takes `$` from another file only in a function written with `function`.
-import type { EngineInterface, ToolCallResult } from 'claude-code'
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, HookFailure, ToolCallResult } from 'claude-code'
 
 import type { Clash, Epic, FailedCheck, Follow, Item, Question, ReleaseLine, SafePoint, SettingsWindow } from '../types'
 
@@ -29,6 +30,23 @@ export type Reply = {
   doing?: string | null
   // What /cad-config can change, which comes with every answer but a refusal.
   settings?: SettingsWindow
+  // In an agent's order: the folder of the copy of the database it works on.
+  copy?: string
+}
+
+// The CADENCE_COPY this session started with, or '' without one. It's only there when one of Cadence's agents started the
+// session from its shell, and then everything here works on that agent's copy.
+const inherited = atom({ plugin: 'cadence', key: 'inherited' } as const, null)
+let atStart: string | null = null
+
+// The first call comes at the start, before the plugin sets a copy of its own. After that it's remembered twice, because
+// `atStart` is lost in a reload and the atom in a /clear.
+export async function inheritedCopy($: EngineInterface): Promise<string> {
+  const kept = await read($, inherited)
+  atStart ??= kept ?? (await $.env.get('CADENCE_COPY')) ?? ''
+  const copy = atStart
+  if (kept !== copy) await update($, inherited, () => copy)
+  return copy
 }
 
 // An agent in one of these is still at work.
@@ -89,14 +107,19 @@ export async function program($: EngineInterface, name: string, call: 'panel' | 
     const isRelease = name === 'cad-release'
     const isMine = call === 'line' || (isRelease && call === 'panel')
     const sent = isMine ? { ...request, ...(await ofSession($)) } : request
-    const ran = await $.process.run([path, name, String(call)], { stdin: JSON.stringify(sent), timeoutMs: isRelease ? 600_000 : 120_000 })
+    const ran = await $.process.run([path, name, String(call)], {
+      stdin: JSON.stringify(sent),
+      timeoutMs: isRelease ? 600_000 : 120_000,
+      // the session's own can be the copy of an agent it started, and what the plugin asks isn't about that one
+      env: { CADENCE_COPY: await inheritedCopy($) },
+    })
     if (ran.stdout.trim() === '') throw new Error(ran.stderr.trim() || 'the program gave no answer')
     if (ran.isStdoutTruncated) throw new Error("the program's answer is too big: it's over 4 MB, the most Claude Code passes on")
     return JSON.parse(ran.stdout) as Reply
   } catch (error) {
     // a program nobody built can't say so itself
     if (path && !(await $.fs.exists(path))) return { ok: false, detail: path + " isn't there", hint: 'run cargo build --release in ' + database + ', then try again' }
-    return { ok: false, detail: error instanceof Error ? error.message : String(error) }
+    return { ok: false, detail: wordsOf(error) }
   }
 }
 
@@ -151,6 +174,16 @@ export function takeFirstLines(): string {
   const taken = firstLines
   firstLines = ''
   return taken
+}
+
+// What something that was thrown says.
+export function wordsOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+// Why one of the plugin's own hooks broke, for its `.catch`.
+export function whyBroken({ message }: HookFailure): string {
+  return message || 'it took too long'
 }
 
 export function whyFailed({ detail, hint }: Reply): string {

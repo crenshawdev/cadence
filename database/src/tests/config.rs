@@ -401,8 +401,8 @@ fn what_cant_be_saved_isnt_and_you_see_what_can() {
 #[test]
 fn a_database_from_before_the_settings_keeps_what_it_has() {
     let test = Test::new();
-    fs::create_dir_all(test.cadence()).unwrap();
-    let old = rusqlite::Connection::open(test.cadence().join("cadence.db")).unwrap();
+    fs::create_dir_all(test.cadence().path()).unwrap();
+    let old = rusqlite::Connection::open(test.cadence().database_file()).unwrap();
     old.execute_batch(include_str!("../tables.sql")).unwrap();
     old.execute_batch(
         "INSERT INTO project (folder) VALUES ('/somewhere');
