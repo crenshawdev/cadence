@@ -1,7 +1,7 @@
 // Clearing the session at a safe point, once Claude's turn is over. panel.tsx holds its hooks, because `on` stays in one file.
 import type { EngineInterface, PromptSubmitInput, TurnCompleteReason } from 'claude-code'
 
-import { areAgentsWorking, isInTerminal, isPerson, start, takeFirstLines, tell, type Reply } from './program'
+import { areAgentsWorking, isInTerminal, isPerson, start, takeFirstLines, tell, wordsOf, type Reply } from './program'
 import { isFollowing } from './release'
 
 // Claude's own calls of the program. An agent's say `agent`, so they don't match.
@@ -84,7 +84,7 @@ async function empty($: EngineInterface): Promise<string | undefined> {
     return (await $.session.load({ messages: [] })).skip
   } catch (error) {
     // it throws while another turn is running
-    return error instanceof Error ? error.message : String(error)
+    return wordsOf(error)
   }
 }
 

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, UiOpenResult } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
-import { drawAgents, hearAnswer, hearStart, look as lookForAgents, startWithOrder } from './agents'
+import { drawAgents, hearAnswer, hearStart, look as lookForAgents, refuseWhenBroken, startWithOrder } from './agents'
 import { drawCall, drawResult, inWords, remember } from './answers'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { offTheCopy } from './copy'
@@ -656,8 +656,9 @@ export const register: Register = on => {
     return next(noted(isOurCommand ? 'This session has the tool ' + TOOL + '.' : ''))
   })
 
-  // no catch: when this breaks, the agent runs the command for its order
-  on('agent.spawn', ($, e, next) => startWithOrder($, e, next))
+  // Claude Code skips a hook that breaks and starts the agent anyway. It would run the command for its order itself and
+  // then work on your own database, so the catch refuses it.
+  on('agent.spawn', ($, e, next) => startWithOrder($, e, next)).catch(($, e, next) => refuseWhenBroken($, e, next))
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId) await hearStart($, e.agentId, e.text)

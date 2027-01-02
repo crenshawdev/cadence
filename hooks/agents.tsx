@@ -1,12 +1,13 @@
 // Which of Cadence's agents are at work and how full each one is, for the rows above the prompt. How full a builder is
-// goes to the program too, which reads it when that reports. They also get their order here, just before they start.
+// goes to the program too, which reads it when that reports. They also get their order here, just before they start,
+// and CADENCE_COPY is set to the copy of the database they work on. It's taken away once nobody is at work anymore.
 // panel.tsx holds the hooks, because `on` stays in one file.
 // Claude Code takes `$` from another file only in a function written with `function`.
 import { atom, read, update } from 'claude-code'
-import type { AgentSpawnInput, AgentSpawnResult, EngineInterface, Next, RenderInput, Timer, TurnUsage } from 'claude-code'
+import type { AgentSpawnInput, AgentSpawnResult, Caught, EngineInterface, Next, RenderInput, Timer, TurnUsage } from 'claude-code'
 
 import type { AtWork, Heard } from '../types'
-import { agentsAtWork, isInTerminal, isOurs, program, whyFailed } from './program'
+import { agentsAtWork, isInTerminal, isOurs, program, whyBroken, whyFailed, wordsOf } from './program'
 
 // By the role the program gives each one. An agent's type starts with it too, but three of them run as cad-reviewer.
 const NAMES = new Map([
@@ -27,6 +28,9 @@ let timer: Timer | null = null
 
 // A locked database holds an answer up for five seconds, so the looks meanwhile don't ask again.
 let isAsking = false
+
+// The copy of each agent that's being started. Claude Code doesn't list those yet.
+const starting: string[] = []
 
 // Whether this agent is one of Cadence's own. One that only just started may not be on the list yet, and a workflow's
 // never is. By then the first has a name here, and nothing gives a workflow's one.
@@ -107,15 +111,45 @@ function startLooking($: EngineInterface): void {
 
 // `from` is the timer this look comes from. Only that one ends here, so one that was started meanwhile goes on.
 export async function look($: EngineInterface, from?: Timer): Promise<void> {
-  const agents = (await isInTerminal($)) ? (await agentsAtWork($)).sort((a, b) => a.startTime - b.startTime) : []
+  const working = await agentsAtWork($)
+  const agents = (await isInTerminal($)) ? working.sort((a, b) => a.startTime - b.startTime) : []
   await changeAtWork($, before => agents.map(({ id, type }) => before.find(agent => agent.id === id) ?? { id, type }))
-  if (agents.length > 0) {
+  if (working.length > 0) {
     // not awaited, because a slow answer can't hold up who's at work
     void ask($)
     if (!timer) startLooking($)
-  } else if (from && timer === from) {
+  } else if (from && timer === from && starting.length === 0) {
     from.cancel()
     timer = null
+    await pointAt($, undefined)
+  }
+}
+
+// Points the whole session at this copy of the database, or at none. Gives back why that didn't work, if it didn't.
+async function pointAt($: EngineInterface, copy: string | undefined): Promise<string | undefined> {
+  try {
+    return (await $.env.set('CADENCE_COPY', copy)).deny
+  } catch (error) {
+    // another plugin can refuse it, and that throws
+    return wordsOf(error)
+  }
+}
+
+const noCopy = (why: string) => ({ deny: "Cadence couldn't give this agent its copy of the database, so it didn't start: " + why })
+
+// Starts an agent once the session points at its copy. Without that it would work on your own database.
+async function startOnCopy($: EngineInterface, copy: string, start: () => Promise<AgentSpawnResult>): Promise<AgentSpawnResult> {
+  starting.push(copy)
+  try {
+    const why = await pointAt($, copy)
+    if (why !== undefined) return noCopy(why)
+    const started = await start()
+    if (started.agentId) await remember($, started.agentId, { copy })
+    return started
+  } finally {
+    starting.splice(starting.indexOf(copy), 1)
+    // when nothing started, this is what takes the copy away again
+    startLooking($)
   }
 }
 
@@ -136,13 +170,22 @@ function callIn(prompt: string): AgentCall | undefined {
   }
 }
 
-// Puts an agent's whole order under the command in its prompt. Without an order it doesn't start.
+// Puts an agent's whole order under the command in its prompt and starts it on its copy of the database. Without an
+// order or a copy it doesn't start.
 export async function startWithOrder($: EngineInterface, e: AgentSpawnInput, next: Next<'agent.spawn', AgentSpawnInput>): Promise<AgentSpawnResult> {
-  const call = isOurs(e.subagentType) ? callIn(e.prompt) : undefined
-  if (!call) return next(e)
+  if (!isOurs(e.subagentType) || e.resume) return next(e)
+  const call = callIn(e.prompt)
+  if (!call) return { deny: "Its prompt doesn't have the command from /cad-next that names the item, so it didn't start." }
   const order = await program($, 'cad-next', 'agent', call)
   if (!order.ok) return { deny: whyFailed(order) }
-  return next({ ...e, prompt: e.prompt + '\n\n' + JSON.stringify(order) })
+  if (!order.copy) return noCopy("its order doesn't say where that is")
+  return startOnCopy($, order.copy, () => next({ ...e, prompt: e.prompt + '\n\n' + JSON.stringify(order) }))
+}
+
+// When the hook above breaks. Anybody else's agent can start without it.
+export async function refuseWhenBroken($: EngineInterface, e: AgentSpawnInput, next: Next<'agent.spawn', AgentSpawnInput> & Caught): Promise<AgentSpawnResult> {
+  if (next.called || !isOurs(e.subagentType)) return next(e)
+  return noCopy(whyBroken(next.error))
 }
 
 export async function hearStart($: EngineInterface, agentId: string, prompt: string): Promise<void> {

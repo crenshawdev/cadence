@@ -29,6 +29,8 @@ export type Reply = {
   doing?: string | null
   // What /cad-config can change, which comes with every answer but a refusal.
   settings?: SettingsWindow
+  // In an agent's order: the folder of the copy of the database it works on.
+  copy?: string
 }
 
 // An agent in one of these is still at work.
@@ -101,7 +103,7 @@ export async function program($: EngineInterface, name: string, call: 'panel' | 
   } catch (error) {
     // a program nobody built can't say so itself
     if (path && !(await $.fs.exists(path))) return { ok: false, detail: path + " isn't there", hint: 'run cargo build --release in ' + database + ', then try again' }
-    return { ok: false, detail: error instanceof Error ? error.message : String(error) }
+    return { ok: false, detail: wordsOf(error) }
   }
 }
 
@@ -156,6 +158,11 @@ export function takeFirstLines(): string {
   const taken = firstLines
   firstLines = ''
   return taken
+}
+
+// What something that was thrown says.
+export function wordsOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 // Why one of the plugin's own hooks broke, for its `.catch`.
