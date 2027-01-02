@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, UiOpenResult } from 'claude-code'
 
 import type { Asking, Epic, Follow, Item, Question } from '../types'
-import { drawAgents, hearAnswer, hearStart, look as lookForAgents } from './agents'
+import { drawAgents, hearAnswer, hearStart, look as lookForAgents, startWithOrder } from './agents'
 import { drawCall, drawResult, inWords, remember } from './answers'
 import { NEXT_CALL, hear as hearMessage, markAfterClear, passOnFill, take, turnEnded } from './clear'
 import { BOARD, SETTINGS, isPerson, openWindow, program, replyOf, start as startItem, submit, tell, tellFirstLines, whyFailed, type Asked, type Reply } from './program'
@@ -646,6 +646,9 @@ export const register: Register = on => {
     const isOurCommand = (from === 'composer' || from === 'plugin') && e.command?.name.startsWith('cadence:')
     return next(noted(isOurCommand ? 'This session has the tool ' + TOOL + '.' : ''))
   })
+
+  // no catch: when this breaks, the agent runs the command for its order
+  on('agent.spawn', ($, e, next) => startWithOrder($, e, next))
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId) await hearStart($, e.agentId, e.text)

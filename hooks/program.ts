@@ -79,7 +79,7 @@ async function ofSession($: EngineInterface) {
 }
 
 // Two minutes, because looking up one reviewer alone can take 30 seconds.
-export async function program($: EngineInterface, name: string, call: 'panel' | 'print' | 'line' | number, request: object): Promise<Reply> {
+export async function program($: EngineInterface, name: string, call: 'panel' | 'print' | 'line' | 'agent' | number, request: object): Promise<Reply> {
   const database = $.plugin.root + '/database'
   let path = ''
   try {

@@ -33,7 +33,7 @@ use crate::{
 
 // --- starting them ---
 
-/// The one command an agent is given. It gets its order with it and hands in with it.
+/// The one command an agent is given. The plugin puts its order under it, and it hands in with it.
 fn command(role: Role, number: &str) -> String {
     let program = env::current_exe().unwrap_or_default();
     let input = json!({"typed": number, "role": role});
