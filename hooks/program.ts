@@ -91,6 +91,7 @@ export async function program($: EngineInterface, name: string, call: 'panel' | 
     const sent = isMine ? { ...request, ...(await ofSession($)) } : request
     const ran = await $.process.run([path, name, String(call)], { stdin: JSON.stringify(sent), timeoutMs: isRelease ? 600_000 : 120_000 })
     if (ran.stdout.trim() === '') throw new Error(ran.stderr.trim() || 'the program gave no answer')
+    if (ran.isStdoutTruncated) throw new Error("the program's answer is too big: it's over 4 MB, the most Claude Code passes on")
     return JSON.parse(ran.stdout) as Reply
   } catch (error) {
     // a program nobody built can't say so itself
